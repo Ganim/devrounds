@@ -15,7 +15,7 @@ Branch `lane-p4-t01` (from main efc601f), worktree `C:/Users/Guilherme/Code/devr
 
 ## Design as built
 
-Migration 0029 adds `kek_data_keys`, `secrets`, `secret_grants` and `secret_uses`, all under RLS. The design numbers 0029-0031; one migration was enough, so 0030 and 0031 stay free (P4-T12 already uses 0030 on its lane, so expect a renumber at merge). New codes: DR105 (bad secret value), DR403 (not granted), DR505 (KEK missing or another). A value is AES-256-GCM under a per-tenant data key; the data key is wrapped by the KEK, and the AAD binds tenant, secret and version. The KEK lives in a DPAPI file (`DEVROUNDS_KEK_FILE`, default `~/.devrounds/kek.dpapi`), never in Postgres; `kek_ref` is an HMAC fingerprint of it. `devrounds-admin kek init|export --to|import --from` handles it. The export is scrypt (N=2^17) plus AES-GCM under a passphrase read from stdin. No passphrase was created or stored.
+Migration 0034_secrets adds `kek_data_keys`, `secrets`, `secret_grants` and `secret_uses`, all under RLS. The design numbered it 0029; main took 0029-0031 and P4-T03 takes 0032-0033, so it is 0034. New codes: DR105 (bad secret value), DR403 (not granted), DR505 (KEK missing or another). A value is AES-256-GCM under a per-tenant data key; the data key is wrapped by the KEK, and the AAD binds tenant, secret and version. The KEK lives in a DPAPI file (`DEVROUNDS_KEK_FILE`, default `~/.devrounds/kek.dpapi`), never in Postgres; `kek_ref` is an HMAC fingerprint of it. `devrounds-admin kek init|export --to|import --from` handles it. The export is scrypt (N=2^17) plus AES-GCM under a passphrase read from stdin. No passphrase was created or stored.
 
 The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch, in the claim transaction. That transaction checks the grant (job_type subject), decrypts, writes `secret_uses`, and puts `secret_env [{name, secret, value}]` on the Offer, never on JobSpec. A run is offered secrets only on a session that negotiated the `secret-env` feature. The executor sets the variables after `env_set` and before `DEVROUNDS_RUN_ID`, and never stores them in SQLite. It redacts segment lines (dropping `styled` on a changed line), step names, tail and summary. The control plane applies the same redaction on ingest as a second fence. The forms are raw, percent, JSON-escaped, hex lower and upper, and base64 std/url at shifts 0-2; the TS and Rust copies are pinned by `executor/crates/executor/fixtures/redaction-forms.json`.
 
@@ -29,9 +29,9 @@ The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch
 
 - `pnpm typecheck`: ok.
 - `pnpm lint` (biome): no issues.
-- `pnpm test` on `devrounds_test_p4_t01`: 564/564 pass.
-- `cargo test --workspace`: 272 passed, 0 failed. `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`: clean.
-- `pnpm e2e` (`node scripts/e2e/executor.e2e.ts`, `DEVROUNDS_E2E_PORT=4995`, private DB): PASS.
+- `pnpm test` on `devrounds_test_p4_t01`: 595/595 pass (after the rebase onto main).
+- `cargo build --release --workspace`: ok. `cargo test --workspace`: 274 passed, 0 failed. `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`: clean.
+- `pnpm e2e` (`node scripts/e2e/executor.e2e.ts`, `DEVROUNDS_E2E_PORT=4995`, private DB): PASS, again after the rebase (secret and lane stages both green).
 - Not run, per the brief: `devrounds gate run`.
 
 ## Decisions
@@ -39,6 +39,7 @@ The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch
 - `secret_env` entries carry `secret` (the vault name) next to `name` (the variable). Without it, the executor's marker showed the env var name while the control plane's showed the secret name. The first e2e run caught this.
 - An extra positional on a `secret` CLI command is refused without echoing it, so a value typed on the command line is never printed back.
 - Base64 matches only the alignment-independent core, so one or two padding characters can stay beside the marker (`[secret:x]Q=`). They reveal at most a few bits.
+- The P4-T12 environment probe runs with the run's environment, secrets included, so the executor redacts its reading (output and error) before RunStarted. An output that stops being JSON once redacted is dropped. The control plane keeps only the reduced lane and does not redact it a second time.
 - `orphan_segment_event` (output recovered after an executor restart) has no secrets in memory, so only the control-plane fence redacts it.
 
 ## Leftovers and risks
@@ -49,5 +50,5 @@ The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch
 - After a control-plane restart, `runRedactor` rebuilds from `secret_uses` with the current version only. Output from a run that used a since-rotated or removed secret is not redacted by the control-plane fence; the executor fence already ran.
 - The run's raw output files and the executor's local segments hold unredacted output on the executor's disk until they are acked and reaped. Redaction happens when lines are read for steps and the tail, and at shipment. The e2e found no canary in `executor.db*` or `logs/*` after the run, but the window exists while the run is live.
 - `secret-env` rides the executor WebSocket. P6 needs TLS before any non-local executor negotiates it.
-- Merge conflicts are likely with lanes that also touch `migrations/index.ts`, the protocol `FEATURES` list and the Hello fixture (for example P4-T12's `environment`).
+- P4-T03 (0032/0033, protocol FEATURES, Hello fixture, executor) lands before this branch; expect another rebase on the same files.
 - The private test DB holds stale machines and runs from earlier unit tests. The e2e logs many "offer expired" warnings from them, which crowd the "last 100 warnings" dump on failure. This is cosmetic.
