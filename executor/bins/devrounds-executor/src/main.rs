@@ -233,6 +233,8 @@ fn upgrade(binary: std::path::PathBuf, unsigned: bool) -> ExitCode {
             .map_or(0, |elapsed| elapsed.as_millis());
         let bin = target.exe.parent().unwrap_or(&target.home).to_path_buf();
         let copy = bin.join(format!("devrounds-executor-{stamp}.exe"));
+        std::fs::create_dir_all(&bin)
+            .map_err(|error| refused(format!("{} not created: {error}", bin.display())))?;
         std::fs::copy(&binary, &copy)
             .map_err(|error| refused(format!("{} not copied: {error}", copy.display())))?;
         match request(&home, &Request::Upgrade { exe: copy.clone() }) {
