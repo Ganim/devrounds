@@ -777,7 +777,7 @@ async fn prepare(
                 Ending::before_start(FinishReason::SpawnFailed, Some(summary))
             })?;
         if let Some(session) = &job.agent_session {
-            session_launch(&mut spec, session, &run_dir)?;
+            session_launch(&mut spec, session, &secrets, &run_dir)?;
         }
         Ok(spec)
     })
@@ -794,13 +794,28 @@ async fn prepare(
 /// session (`devrounds_agent_session::session_main`), in the job's directory
 /// with the run's environment, so timeout, stop, stall and orphan handling
 /// are a plain run's. The spec goes in a file of the run directory: a prompt
-/// may not fit the command line, and it holds no secret.
+/// may not fit the command line, and it holds no secret. The model credential
+/// is only ever one of the Offer's `secret_env` variables (P4-T01), which the
+/// redactor already covers in what the session prints; any other variable
+/// would be a credential the run's redaction does not know, so it is refused.
 fn session_launch(
     spec: &mut LaunchSpec,
     session: &devrounds_core::AgentSession,
+    secrets: &[SecretEnv],
     run_dir: &std::path::Path,
 ) -> Result<(), Ending> {
     let infra = |summary: String| Ending::before_start(FinishReason::Infra, Some(summary));
+    if let Some(name) = &session.credential_env
+        && !secrets
+            .iter()
+            .any(|secret| secret.name.eq_ignore_ascii_case(name))
+    {
+        let summary = format!("the model credential {name} is not one of the run's secrets");
+        return Err(Ending::before_start(
+            FinishReason::SpawnFailed,
+            Some(summary),
+        ));
+    }
     let file = run_dir.join(devrounds_agent_session::SPEC_FILE);
     let text = serde_json::to_vec(session).map_err(|error| infra(error.to_string()))?;
     std::fs::write(&file, text)

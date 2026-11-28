@@ -55,6 +55,10 @@ pub enum ClientMessage {
 }
 
 /// Control plane → executor.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one message per frame, decoded and moved once; boxing Offer would touch every Offer built"
+)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ServerMessage {
