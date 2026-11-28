@@ -218,7 +218,7 @@ export function getPlan(ctx: Ctx, projectKey: string): Promise<PlanView> {
 export async function listEvents(
   ctx: Ctx,
   projectKey: string,
-  opts: { afterId?: string; limit: number; order?: 'asc' | 'desc' },
+  opts: { afterId?: string; limit: number; order?: 'asc' | 'desc'; taskKey?: string },
 ): Promise<EventView[]> {
   if (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > 1000) {
     fail('DR101', { path: '/limit', reason: 'must be an integer from 1 to 1000' })
@@ -250,6 +250,8 @@ export async function listEvents(
       ])
       .where('e.project_id', '=', project.id)
     if (opts.afterId !== undefined) query = query.where('e.id', '>', opts.afterId)
+    // An unknown key lists nothing rather than DR201: the filter narrows a list, it does not name a task to read.
+    if (opts.taskKey !== undefined) query = query.where('t.key', '=', opts.taskKey)
     const rows = await query
       .orderBy('e.id', opts.order === 'desc' ? 'desc' : 'asc')
       .limit(opts.limit)

@@ -249,6 +249,26 @@ test('events order=desc lists the newest first and refuses afterId', async () =>
   assert.equal(clash.json().data.path, '/afterId')
 })
 
+test('events taskKey lists only that task', async () => {
+  const { auth } = await setup()
+  const added = await app.inject({
+    method: 'POST',
+    url: '/api/projects/alpha/tasks',
+    headers: auth,
+    payload: { key: 'P0-T01', title: 'Board', phaseKey: 'P0' },
+  })
+  assert.equal(added.statusCode, 200, added.body)
+  const get = (query: string) => app.inject({ method: 'GET', url: `/api/projects/alpha/events${query}`, headers: auth })
+  const all = (await get('?limit=500')).json() as Array<{ taskKey: string | null }>
+  assert.ok(all.some((e) => e.taskKey === null))
+  const one = (await get('?taskKey=P0-T01&order=desc')).json() as Array<{ kind: string; taskKey: string }>
+  assert.deepEqual(
+    one.map((e) => [e.kind, e.taskKey]),
+    [['add_task', 'P0-T01']],
+  )
+  assert.deepEqual((await get('?taskKey=P0-T99')).json(), [])
+})
+
 function words(code: 'DR306' | 'DR401', data: Record<string, unknown> = {}) {
   const { text, hint } = explain(code, data)
   return { text, hint }

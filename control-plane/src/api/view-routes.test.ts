@@ -144,6 +144,8 @@ test('run list filters by state and job type', async () => {
   const check = await enqueue(ctx, 'check')
   const lint = await enqueue(ctx, 'lint')
   const nightly = await enqueue(ctx, 'check', 'nightly')
+  await addTask(ctx, { projectKey, key: 'P1-T01', title: 'Board' })
+  const ofTask = await enqueueRun(ctx, { projectKey, jobTypeKey: 'lint', cwd: 'C:\\work', taskKey: 'P1-T01' })
   await t.admin
     .updateTable('runs')
     .set({
@@ -164,6 +166,8 @@ test('run list filters by state and job type', async () => {
   assert.deepEqual(await ids('jobType=check'), [check.id, nightly.id].sort())
   assert.deepEqual(await ids('jobType=check&state=queued&queue=nightly'), [nightly.id])
   assert.deepEqual(await ids('jobType=nope'), [])
+  assert.deepEqual(await ids('task=P1-T01'), [ofTask.id])
+  assert.deepEqual(await ids('task=P9-T99'), [])
 
   const { body } = await get(`/api/projects/${projectKey}/runs?state=failed`)
   assert.deepEqual(

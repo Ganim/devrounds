@@ -63,7 +63,7 @@ function paged<T>(rows: (T & { us: string; id: string })[], limit: number) {
 export function listRuns(
   ctx: TenantCtx,
   projectKey: string,
-  q: { state?: RunState; jobType?: string; queue?: string; cursor?: string; limit: number },
+  q: { state?: RunState; jobType?: string; queue?: string; task?: string; cursor?: string; limit: number },
 ): Promise<{ runs: RunSummary[]; nextCursor: string | null }> {
   const cursor = decodeCursor(q.cursor)
   return run(ctx, async (trx) => {
@@ -74,6 +74,7 @@ export function listRuns(
       .innerJoin('job_types as jt', 'jt.id', 'r.job_type_id')
       .innerJoin('queues as q', 'q.id', 'j.queue_id')
       .leftJoin('machines as m', 'm.id', 'r.machine_id')
+      .leftJoin('tasks as t', 't.id', 'j.task_id')
       .select([
         'r.id',
         'r.state',
@@ -92,6 +93,8 @@ export function listRuns(
       .$if(q.state !== undefined, (query) => query.where('r.state', '=', q.state as RunState))
       .$if(q.jobType !== undefined, (query) => query.where('jt.key', '=', q.jobType as string))
       .$if(q.queue !== undefined, (query) => query.where('q.key', '=', q.queue as string))
+      // One task's runs (the web task panel): a job carries the task of `run start --task` or its flow.
+      .$if(q.task !== undefined, (query) => query.where('t.key', '=', q.task as string))
       .$if(cursor !== null, (query) => query.where(before('r.queued_at', 'r.id', cursor as Cursor)))
       .orderBy('r.queued_at', 'desc')
       .orderBy('r.id', 'desc')
@@ -361,7 +364,13 @@ export const viewRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = a
       schema: {
         params: Type.Object({ key: Key }),
         querystring: Type.Object(
-          { state: Type.Optional(oneOf(RUN_STATES)), jobType: Type.Optional(Key), queue: Type.Optional(Key), ...Page },
+          {
+            state: Type.Optional(oneOf(RUN_STATES)),
+            jobType: Type.Optional(Key),
+            queue: Type.Optional(Key),
+            task: Type.Optional(Key),
+            ...Page,
+          },
           { additionalProperties: false },
         ),
       },

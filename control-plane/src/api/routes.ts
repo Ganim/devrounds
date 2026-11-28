@@ -77,6 +77,8 @@ export const projectRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> 
           limit: Type.Integer({ minimum: 1, maximum: 500, default: 100 }),
           // desc = newest first, for the web history; it cannot be combined with afterId (DR101).
           order: oneOf<'asc' | 'desc'>(['asc', 'desc'], { default: 'asc' }),
+          // One task's events, for the web task panel.
+          taskKey: Type.Optional(Key),
         }),
       },
     },
