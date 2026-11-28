@@ -3,11 +3,28 @@ import { getProject } from '../../data/prefs.ts'
 import { useConventions, useConventionsDiff, useConventionsVersion } from '../../data/resources.ts'
 import { bySection, diffEntries } from '../../lib/conventions.ts'
 import { when } from '../../lib/format.ts'
-import { Loading } from '../../ui/index.ts'
+import type { Tone } from '../../lib/tones.ts'
+import { Badge, Banner, Card, CodeBlock, Loading, Mono, Section, Stack, Table, Text } from '../../ui/index.ts'
 
 type Rule = ConventionsVersionJson['document']['rules'][number]
 
 const uniquePaths = (item: Pick<Rule, 'evidence'>): string[] => [...new Set(item.evidence.map((e) => e.path))]
+
+// conventions/file.ts severities: a `block` rule fails the gate, a `warn` rule only reports.
+const severityTone = (severity: string): Tone =>
+  severity === 'block' ? 'danger' : severity === 'warn' ? 'warn' : 'idle'
+
+function Evidence({ paths }: { paths: string[] }) {
+  return (
+    <Stack gap="xs">
+      {paths.map((path) => (
+        <Mono key={path} muted>
+          {path}
+        </Mono>
+      ))}
+    </Stack>
+  )
+}
 
 function ActiveVersion() {
   const view = useConventionsVersion('active')
@@ -15,19 +32,23 @@ function ActiveVersion() {
   return (
     <Loading data={v} error={view.error}>
       {v ? (
-        <>
-          <h2>
-            Version {v.version} <span className="pill active">active</span>
-          </h2>
-          <p className="muted">
-            Approved by {v.decidedBy} at {when(v.decidedAt)} · proposed by {v.proposedBy} for {v.task} · sha{' '}
-            <span className="mono">{v.documentSha.slice(0, 12)}</span> · rendered into{' '}
-            <span className="mono">{v.document.targets.map((t) => t.path).join(', ')}</span>
-          </p>
+        <Section
+          title={
+            <>
+              Version {v.version} <Badge tone="ok">active</Badge>
+            </>
+          }
+          meta={
+            <>
+              Approved by {v.decidedBy} at {when(v.decidedAt)} · proposed by {v.proposedBy} for {v.task} · sha{' '}
+              <Mono>{v.documentSha.slice(0, 12)}</Mono> · rendered into{' '}
+              <Mono>{v.document.targets.map((t) => t.path).join(', ')}</Mono>
+            </>
+          }
+        >
           {bySection(v.document.rules).map(([section, rules]) => (
-            <div key={section}>
-              <h3>{section}</h3>
-              <table>
+            <Section key={section} level={3} title={section}>
+              <Table>
                 <thead>
                   <tr>
                     <th>Rule</th>
@@ -40,33 +61,36 @@ function ActiveVersion() {
                   {rules.map((r) => (
                     <tr key={r.key}>
                       <td>
-                        <strong>{r.title}</strong> <span className="mono muted">{r.key}</span>
-                        <div className="muted">{r.why}</div>
+                        <strong>{r.title}</strong> <Mono muted>{r.key}</Mono>
+                        <Text as="div" muted>
+                          {r.why}
+                        </Text>
                       </td>
                       <td>
                         {r.check.kind}
-                        {r.check.kind === 'job_type' ? <div className="mono muted">{r.check.enforced_by}</div> : null}
+                        {r.check.kind === 'job_type' ? (
+                          <div>
+                            <Mono muted>{r.check.enforced_by}</Mono>
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         {/* A stored document keeps what was proposed; an omitted severity is warn (conventions/file.ts). */}
-                        <span className={`pill ${r.severity ?? 'warn'}`}>{r.severity ?? 'warn'}</span>
+                        <Badge tone={severityTone(r.severity ?? 'warn')}>{r.severity ?? 'warn'}</Badge>
                       </td>
-                      <td className="evidence">
-                        {uniquePaths(r).map((path) => (
-                          <div key={path}>{path}</div>
-                        ))}
+                      <td>
+                        <Evidence paths={uniquePaths(r)} />
                       </td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </Table>
+            </Section>
           ))}
-          {v.document.rules.length === 0 ? <p className="muted">No rules.</p> : null}
+          {v.document.rules.length === 0 ? <Text muted>No rules.</Text> : null}
           {bySection(v.document.facts ?? []).map(([section, facts]) => (
-            <div key={`fact ${section}`}>
-              <h3>{section} · facts</h3>
-              <table>
+            <Section key={`fact ${section}`} level={3} title={`${section} · facts`}>
+              <Table>
                 <thead>
                   <tr>
                     <th>Fact</th>
@@ -77,20 +101,18 @@ function ActiveVersion() {
                   {facts.map((f) => (
                     <tr key={f.key}>
                       <td>
-                        {f.text} <span className="mono muted">{f.key}</span>
+                        {f.text} <Mono muted>{f.key}</Mono>
                       </td>
-                      <td className="evidence">
-                        {uniquePaths(f).map((path) => (
-                          <div key={path}>{path}</div>
-                        ))}
+                      <td>
+                        <Evidence paths={uniquePaths(f)} />
                       </td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
+              </Table>
+            </Section>
           ))}
-        </>
+        </Section>
       ) : null}
     </Loading>
   )
@@ -107,40 +129,50 @@ function Proposal({
   const d = diff.data
   const entries = d ? diffEntries(d) : []
   return (
-    <>
-      <h2>
-        Proposal {proposal.version} <span className="pill proposed">proposed</span>
-      </h2>
-      <p className="muted">
-        Proposed by {proposal.proposedBy} for {proposal.task} at {when(proposal.proposedAt)}, based on{' '}
-        {proposal.basedOn === null ? 'no version' : `version ${proposal.basedOn}`}.
-      </p>
+    <Section
+      title={
+        <>
+          Proposal {proposal.version} <Badge tone="info">proposed</Badge>
+        </>
+      }
+      meta={
+        <>
+          Proposed by {proposal.proposedBy} for {proposal.task} at {when(proposal.proposedAt)}, based on{' '}
+          {proposal.basedOn === null ? 'no version' : `version ${proposal.basedOn}`}.
+        </>
+      }
+    >
       {proposal.basedOn !== active ? (
-        <div className="error">
+        <Banner tone="danger">
           Based on {proposal.basedOn === null ? 'no version' : `version ${proposal.basedOn}`}, but{' '}
           {active === null ? 'none' : `version ${active}`} is active: approving answers DR310. Propose again from the
           active version.
-        </div>
+        </Banner>
       ) : null}
-      <div className="card">
-        Approve with a human token (the web view only reads):
-        <pre className="command">
-          DEVROUNDS_TOKEN=&lt;human token&gt; devrounds conventions approve {proposal.version} --project {getProject()}
-        </pre>
-        or reject with{' '}
-        <span className="mono">
-          devrounds conventions reject {proposal.version} --project {getProject()} --reason &lt;text&gt;
-        </span>
-        .
-      </div>
+      <Card padding="sm">
+        <Stack gap="sm">
+          <Text>Approve with a human token (the web view only reads):</Text>
+          <CodeBlock>
+            DEVROUNDS_TOKEN=&lt;human token&gt; devrounds conventions approve {proposal.version} --project{' '}
+            {getProject()}
+          </CodeBlock>
+          <Text>
+            or reject with{' '}
+            <Mono>
+              devrounds conventions reject {proposal.version} --project {getProject()} --reason &lt;text&gt;
+            </Mono>
+            .
+          </Text>
+        </Stack>
+      </Card>
       <Loading data={d} error={diff.error}>
         {d ? (
           <>
-            <p className="muted">
+            <Text muted>
               Against {d.against === null ? 'an empty document' : `version ${d.against}`}: {d.added.length} added,{' '}
               {d.removed.length} removed, {d.changed.length} changed.
-            </p>
-            <table>
+            </Text>
+            <Table>
               <thead>
                 <tr>
                   <th>Change</th>
@@ -154,17 +186,19 @@ function Proposal({
                   <tr key={`${e.verb} ${e.key}`}>
                     <td>{e.blocking && e.verb !== 'added' ? <strong>{e.verb}</strong> : e.verb}</td>
                     <td>
-                      {e.item} <span className="mono">{e.key}</span>
+                      {e.item} <Mono>{e.key}</Mono>
                     </td>
-                    <td>{e.severity ? <span className={`pill ${e.severity}`}>{e.severity}</span> : null}</td>
-                    <td className="mono muted">{e.fields.join(', ')}</td>
+                    <td>{e.severity ? <Badge tone={severityTone(e.severity)}>{e.severity}</Badge> : null}</td>
+                    <td>
+                      <Mono muted>{e.fields.join(', ')}</Mono>
+                    </td>
                   </tr>
                 ))}
                 {d.targets.added.map((path) => (
                   <tr key={`added target ${path}`}>
                     <td>added</td>
                     <td>
-                      target <span className="mono">{path}</span>
+                      target <Mono>{path}</Mono>
                     </td>
                     <td />
                     <td />
@@ -174,18 +208,18 @@ function Proposal({
                   <tr key={`removed target ${path}`}>
                     <td>removed</td>
                     <td>
-                      target <span className="mono">{path}</span>
+                      target <Mono>{path}</Mono>
                     </td>
                     <td />
                     <td />
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </>
         ) : null}
       </Loading>
-    </>
+    </Section>
   )
 }
 
@@ -195,9 +229,11 @@ export function ConventionsPage() {
   const s = summary.data
   return (
     <Loading data={s} error={summary.error}>
-      {s?.proposal ? <Proposal proposal={s.proposal} active={s.active?.version ?? null} /> : null}
-      {s?.active ? <ActiveVersion /> : null}
-      {s && !s.active ? <p className="muted">No active conventions version yet.</p> : null}
+      <Stack gap="lg">
+        {s?.proposal ? <Proposal proposal={s.proposal} active={s.active?.version ?? null} /> : null}
+        {s?.active ? <ActiveVersion /> : null}
+        {s && !s.active ? <Text muted>No active conventions version yet.</Text> : null}
+      </Stack>
     </Loading>
   )
 }

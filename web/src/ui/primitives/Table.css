@@ -8,9 +8,6 @@
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-md);
-  /* The frame draws the border; this resets the legacy table rule. */
-  border: 0;
-  background: none;
 }
 .dr-table th,
 .dr-table td {
@@ -27,9 +24,6 @@
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  background: none;
   white-space: nowrap;
 }
 .dr-table tr:last-child td {
@@ -41,4 +35,8 @@
 .dr-table .dr-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.dr-table .dr-num,
+.dr-table .dr-nowrap {
+  white-space: nowrap;
 }

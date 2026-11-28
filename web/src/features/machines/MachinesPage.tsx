@@ -1,7 +1,7 @@
 import type { MachineJson } from '../../data/contract.ts'
 import { useMachines } from '../../data/resources.ts'
 import { formatBytes, when } from '../../lib/format.ts'
-import { Loading } from '../../ui/index.ts'
+import { Badge, EmptyState, Loading, Table, Text } from '../../ui/index.ts'
 
 // Room is what the scheduler can still place on the machine: free − reserve − reserved (scheduler/scheduler.ts).
 const room = (m: MachineJson): number | null =>
@@ -12,43 +12,52 @@ export function MachinesPage() {
   const rows = machines.data ?? []
   return (
     <Loading data={machines.data} error={machines.error}>
-      <table>
-        <thead>
-          <tr>
-            <th>Machine</th>
-            <th>Session</th>
-            <th>OS / executor</th>
-            <th className="num">Free</th>
-            <th className="num">Reserved</th>
-            <th className="num">Reserve</th>
-            <th className="num">Room</th>
-            <th>Report at</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((m) => (
-            <tr key={m.id}>
-              <td>
-                <strong>{m.name}</strong>
-              </td>
-              <td>
-                <span className={`pill ${m.connected ? 'running' : 'offline'}`}>
-                  {m.connected ? 'connected' : 'offline'}
-                </span>
-              </td>
-              <td className="muted">
-                {m.os} · {m.executorVersion}
-              </td>
-              <td className="num">{formatBytes(m.freeBytes)}</td>
-              <td className="num">{formatBytes(m.reservedBytes)}</td>
-              <td className="num">{formatBytes(m.reserveBytes)}</td>
-              <td className="num">{formatBytes(room(m))}</td>
-              <td className="muted">{m.reportAt ? when(m.reportAt) : 'no report yet'}</td>
+      {rows.length === 0 ? (
+        <EmptyState title="No machines paired." icon="server" />
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <th>Machine</th>
+              <th>Session</th>
+              <th>OS / executor</th>
+              <th className="dr-num">Free</th>
+              <th className="dr-num">Reserved</th>
+              <th className="dr-num">Reserve</th>
+              <th className="dr-num">Room</th>
+              <th>Report at</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length === 0 ? <p className="muted">No machines paired.</p> : null}
+          </thead>
+          <tbody>
+            {rows.map((m) => (
+              <tr key={m.id}>
+                <td>
+                  <strong>{m.name}</strong>
+                </td>
+                <td>
+                  <Badge tone={m.connected ? 'ok' : 'idle'} dot>
+                    {m.connected ? 'connected' : 'offline'}
+                  </Badge>
+                </td>
+                <td>
+                  <Text as="span" muted>
+                    {m.os} · {m.executorVersion}
+                  </Text>
+                </td>
+                <td className="dr-num">{formatBytes(m.freeBytes)}</td>
+                <td className="dr-num">{formatBytes(m.reservedBytes)}</td>
+                <td className="dr-num">{formatBytes(m.reserveBytes)}</td>
+                <td className="dr-num">{formatBytes(room(m))}</td>
+                <td className="dr-nowrap">
+                  <Text as="span" muted>
+                    {m.reportAt ? when(m.reportAt) : 'no report yet'}
+                  </Text>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
     </Loading>
   )
 }

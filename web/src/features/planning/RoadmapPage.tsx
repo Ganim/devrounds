@@ -1,18 +1,18 @@
 import type { PlanView } from '../../data/contract.ts'
 import type { Remote } from '../../data/resources.ts'
-import { Loading } from '../../ui/index.ts'
+import { Loading, Stack, Table, Text } from '../../ui/index.ts'
 import { StackedBar, StatePill } from './TaskState.tsx'
 
 export function Roadmap({ plan }: { plan: PlanView }) {
   return (
-    <>
-      <table>
+    <Stack>
+      <Table>
         <thead>
           <tr>
             <th>Phase</th>
             <th>State</th>
             <th>Progress</th>
-            <th className="num">%</th>
+            <th className="dr-num">%</th>
             <th>Done / total</th>
             <th>Blocked by</th>
           </tr>
@@ -28,31 +28,32 @@ export function Roadmap({ plan }: { plan: PlanView }) {
               <td>
                 <StatePill state={p.state} />
               </td>
-              <td style={{ minWidth: 180 }}>
+              <td>
                 <StackedBar progress={p.progress} />
               </td>
-              <td className="num">{p.progress.percent}%</td>
-              <td className="muted">
-                {p.progress.done}/{p.progress.total}
-                {p.progress.inProgress > 0 ? `, ${p.progress.inProgress} in progress` : ''}
-                {p.progress.blocked > 0 ? `, ${p.progress.blocked} blocked` : ''}
-                {p.progress.cancelled > 0 ? `, ${p.progress.cancelled} cancelled` : ''}
+              <td className="dr-num">{p.progress.percent}%</td>
+              <td>
+                <Text as="span" muted>
+                  {p.progress.done}/{p.progress.total}
+                  {p.progress.inProgress > 0 ? `, ${p.progress.inProgress} in progress` : ''}
+                  {p.progress.blocked > 0 ? `, ${p.progress.blocked} blocked` : ''}
+                  {p.progress.cancelled > 0 ? `, ${p.progress.cancelled} cancelled` : ''}
+                </Text>
               </td>
               <td>
-                {p.blockedBy.length === 0
-                  ? ''
-                  : p.blockedBy.map((k) => (
-                      <a key={k} href={`#/phase/${k}`} style={{ marginRight: 8 }}>
-                        {k}
-                      </a>
-                    ))}
+                {p.blockedBy.map((k, i) => (
+                  <span key={k}>
+                    {i > 0 ? ' ' : ''}
+                    <a href={`#/phase/${k}`}>{k}</a>
+                  </span>
+                ))}
               </td>
             </tr>
           ))}
         </tbody>
-      </table>
-      {plan.unphased.length > 0 ? <p className="muted">{plan.unphased.length} tasks have no phase.</p> : null}
-    </>
+      </Table>
+      {plan.unphased.length > 0 ? <Text muted>{plan.unphased.length} tasks have no phase.</Text> : null}
+    </Stack>
   )
 }
 

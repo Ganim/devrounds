@@ -46,7 +46,7 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   run: { pattern: '/runs/:id', title: 'Run', master: 'runs' },
 }
 
-// Paths that older links still use (feature pages link #/run/<id> until P5-T12 ports them): same route, other path.
+// Paths older links still use: bookmarks and P1-era notes say #/run/<id>; pages link #/runs/<id> since P5-T12.
 const ALIASES: [pattern: string, name: RouteName][] = [['/run/:id', 'run']]
 
 export type NavEntry = { name: RouteName; href: string; label: string; group: NavGroup; phone: PhonePlacement }

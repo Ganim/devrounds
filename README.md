@@ -50,7 +50,7 @@ member and project at `GET /prefs`, `GET|PUT /prefs/<name>` (body `{ "value": <j
 follows the member to every device. `devrounds-admin login remove`
 deletes a login and its sessions. Besides the roadmap, the view shows machines (free memory, the needs reserved by
 offers and the reserve), queues, jobs, runs and one run with its log, at `#/machines`, `#/queues`, `#/jobs`, `#/runs`
-and `#/run/<id>`. Logs go to `~/.devrounds/logs/`. `devrounds-admin service uninstall` stops and
+and `#/runs/<id>`. Logs go to `~/.devrounds/logs/`. `devrounds-admin service uninstall` stops and
 removes the task.
 
 The task runs `supervise.ts` under a hidden `conhost`, and `supervise` restarts `serve` when it exits. `supervise`

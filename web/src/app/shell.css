@@ -1,6 +1,5 @@
 /* App shell (P5 design §3 call 9; cx-env page-v2.html `.app`, `.rail`, `.tabs`, `.sheet`). Colors read the semantic
-   tokens in ui/tokens.css. Selectors start at .app-shell so the old global `main`, `nav a` and `h1` rules in
-   ui/legacy.css do not reach in, whatever the CSS order. */
+   tokens in ui/tokens.css. */
 .app-shell {
   --rail: 84px;
   --tabs: 68px;
@@ -20,8 +19,6 @@
 /* minmax(0, 1fr): a plain 1fr track floors at min-content, so one wide table would widen the whole page. */
 .app-shell .app-main {
   min-width: 0;
-  max-width: none;
-  margin: 0;
   overflow: auto;
   padding: 14px 14px calc(var(--tabs) + 28px + env(safe-area-inset-bottom));
 }
@@ -81,7 +78,6 @@
 .app-shell .app-navbtn.on {
   color: var(--text);
   font-weight: 600;
-  border: 0;
 }
 .app-shell .app-navbtn.on .app-ico {
   background: var(--accent);

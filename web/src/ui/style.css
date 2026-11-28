@@ -1,4 +1,3 @@
 /* The stylesheet entry the app imports. Each primitive and pattern imports its own .css next to it. */
 @import "./tokens.css";
 @import "./base.css";
-@import "./legacy.css";

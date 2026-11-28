@@ -1,0 +1,16 @@
+/* The sign-in form, alone on the page before the shell exists. */
+.app-login {
+  max-width: 460px;
+  margin: 80px auto;
+  padding: 0 var(--space-6);
+}
+.app-login__title {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+/* Before get-session answers: a spinner where the form or the shell will be. */
+.app-boot {
+  display: grid;
+  place-items: center;
+  min-height: 60dvh;
+}

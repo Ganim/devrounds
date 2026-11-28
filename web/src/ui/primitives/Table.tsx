@@ -4,7 +4,8 @@ import './Table.css'
 
 /**
  * A data table in a rounded frame that scrolls sideways on narrow screens instead of widening the page. Children are
- * plain thead/tbody; a numeric cell takes `className="dr-num"` (right-aligned, tabular figures).
+ * plain thead/tbody; a numeric cell takes `className="dr-num"` (right-aligned, tabular figures, one line) and a cell
+ * that must not wrap (a date, a duration) `className="dr-nowrap"`.
  */
 export function Table({
   className,

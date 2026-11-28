@@ -1,35 +1,39 @@
 import type { CriterionView, LinkView, PlanView, TaskView } from '../../data/contract.ts'
 import type { Remote } from '../../data/resources.ts'
 import { when } from '../../lib/format.ts'
-import { Loading } from '../../ui/index.ts'
+import { Card, Loading, Mono, Section, Stack, Table, Text } from '../../ui/index.ts'
 import { DependencyGraph } from './DependencyGraph.tsx'
 import { StackedBar, StatePill } from './TaskState.tsx'
 
 function Criteria({ items }: { items: CriterionView[] }) {
-  if (items.length === 0) return <p className="muted">No exit criteria.</p>
+  if (items.length === 0) return <Text muted>No exit criteria.</Text>
   return (
-    <ul className="plain">
+    <Stack as="ul" gap="sm">
       {items.map((c) => (
-        <li key={c.position} style={{ marginBottom: 6 }}>
+        <li key={c.position}>
           {c.checked ? '[x]' : '[ ]'} {c.text}
           {c.checked ? (
-            <div className="evidence">
-              {c.evidence} {c.checkedBy ? `by ${c.checkedBy}` : ''} {when(c.checkedAt)}
-            </div>
+            <Text as="div" muted small>
+              <Mono>
+                {c.evidence} {c.checkedBy ? `by ${c.checkedBy}` : ''} {when(c.checkedAt)}
+              </Mono>
+            </Text>
           ) : null}
         </li>
       ))}
-    </ul>
+    </Stack>
   )
 }
 
 function Links({ items }: { items: LinkView[] }) {
   if (items.length === 0) return null
   return (
-    <ul className="plain">
+    <Stack as="ul" gap="xs">
       {items.map((l) => (
         <li key={`${l.kind}:${l.ref}`}>
-          <span className="muted">{l.kind}</span>{' '}
+          <Text as="span" muted>
+            {l.kind}
+          </Text>{' '}
           {/^https?:\/\//.test(l.ref) ? (
             <a href={l.ref} target="_blank" rel="noreferrer">
               {l.title ?? l.ref}
@@ -37,24 +41,24 @@ function Links({ items }: { items: LinkView[] }) {
           ) : (
             <span>
               {l.title ? `${l.title} ` : ''}
-              <span className="evidence">{l.ref}</span>
+              <Mono muted>{l.ref}</Mono>
             </span>
           )}
         </li>
       ))}
-    </ul>
+    </Stack>
   )
 }
 
 function TaskRows({ tasks }: { tasks: TaskView[] }) {
   return (
-    <table>
+    <Table>
       <thead>
         <tr>
           <th>Task</th>
           <th>State</th>
           <th>Assignee</th>
-          <th className="num">Criteria</th>
+          <th className="dr-num">Criteria</th>
           <th>Blocked by</th>
           <th>Parent</th>
         </tr>
@@ -67,9 +71,9 @@ function TaskRows({ tasks }: { tasks: TaskView[] }) {
               {t.criteria
                 .filter((c) => c.checked && c.evidence)
                 .map((c) => (
-                  <div key={c.position} className="evidence">
-                    {c.evidence}
-                  </div>
+                  <Text key={c.position} as="div" small>
+                    <Mono muted>{c.evidence}</Mono>
+                  </Text>
                 ))}
               <Links items={t.links} />
             </td>
@@ -77,7 +81,7 @@ function TaskRows({ tasks }: { tasks: TaskView[] }) {
               <StatePill state={t.state} />
             </td>
             <td>{t.assignee ?? ''}</td>
-            <td className="num">
+            <td className="dr-num">
               {t.criteria.filter((c) => c.checked).length}/{t.criteria.length}
             </td>
             <td>{t.blockedBy.join(', ')}</td>
@@ -85,7 +89,7 @@ function TaskRows({ tasks }: { tasks: TaskView[] }) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </Table>
   )
 }
 
@@ -94,31 +98,36 @@ export function PhasePage({ phaseKey, plan }: { phaseKey: string; plan: Remote<P
   return (
     <Loading data={plan.data} error={plan.error}>
       {phase ? (
-        <>
-          <p>
-            <a href="#/">Roadmap</a> / <strong>{phase.key}</strong> {phase.title} <StatePill state={phase.state} />
-          </p>
-          <p>{phase.goal}</p>
-          <div style={{ maxWidth: 420 }}>
-            <StackedBar progress={phase.progress} />
-          </div>
-          <p className="muted">
-            {phase.progress.percent}% done, {phase.progress.done}/{phase.progress.total} tasks
-            {phase.blockedBy.length > 0 ? `, blocked by ${phase.blockedBy.join(', ')}` : ''}
-            {phase.deliveredAt ? `, delivered ${when(phase.deliveredAt)} by ${phase.deliveredBy}` : ''}
-          </p>
-          <h2>Exit criteria</h2>
-          <Criteria items={phase.criteria} />
-          <Links items={phase.links} />
-          <h2>Tasks</h2>
-          <TaskRows tasks={phase.tasks} />
-          <h2>Dependencies</h2>
-          <DependencyGraph tasks={phase.tasks} />
-        </>
+        <Stack gap="lg">
+          <Card padding="sm">
+            <Stack gap="sm">
+              <Text>
+                <a href="#/">Roadmap</a> / <strong>{phase.key}</strong> {phase.title} <StatePill state={phase.state} />
+              </Text>
+              <Text>{phase.goal}</Text>
+              <StackedBar progress={phase.progress} />
+              <Text muted small>
+                {phase.progress.percent}% done, {phase.progress.done}/{phase.progress.total} tasks
+                {phase.blockedBy.length > 0 ? `, blocked by ${phase.blockedBy.join(', ')}` : ''}
+                {phase.deliveredAt ? `, delivered ${when(phase.deliveredAt)} by ${phase.deliveredBy}` : ''}
+              </Text>
+            </Stack>
+          </Card>
+          <Section title="Exit criteria">
+            <Criteria items={phase.criteria} />
+            <Links items={phase.links} />
+          </Section>
+          <Section title="Tasks">
+            <TaskRows tasks={phase.tasks} />
+          </Section>
+          <Section title="Dependencies">
+            <DependencyGraph tasks={phase.tasks} />
+          </Section>
+        </Stack>
       ) : (
-        <p>
+        <Text>
           No phase {phaseKey}. <a href="#/">Back to the roadmap</a>
-        </p>
+        </Text>
       )}
     </Loading>
   )

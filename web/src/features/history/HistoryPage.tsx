@@ -1,6 +1,6 @@
 import { useEvents } from '../../data/resources.ts'
 import { when } from '../../lib/format.ts'
-import { Loading } from '../../ui/index.ts'
+import { EmptyState, Loading, Table, Text } from '../../ui/index.ts'
 
 // The newest 200 events; older history has no UI in P0.
 export function HistoryPage() {
@@ -8,31 +8,41 @@ export function HistoryPage() {
   const rows = events.data ?? []
   return (
     <Loading data={events.data} error={events.error}>
-      <table>
-        <thead>
-          <tr>
-            <th>When</th>
-            <th>Actor</th>
-            <th>Kind</th>
-            <th>Target</th>
-            <th>Reason</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((e) => (
-            <tr key={e.id}>
-              <td className="muted">{when(e.at)}</td>
-              <td>
-                {e.actor} <span className="muted">({e.actorKind})</span>
-              </td>
-              <td>{e.kind}</td>
-              <td>{e.taskKey ?? e.phaseKey ?? ''}</td>
-              <td>{e.reason ?? ''}</td>
+      {rows.length === 0 ? (
+        <EmptyState title="No events yet." icon="history" />
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Actor</th>
+              <th>Kind</th>
+              <th>Target</th>
+              <th>Reason</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length === 0 ? <p className="muted">No events yet.</p> : null}
+          </thead>
+          <tbody>
+            {rows.map((e) => (
+              <tr key={e.id}>
+                <td className="dr-nowrap">
+                  <Text as="span" muted>
+                    {when(e.at)}
+                  </Text>
+                </td>
+                <td>
+                  {e.actor}{' '}
+                  <Text as="span" muted>
+                    ({e.actorKind})
+                  </Text>
+                </td>
+                <td>{e.kind}</td>
+                <td>{e.taskKey ?? e.phaseKey ?? ''}</td>
+                <td>{e.reason ?? ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
     </Loading>
   )
 }

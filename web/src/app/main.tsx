@@ -14,6 +14,7 @@ import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
 import { QueuesPage } from '../features/queues/QueuesPage.tsx'
 import { RunPage } from '../features/runs/RunPage.tsx'
 import { RunsPage } from '../features/runs/RunsPage.tsx'
+import { Spinner } from '../ui/index.ts'
 import { Login } from './Login.tsx'
 import { matchRoute, type Route, type RouteName } from './routes.ts'
 import { Shell } from './Shell.tsx'
@@ -80,7 +81,12 @@ function Root() {
     )
   }, [])
   const onSignedOut = useCallback(() => setSignedIn(false), [])
-  if (signedIn === null) return <p className="muted">Loading...</p>
+  if (signedIn === null)
+    return (
+      <div className="app-boot">
+        <Spinner label="Loading..." showLabel />
+      </div>
+    )
   if (!signedIn) return <Login onDone={() => setSignedIn(true)} />
   return <App onSignedOut={onSignedOut} />
 }

@@ -1,6 +1,19 @@
 import { useRun, useRunLog } from '../../data/resources.ts'
 import { formatBytes, formatDuration, when } from '../../lib/format.ts'
-import { ErrorBox, Loading } from '../../ui/index.ts'
+import {
+  Button,
+  Card,
+  CodeBlock,
+  ErrorBox,
+  KeyValues,
+  Loading,
+  LogView,
+  Mono,
+  Section,
+  Stack,
+  Table,
+  Text,
+} from '../../ui/index.ts'
 import { RunState } from './RunState.tsx'
 
 const ENDED = ['finished', 'failed', 'stopped', 'orphaned', 'skipped']
@@ -13,84 +26,102 @@ export function RunPage({ runId }: { runId: string }) {
   return (
     <Loading data={r} error={run.error}>
       {r ? (
-        <>
-          <div className="card">
-            <h2 style={{ marginTop: 0 }}>
-              <RunState state={r.state} failureClass={r.outcome.failureClass} cached={r.cachedFrom !== null} />{' '}
-              <span className="mono">{r.id}</span>
-            </h2>
-            {r.cachedFrom ? (
-              <div className="muted">
-                cached from{' '}
-                <a href={`#/run/${r.cachedFrom}`} className="mono">
-                  {r.cachedFrom}
-                </a>
-                : nothing ran
-              </div>
-            ) : null}
-            <div>
-              {r.jobType} · queue {r.queue} · on {r.machine ?? 'no machine yet'} · attempt {r.attempt} ({r.cause})
-              {r.task ? ` · task ${r.task}` : ''}
-              {r.outcome.exitCode === null ? '' : ` · exit ${r.outcome.exitCode}`}
-            </div>
-            {r.outcome.failureSummary ? <pre className="summary">{r.outcome.failureSummary}</pre> : null}
-            {r.state === 'queued' && new Date(r.notBefore).getTime() > Date.now() ? (
-              <div className="muted">not placed before {when(r.notBefore)}</div>
-            ) : null}
-          </div>
-
-          <h2>Timeline and durations</h2>
-          <table>
-            <tbody>
-              <Row label="Queued" value={when(r.timeline.queuedAt)} />
-              <Row label="Offered" value={when(r.timeline.offeredAt)} />
-              <Row label="Admitted" value={when(r.timeline.admittedAt)} />
-              <Row label="Started" value={when(r.timeline.startedAt)} />
-              <Row label="Finished" value={when(r.timeline.finishedAt)} />
-              <Row label="Queue wait" value={formatDuration(r.durations.queueWaitMs)} />
-              <Row label="Admission delay" value={formatDuration(r.durations.admissionDelayMs)} />
-              <Row label="Run time" value={formatDuration(r.durations.runTimeMs)} />
-              <Row label="Total" value={formatDuration(r.durations.totalMs)} />
-            </tbody>
-          </table>
-
-          <h2>Resources</h2>
-          <table>
-            <tbody>
-              <Row label="Peak private" value={formatBytes(r.resources.peak)} />
-              <Row
-                label="p95 / p50 private"
-                value={`${formatBytes(r.resources.p95)} / ${formatBytes(r.resources.p50)}`}
+        <Stack gap="lg">
+          <Card padding="sm">
+            <Stack gap="sm">
+              <Section
+                title={
+                  <>
+                    <RunState state={r.state} failureClass={r.outcome.failureClass} cached={r.cachedFrom !== null} />
+                    <Mono>{r.id}</Mono>
+                  </>
+                }
               />
-              <Row label="CPU" value={r.resources.cpuSeconds === null ? '—' : `${r.resources.cpuSeconds} s`} />
-              <Row label="Processes swept" value={String(r.resources.swept ?? '—')} />
-              <Row label="Visible windows" value={String(r.resources.visibleWindows ?? '—')} />
-            </tbody>
-          </table>
+              {r.cachedFrom ? (
+                <Text muted>
+                  cached from{' '}
+                  <a href={`#/runs/${r.cachedFrom}`}>
+                    <Mono>{r.cachedFrom}</Mono>
+                  </a>
+                  : nothing ran
+                </Text>
+              ) : null}
+              <Text>
+                {r.jobType} · queue {r.queue} · on {r.machine ?? 'no machine yet'} · attempt {r.attempt} ({r.cause})
+                {r.task ? ` · task ${r.task}` : ''}
+                {r.outcome.exitCode === null ? '' : ` · exit ${r.outcome.exitCode}`}
+              </Text>
+              {r.outcome.failureSummary ? <CodeBlock tone="danger">{r.outcome.failureSummary}</CodeBlock> : null}
+              {r.state === 'queued' && new Date(r.notBefore).getTime() > Date.now() ? (
+                <Text muted>not placed before {when(r.notBefore)}</Text>
+              ) : null}
+            </Stack>
+          </Card>
+
+          <Section title="Timeline and durations">
+            <KeyValues
+              label="Timeline and durations"
+              items={[
+                { key: 'queued', label: 'Queued', value: when(r.timeline.queuedAt) },
+                { key: 'offered', label: 'Offered', value: when(r.timeline.offeredAt) },
+                { key: 'admitted', label: 'Admitted', value: when(r.timeline.admittedAt) },
+                { key: 'started', label: 'Started', value: when(r.timeline.startedAt) },
+                { key: 'finished', label: 'Finished', value: when(r.timeline.finishedAt) },
+                { key: 'wait', label: 'Queue wait', value: formatDuration(r.durations.queueWaitMs) },
+                { key: 'admission', label: 'Admission delay', value: formatDuration(r.durations.admissionDelayMs) },
+                { key: 'run', label: 'Run time', value: formatDuration(r.durations.runTimeMs) },
+                { key: 'total', label: 'Total', value: formatDuration(r.durations.totalMs) },
+              ]}
+            />
+          </Section>
+
+          <Section title="Resources">
+            <KeyValues
+              label="Resources"
+              items={[
+                { key: 'peak', label: 'Peak private', value: formatBytes(r.resources.peak) },
+                {
+                  key: 'p95',
+                  label: 'p95 / p50 private',
+                  value: `${formatBytes(r.resources.p95)} / ${formatBytes(r.resources.p50)}`,
+                },
+                {
+                  key: 'cpu',
+                  label: 'CPU',
+                  value: r.resources.cpuSeconds === null ? '—' : `${r.resources.cpuSeconds} s`,
+                },
+                { key: 'swept', label: 'Processes swept', value: String(r.resources.swept ?? '—') },
+                { key: 'windows', label: 'Visible windows', value: String(r.resources.visibleWindows ?? '—') },
+              ]}
+            />
+          </Section>
 
           {r.steps.length > 0 ? (
-            <>
-              <h2>Steps</h2>
-              <table>
+            <Section title="Steps">
+              <Table>
                 <thead>
                   <tr>
-                    <th className="num">#</th>
+                    <th className="dr-num">#</th>
                     <th>Step</th>
                     <th>Outcome</th>
                     <th>Started</th>
-                    <th className="num">Took</th>
+                    <th className="dr-num">Took</th>
                   </tr>
                 </thead>
                 <tbody>
                   {r.steps.map((s) => (
                     <tr key={s.step}>
-                      <td className="num">{s.step}</td>
+                      <td className="dr-num">{s.step}</td>
                       <td>{s.name}</td>
                       <td>
                         <RunState state={s.outcome ?? 'running'} />
                       </td>
-                      <td className="muted">{when(s.startedAt)}</td>
-                      <td className="num">
+                      <td className="dr-nowrap">
+                        <Text as="span" muted>
+                          {when(s.startedAt)}
+                        </Text>
+                      </td>
+                      <td className="dr-num">
                         {formatDuration(
                           s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : null,
                         )}
@@ -98,52 +129,47 @@ export function RunPage({ runId }: { runId: string }) {
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </>
+              </Table>
+            </Section>
           ) : null}
 
           {r.delays.length > 0 ? (
-            <>
-              <h2>Admission delays</h2>
-              <table>
+            <Section title="Admission delays">
+              <Table>
                 <thead>
                   <tr>
                     <th>At</th>
                     <th>Reason</th>
-                    <th className="num">Position</th>
-                    <th className="num">Need</th>
-                    <th className="num">Available</th>
+                    <th className="dr-num">Position</th>
+                    <th className="dr-num">Need</th>
+                    <th className="dr-num">Available</th>
                   </tr>
                 </thead>
                 <tbody>
                   {r.delays.map((d) => (
                     <tr key={`${d.at}-${d.position}`}>
-                      <td className="muted">{when(d.at)}</td>
+                      <td className="dr-nowrap">
+                        <Text as="span" muted>
+                          {when(d.at)}
+                        </Text>
+                      </td>
                       <td>{d.reason}</td>
-                      <td className="num">{d.position}</td>
-                      <td className="num">{formatBytes(d.needBytes)}</td>
-                      <td className="num">{formatBytes(d.availableBytes)}</td>
+                      <td className="dr-num">{d.position}</td>
+                      <td className="dr-num">{formatBytes(d.needBytes)}</td>
+                      <td className="dr-num">{formatBytes(d.availableBytes)}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </>
+              </Table>
+            </Section>
           ) : null}
 
-          <h2>Log</h2>
-          <RunLog key={r.id} runId={r.id} ended={ENDED.includes(r.state)} />
-        </>
+          <Section title="Log">
+            <RunLog key={r.id} runId={r.id} ended={ENDED.includes(r.state)} />
+          </Section>
+        </Stack>
       ) : null}
     </Loading>
-  )
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <tr>
-      <th style={{ width: '25%' }}>{label}</th>
-      <td>{value || '—'}</td>
-    </tr>
   )
 }
 
@@ -153,15 +179,17 @@ function RunLog({ runId, ended }: { runId: string; ended: boolean }) {
   return (
     <>
       <ErrorBox error={error} />
-      {lines.length > 0 ? (
-        <pre className="log">{lines.map((line) => line.text).join('\n')}</pre>
-      ) : (
-        <p className="muted">{loading ? 'Loading...' : 'No output yet.'}</p>
-      )}
+      <LogView
+        label="Run log"
+        lines={lines.map((line) => line.text)}
+        empty={loading ? 'Loading...' : 'No output yet.'}
+      />
       {more !== null ? (
-        <button type="button" className="link" disabled={loading} onClick={more}>
-          more
-        </button>
+        <div>
+          <Button size="sm" variant="ghost" icon="chevron-down" disabled={loading} onClick={more}>
+            more
+          </Button>
+        </div>
       ) : null}
     </>
   )

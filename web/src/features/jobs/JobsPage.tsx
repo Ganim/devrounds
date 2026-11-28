@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useJobs, usePages } from '../../data/resources.ts'
 import { shortId } from '../../lib/format.ts'
 import { runTone } from '../../lib/tones.ts'
-import { Badge, Loading, Pager } from '../../ui/index.ts'
+import { Badge, EmptyState, Loading, Mono, Pager, Segmented, Stack, Table, Text } from '../../ui/index.ts'
 
 const STATES = ['open', 'finished', 'failed', 'stopped', 'skipped']
+const FILTERS = ['', ...STATES].map((s) => ({ value: s, label: s || 'all' }))
 
 export function JobsPage() {
   const [state, setState] = useState('')
@@ -14,53 +15,62 @@ export function JobsPage() {
   const jobs = useJobs(query)
   const rows = jobs.data?.jobs ?? []
   return (
-    <>
-      <div className="toggle">
-        {['', ...STATES].map((s) => (
-          <button key={s} type="button" className={s === state ? 'on' : ''} onClick={() => setState(s)}>
-            {s || 'all'}
-          </button>
-        ))}
+    <Stack>
+      <div>
+        <Segmented label="Job state" options={FILTERS} value={state} onChange={setState} />
       </div>
       <Loading data={jobs.data} error={jobs.error}>
-        <table style={{ marginTop: 12 }}>
-          <thead>
-            <tr>
-              <th>Job</th>
-              <th>Batch</th>
-              <th>Job type</th>
-              <th>State</th>
-              <th className="num">Attempts</th>
-              <th>Depends on</th>
-              <th>Last run</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((j) => (
-              <tr key={j.id}>
-                <td>{j.ref ?? <span className="mono muted">{shortId(j.id)}</span>}</td>
-                <td className="mono muted">{j.batch ? shortId(j.batch) : '—'}</td>
-                <td>{j.jobType}</td>
-                <td>
-                  <span className={`pill ${j.state}`}>{j.state}</span>
-                </td>
-                <td className="num">{j.attempts}</td>
-                <td>{j.dependsOn.length > 0 ? j.dependsOn.join(', ') : <span className="muted">—</span>}</td>
-                <td>
-                  <a href={`#/run/${j.lastRun.id}`} className="mono">
-                    {shortId(j.lastRun.id)}
-                  </a>{' '}
-                  <Badge tone={runTone(j.lastRun.state)} notes={[j.lastRun.failureClass]}>
-                    {j.lastRun.state}
-                  </Badge>
-                </td>
+        {rows.length === 0 ? (
+          <EmptyState title="No jobs match." icon="briefcase" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <th>Job</th>
+                <th>Batch</th>
+                <th>Job type</th>
+                <th>State</th>
+                <th className="dr-num">Attempts</th>
+                <th>Depends on</th>
+                <th>Last run</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {rows.length === 0 ? <p className="muted">No jobs match.</p> : null}
+            </thead>
+            <tbody>
+              {rows.map((j) => (
+                <tr key={j.id}>
+                  <td>{j.ref ?? <Mono muted>{shortId(j.id)}</Mono>}</td>
+                  <td>
+                    <Mono muted>{j.batch ? shortId(j.batch) : '—'}</Mono>
+                  </td>
+                  <td>{j.jobType}</td>
+                  <td>
+                    <Badge tone={runTone(j.state)}>{j.state}</Badge>
+                  </td>
+                  <td className="dr-num">{j.attempts}</td>
+                  <td>
+                    {j.dependsOn.length > 0 ? (
+                      j.dependsOn.join(', ')
+                    ) : (
+                      <Text as="span" muted>
+                        —
+                      </Text>
+                    )}
+                  </td>
+                  <td>
+                    <a href={`#/runs/${j.lastRun.id}`}>
+                      <Mono>{shortId(j.lastRun.id)}</Mono>
+                    </a>{' '}
+                    <Badge tone={runTone(j.lastRun.state)} notes={[j.lastRun.failureClass]}>
+                      {j.lastRun.state}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
         <Pager page={pages.page} onNewer={pages.newer} next={jobs.data?.nextCursor ?? null} onOlder={pages.older} />
       </Loading>
-    </>
+    </Stack>
   )
 }

@@ -1,12 +1,28 @@
 import { usePages, useRuns } from '../../data/resources.ts'
 import { formatDuration, shortId, when } from '../../lib/format.ts'
-import { Loading, Pager } from '../../ui/index.ts'
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  Loading,
+  Mono,
+  Pager,
+  Select,
+  Stack,
+  Table,
+  Text,
+  Toolbar,
+} from '../../ui/index.ts'
 import { RunState } from './RunState.tsx'
 
 const STATES = ['queued', 'offered', 'admitted', 'running', 'finished', 'failed', 'stopped', 'orphaned', 'skipped']
+const STATE_OPTIONS = [{ value: '', label: 'any' }, ...STATES.map((s) => ({ value: s, label: s }))]
 
 // `filters` come from the hash (#/runs?state=failed&jobType=check&queue=nightly); changing one rewrites the hash, so
-// a filtered list is a link that can be shared or reloaded.
+// a filtered list is a link that can be shared or reloaded. A run opens as #/runs/<id>?<filters>, so the list beside
+// it keeps them.
 export function RunsPage({ filters }: { filters: URLSearchParams }) {
   const query = new URLSearchParams()
   for (const name of ['state', 'jobType', 'queue']) {
@@ -14,6 +30,7 @@ export function RunsPage({ filters }: { filters: URLSearchParams }) {
     if (value) query.set(name, value)
   }
   const pages = usePages(query.toString())
+  const kept = query.size > 0 ? `?${query}` : ''
   if (pages.cursor) query.set('cursor', pages.cursor)
   const runs = useRuns(query)
   const filter = (name: string, value: string) => {
@@ -23,80 +40,108 @@ export function RunsPage({ filters }: { filters: URLSearchParams }) {
     location.hash = `#/runs${next.size > 0 ? `?${next}` : ''}`
   }
   const rows = runs.data?.runs ?? []
+  const queue = filters.get('queue')
   return (
-    <>
-      <div className="filters">
-        <label>
-          State{' '}
-          <select value={filters.get('state') ?? ''} onChange={(e) => filter('state', e.target.value)}>
-            <option value="">any</option>
-            {STATES.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Job type{' '}
-          <input
-            key={filters.get('jobType') ?? ''}
-            defaultValue={filters.get('jobType') ?? ''}
-            placeholder="any"
-            onKeyDown={(e) => e.key === 'Enter' && filter('jobType', e.currentTarget.value.trim())}
-            onBlur={(e) => filter('jobType', e.currentTarget.value.trim())}
-          />
-        </label>
-        {filters.get('queue') ? (
+    <Stack>
+      <Toolbar label="Run filters">
+        <Field label="State">
+          {({ id }) => (
+            <Select
+              id={id}
+              options={STATE_OPTIONS}
+              value={filters.get('state') ?? ''}
+              onChange={(e) => filter('state', e.target.value)}
+            />
+          )}
+        </Field>
+        <Field label="Job type">
+          {({ id }) => (
+            <Input
+              id={id}
+              key={filters.get('jobType') ?? ''}
+              defaultValue={filters.get('jobType') ?? ''}
+              placeholder="any"
+              onKeyDown={(e) => e.key === 'Enter' && filter('jobType', e.currentTarget.value.trim())}
+              onBlur={(e) => filter('jobType', e.currentTarget.value.trim())}
+            />
+          )}
+        </Field>
+        {queue ? (
           <span>
-            Queue <strong>{filters.get('queue')}</strong>{' '}
-            <button type="button" className="link" onClick={() => filter('queue', '')}>
+            <Badge>queue {queue}</Badge>{' '}
+            <Button size="sm" variant="ghost" icon="x" onClick={() => filter('queue', '')}>
               clear
-            </button>
+            </Button>
           </span>
         ) : null}
-      </div>
+      </Toolbar>
       <Loading data={runs.data} error={runs.error}>
-        <table>
-          <thead>
-            <tr>
-              <th>Run</th>
-              <th>State</th>
-              <th>Job type</th>
-              <th>Queue</th>
-              <th>Machine</th>
-              <th className="num">Attempt</th>
-              <th>Queued</th>
-              <th>Finished</th>
-              <th className="num">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <a href={`#/run/${r.id}`} className="mono">
-                    {shortId(r.id)}
-                  </a>
-                </td>
-                <td>
-                  <RunState state={r.state} failureClass={r.failureClass} cached={r.cachedFrom !== null} />
-                </td>
-                <td>{r.jobType}</td>
-                <td>{r.queue}</td>
-                <td>{r.machine ?? <span className="muted">—</span>}</td>
-                <td className="num">
-                  {r.attempt}
-                  {r.cause === 'first' ? '' : <span className="muted"> {r.cause}</span>}
-                </td>
-                <td className="muted">{when(r.queuedAt)}</td>
-                <td className="muted">{when(r.finishedAt)}</td>
-                <td className="num">{formatDuration(r.totalMs)}</td>
+        {rows.length === 0 ? (
+          <EmptyState title="No runs match." icon="activity" />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>State</th>
+                <th>Job type</th>
+                <th>Queue</th>
+                <th>Machine</th>
+                <th className="dr-num">Attempt</th>
+                <th>Queued</th>
+                <th>Finished</th>
+                <th className="dr-num">Total</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {rows.length === 0 ? <p className="muted">No runs match.</p> : null}
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <a href={`#/runs/${r.id}${kept}`}>
+                      <Mono>{shortId(r.id)}</Mono>
+                    </a>
+                  </td>
+                  <td>
+                    <RunState state={r.state} failureClass={r.failureClass} cached={r.cachedFrom !== null} />
+                  </td>
+                  <td>{r.jobType}</td>
+                  <td>{r.queue}</td>
+                  <td>
+                    {r.machine ?? (
+                      <Text as="span" muted>
+                        —
+                      </Text>
+                    )}
+                  </td>
+                  <td className="dr-num">
+                    {r.attempt}
+                    {r.cause === 'first' ? (
+                      ''
+                    ) : (
+                      <Text as="span" muted>
+                        {' '}
+                        {r.cause}
+                      </Text>
+                    )}
+                  </td>
+                  <td className="dr-nowrap">
+                    <Text as="span" muted>
+                      {when(r.queuedAt)}
+                    </Text>
+                  </td>
+                  <td className="dr-nowrap">
+                    <Text as="span" muted>
+                      {when(r.finishedAt)}
+                    </Text>
+                  </td>
+                  <td className="dr-num">{formatDuration(r.totalMs)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
         <Pager page={pages.page} onNewer={pages.newer} next={runs.data?.nextCursor ?? null} onOlder={pages.older} />
       </Loading>
-    </>
+    </Stack>
   )
 }
