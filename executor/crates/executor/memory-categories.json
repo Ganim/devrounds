@@ -1,0 +1,61 @@
+[
+  {
+    "category": "agents",
+    "tree": true,
+    "images": ["claude.exe", "codex.exe", "gemini.exe", "cursor-agent.exe"]
+  },
+  {
+    "category": "lanes",
+    "tree": true,
+    "images": ["devlanes.exe"]
+  },
+  {
+    "category": "containers",
+    "images": [
+      "vmmem",
+      "vmmemwsl",
+      "com.docker.backend.exe",
+      "com.docker.build.exe",
+      "docker desktop.exe",
+      "docker.exe",
+      "dockerd.exe",
+      "wsl.exe",
+      "wslhost.exe",
+      "wslrelay.exe",
+      "wslservice.exe",
+      "vmcompute.exe",
+      "vmwp.exe"
+    ]
+  },
+  {
+    "category": "browsers",
+    "images": [
+      "chrome.exe",
+      "msedge.exe",
+      "msedgewebview2.exe",
+      "firefox.exe",
+      "brave.exe",
+      "opera.exe",
+      "vivaldi.exe",
+      "arc.exe"
+    ]
+  },
+  {
+    "category": "node",
+    "images": ["node.exe", "bun.exe", "deno.exe", "esbuild.exe", "tsgo.exe", "biome.exe"]
+  },
+  {
+    "category": "editors",
+    "images": [
+      "code.exe",
+      "cursor.exe",
+      "windsurf.exe",
+      "zed.exe",
+      "idea64.exe",
+      "rider64.exe",
+      "devenv.exe",
+      "windowsterminal.exe",
+      "openconsole.exe"
+    ]
+  }
+]

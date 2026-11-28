@@ -1,6 +1,8 @@
 use std::io;
 
-use devrounds_sys_windows::usage::{low_memory, memory_status, process_usage, system_times};
+use devrounds_sys_windows::usage::{
+    low_memory, memory_status, process_memory, process_usage, system_times,
+};
 
 use crate::{PATIENCE, eventually, spawn_cmd, test_job};
 
@@ -49,5 +51,35 @@ fn system_readings_are_consistent() -> io::Result<()> {
     );
     low_memory()?;
     low_memory()?;
+    Ok(())
+}
+
+/// The table holds this process under its own PID, start time and name, with
+/// the private working set the per-process read gives, and the System
+/// process in session 0.
+#[test]
+fn process_table_reads_every_process() -> io::Result<()> {
+    let table = process_memory()?;
+    let pid = std::process::id();
+    let me = table
+        .iter()
+        .find(|entry| entry.pid == pid)
+        .ok_or_else(|| io::Error::other("this process is missing"))?;
+    let start_time = devrounds_sys_windows::proc::start_time(pid)?
+        .ok_or_else(|| io::Error::other("no start time"))?;
+    assert_eq!(me.start_time, start_time, "{me:?}");
+    assert!(me.name.to_lowercase().ends_with(".exe"), "{me:?}");
+    let usage = process_usage(pid, start_time)?.ok_or_else(|| io::Error::other("unread"))?;
+    // Both read the same counter a moment apart; the test's threads move it a little.
+    let (a, b) = (me.private_working_set, usage.private_working_set);
+    assert!(
+        a > 0 && a.abs_diff(b) < b / 2 + 4 * 1024 * 1024,
+        "{me:?} {usage:?}"
+    );
+    let system = table
+        .iter()
+        .find(|entry| entry.pid == 4)
+        .ok_or_else(|| io::Error::other("no System process"))?;
+    assert_eq!(system.session_id, 0, "{system:?}");
     Ok(())
 }

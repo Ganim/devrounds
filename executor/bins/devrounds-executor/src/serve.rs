@@ -2,7 +2,7 @@
 //! admission and the run loop of one executor process, and the hand-over
 //! pipe an upgrade goes through (`devrounds_executor::handover`).
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use devrounds_core::{
     DrError,
@@ -14,12 +14,13 @@ use devrounds_executor::{
     config::{self, HomeLock, STORE_FILE},
     connection::{Connection, Handler},
     handover::{self, HandedHandles, PipeServer},
+    memory::{self, Classifier, ProcessReading},
     orphans,
     runs::{RunLoop, RunLoopDeps, run_log_options},
     telemetry::Telemetry,
 };
 use devrounds_metrics_windows::WindowsPressure;
-use devrounds_protocol::{MachineReport, ServerMessage};
+use devrounds_protocol::{MachineReport, MemoryReading, ServerMessage};
 use devrounds_runner_windows::WindowsRunner;
 use devrounds_store::Store;
 use devrounds_sys_windows::{proc, usage};
@@ -30,6 +31,9 @@ use tokio::sync::watch;
 const FIGURES_EVERY: Duration = Duration::from_secs(5);
 /// How long a successor waits for the old `run` to exit and free the home.
 const HOME_WAIT: Duration = Duration::from_secs(30);
+/// Memory by category is read every this many figure readings: every 10 s,
+/// the report interval, so each report carries a reading of its own.
+const MEMORY_EVERY: u32 = 2;
 
 /// `take_over`: this process is the successor of an upgrade and takes the
 /// runs of the `run` holding the home first.
@@ -94,11 +98,12 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         .await
         .map_err(|error| internal(&error))?
         .map_err(|error| internal(&error))?;
+    let classifier = memory_classifier(&home).await;
     let mut machine = Machine {
         boot_id,
         adopted,
         runs,
-        figures: figures(),
+        figures: figures(classifier),
     };
     connection.run(&config, &token, &mut machine).await
 }
@@ -168,7 +173,7 @@ impl Handler for Machine {
     }
 
     fn report(&mut self) -> MachineReport {
-        let figures = *self.figures.borrow();
+        let figures = self.figures.borrow().clone();
         MachineReport {
             total_memory: figures.total_memory,
             available_memory: figures.available_memory,
@@ -178,6 +183,7 @@ impl Handler for Machine {
             memory_pressure: figures.memory_pressure,
             running: self.runs.running(),
             executor_private_bytes: figures.executor_private_bytes,
+            memory: figures.memory,
         }
     }
 
@@ -187,7 +193,7 @@ impl Handler for Machine {
 }
 
 /// The latest machine readings; zeros until the first one.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Figures {
     total_memory: u64,
     available_memory: u64,
@@ -196,6 +202,7 @@ struct Figures {
     cpu_percent: f64,
     memory_pressure: MemoryPressure,
     executor_private_bytes: u64,
+    memory: Option<MemoryReading>,
 }
 
 /// What a reading that failed reports.
@@ -207,19 +214,63 @@ const NO_FIGURES: Figures = Figures {
     cpu_percent: 0.0,
     memory_pressure: MemoryPressure::Normal,
     executor_private_bytes: 0,
+    memory: None,
 };
 
-/// Reads the figures every [`FIGURES_EVERY`] off the async threads. Its own
-/// pressure source: CPU is the busy share since the source's previous read,
-/// so sharing admission's would shorten both intervals.
-fn figures() -> watch::Receiver<Figures> {
+/// `<home>/memory-categories.json` when it exists, else the embedded rules;
+/// a file that does not parse is logged and the embedded rules stand.
+async fn memory_classifier(home: &Path) -> Classifier {
+    let path = home.join(memory::RULES_FILE);
+    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+        return Classifier::embedded();
+    };
+    Classifier::from_json(&text).unwrap_or_else(|reason| {
+        eprintln!(
+            "devrounds-executor: {}: {reason}; the embedded memory categories stand",
+            path.display()
+        );
+        Classifier::embedded()
+    })
+}
+
+/// Every process's private working set by category; `None` when the
+/// process table cannot be read.
+fn read_memory(classifier: &Classifier) -> Option<MemoryReading> {
+    let processes: Vec<ProcessReading> = usage::process_memory()
+        .ok()?
+        .into_iter()
+        .map(|entry| ProcessReading {
+            pid: entry.pid,
+            ppid: entry.ppid,
+            start_time: entry.start_time,
+            session_id: entry.session_id,
+            name: entry.name,
+            private_working_set: entry.private_working_set,
+        })
+        .collect();
+    Some(classifier.classify(&processes, std::process::id()))
+}
+
+/// Reads the figures every [`FIGURES_EVERY`] off the async threads, and the
+/// memory by category every [`MEMORY_EVERY`] readings. Its own pressure
+/// source: CPU is the busy share since the source's previous read, so
+/// sharing admission's would shorten both intervals.
+fn figures(classifier: Classifier) -> watch::Receiver<Figures> {
     let (tx, rx) = watch::channel(NO_FIGURES);
     let pressure = Arc::new(WindowsPressure::new());
+    let classifier = Arc::new(classifier);
     tokio::spawn(async move {
         let mut every = tokio::time::interval(FIGURES_EVERY);
+        let mut readings = 0_u32;
         loop {
             every.tick().await;
             let pressure = Arc::clone(&pressure);
+            // Between two memory readings the figures keep the last one.
+            let last_memory = tx.borrow().memory.clone();
+            let classifier = readings
+                .is_multiple_of(MEMORY_EVERY)
+                .then(|| Arc::clone(&classifier));
+            readings = readings.wrapping_add(1);
             let read = tokio::task::spawn_blocking(move || {
                 let mut figures = NO_FIGURES;
                 if let Ok(sample) = pressure.sample_blocking() {
@@ -233,6 +284,10 @@ fn figures() -> watch::Receiver<Figures> {
                     figures.commit_limit = memory.commit_limit;
                 }
                 figures.executor_private_bytes = usage::self_private_bytes().unwrap_or(0);
+                figures.memory = match classifier {
+                    Some(classifier) => read_memory(&classifier),
+                    None => last_memory,
+                };
                 figures
             })
             .await;

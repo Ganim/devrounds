@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 13] = [
+pub const FEATURES: [&str; 14] = [
     "seq",
     "steps",
     "log-segments",
@@ -29,6 +29,7 @@ pub const FEATURES: [&str; 13] = [
     "secret-env",
     "adopt",
     "agent-session",
+    "memory-categories",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -105,6 +106,39 @@ pub struct MachineReport {
     pub running: u32,
     /// Private bytes of the executor's own processes.
     pub executor_private_bytes: u64,
+    /// Feature `memory-categories`: every process's private working set by
+    /// category. Absent from older executors and when the process table
+    /// could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryReading>,
+}
+
+/// The machine's process memory by category, largest first, and the largest
+/// consumers. Bytes are private working set, what Task Manager's Memory
+/// column shows; memory outside processes (kernel, drivers, file cache) is
+/// what the total in use leaves over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryReading {
+    pub categories: Vec<MemoryCategory>,
+    pub top: Vec<MemoryConsumer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryCategory {
+    /// `executor`, `runs`, `system`, `apps`, or a key of the executor's
+    /// category rules.
+    pub category: String,
+    pub bytes: u64,
+    pub processes: u32,
+}
+
+/// The processes of one executable within one category.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryConsumer {
+    pub name: String,
+    pub category: String,
+    pub bytes: u64,
+    pub processes: u32,
 }
 
 /// Live output for watchers. Not sequenced and never acked: the durable copy

@@ -1,13 +1,16 @@
 //! Resource readings for the metrics collector and the start gate: CPU time
-//! and memory of one process, and the machine's CPU times, memory and
-//! low-memory state.
+//! and memory of one process, the memory of every process, and the
+//! machine's CPU times, memory and low-memory state.
 
 use std::io;
 use std::os::windows::io::OwnedHandle;
 use std::ptr;
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Wdk::System::SystemInformation::{
+    NtQuerySystemInformation, SystemProcessInformation,
+};
+use windows_sys::Win32::Foundation::{HANDLE, STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING};
 use windows_sys::Win32::System::Memory::{
     CreateMemoryResourceNotification, LowMemoryResourceNotification,
     QueryMemoryResourceNotification,
@@ -60,6 +63,144 @@ pub struct MemoryStatus {
     pub commit_limit: u64,
     /// Memory committed now, against `commit_limit`.
     pub commit_total: u64,
+}
+
+/// The memory of one process in the table [`process_memory`] reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessMemory {
+    pub pid: u32,
+    /// The parent's PID at creation; the parent may be gone and its PID reused.
+    pub ppid: u32,
+    /// The creation time, as [`crate::proc::ProcessEntry::start_time`]; 0
+    /// for the idle and system pseudo processes.
+    pub start_time: u64,
+    /// The Terminal Services session; 0 for services and the system.
+    pub session_id: u32,
+    /// The executable's file name, such as `node.exe`; empty for the idle
+    /// process.
+    pub name: String,
+    /// Private working set, what Task Manager's Memory column shows.
+    pub private_working_set: u64,
+    /// Private bytes (commit).
+    pub private_bytes: u64,
+}
+
+/// The memory of every process on the machine, other users' and protected
+/// ones included, from one `NtQuerySystemInformation(SystemProcessInformation)`
+/// call: no process is opened, so the read costs the same whatever the
+/// process count and no process can refuse it. The kernel fills the table in
+/// one pass, so every figure is from the same moment.
+pub fn process_memory() -> io::Result<Vec<ProcessMemory>> {
+    // u64 elements: the entries hold 8-byte fields and start 8-aligned.
+    let mut buffer: Vec<u64> = vec![0; 128 * 1024];
+    loop {
+        let bytes = u32::try_from(buffer.len() * 8)
+            .map_err(|_| io::Error::other("process table too large"))?;
+        let mut needed = 0_u32;
+        // SAFETY: `buffer` holds `bytes` writable, 8-aligned bytes and
+        // `needed` is writable.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                buffer.as_mut_ptr().cast(),
+                bytes,
+                &raw mut needed,
+            )
+        };
+        if status == STATUS_INFO_LENGTH_MISMATCH {
+            // Processes start between two calls, so ask for some room more.
+            let grown = (needed as usize).max(bytes as usize * 2) + 64 * 1024;
+            buffer.resize(grown.div_ceil(8), 0);
+            continue;
+        }
+        if status < 0 {
+            return Err(io::Error::other(format!("NTSTATUS {status:#x}")));
+        }
+        return Ok(parse_process_table(&buffer, bytes as usize));
+    }
+}
+
+/// The head of `SYSTEM_PROCESS_INFORMATION` with the fields `winternl.h`
+/// hides as `Reserved*` named, in the 64-bit layout; each entry says where
+/// the next one starts, so the thread array after it is skipped.
+#[repr(C)]
+struct SystemProcessEntry {
+    next_entry_offset: u32,
+    _number_of_threads: u32,
+    working_set_private_size: i64,
+    _hard_fault_count: u32,
+    _number_of_threads_high_watermark: u32,
+    _cycle_time: u64,
+    create_time: i64,
+    _user_time: i64,
+    _kernel_time: i64,
+    image_name: UNICODE_STRING,
+    _base_priority: i32,
+    unique_process_id: usize,
+    inherited_from_unique_process_id: usize,
+    _handle_count: u32,
+    session_id: u32,
+    _unique_process_key: usize,
+    _peak_virtual_size: usize,
+    _virtual_size: usize,
+    _page_fault_count: u32,
+    _peak_working_set_size: usize,
+    _working_set_size: usize,
+    _quota_peak_paged_pool_usage: usize,
+    _quota_paged_pool_usage: usize,
+    _quota_peak_non_paged_pool_usage: usize,
+    _quota_non_paged_pool_usage: usize,
+    _pagefile_usage: usize,
+    _peak_pagefile_usage: usize,
+    private_page_count: usize,
+}
+
+// The executor ships for 64-bit Windows only; a layout off by one field
+// would read every figure from the wrong place.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<SystemProcessEntry>() == 208);
+
+/// The entries of a `SystemProcessInformation` buffer the kernel filled,
+/// `len` bytes long.
+fn parse_process_table(buffer: &[u64], len: usize) -> Vec<ProcessMemory> {
+    let base = buffer.as_ptr().cast::<u8>();
+    let len = len.min(buffer.len() * 8);
+    let mut found = Vec::new();
+    let mut offset = 0_usize;
+    while offset + size_of::<SystemProcessEntry>() <= len {
+        // SAFETY: the kernel wrote a chain of entries from the start of the
+        // buffer, each 8-aligned; the loop condition keeps the whole entry
+        // inside the buffer.
+        let entry = unsafe { &*base.add(offset).cast::<SystemProcessEntry>() };
+        let name = if entry.image_name.Buffer.is_null() {
+            String::new()
+        } else {
+            // SAFETY: the kernel points `Buffer` at `Length` bytes of UTF-16
+            // inside the same buffer, which outlives this borrow.
+            let units = unsafe {
+                std::slice::from_raw_parts(
+                    entry.image_name.Buffer,
+                    usize::from(entry.image_name.Length) / 2,
+                )
+            };
+            String::from_utf16_lossy(units)
+        };
+        found.push(ProcessMemory {
+            // PIDs are multiples of 4 below 2^32 stored in a HANDLE-sized field.
+            pid: entry.unique_process_id as u32,
+            ppid: entry.inherited_from_unique_process_id as u32,
+            start_time: entry.create_time.cast_unsigned(),
+            session_id: entry.session_id,
+            name,
+            private_working_set: entry.working_set_private_size.cast_unsigned(),
+            private_bytes: entry.private_page_count as u64,
+        });
+        if entry.next_entry_offset == 0 {
+            break;
+        }
+        offset += entry.next_entry_offset as usize;
+    }
+    found
 }
 
 /// The usage of `pid`, or `None` when it is gone, has exited, refuses

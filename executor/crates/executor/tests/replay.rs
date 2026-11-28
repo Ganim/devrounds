@@ -48,6 +48,7 @@ impl Handler for Quiet {
             memory_pressure: MemoryPressure::Normal,
             running: 0,
             executor_private_bytes: 20_000_000,
+            memory: None,
         }
     }
 
