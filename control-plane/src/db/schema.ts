@@ -3,7 +3,7 @@ import type { ColumnType, Generated, Selectable } from 'kysely'
 // Mirrors migrations/0001_core.ts, 0004_machines.ts, 0005_runs.ts, 0006_log_segments.ts, 0008_runs_orphaned_at.ts,
 // 0009_runs_trace_span_id.ts, 0010_queues.ts, 0011_claim_run.ts, 0014_schedules.ts, 0018_job_env.ts, 0019_placement.ts,
 // 0020_result_cache.ts, 0021_gates.ts, 0022_task_source_key.ts, 0024_convention_sets.ts, 0025_convention_checks.ts,
-// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts and 0034_secrets.ts (0002,
+// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts and 0036_hub.ts (0002,
 // 0003, 0007, 0023, 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
@@ -228,6 +228,8 @@ export interface JobTypesTable {
   // The `agent` block of the job type file (job-types/file.ts AgentDef); null for a plain command (0032).
   agent: ColumnType<unknown, string | null | undefined, string | null>
   stall_s: number | null
+  // JobTypeHub (job-types/file.ts): the hub its runs may use, or serve; null: no hub token (0036).
+  hub: NullableJson
 }
 
 export interface JobsTable {
@@ -626,6 +628,55 @@ export interface SecretUsesTable {
   at: Timestamp
 }
 
+export type HubRole = 'client' | 'server'
+export type ToolRisk = 'read' | 'write-internal' | 'publish-external'
+// The highest risk a job type's runs may use without a named allow_publish entry.
+export type MaxRisk = Exclude<ToolRisk, 'publish-external'>
+export type HubCallOutcome = 'ok' | 'error' | 'refused'
+
+export interface HubTokensTable {
+  id: Generated<string>
+  tenant_id: string
+  run_id: string
+  token_hash: Buffer
+  role: HubRole
+  families: ColumnType<string[], string[] | undefined, string[]>
+  max_risk: ColumnType<MaxRisk, MaxRisk | undefined, MaxRisk>
+  allow_publish: ColumnType<string[], string[] | undefined, string[]>
+  created_at: Timestamp
+  expires_at: Timestamp
+}
+
+export interface HubCallsTable {
+  id: Generated<string>
+  tenant_id: string
+  run_id: string
+  task_id: string | null
+  member_id: string
+  machine_id: string
+  provider: string | null
+  tool: string
+  risk: ToolRisk | null
+  outcome: HubCallOutcome
+  duration_ms: number
+  args_digest: OptionalJson
+  requests: OptionalJson
+  error_code: string | null
+  error_data: NullableJson
+  at: Timestamp
+}
+
+export interface ProvidersTable {
+  id: Generated<string>
+  tenant_id: string
+  engine: string
+  provider: string
+  enabled: Generated<boolean>
+  config: OptionalJson
+  updated_by: string
+  updated_at: Timestamp
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -667,6 +718,9 @@ export interface Database {
   secrets: SecretsTable
   secret_grants: SecretGrantsTable
   secret_uses: SecretUsesTable
+  hub_tokens: HubTokensTable
+  hub_calls: HubCallsTable
+  providers: ProvidersTable
 }
 
 export type Member = Selectable<MembersTable>

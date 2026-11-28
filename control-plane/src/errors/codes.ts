@@ -27,6 +27,7 @@ export const ERROR_CODES = [
   'DR312',
   'DR313',
   'DR314',
+  'DR315',
   'DR350',
   'DR351',
   'DR352',
@@ -38,11 +39,14 @@ export const ERROR_CODES = [
   'DR451',
   'DR452',
   'DR453',
+  'DR454',
+  'DR455',
   'DR501',
   'DR502',
   'DR503',
   'DR504',
   'DR505',
+  'DR506',
   'DR550',
   'DR551',
   'DR552',
@@ -51,6 +55,7 @@ export const ERROR_CODES = [
   'DR555',
   'DR556',
   'DR557',
+  'DR558',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

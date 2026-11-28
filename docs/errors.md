@@ -218,6 +218,14 @@ Flow {flow} is already running for {source}.
 
 One run of a flow is live per source key: follow it with `devrounds flow show {run}`, or cancel it with `devrounds flow cancel {run}` before starting another.
 
+## DR315
+
+Provider {provider} is not ready: {reason}.
+
+### Fix
+
+A human member fixes it with `devrounds provider set {provider}`; `devrounds provider list` shows each provider with its settings and missing secrets.
+
 ## DR350
 
 Machine {machine} is not connected.
@@ -306,6 +314,22 @@ Only a human member can {action}.
 
 Ask a human member to {action}, or run the command with a human member token.
 
+## DR454
+
+Hub token is not valid for a running run.
+
+### Fix
+
+A hub token works only while its run is admitted or running on the machine it was offered to, and dies with the run. Start a run of a job type with a `hub` block and call the hub from inside it; a token copied out of a run is never good elsewhere.
+
+## DR455
+
+Tool {tool} is not allowed for this run: {reason}.
+
+### Fix
+
+The job type's `hub` block names the tool families and the highest risk its runs may use, and a publish-external tool only when a human lists it in `hub.allow_publish`. Use a tool the run lists (MCP tools/list), or ask a human member to change the job type.
+
 ## DR501
 
 Internal error.
@@ -345,6 +369,14 @@ Key encryption key unavailable.
 ### Fix
 
 On the control plane machine, as the account that runs it: `devrounds-admin kek init` creates the key of a new vault; after a lost Windows profile `devrounds-admin kek import --from <file>` restores it from its recovery export. Then restart the control plane.
+
+## DR506
+
+Provider {provider} failed on {tool}: {reason}.
+
+### Fix
+
+The service behind {provider} answered an error or did not answer. Read the call with `devrounds hub calls --tool {tool}`; retry once the service answers. HTTP 401 or 403 means its vault secret is wrong or lacks a permission: a human member rotates it with `devrounds secret rotate`.
 
 ## DR550
 
@@ -409,3 +441,11 @@ The model of {client} declined the request ({category}).
 ### Fix
 
 The provider's safety classifier stopped the turn, so the session ended without running its tools. Reword the job type's prompt or system prompt (asking the model to write out its reasoning is a common cause), or pick another model for the job type.
+
+## DR558
+
+The hub cannot reach the control plane at {url}: {reason}.
+
+### Fix
+
+Check that the control plane is running and that DEVROUNDS_URL in the hub's job type points at it. A tool call that timed out may have run: read `devrounds hub calls --run <run>` before calling it again.
