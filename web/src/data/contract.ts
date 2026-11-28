@@ -89,6 +89,8 @@ export const endpoints = {
   runs: get<RunListJson>('/runs'),
   run: get<RunJson>('/runs/:id'),
   runLogs: get<LogPageJson>('/runs/:id/logs'),
+  // Server-Sent Events, read by data/live.ts with an EventSource, never fetched as JSON.
+  live: get<never>('/live'),
   pref: get<PrefJson>('/prefs/:name'),
   setPref: put<PrefJson>('/prefs/:name'),
   machines: get<MachineJson[]>('/api/machines', false),

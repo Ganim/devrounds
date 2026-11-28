@@ -2,6 +2,7 @@ import { type QueryKey, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { type Endpoint, endpoints, type LogPageJson, type PrefJson, type SignedIn } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
+import { onRunLog, useLiveConnected } from './live.ts'
 import { queryClient, queryKeyOf } from './query.tsx'
 
 // Features read and write the API only through the hooks below; they never import the query library (checked by
@@ -27,16 +28,22 @@ export function usePages(filters: string) {
 type Endpoints = typeof endpoints
 type ResponseOf<E> = E extends Endpoint<infer T> ? T : never
 
-// One GET endpoint through the cache, polled by the client's defaults (query.tsx).
+// While the live stream is down (live.ts), queries poll this often, so a lost stream leaves the view at most this
+// stale; while it is up they refetch only when it says so.
+const DISCONNECTED_POLL_MS = 30_000
+
+// One GET endpoint through the cache, refreshed by the live stream.
 function useEndpoint<N extends keyof Endpoints>(
   name: N,
   params: Record<string, string | number> = {},
   query?: URLSearchParams,
 ): Remote<ResponseOf<Endpoints[N]>> {
   const url = urlOf(endpoints[name], params, query)
+  const live = useLiveConnected()
   const result = useQuery({
     queryKey: queryKeyOf(name, params, query?.toString()),
     queryFn: () => request<ResponseOf<Endpoints[N]>>(url),
+    refetchInterval: live ? false : DISCONNECTED_POLL_MS,
   })
   return { data: result.data ?? null, error: result.error as ApiError | null }
 }
@@ -61,9 +68,9 @@ const fetchRunLogs = (id: string, cursor: number | null) =>
   )
 
 /**
- * A run's log: the first page, then one more page per `more()` (GET /runs/:id/logs?cursor=<nextCursor>). Not polled
- * and outside the cache: a running run's output grows, so its last page offers `more` again from the line after the
- * last one shown. P5-T02 replaces this with the live tail.
+ * A run's log: the first page, then one more page per `more()` (GET /runs/:id/logs?cursor=<nextCursor>), and the new
+ * lines of a running run as their segments are stored (live tail, below). Outside the cache: a running run's output
+ * grows, so its last page offers `more` again from the line after the last one shown.
  */
 export function useRunLog(runId: string, ended: boolean) {
   const [lines, setLines] = useState<LogPageJson['lines']>([])
@@ -110,6 +117,14 @@ export function useRunLog(runId: string, ended: boolean) {
 
   // A running run has no nextCursor once everything stored is shown; its next lines start after the last seq shown.
   const cursor = next ?? (ended ? null : last ? last.seq + 1 : 0)
+
+  // Live tail: a new segment of a running run fetches its lines, but only when everything stored is already shown
+  // (no nextCursor), so it never jumps ahead of a reader paging through. A segment that lands during a fetch is
+  // picked up by the next one or, at the latest, by the fetch when the run ends.
+  const tail = useRef<(() => void) | null>(null)
+  tail.current = !ended && next === null && !loading && cursor !== null ? () => setAsk({ cursor }) : null
+  useEffect(() => onRunLog(runId, () => tail.current?.()), [runId])
+
   return {
     lines,
     error,

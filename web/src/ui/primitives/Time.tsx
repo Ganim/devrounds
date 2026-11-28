@@ -20,10 +20,17 @@ function subscribe(listener: (now: number) => void) {
   }
 }
 
-/** A relative time (`5m ago`) refreshed every 10 s; the exact UTC timestamp is the tooltip and the datetime. */
-export function Time({ at }: { at: string | null }) {
+// The time now, moved every 10 s by the shared clock: for ages a page computes itself (a queue wait), which no live
+// event moves.
+export function useNow(): number {
   const [now, setNow] = useState(Date.now)
   useEffect(() => subscribe(setNow), [])
+  return now
+}
+
+/** A relative time (`5m ago`) refreshed every 10 s; the exact UTC timestamp is the tooltip and the datetime. */
+export function Time({ at }: { at: string | null }) {
+  const now = useNow()
   if (!at) return null
   return (
     <time dateTime={at} title={at.replace('T', ' ').slice(0, 19)}>

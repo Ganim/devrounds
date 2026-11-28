@@ -33,7 +33,7 @@ export function listen(
 
   const retry = (err: unknown) => {
     if (closed || timer) return
-    log.warn({ err, retryMs }, 'scheduler LISTEN connection failed; the poll still runs')
+    log.warn({ err, retryMs, channel }, 'LISTEN connection failed; the poll still runs')
     timer = setTimeout(() => {
       timer = undefined
       connecting = connect()

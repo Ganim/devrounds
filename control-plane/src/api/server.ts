@@ -13,6 +13,7 @@ import { toDevRoundsError } from '../convert-error.ts'
 import type { Database } from '../db/schema.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { executorRoutes, MAX_PAYLOAD, type SchedulerPoke, Sessions } from '../executor/gateway.ts'
+import { LiveHub } from '../live/hub.ts'
 import { PairingLimiter } from '../machines/pairing.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
@@ -21,6 +22,7 @@ import { conventionRoutes } from './convention-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
 import { jobRoutes } from './job-routes.ts'
+import { liveRoutes } from './live-routes.ts'
 import { machineRoutes } from './machine-routes.ts'
 import { prefRoutes } from './pref-routes.ts'
 import { reportRoutes } from './report-routes.ts'
@@ -63,6 +65,9 @@ export type ServerOptions = {
   // The vault (secrets/vault.ts), shared with the scheduler; `serve` passes the one holding the KEK it read. Without
   // one there is no KEK, and every secret operation that encrypts or decrypts answers DR505.
   vault?: Vault
+  // Fans live events out to the web view's streams (live/hub.ts); `serve` starts its LISTEN. Without one the server
+  // builds its own, which never LISTENs: its streams get only the events this process publishes.
+  live?: LiveHub
 }
 
 const DEFAULT_WEB_DIR = fileURLToPath(new URL('../../../web/dist', import.meta.url))
@@ -139,6 +144,13 @@ export function buildServer(opts: ServerOptions) {
   app.register(viewRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(reportRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(prefRoutes, { prefix: '/api/projects/:key', db: opts.db })
+  const live = opts.live ?? new LiveHub(app.log)
+  // Whether a machine is connected lives only in this process, so its sessions publish the change themselves.
+  const unwatch = sessions.watch((tenantId, machineId) =>
+    live.publish({ tenant: tenantId, project: null, topic: 'machine', key: machineId }),
+  )
+  app.addHook('onClose', async () => unwatch())
+  app.register(liveRoutes, { prefix: '/api/projects/:key', db: opts.db, live })
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions })
   const vault = opts.vault ?? new Vault(null)
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })

@@ -73,6 +73,7 @@ const REASONS: Record<number, string> = {
 /** Live executor sessions of this process, one per machine. */
 export class Sessions {
   #live = new Map<string, Session>()
+  #watchers = new Set<(tenantId: string, machineId: string) => void>()
 
   get(machineId: string): Session | undefined {
     return this.#live.get(machineId)
@@ -100,16 +101,32 @@ export class Sessions {
     if (!session) return
     this.#live.delete(machineId)
     session.socket.close(code, REASONS[code])
+    this.#changed(session.tenantId, machineId)
   }
 
   // A newer session wins: after an executor restart the old process may still hold a socket that has not timed out.
   open(machineId: string, session: Session): void {
     this.close(machineId, CLOSE_REPLACED)
     this.#live.set(machineId, session)
+    this.#changed(session.tenantId, machineId)
   }
 
   ended(machineId: string, session: Session): void {
-    if (this.#live.get(machineId) === session) this.#live.delete(machineId)
+    if (this.#live.get(machineId) !== session) return
+    this.#live.delete(machineId)
+    this.#changed(session.tenantId, machineId)
+  }
+
+  /** Calls `onChange` whenever a machine connects or disconnects (the machines page shows it, api/server.ts). */
+  watch(onChange: (tenantId: string, machineId: string) => void): () => void {
+    this.#watchers.add(onChange)
+    return () => {
+      this.#watchers.delete(onChange)
+    }
+  }
+
+  #changed(tenantId: string, machineId: string): void {
+    for (const onChange of this.#watchers) onChange(tenantId, machineId)
   }
 }
 

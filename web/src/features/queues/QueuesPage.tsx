@@ -1,12 +1,12 @@
 import { useQueues } from '../../data/resources.ts'
 import { formatDuration } from '../../lib/format.ts'
-import { Loading } from '../../ui/index.ts'
+import { Loading, useNow } from '../../ui/index.ts'
 
 export function QueuesPage() {
   const queues = useQueues()
   const rows = queues.data ?? []
-  // Ages are from this render; the 10 s poll moves them along.
-  const now = Date.now()
+  // The shared 10 s clock moves the ages along between live updates.
+  const now = useNow()
   return (
     <Loading data={queues.data} error={queues.error}>
       <table>

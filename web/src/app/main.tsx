@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { PlanView } from '../data/contract.ts'
+import { useLive } from '../data/live.ts'
 import { DataProvider } from '../data/query.tsx'
 import { getSession, type Remote, signOut, usePlan } from '../data/resources.ts'
 import { BalancePage } from '../features/balance/BalancePage.tsx'
@@ -46,6 +47,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
 function App({ onSignedOut }: { onSignedOut: () => void }) {
   const route = matchRoute(useHash())
   const plan = usePlan()
+  useLive()
   // An expired or removed session goes back to the sign-in form instead of showing a dead page.
   useEffect(() => {
     if (plan.error?.code === 'DR401') onSignedOut()

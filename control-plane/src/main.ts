@@ -10,6 +10,7 @@ import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
 import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
+import { LiveHub } from './live/hub.ts'
 import { pruneLogSegments } from './runs/log-store.ts'
 import { Scheduler } from './scheduler/scheduler.ts'
 import { loadDpapiKek } from './secrets/kek.ts'
@@ -65,7 +66,8 @@ async function serve(): Promise<void> {
       error: (data, message) => app.log.error(data, message),
     },
   })
-  const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault })
+  const live = new LiveHub({ warn: (data, message) => app.log.warn(data, message) })
+  const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault, live })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
   const prune = () =>
@@ -83,6 +85,7 @@ async function serve(): Promise<void> {
     clearInterval(pruning)
     // First, so no tick claims against a closing pool or offers to a closing gateway.
     await scheduler.stop()
+    await live.stop()
     // The 'disconnect' listener below keeps the IPC channel, and so this process, alive until it is closed.
     process.off('disconnect', stop)
     if (process.connected) process.disconnect()
@@ -109,6 +112,7 @@ async function serve(): Promise<void> {
   }
   // LISTEN uses the server's own URL on a dedicated connection, outside the pool.
   await scheduler.start(config.databaseUrl)
+  await live.start(config.databaseUrl)
   await prune()
 }
 

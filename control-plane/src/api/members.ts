@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { Kysely } from 'kysely'
 import { resolveSession, SESSION_COOKIE } from '../auth/session.ts'
-import { bearer, resolveToken } from '../auth/tokens.ts'
+import { bearer, resolveToken, type TokenOwner } from '../auth/tokens.ts'
 import type { Database } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import type { Ctx } from '../planning/service.ts'
@@ -39,19 +39,27 @@ export function crossSiteRefusal(headers: IncomingHttpHeaders, origins: readonly
 // admitted one runs the same route as a token write: the session's tenant, withTenant and RLS on every path.
 export function authenticateMembers(app: FastifyInstance, db: Kysely<Database>): void {
   app.addHook('onRequest', async (request) => {
-    const { authorization, cookie } = request.headers
-    const sessionAuth = app.sessionAuth
-    if (authorization === undefined && sessionAuth && cookie !== undefined && HAS_SESSION_COOKIE.test(cookie)) {
-      if (!READ_METHODS.has(request.method)) {
-        const reason = crossSiteRefusal(request.headers, sessionAuth.origins)
-        if (reason !== null) fail('DR402', { method: request.method, route: request.url, reason })
-      }
-      const userId = await sessionAuth.userOf(new Headers({ cookie }))
-      request.owner = await resolveSession(db, userId ?? fail('DR401'))
-      return
-    }
-    request.owner = await resolveToken(db, bearer(authorization))
+    request.owner = await memberOf(app, db, request)
   })
+}
+
+/** The member behind `request`, or DR401/DR402; a long-lived stream calls it again to notice a revoked session. */
+export async function memberOf(
+  app: FastifyInstance,
+  db: Kysely<Database>,
+  request: FastifyRequest,
+): Promise<TokenOwner> {
+  const { authorization, cookie } = request.headers
+  const sessionAuth = app.sessionAuth
+  if (authorization === undefined && sessionAuth && cookie !== undefined && HAS_SESSION_COOKIE.test(cookie)) {
+    if (!READ_METHODS.has(request.method)) {
+      const reason = crossSiteRefusal(request.headers, sessionAuth.origins)
+      if (reason !== null) fail('DR402', { method: request.method, route: request.url, reason })
+    }
+    const userId = await sessionAuth.userOf(new Headers({ cookie }))
+    return resolveSession(db, userId ?? fail('DR401'))
+  }
+  return resolveToken(db, bearer(authorization))
 }
 
 export function memberCtx(db: Kysely<Database>, request: FastifyRequest): Ctx {
