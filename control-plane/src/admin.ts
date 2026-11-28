@@ -15,6 +15,7 @@ import { explain, fail } from './errors/error.ts'
 import { isMain } from './is-main.ts'
 import { restrictToOwner } from './owner-only.ts'
 import { createProject } from './planning/service.ts'
+import { exportDpapiKek, importDpapiKek, initDpapiKek } from './secrets/kek.ts'
 import { installService, TASK_NAME, uninstallService } from './service/install.ts'
 import { withTenant } from './tenancy/scope.ts'
 
@@ -39,11 +40,14 @@ const USAGE = `usage: devrounds-admin <command>
                                      give a human member a web login; prints its password once
   login remove --tenant <name> --member <name>
                                      delete the member's web login and its sessions
+  kek init                           create the vault's key encryption key (DPAPI, this Windows user)
+  kek export --to <file>             write a recovery copy of it under a passphrase read from stdin
+  kek import --from <file>           restore it from a recovery copy, passphrase from stdin
   service install                    run the control plane as the ${TASK_NAME} scheduled task (Windows) and start it
   service uninstall                  stop and remove the ${TASK_NAME} scheduled task`
 
-// The scheduler settings stay out of the file: their defaults apply until someone sets them.
-type InitialConfig = Omit<Config, 'schedulerPollS' | 'offerTimeoutS'>
+// The scheduler settings and kekFile stay out of the file: their defaults apply until someone sets them.
+type InitialConfig = Omit<Config, 'schedulerPollS' | 'offerTimeoutS' | 'kekFile'>
 
 export async function initConfig(path: string, opts: { force: boolean }): Promise<InitialConfig> {
   const appPassword = randomBytes(24).toString('base64url')
@@ -245,6 +249,24 @@ function required(values: Record<string, string | boolean | undefined>, name: st
   return value
 }
 
+// The passphrase comes only from stdin (piped, or typed and ended with Ctrl+Z / Ctrl+D), never from argv, where
+// the process list and shell history would keep it. One trailing newline is the terminator, not part of it.
+async function readPassphrase(stdin: NodeJS.ReadableStream = process.stdin): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of stdin) chunks.push(Buffer.from(chunk as Buffer))
+  const passphrase = Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '')
+  for (const chunk of chunks) chunk.fill(0)
+  return passphrase
+}
+
+// The KEK path is the one serve reads (kekFile / DEVROUNDS_KEK_FILE); these commands run as the Windows user that
+// runs serve, as DPAPI ties the file to that user.
+async function kekFile(): Promise<string> {
+  return (await loadConfig()).kekFile
+}
+
 async function withAdminDb<T>(fn: (admin: Kysely<Database>) => Promise<T>): Promise<T> {
   const config = await loadConfig()
   const admin = createDb(config.adminDatabaseUrl)
@@ -270,6 +292,8 @@ function parseArgv(argv: string[]) {
         member: { type: 'string' },
         kind: { type: 'string' },
         email: { type: 'string' },
+        to: { type: 'string' },
+        from: { type: 'string' },
         help: { type: 'boolean' },
       },
     })
@@ -343,6 +367,29 @@ export async function main(argv: string[]): Promise<number> {
       issueToken(admin, await tenantIdByName(admin, required(values, 'tenant')), required(values, 'member'), kind),
     )
     printToken(issued)
+    return 0
+  }
+  if (command === 'kek init') {
+    const path = await kekFile()
+    const ref = await initDpapiKek(path)
+    console.log(
+      `key encryption key ${ref} written to ${path}\nnext: devrounds-admin kek export --to <file>, and restart serve`,
+    )
+    return 0
+  }
+  if (command === 'kek export') {
+    const to = required(values, 'to')
+    console.error('passphrase (at least 16 characters) on stdin:')
+    const ref = await exportDpapiKek(await kekFile(), to, await readPassphrase())
+    console.log(`recovery copy of key encryption key ${ref} written to ${to}; keep it and the passphrase apart`)
+    return 0
+  }
+  if (command === 'kek import') {
+    const from = required(values, 'from')
+    console.error('passphrase on stdin:')
+    const path = await kekFile()
+    const ref = await importDpapiKek(path, from, await readPassphrase())
+    console.log(`key encryption key ${ref} restored to ${path}; restart serve`)
     return 0
   }
   if (command === 'service install') {

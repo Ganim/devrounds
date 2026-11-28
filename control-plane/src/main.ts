@@ -12,10 +12,25 @@ import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
 import { pruneLogSegments } from './runs/log-store.ts'
 import { Scheduler } from './scheduler/scheduler.ts'
+import { loadDpapiKek } from './secrets/kek.ts'
+import { Vault } from './secrets/vault.ts'
 import { startTelemetry } from './telemetry/otel.ts'
 
 // The control plane. `serve` never migrates (that needs the owner URL; see `devrounds-admin migrate`) and binds to
 // loopback only: the API is reached locally or through the local reverse proxy.
+// Read once, at start. Without a KEK (none made yet, or DPAPI refused it) serve still runs: everything but the vault
+// works, and each secret operation answers DR505 until the KEK is in place and serve restarts.
+async function loadKek(path: string) {
+  try {
+    const kek = await loadDpapiKek(path)
+    if (!kek) console.error(`no key encryption key at ${path}; secrets answer DR505 (devrounds-admin kek init)`)
+    return kek
+  } catch (err) {
+    console.error(`key encryption key at ${path} is unusable (${toDevRoundsError(err).code}); secrets answer DR505`)
+    return null
+  }
+}
+
 async function serve(): Promise<void> {
   const config = await loadServerConfig()
   const db = createDb(config.databaseUrl)
@@ -35,6 +50,7 @@ async function serve(): Promise<void> {
   const sessionAuth = config.authSecret
     ? await startAuth({ databaseUrl: config.databaseUrl, port: config.port, secret: config.authSecret })
     : undefined
+  const vault = new Vault(await loadKek(config.kekFile))
   const sessions = new Sessions()
   // The scheduler is built before the server (the gateway pokes it) and logs through the server's logger once it exists.
   const scheduler = new Scheduler({
@@ -43,12 +59,13 @@ async function serve(): Promise<void> {
     offerTimeoutS: config.offerTimeoutS,
     pollMs: config.schedulerPollS * 1000,
     telemetry,
+    vault,
     log: {
       warn: (data, message) => app.log.warn(data, message),
       error: (data, message) => app.log.error(data, message),
     },
   })
-  const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth })
+  const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
   const prune = () =>

@@ -157,6 +157,10 @@ type Api = {
   url: string
   // The same client on paths under `/api/machines` instead of the configured project.
   machines(): Api
+  // The same client on paths under `/api/secrets` (the tenant's vault).
+  secrets(): Api
+  // The configured project's key (--project overrides it).
+  project: string
 }
 
 function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
@@ -231,6 +235,8 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
     },
     url: config.url,
     machines: () => apiFor(config, timeoutMs, '/machines'),
+    secrets: () => apiFor(config, timeoutMs, '/secrets'),
+    project: config.project,
   }
 }
 
@@ -244,6 +250,8 @@ type Deps = {
   timeoutMs?: number
   progress?: (line: string) => void
   now?: () => number
+  // Where `secret set --from-stdin` reads the value (process.stdin by default).
+  stdin?: NodeJS.ReadableStream
 }
 // `nextFor` gets the index one past the last body line printed, for a next step that depends on what was shown.
 // `exitCode` is for a command that completes its output but failed part of its work (default 0).
@@ -721,6 +729,187 @@ function conventionsDecision(decision: 'approve' | 'reject'): Spec {
     },
   }
 }
+
+type SecretViewJson = {
+  name: string
+  project: string | null
+  environment: string
+  kind: string
+  version: number
+  createdBy: string
+  createdAt: string
+  rotatedBy: string | null
+  rotatedAt: string | null
+  lastUsedAt: string | null
+  unused: boolean
+  grants: { kind: string; subject: string }[]
+}
+type SecretUseJson = { version: number; at: string; run: string | null; task: string | null; provider: string | null }
+
+const secretScopeOptions = { env: str } as const
+// `--project` names the secret's project; without it the secret is tenant-wide. `--env` defaults to `default`.
+function secretScope(inv: Invocation): { project?: string; environment?: string } {
+  return { project: text(inv, 'project'), environment: text(inv, 'env') }
+}
+
+function secretLabel(name: string, scope: { project?: string; environment?: string }): string {
+  const where = scope.project === undefined ? 'tenant-wide' : `project ${scope.project}`
+  return `${name} (${where}, env ${scope.environment ?? 'default'})`
+}
+
+// Values never come from argv (shell history, process listings): stdin or a file only. One trailing newline is the
+// terminator `echo` or an editor adds, not part of the value.
+async function secretValue(inv: Invocation, deps: Deps): Promise<string> {
+  const file = text(inv, 'from-file')
+  const fromStdin = inv.values['from-stdin'] === true
+  if ((file === undefined) === !fromStdin) {
+    fail('DR101', { path: '--from-stdin', reason: 'give exactly one of --from-stdin or --from-file <path>' })
+  }
+  let bytes: Buffer
+  if (file !== undefined) {
+    bytes = await readFile(file).catch((err: NodeJS.ErrnoException) =>
+      fail('DR101', { path: file, reason: `cannot be read (${err.code ?? err.message})` }),
+    )
+  } else {
+    const chunks: Buffer[] = []
+    for await (const chunk of deps.stdin ?? process.stdin) chunks.push(Buffer.from(chunk as Buffer))
+    bytes = Buffer.concat(chunks)
+    for (const chunk of chunks) chunk.fill(0)
+  }
+  const value = bytes.toString('utf8').replace(/\r?\n$/, '')
+  bytes.fill(0)
+  return value
+}
+
+function secretWrite(verb: 'set' | 'rotate'): Spec {
+  return {
+    path: ['secret', verb],
+    usage:
+      verb === 'set'
+        ? 'secret set <name> [--project <key>] [--env <e>] --from-stdin|--from-file <path>   create or replace a ' +
+          'secret (human members only); tenant-wide without --project; the value is never shown again'
+        : 'secret rotate <name> [--project <key>] [--env <e>] --from-stdin|--from-file <path>   replace the value ' +
+          'of an existing secret with a new version (human members only)',
+    args: 1,
+    options: { ...secretScopeOptions, 'from-stdin': { type: 'boolean' }, 'from-file': str },
+    run: async (inv, connect, deps) => {
+      const name = arg(inv, 0, '<name>')
+      const value = await secretValue(inv, deps)
+      const api = await connect()
+      const scope = secretScope(inv)
+      const route = verb === 'set' ? path(name) : path(name, 'rotate')
+      // Exempt from Idempotency-Key on the server, so a lost answer is not resent: `secret list` shows the version.
+      const saved = await api
+        .secrets()
+        .send<SecretViewJson>(verb === 'set' ? 'PUT' : 'POST', route, { ...scope, value }, undefined, { retry: false })
+      return {
+        failures: [],
+        body: [fmt`saved ${secretLabel(name, scope)} version ${saved.version}`],
+        next:
+          saved.grants.length > 0
+            ? 'devrounds secret list'
+            : `devrounds secret grant ${shellArg(name)} --job-type <key>`,
+      }
+    },
+  }
+}
+
+const secretCommands: Spec[] = [
+  secretWrite('set'),
+  {
+    path: ['secret', 'list'],
+    usage: 'secret list [--project <key>] [--cursor <n>]   names, versions, grants and last use; never values',
+    args: 0,
+    pages: true,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const secrets = await api.secrets().get<SecretViewJson[]>('/', { project: text(inv, 'project') })
+      const body = secrets.map((secret) => {
+        const where = secret.project ?? 'tenant-wide'
+        const grants =
+          secret.grants.length > 0
+            ? secret.grants.map((g) => `${g.kind.replace('_', ' ')} ${g.subject}`).join(', ')
+            : 'no grants'
+        return (
+          fmt`${secret.name}  ${where} · env ${secret.environment} · v${secret.version} · by ${secret.rotatedBy ?? secret.createdBy} ` +
+          fmt`${secret.rotatedAt ?? secret.createdAt} · last use ${secret.lastUsedAt ?? 'never'}${secret.unused ? ' (unused 30 days)' : ''} · ${grants}`
+        )
+      })
+      return {
+        failures: [],
+        body: body.length > 0 ? body : ['no secrets'],
+        next: body.length > 0 ? 'devrounds secret uses <name>' : 'devrounds secret set <name> --from-stdin',
+      }
+    },
+  },
+  secretWrite('rotate'),
+  {
+    path: ['secret', 'rm'],
+    usage:
+      'secret rm <name> [--project <key>] [--env <e>]   delete a secret; its value is overwritten (human members only)',
+    args: 1,
+    options: secretScopeOptions,
+    run: async (inv, connect) => {
+      const api = await connect()
+      const name = arg(inv, 0, '<name>')
+      const scope = secretScope(inv)
+      const query = new URLSearchParams(Object.entries(scope).filter((e): e is [string, string] => e[1] !== undefined))
+      await api.secrets().send('DELETE', `${path(name)}${query.size > 0 ? `?${query}` : ''}`)
+      return { failures: [], body: [`removed ${secretLabel(name, scope)}`], next: 'devrounds secret list' }
+    },
+  },
+  ...(['grant', 'revoke'] as const).map(
+    (verb): Spec => ({
+      path: ['secret', verb],
+      usage:
+        `secret ${verb} <name> --job-type <key>|--member <name>|--provider <id> [--project <key>] [--env <e>]   ` +
+        (verb === 'grant' ? 'let the subject use the secret' : 'take that use away') +
+        ' (human members only); a job type is looked up in the configured project',
+      args: 1,
+      options: { ...secretScopeOptions, 'job-type': str, member: str, provider: str },
+      run: async (inv, connect) => {
+        const api = await connect()
+        const name = arg(inv, 0, '<name>')
+        const scope = secretScope(inv)
+        const jobType = text(inv, 'job-type')
+        const body = {
+          ...scope,
+          jobType: jobType === undefined ? undefined : { project: api.project, key: jobType },
+          member: text(inv, 'member'),
+          provider: text(inv, 'provider'),
+        }
+        const result = await api
+          .secrets()
+          .send<{ subject: string }>(verb === 'grant' ? 'POST' : 'DELETE', path(name, 'grants'), body)
+        const summary =
+          verb === 'grant' ? `granted ${name} to ${result.subject}` : `revoked ${name} from ${result.subject}`
+        return { failures: [], body: [summary], next: 'devrounds secret list' }
+      },
+    }),
+  ),
+  {
+    path: ['secret', 'uses'],
+    usage: 'secret uses <name> [--project <key>] [--env <e>] [--limit <n>] [--cursor <n>]   who used it, newest first',
+    args: 1,
+    pages: true,
+    options: { ...secretScopeOptions, limit: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const name = arg(inv, 0, '<name>')
+      const limit = integer(inv, 'limit', 1)
+      const uses = await api.secrets().get<SecretUseJson[]>(path(name, 'uses'), {
+        ...secretScope(inv),
+        limit: limit === undefined ? undefined : String(limit),
+      })
+      const body = uses.map(
+        (use) =>
+          fmt`${use.at}  v${use.version} · run ${use.run} · task ${use.task}${use.provider ? ` · provider ${use.provider}` : ''}`,
+      )
+      return { failures: [], body: body.length > 0 ? body : ['never used'], next: 'devrounds secret list' }
+    },
+  },
+]
 
 export const COMMANDS: Spec[] = [
   {
@@ -2169,6 +2358,7 @@ export const COMMANDS: Spec[] = [
       return shown
     },
   },
+  ...secretCommands,
 ]
 
 async function readStdin(): Promise<string> {
@@ -2359,7 +2549,12 @@ export function parseCommand(argv: string[]): { spec: Spec; inv: Invocation } {
     return fail('DR101', { path: spec.path.join(' '), reason: (err as Error).message })
   }
   if (parsed.positionals.length > spec.args) {
-    fail('DR101', { path: spec.path.join(' '), reason: `unexpected argument "${parsed.positionals[spec.args]}"` })
+    // An extra word after `secret set <name>` is most likely the value typed on the command line: never echo it.
+    const reason =
+      spec.path[0] === 'secret'
+        ? 'takes no value on the command line; pass it with --from-stdin or --from-file'
+        : `unexpected argument "${parsed.positionals[spec.args]}"`
+    fail('DR101', { path: spec.path.join(' '), reason })
   }
   const inv: Invocation = { args: parsed.positionals, values: parsed.values as Values, cursor: 0 }
   // Only paged commands read --cursor as a body line index; `run logs` reads its own.

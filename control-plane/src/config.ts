@@ -8,6 +8,7 @@ import { fail } from './errors/error.ts'
 // otlpEndpoint turns the OpenTelemetry exporter on (telemetry/otel.ts); without it nothing of OpenTelemetry loads.
 // schedulerPollS is how often the scheduler looks at every tenant without a wake (scheduler/scheduler.ts);
 // offerTimeoutS is how long an executor has to answer an Offer.
+// kekFile is the vault's key encryption key, DPAPI-protected for the account that runs `serve` (secrets/kek.ts).
 // authSecret signs the session cookies (auth/session.ts); `devrounds-admin migrate` writes it, and without it `serve`
 // runs with session login off.
 export type Config = {
@@ -15,6 +16,7 @@ export type Config = {
   adminDatabaseUrl: string
   port: number
   logsRoot: string
+  kekFile: string
   logRetentionDays: number
   schedulerPollS: number
   offerTimeoutS: number
@@ -33,6 +35,10 @@ const MIN_AUTH_SECRET_LENGTH = 32
 
 export function defaultLogsRoot(): string {
   return join(homedir(), '.devrounds', 'logs')
+}
+
+export function defaultKekFile(): string {
+  return join(homedir(), '.devrounds', 'kek.dpapi')
 }
 
 export function configPath(): string {
@@ -60,6 +66,7 @@ export type ServerConfig = Pick<
   | 'databaseUrl'
   | 'port'
   | 'logsRoot'
+  | 'kekFile'
   | 'logRetentionDays'
   | 'schedulerPollS'
   | 'offerTimeoutS'
@@ -71,12 +78,14 @@ function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConf
   const databaseUrl = env.DEVROUNDS_DATABASE_URL ?? file.databaseUrl
   const port = Number(env.DEVROUNDS_PORT ?? file.port ?? DEFAULT_PORT)
   const logsRoot = env.DEVROUNDS_LOGS_ROOT ?? file.logsRoot ?? defaultLogsRoot()
+  const kekFile = env.DEVROUNDS_KEK_FILE ?? file.kekFile ?? defaultKekFile()
   const logRetentionDays = Number(
     env.DEVROUNDS_LOG_RETENTION_DAYS ?? file.logRetentionDays ?? DEFAULT_LOG_RETENTION_DAYS,
   )
   if (typeof databaseUrl !== 'string' || databaseUrl === '') fail('DR502', { reason: 'databaseUrl is not set' })
   if (!Number.isInteger(port) || port < 1 || port > 65535) fail('DR502', { reason: 'port must be 1-65535' })
   if (typeof logsRoot !== 'string' || logsRoot === '') fail('DR502', { reason: 'logsRoot must be a directory path' })
+  if (typeof kekFile !== 'string' || kekFile === '') fail('DR502', { reason: 'kekFile must be a file path' })
   if (!Number.isFinite(logRetentionDays) || logRetentionDays <= 0) {
     fail('DR502', { reason: 'logRetentionDays must be a number of days above 0' })
   }
@@ -89,7 +98,15 @@ function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConf
   if (!Number.isInteger(offerTimeoutS) || offerTimeoutS < MIN_OFFER_TIMEOUT_S) {
     fail('DR502', { reason: `offerTimeoutS must be whole seconds >= ${MIN_OFFER_TIMEOUT_S}` })
   }
-  const fields: ServerConfig = { databaseUrl, port, logsRoot, logRetentionDays, schedulerPollS, offerTimeoutS }
+  const fields: ServerConfig = {
+    databaseUrl,
+    port,
+    logsRoot,
+    kekFile,
+    logRetentionDays,
+    schedulerPollS,
+    offerTimeoutS,
+  }
   const authSecret = env.DEVROUNDS_AUTH_SECRET ?? file.authSecret
   if (authSecret !== undefined && authSecret !== '') {
     // Better Auth only warns about a shorter secret; refuse it here instead. migrate writes 43 characters.

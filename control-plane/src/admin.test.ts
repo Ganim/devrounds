@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { bootstrap, initConfig, migrate, projectAdd } from './admin.ts'
 import { resolveToken } from './auth/tokens.ts'
-import { defaultLogsRoot, loadConfig, loadServerConfig } from './config.ts'
+import { defaultKekFile, defaultLogsRoot, loadConfig, loadServerConfig } from './config.ts'
 import { DevRoundsError } from './errors/error.ts'
 import { withTenant } from './tenancy/scope.ts'
 import { TEST_ADMIN_URL, TEST_APP_PASSWORD, TEST_APP_ROLE, testDb } from './test-support/db.ts'
@@ -19,8 +19,8 @@ test('init writes a loadable config and refuses to overwrite it without force', 
 
   const written = await initConfig(path, { force: false })
   const config = await loadConfig({}, path)
-  // The scheduler settings are not written; their defaults come back.
-  assert.deepEqual(config, { ...written, schedulerPollS: 15, offerTimeoutS: 120 })
+  // The scheduler settings and kekFile are not written; their defaults come back.
+  assert.deepEqual(config, { ...written, schedulerPollS: 15, offerTimeoutS: 120, kekFile: defaultKekFile() })
   assert.equal(config.port, 4992)
   assert.equal(config.adminDatabaseUrl, 'postgres://postgres:postgres@127.0.0.1:15433/devrounds')
   assert.equal(config.databaseUrl, `postgres://devrounds_app:${config.appPassword}@127.0.0.1:15433/devrounds`)
@@ -44,6 +44,7 @@ test('serve config loads without an admin URL and never returns owner credential
     databaseUrl: 'postgres://app@127.0.0.1/devrounds',
     port: 4992,
     logsRoot: defaultLogsRoot(),
+    kekFile: defaultKekFile(),
     logRetentionDays: 14,
     schedulerPollS: 15,
     offerTimeoutS: 120,
@@ -60,6 +61,7 @@ test('serve config loads without an admin URL and never returns owner credential
   await initConfig(full, { force: false })
   assert.deepEqual(Object.keys(await loadServerConfig({}, full)).sort(), [
     'databaseUrl',
+    'kekFile',
     'logRetentionDays',
     'logsRoot',
     'offerTimeoutS',
