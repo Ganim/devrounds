@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 11] = [
+pub const FEATURES: [&str; 12] = [
     "seq",
     "steps",
     "log-segments",
@@ -27,6 +27,7 @@ pub const FEATURES: [&str; 11] = [
     "environment",
     "stall",
     "secret-env",
+    "adopt",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -83,6 +84,10 @@ pub struct Hello {
     /// Absent from executors that predate the feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acked_through: Option<u64>,
+    /// Feature `adopt`: runs this process took over from the executor process
+    /// it replaced on an upgrade, still running under it, on every session of that process.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopted: Vec<String>,
 }
 
 /// Machine state, sent periodically. Memory figures are bytes.

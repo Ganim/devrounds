@@ -328,6 +328,10 @@ function serveSession(
         const gap = { machineId: machine.machineId, lastSeq: Number(raisedFrom), ackedThrough: Number(lastSeq) }
         log.warn({ ...gap, lost: gap.ackedThrough - gap.lastSeq }, 'executor acked past last_seq; last_seq raised')
       }
+      if (message.adopted?.length) {
+        // The runs stay as they are: the new session reports their events and ending as the old one would have.
+        log.info({ machineId: machine.machineId, adopted: message.adopted }, 'executor took over running runs on an upgrade')
+      }
       if (closed) return
       tracker = new SeqTracker(lastSeq)
       // An executor without the feature would ignore the list, so it gets none and the query is skipped.

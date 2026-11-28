@@ -60,6 +60,11 @@ const CLOSE_REPLACED: u16 = 4409;
 pub trait Handler: Send {
     /// This boot's id, sent in `Hello`.
     fn boot_id(&self) -> String;
+    /// Runs taken over from the executor process this one replaced, for
+    /// `Hello.adopted`.
+    fn adopted(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The figures for the next `MachineReport`.
     fn report(&mut self) -> MachineReport;
     /// Every known frame from the control plane, `HelloAck` first. Unknown
@@ -181,6 +186,7 @@ async fn session<H: Handler>(
             .collect(),
         boot_id: handler.boot_id(),
         acked_through: Some(acked_through),
+        adopted: handler.adopted(),
     });
     if sink
         .send(Message::text(encode_client(&hello)?))

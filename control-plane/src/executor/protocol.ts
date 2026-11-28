@@ -19,6 +19,7 @@ export const FEATURES = [
   'environment',
   'stall',
   'secret-env',
+  'adopt',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -124,6 +125,8 @@ export const EXECUTOR_MESSAGES = {
     boot_id: Type.String(),
     // Feature acked-through: every seq up to this one was acked by some control plane. Absent from older executors.
     acked_through: Type.Optional(U64),
+    // Feature adopt: runs this executor process took over from the one it replaced on an upgrade, still running.
+    adopted: Type.Optional(Type.Array(Type.String())),
   }),
   MachineReport: Type.Object({
     type: Type.Literal('MachineReport'),
