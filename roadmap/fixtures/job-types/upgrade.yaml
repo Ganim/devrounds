@@ -1,0 +1,8 @@
+# The upgrade case of pnpm e2e: the leader prints 300 lines 50 ms apart (15 s), long enough to upgrade the executor
+# under it; every line must reach the control plane once, from the old executor or the new one.
+key: upgrade
+command:
+  program: tree-fixture
+  args: [--print, "300", --print-every-ms, "50"]
+env: [PATH, PATHEXT, SystemRoot]
+timeout_s: 120

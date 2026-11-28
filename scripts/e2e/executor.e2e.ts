@@ -24,6 +24,8 @@
 //              its convention_checks row; a hand edit of the block fails with docs_drift; green.diff passes, and
 //              again from the cache; after version 2 is approved the green check runs again, against version 2
 //   re-pair   the machine revoked, the same home paired again as a new machine: synthetic finishes on it
+//   upgrade   `devrounds-executor upgrade` during a run printing 300 lines: the run finishes under the new process,
+//              every line once; the old supervise and run are gone, the new ones run from the upgrade copy
 // then measures both sides with scripts/footprint.ts after 60 s idle, plus `serve` alone against an early warning,
 // and checks that `run` exits once its supervisor is gone. Nothing is installed; everything it started, and nothing
 // else, is stopped at the end, so it can run beside an installed executor service.
@@ -31,7 +33,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -209,6 +211,8 @@ async function main(): Promise<void> {
   const serveOutput: string[] = []
   let serve: ReturnType<typeof spawn> | undefined
   let supervise: ReturnType<typeof spawn> | undefined
+  // The executor binary after the upgrade scenario, under the home.
+  let upgradeCopy: string | undefined
   try {
     log('migrating the test database and bootstrapping a tenant')
     await migrateToLatest(TEST_ADMIN_URL, {
@@ -311,6 +315,7 @@ async function main(): Promise<void> {
       'dag-test.yaml',
       'flaky.yaml',
       'lane.yaml',
+      'upgrade.yaml',
     ])
       await cli('jobtype', 'set', join(JOB_TYPES, file))
 
@@ -798,10 +803,39 @@ async function main(): Promise<void> {
     log(`footprint serve alone: ${served.privateBytes} private bytes (early warning ${SERVE_EARLY_WARNING})`)
     assert.ok(served.privateBytes <= SERVE_EARLY_WARNING, 'serve over its early warning')
 
+    // upgrade: last of the scenarios, as the executor then runs from a copy under the home, not from EXE.
+    log('upgrade: devrounds-executor upgrade during a run printing 300 lines over 15 s')
+    const upgradeId = await start('upgrade', tmp)
+    await until('the upgrade run to start', 30_000, async () =>
+      (await view(upgradeId)).state === 'running' ? true : undefined,
+    )
+    await sleep(3_000)
+    const upgraded = await run(EXE, ['upgrade', EXE, '--unsigned'], { env: executorEnv, windowsHide: true })
+    upgradeCopy = /^exe: (.+)$/m.exec(upgraded.stdout)?.[1]?.trim() ?? assert.fail(upgraded.stdout)
+    const successors = await processesOf(upgradeCopy, basename(upgradeCopy))
+    const takenOver = successors.find((p) => /\srun\s+--supervised\s+--take-over\s*$/.test(p.CommandLine ?? ''))
+    const newSupervise = successors.find((p) => /\ssupervise\s+--take-over\s*$/.test(p.CommandLine ?? ''))
+    assert.ok(takenOver && newSupervise, JSON.stringify(successors))
+    assert.equal(await runProcess(), undefined, 'the old run still runs')
+    assert.ok(!(await executors()).some((p) => p.ProcessId === resupervisePid), 'the old supervise still runs')
+    const upgradedRun = await ended(upgradeId, 60_000)
+    assert.equal(upgradedRun.state, 'finished', JSON.stringify(upgradedRun))
+    const upgradeLines = await until('300 log lines', 30_000, async () => {
+      const out = await cli('run', 'logs', upgradeId)
+      const seen = out.split('\n').filter((line) => /^line \d+$/.test(line))
+      return seen.length >= 300 ? seen : undefined
+    })
+    assert.deepEqual(
+      upgradeLines,
+      Array.from({ length: 300 }, (_, i) => `line ${i + 1}`),
+    )
+    assert.ok((await api<MachineJson[]>('/machines')).some((m) => m.name === repaired && m.connected))
+    log(`upgrade: run ${upgradeId} finished under run ${takenOver.ProcessId}, 300 lines once each`)
+
     // `run` follows its supervisor out.
-    await kill(resupervisePid)
+    await kill(newSupervise.ProcessId)
     await until('run to exit after its supervisor', 15_000, async () => {
-      const left = await executors()
+      const left = [...(await executors()), ...(await processesOf(upgradeCopy ?? '', basename(upgradeCopy ?? '')))]
       if (left.length === 0) return true
       log(`still running: ${left.map((p) => `${p.ProcessId} ${p.CommandLine}`).join('; ')}`)
       return undefined
@@ -827,7 +861,12 @@ async function main(): Promise<void> {
     for (const p of await snapshot().catch(() => [])) {
       if (tracked.get(p.ProcessId) === p.Started) await kill(p.ProcessId)
     }
-    for (const p of [...(await executors().catch(() => [])), ...(await fixtures().catch(() => []))]) {
+    const upgradedProcesses = upgradeCopy ? processesOf(upgradeCopy, basename(upgradeCopy)) : Promise.resolve([])
+    for (const p of [
+      ...(await upgradedProcesses.catch(() => [])),
+      ...(await executors().catch(() => [])),
+      ...(await fixtures().catch(() => [])),
+    ]) {
       await kill(p.ProcessId)
     }
     serve?.kill()
