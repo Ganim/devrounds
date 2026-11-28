@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { zstdCompressSync } from 'node:zlib'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import { buildServer } from '../api/server.ts'
 import { createToken } from '../auth/tokens.ts'
 import { runCli } from '../cli/commands.ts'
@@ -18,9 +19,13 @@ import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machine
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { Scheduler } from '../scheduler/scheduler.ts'
+import { kekFromBytes } from '../secrets/kek.ts'
+import { grantSecret, setSecret } from '../secrets/service.ts'
+import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { TEST_DATABASE_URL, type TestDb, testDb } from '../test-support/db.ts'
 import { runEvents, stopRun, waitForRun } from './dispatch.ts'
+import { readRunLog, segmentFile } from './log-store.ts'
 import { runView } from './view.ts'
 
 const projectKey = 'devrounds'
@@ -34,6 +39,8 @@ let scheduler: Scheduler
 let app: ReturnType<typeof buildServer>
 let host: string
 let scratch: string
+// One vault for the scheduler and the gateway, as main.ts shares it.
+const vault = new Vault(kekFromBytes(randomBytes(32)))
 
 // Stands in for the OpenTelemetry exporter (telemetry/otel.ts): a run's trace id is its uuid, the dispatch span id
 // the uuid's first 16 hex digits.
@@ -56,8 +63,8 @@ before(async () => {
   await mkdir(join(REPO_ROOT, '.superpowers', 'tmp'), { recursive: true })
   scratch = await mkdtemp(join(REPO_ROOT, '.superpowers', 'tmp', 'dispatch-'))
   // Woken by each enqueue's NOTIFY and by the gateway; the poll never comes within a test.
-  scheduler = new Scheduler({ db: t.db, sessions, offerTimeoutS: 120, pollMs: 600_000, telemetry, log: console })
-  app = buildServer({ db: t.db, logger: false, sessions, scheduler, logsRoot: join(scratch, 'logs'), telemetry })
+  scheduler = new Scheduler({ db: t.db, sessions, offerTimeoutS: 120, pollMs: 600_000, telemetry, vault, log: console })
+  app = buildServer({ db: t.db, logger: false, sessions, scheduler, logsRoot: join(scratch, 'logs'), telemetry, vault })
   await app.listen({ port: 0, host: '127.0.0.1' })
   host = `127.0.0.1:${(app.server.address() as AddressInfo).port}`
   await scheduler.start(TEST_DATABASE_URL)
@@ -354,6 +361,66 @@ test('executor events drive the run to finished with timeline and resources', as
     finishedRuns.filter((r) => r.id === offered.id),
     [{ id: offered.id, state: 'finished', traceParent }],
   )
+  exec.close()
+})
+
+test('an ungranted secret fails the run DR403 before any Offer; granted, the Offer carries it and its output is redacted', async () => {
+  const { ctx, machine } = await setup()
+  const canary = 'dr-canary-3c8e5a1f9b7d2064'
+  await putJobType(ctx, projectKey, {
+    key: 'ship',
+    command: { program: 'gh', args: [] },
+    secrets: [{ name: 'gh-token', as: 'GH_TOKEN' }],
+  })
+  const tenantWide = { project: null, environment: 'default' }
+  await setSecret(ctx, vault, { name: 'gh-token', scope: tenantWide, value: canary })
+  const exec = await executor(machine.token)
+  const ship = () => enqueueRun(ctx, { projectKey, jobTypeKey: 'ship', machineName: 'build-01', cwd: 'C:\\work' })
+
+  const refused = await ship()
+  const failed = await waitForRun(ctx, refused.id, 5)
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.outcome.failureClass, 'environment')
+  assert.match(failed.outcome.failureSummary ?? '', /^DR403 Secret gh-token is not granted to job type ship\./)
+
+  await grantSecret(ctx, 'gh-token', tenantWide, { jobType: { project: projectKey, key: 'ship' } })
+  const granted = await ship()
+  // The refused run never reached the machine: the first Offer is the granted one's.
+  const offer = await exec.next()
+  assert.equal(offer.run, granted.id)
+  assert.deepEqual(offer.secret_env, [{ name: 'GH_TOKEN', value: canary }])
+  assert.ok(!JSON.stringify(offer.job).includes(canary))
+
+  // An executor that printed the value anyway (an orphan's recovered output carries no redaction).
+  await exec.event({ kind: 'Admitted', run: granted.id })
+  await exec.event({ kind: 'RunStarted', run: granted.id, pid: 4321, start_time: '1', boot_id: 'boot-1' })
+  await exec.event({ kind: 'StepStarted', run: granted.id, step: 0, name: `push ${canary}` })
+  const basic = Buffer.from(`x-access-token:${canary}`).toString('base64')
+  const texts = [`GH_TOKEN=${canary}`, `Authorization: Basic ${basic}`]
+  const lines = texts.map((text, i) =>
+    JSON.stringify({ run: granted.id, seq: i + 1, timestamp_ms: 0, text, level: null, styled: text }),
+  )
+  const zstd_base64 = zstdCompressSync(Buffer.from(`${lines.join('\n')}\n`)).toString('base64')
+  await exec.event({ kind: 'LogSegment', run: granted.id, first_seq: 1, last_seq: 2, records: 2, zstd_base64 })
+  await exec.event({
+    ...finished(granted.id),
+    exit_code: 1,
+    tail: texts,
+    summary: `gh failed with ${canary}`,
+  })
+
+  const view = await runView(ctx, granted.id)
+  const log = await readRunLog({ ...ctx, logsRoot: join(scratch, 'logs') }, granted.id, { maxBytes: 1 << 20 })
+  const reported = JSON.stringify([view, log])
+  assert.ok(!reported.includes(canary) && !reported.includes(basic), reported)
+  assert.deepEqual(
+    log.lines.map((line) => line.text),
+    ['GH_TOKEN=[secret:gh-token]', 'Authorization: Basic eC1hY2Nlc3MtdG9rZW46[secret:gh-token]Q='],
+  )
+  assert.equal(view.steps[0]?.name, 'push [secret:gh-token]')
+  // The stored file too: the colored copy of a redacted line is dropped, not kept beside it.
+  const stored = zstdDecompressSync(await readFile(segmentFile(join(scratch, 'logs'), ctx.tenantId, granted.id, 1)))
+  assert.ok(!stored.includes(canary) && !stored.includes(basic), stored.toString())
   exec.close()
 })
 

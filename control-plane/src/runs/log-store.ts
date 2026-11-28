@@ -1,16 +1,18 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { zstdDecompress as zstdDecompressCallback } from 'node:zlib'
+import { zstdCompress as zstdCompressCallback, zstdDecompress as zstdDecompressCallback } from 'node:zlib'
 import { type Kysely, sql } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
+import { NO_REDACTION, type Redactor } from '../secrets/redact.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { int4 } from './int-columns.ts'
 import { requireRunId } from './view.ts'
 
 const zstdDecompress = promisify(zstdDecompressCallback)
+const zstdCompress = promisify(zstdCompressCallback)
 
 // A run's output lives in segment files on the control plane's disk, `<logsRoot>/runs/<tenant>/<run>/<first_seq>`,
 // and in log_segments rows that index them by the run's line seqs. Each file is what the executor shipped: zstd JSON
@@ -48,16 +50,45 @@ export function segmentFile(logsRoot: string, tenantId: string, runId: string, f
 type StoredLine = { seq: number; timestamp_ms: number; text: string; level: string | null }
 
 /**
+ * The segment's compressed bytes with `redact` applied to every line's text, or as they came when no line changed.
+ * A segment that does not decompress within SEGMENT_READ_BOUND, or is not JSON lines, is DR101: it cannot be checked
+ * for values, so it is not stored.
+ */
+async function redactSegment(bytes: Buffer, redact: Redactor): Promise<Buffer> {
+  let lines: StoredLine[]
+  try {
+    const text = (await zstdDecompress(bytes, { maxOutputLength: SEGMENT_READ_BOUND })).toString('utf8')
+    lines = text
+      .split('\n')
+      .filter((json) => json !== '')
+      .map((json) => JSON.parse(json) as StoredLine)
+  } catch {
+    return fail('DR101', { path: '/event/zstd_base64', reason: 'is not a readable log segment' })
+  }
+  let changed = false
+  const out = lines.map((line) => {
+    const text = redact(line.text)
+    if (text === line.text) return JSON.stringify(line)
+    changed = true
+    // The colored copy goes: escape sequences inside a value would hide it from the redaction.
+    const { styled: _, ...rest } = line as StoredLine & { styled?: string }
+    return JSON.stringify({ ...rest, text })
+  })
+  return changed ? zstdCompress(Buffer.from(`${out.join('\n')}\n`)) : bytes
+}
+
+/**
  * Stores one segment of run `runId`: the file first (written as `.part`, then renamed, so a reader never sees half a
  * file), then its row, and moves runs.log_cursor to the segment's last seq. A segment whose first_seq is already
  * stored is a no-op: the executor resends events after a lost Ack. With `machineId`, a run of another machine is
- * DR201, as for every other executor event.
+ * DR201, as for every other executor event. With `redact` (the gateway's, for a run that got secrets) the lines are
+ * stored redacted.
  */
 export async function storeSegment(
   ctx: LogCtx,
   runId: string,
   segment: SegmentInput,
-  opts: { machineId?: string } = {},
+  opts: { machineId?: string; redact?: Redactor } = {},
 ): Promise<void> {
   requireRunId(runId)
   if (segment.last_seq < segment.first_seq) {
@@ -79,7 +110,9 @@ export async function storeSegment(
       .where('first_seq', '=', String(segment.first_seq))
       .executeTakeFirst()
     if (known) return
-    const bytes = Buffer.from(segment.zstd_base64, 'base64')
+    const shipped = Buffer.from(segment.zstd_base64, 'base64')
+    const redact = opts.redact ?? NO_REDACTION
+    const bytes = redact === NO_REDACTION ? shipped : await redactSegment(shipped, redact)
     const path = segmentFile(ctx.logsRoot, ctx.tenantId, runId, segment.first_seq)
     await mkdir(dirname(path), { recursive: true })
     // A rolled-back transaction leaves the file; the resent segment overwrites it with the same name.

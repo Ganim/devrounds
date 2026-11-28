@@ -18,6 +18,7 @@ export const FEATURES = [
   'job-env',
   'environment',
   'stall',
+  'secret-env',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -167,6 +168,9 @@ export const CONTROL_PLANE_MESSAGES = {
     job: JobSpec,
     memory_need: U64,
     trace_parent: Nullable(Type.String()),
+    // Feature secret-env: vault values the run gets as environment variables, sent only on a session that negotiated
+    // it and only to the run's executor; it applies them at spawn and never stores them (P4 design §2.A 6).
+    secret_env: Type.Optional(Type.Array(Type.Object({ name: Type.String(), value: Type.String() }))),
   }),
   Stop: Type.Object({ type: Type.Literal('Stop'), run: Type.String(), reason: OneOf('cancel', 'orphan_policy') }),
   Ack: Type.Object({ type: Type.Literal('Ack'), seq: U64 }),

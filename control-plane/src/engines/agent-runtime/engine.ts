@@ -4,6 +4,7 @@ import type { UsageSource } from '../../db/schema.ts'
 import type { Trx } from '../../planning/resolve.ts'
 import type { Classification } from '../../runs/classify.ts'
 import { type SegmentInput, segmentLines } from '../../runs/log-store.ts'
+import { NO_REDACTION, type Redactor } from '../../secrets/redact.ts'
 import { findAgentRuntime } from '../registry.ts'
 import { usdPerRun } from './budgets.ts'
 import type { AgentCommand, AgentDef, AgentEvent, Tokens } from './contract.ts'
@@ -99,9 +100,16 @@ function fitText(text: string, max: number): string {
 /**
  * Reads one shipped segment of run `runId` into agent_events, after storeSegment stored it, in the event's
  * transaction. A tool result gets its call's name and duration, from this segment or an earlier one. A resent segment
- * adds nothing (the line keys are unique). A run of a plain command job type is skipped.
+ * adds nothing (the line keys are unique). A run of a plain command job type is skipped. Each line goes through
+ * `redact` (the gateway's, for a run that got secrets) before it is parsed, as the stored segment did.
  */
-export async function ingestAgentSegment(trx: Trx, tenantId: string, runId: string, segment: SegmentInput) {
+export async function ingestAgentSegment(
+  trx: Trx,
+  tenantId: string,
+  runId: string,
+  segment: SegmentInput,
+  redact: Redactor = NO_REDACTION,
+) {
   const row = await trx
     .selectFrom('runs')
     .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
@@ -121,7 +129,7 @@ export async function ingestAgentSegment(trx: Trx, tenantId: string, runId: stri
     return
   }
   for (const line of lines) {
-    const events = provider.parseLine(line.text)
+    const events = provider.parseLine(redact(line.text))
     for (const [position, event] of events.entries()) {
       let data = eventData(event, agent.result.kind !== 'reported')
       if (event.kind === 'tool_call') calls.set(event.call, { name: event.name, at: line.timestampMs })

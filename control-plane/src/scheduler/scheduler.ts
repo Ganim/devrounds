@@ -2,7 +2,8 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { wakeDueFlowWaits } from '../flows/engine.ts'
-import { claimedOffer } from '../runs/dispatch.ts'
+import { claimedOffer, runEvents } from '../runs/dispatch.ts'
+import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { claimRun } from './claim.ts'
@@ -28,6 +29,8 @@ export type SchedulerOptions = {
   pollMs: number
   telemetry: Telemetry | null
   log: SchedulerLog
+  // Resolves the secrets of the runs it offers; without one (tests that use none) the vault has no KEK.
+  vault?: Vault
   // Tests move it to age the machines' reports.
   now?: () => number
 }
@@ -41,6 +44,7 @@ export type SchedulerOptions = {
 export class Scheduler {
   readonly #o: SchedulerOptions
   readonly #now: () => number
+  readonly #vault: Vault
   // Tenants woken since the last tick began; `#everyone` on the poll and on a direct tick().
   #woken = new Set<string>()
   #everyone = false
@@ -52,6 +56,7 @@ export class Scheduler {
   constructor(o: SchedulerOptions) {
     this.#o = o
     this.#now = o.now ?? Date.now
+    this.#vault = o.vault ?? new Vault(null)
   }
 
   /** LISTENs on `listenUrl` (one dedicated connection) and starts the poll. A LISTEN that cannot connect is logged
@@ -155,16 +160,22 @@ export class Scheduler {
     const machines = await withTenant(db, tenantId, (trx) => placeable(trx, sessions, tenantId, this.#now()))
     for (const machine of machines) {
       for (let i = 0; i < MAX_CLAIMS_PER_MACHINE && !this.#stopped; i++) {
-        const offer = await withTenant(db, tenantId, async (trx) => {
+        const features = sessions.get(machine.machineId)?.features ?? []
+        const claimed = await withTenant(db, tenantId, async (trx) => {
           const claim = await claimRun(trx, machine.machineId, {
             freeBytes: machine.available,
             reserveBytes: machine.reserve,
             runningUsedBytes: machine.runningUsed,
             offerTimeoutS,
           })
-          return claim && claimedOffer(trx, claim.runId, claim.memoryNeed, telemetry)
+          if (!claim) return null
+          return claimedOffer(trx, tenantId, claim.runId, claim.memoryNeed, telemetry, { vault: this.#vault, features })
         })
-        if (!offer) break
+        if (!claimed) break
+        // A run refused its secrets ended at the claim; the next one may fit this machine all the same.
+        for (const run of claimed.changed) runEvents.emit('changed', run)
+        const { offer } = claimed
+        if (!offer) continue
         // After the commit: the executor answers at once, and its events find no run until the claim commits. A
         // send that fails (the session dropped) leaves the run offered; the next HelloAck sends it again
         // (pendingOffers), and claiming more for a gone session would only pile up offers.

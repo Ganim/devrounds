@@ -14,6 +14,8 @@ import type { TenantCtx, Trx } from '../planning/resolve.ts'
 import { pendingOffers, recentlyWithdrawn, runEvents } from '../runs/dispatch.ts'
 import { type LogCtx, storeSegment } from '../runs/log-store.ts'
 import { applyOrphans, applyRunEvent, pendingOrphanStops, reportFinished } from '../runs/record.ts'
+import { runRedactor } from '../secrets/service.ts'
+import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import {
@@ -119,6 +121,8 @@ type GatewayOptions = {
   telemetry?: Telemetry | null
   scheduler?: SchedulerPoke
   pingMs?: number
+  // Redacts the secret values resolved for a run from its output; without one the vault has no KEK.
+  vault?: Vault
 }
 
 // Moves machines.last_seq to `seq`, only while it is below: the row lock and condition keep a replaced session still
@@ -158,17 +162,35 @@ async function applyEvent(
   log: FastifyBaseLogger,
   reply: (message: ControlPlaneMessage) => void,
   telemetry: Telemetry | null,
+  vault: Vault,
 ) {
   try {
     const applied = await withTenant(ctx.db, ctx.tenantId, async (trx) => {
       const none = { changed: [] as string[], replies: [] as ControlPlaneMessage[] }
-      const { event } = message
+      let { event } = message
       if (!(await advanceLastSeq(trx, machineId, message.seq)) || event.kind === 'Unknown') return none
+      // The second fence after the executor's own redaction (P4 design §2.A 6): output of a run that got secrets is
+      // stored only with the values it got replaced, whatever the executor sent (an orphan's recovered segments were
+      // cut by a process that never had them).
+      const output =
+        event.kind === 'LogSegment' || event.kind === 'StepStarted' || event.kind === 'RunFinished'
+          ? event.run
+          : undefined
+      const redactor = output === undefined ? undefined : await runRedactor({ ...ctx, trx }, vault, output)
       // A segment changes no run state, so nobody waiting on the run is woken for it.
       if (event.kind === 'LogSegment') {
-        await storeSegment({ ...ctx, trx }, event.run, event, { machineId })
-        await ingestAgentSegment(trx, ctx.tenantId, event.run, event)
+        await storeSegment({ ...ctx, trx }, event.run, event, { machineId, redact: redactor })
+        // Agent events are read from the same lines, so they get the same redaction.
+        await ingestAgentSegment(trx, ctx.tenantId, event.run, event, redactor)
         return none
+      }
+      if (event.kind === 'StepStarted' && redactor) event = { ...event, name: redactor(event.name) }
+      if (event.kind === 'RunFinished' && redactor) {
+        event = {
+          ...event,
+          tail: event.tail.map(redactor),
+          summary: event.summary === null ? null : redactor(event.summary),
+        }
       }
       const at = new Date(message.at)
       if (event.kind === 'Orphans') {
@@ -214,6 +236,7 @@ function serveSession(
   log: FastifyBaseLogger,
 ) {
   const { db, sessions } = opts
+  const vault = opts.vault ?? new Vault(null)
   let machine: { tenantId: string; machineId: string } | undefined
   let session: Session | undefined
   // From HelloAck on: the last seq applied for this machine, as of this session.
@@ -305,7 +328,9 @@ function serveSession(
       // from committed state on every HelloAck, together with `withdrawn` above, so a send lost with a dropped session
       // is simply made again.
       // Offers lost with an earlier session; on the chain, so they go out before any later frame is handled.
-      for (const offer of await pendingOffers(ctx, machine.machineId)) reply(offer)
+      const pending = await pendingOffers(ctx, machine.machineId, { vault, features })
+      for (const offer of pending.offers) reply(offer)
+      for (const run of pending.changed) runEvents.emit('changed', run)
       // Orphan Stops lost the same way; they must precede this session's first Ack (see pendingOrphanStops).
       for (const stop of await pendingOrphanStops(ctx, machine.machineId)) reply(stop)
       opts.scheduler?.poke(machine.tenantId)
@@ -326,7 +351,7 @@ function serveSession(
     if (message.type === 'Event') {
       const event = message
       const { machineId } = machine
-      await sequenced(event.seq, () => applyEvent(ctx, machineId, event, log, reply, opts.telemetry ?? null))
+      await sequenced(event.seq, () => applyEvent(ctx, machineId, event, log, reply, opts.telemetry ?? null, vault))
     }
     // LogChunk is live output for watchers, and stage 1 has none, so it is dropped; the durable copy arrives as
     // LogSegment events. Unknown types are ignored by design.

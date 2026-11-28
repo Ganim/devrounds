@@ -2,12 +2,14 @@ import { EventEmitter } from 'node:events'
 import { sql } from 'kysely'
 import { agentCommand } from '../engines/agent-runtime/engine.ts'
 import { environmentOffer, type JobTypeEnvironment } from '../environments/index.ts'
-import { fail } from '../errors/error.ts'
+import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { ControlPlaneMessage } from '../executor/protocol.ts'
-import { sameEnvName } from '../job-types/file.ts'
+import { type JobTypeSecret, sameEnvName } from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { resolveRunSecrets } from '../secrets/service.ts'
+import type { Vault } from '../secrets/vault.ts'
 import { parseTraceParent, type Telemetry } from '../telemetry/otel.ts'
 import { learnedNeed } from './learned-need.ts'
 import { failRevokedRuns, runTraceParent } from './record.ts'
@@ -39,6 +41,7 @@ function offerRows(trx: Trx) {
       'jobs.args as job_args',
       'jobs.env as job_env',
       'jobs.input',
+      'jobs.task_id',
       'jobs.created_by',
       'job_types.id as job_type_id',
       'job_types.key',
@@ -50,6 +53,7 @@ function offerRows(trx: Trx) {
       'job_types.environment',
       'job_types.agent',
       'job_types.stall_s',
+      'job_types.secrets',
     ])
 }
 
@@ -67,7 +71,13 @@ function envSet(jobType: Record<string, string>, job: Record<string, string>): R
 }
 
 // An agent run's args are the job type's then the provider's: the job's args feed the prompt (agentCommand), not argv.
-async function offerOf(trx: Trx, row: OfferRow, memoryNeed: bigint, traceParent: string | null): Promise<Offer> {
+async function offerOf(
+  trx: Trx,
+  row: OfferRow,
+  memoryNeed: bigint,
+  traceParent: string | null,
+  secretEnv: { name: string; value: string }[],
+): Promise<Offer> {
   const agent = await agentCommand(trx, row)
   const env = envSet(row.env_set as Record<string, string>, row.job_env as Record<string, string>)
   // Wrapped after the job's (or the provider's) args are appended, so they reach the run's own command.
@@ -92,7 +102,79 @@ async function offerOf(trx: Trx, row: OfferRow, memoryNeed: bigint, traceParent:
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
     trace_parent: traceParent,
+    // Only when there is one: an executor without the feature never gets a run that has secrets (secretEnvOf).
+    ...(secretEnv.length > 0 ? { secret_env: secretEnv } : {}),
   }
+}
+
+/** What a dispatch needs beyond the run: the vault, and the features the machine's session negotiated. */
+export type DispatchContext = { vault: Vault; features: readonly string[] }
+
+// Why the run cannot be offered, as the failure it ends with; never a value.
+type Refusal = { failureClass: 'environment' | 'infra'; summary: string }
+
+const NO_SECRET_ENV = 'its executor does not speak secret-env; update the executor on this machine'
+
+/**
+ * The secret values the run gets, or why it cannot get them. Resolution writes the secret_uses rows, in the claim's
+ * transaction, so a refused or rolled back dispatch records no use.
+ */
+async function secretEnvOf(
+  trx: Trx,
+  tenantId: string,
+  row: OfferRow,
+  dispatch: DispatchContext,
+): Promise<{ env: { name: string; value: string }[] } | Refusal> {
+  const wanted = row.secrets as JobTypeSecret[]
+  if (wanted.length === 0) {
+    // Remembered empty, so the gateway does not look up uses for each of its log segments.
+    dispatch.vault.remember(row.id, [])
+    return { env: [] }
+  }
+  if (!dispatch.features.includes('secret-env')) return { failureClass: 'environment', summary: NO_SECRET_ENV }
+  try {
+    const { env } = await resolveRunSecrets(trx, dispatch.vault, tenantId, {
+      runId: row.id,
+      projectId: row.project_id,
+      jobTypeId: row.job_type_id,
+      jobTypeKey: row.key,
+      taskId: row.task_id,
+      memberId: row.created_by,
+      wanted,
+    })
+    return { env }
+  } catch (err) {
+    if (!(err instanceof DevRoundsError) || !['DR201', 'DR403', 'DR505'].includes(err.code)) throw err
+    const failureClass = err.code === 'DR505' ? 'infra' : 'environment'
+    return { failureClass, summary: `${err.code} ${explain(err.code, err.data).text}` }
+  }
+}
+
+/**
+ * Ends an offered run that cannot be given its secrets, before any process exists: failed with the refusal's class
+ * and summary, withdrawn (an executor that holds an earlier Offer of it drops it at the next HelloAck) and its job
+ * settled. Returns every run changed.
+ */
+async function refuseRun(trx: Trx, tenantId: string, runId: string, refusal: Refusal): Promise<string[]> {
+  const { state } = await trx
+    .selectFrom('runs')
+    .select('state')
+    .where('id', '=', runId)
+    .forNoKeyUpdate()
+    .executeTakeFirstOrThrow()
+  const next = nextRunState(state, 'fail', runId)
+  await trx
+    .updateTable('runs')
+    .set({
+      state: next.state,
+      finished_at: sql<Date>`greatest(now(), offered_at)`,
+      failure_class: refusal.failureClass,
+      failure_summary: refusal.summary,
+      withdrawn_at: sql<Date>`now()`,
+    })
+    .where('id', '=', runId)
+    .execute()
+  return [runId, ...settledRuns(await settleJob(trx, tenantId, runId))]
 }
 
 /**
@@ -103,11 +185,15 @@ async function offerOf(trx: Trx, row: OfferRow, memoryNeed: bigint, traceParent:
  */
 export async function claimedOffer(
   trx: Trx,
+  tenantId: string,
   runId: string,
   memoryNeed: bigint,
   telemetry: Telemetry | null,
-): Promise<Offer> {
+  dispatch: DispatchContext,
+): Promise<{ offer: Offer | null; changed: string[] }> {
   const row = await offerRows(trx).where('runs.id', '=', runId).executeTakeFirstOrThrow()
+  const secrets = await secretEnvOf(trx, tenantId, row, dispatch)
+  if ('summary' in secrets) return { offer: null, changed: await refuseRun(trx, tenantId, runId, secrets) }
   const traceParent = telemetry?.runDispatched({ id: runId, jobType: row.key }) ?? null
   const trace = parseTraceParent(traceParent)
   if (trace) {
@@ -117,7 +203,7 @@ export async function claimedOffer(
       .where('id', '=', runId)
       .execute()
   }
-  return offerOf(trx, row, memoryNeed, traceParent)
+  return { offer: await offerOf(trx, row, memoryNeed, traceParent, secrets.env), changed: [] }
 }
 
 /**
@@ -130,7 +216,11 @@ export async function claimedOffer(
  * and is recomputed from the rows after each HelloAck. An offer that expired is requeued and its run no longer
  * qualifies here; a delivered one is deduplicated by the executor, so re-sending is harmless.
  */
-export function pendingOffers(ctx: TenantCtx, machineId: string): Promise<Offer[]> {
+export function pendingOffers(
+  ctx: TenantCtx,
+  machineId: string,
+  dispatch: DispatchContext,
+): Promise<{ offers: Offer[]; changed: string[] }> {
   return run(ctx, async (trx) => {
     const rows = await offerRows(trx)
       .where('runs.machine_id', '=', machineId)
@@ -138,15 +228,22 @@ export function pendingOffers(ctx: TenantCtx, machineId: string): Promise<Offer[
       .orderBy('runs.offered_at')
       .execute()
     const offers: Offer[] = []
+    const changed: string[] = []
     for (const row of rows) {
+      // Resolved again, so a grant revoked since the claim ends the run instead of reaching the machine.
+      const secrets = await secretEnvOf(trx, ctx.tenantId, row, dispatch)
+      if ('summary' in secrets) {
+        changed.push(...(await refuseRun(trx, ctx.tenantId, row.id, secrets)))
+        continue
+      }
       // A claim stores the need it reserved; a run offered before claims existed has none, so it gets the learned one.
       const need =
         row.memory_need === null
           ? await learnedNeed(trx, row.project_id, row.job_type_id, machineId)
           : BigInt(row.memory_need)
-      offers.push(await offerOf(trx, row, need, runTraceParent(row)))
+      offers.push(await offerOf(trx, row, need, runTraceParent(row), secrets.env))
     }
-    return offers
+    return { offers, changed }
   })
 }
 
