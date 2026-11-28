@@ -25,6 +25,11 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   queues: 'list-ordered',
   jobs: 'briefcase',
   runs: 'activity',
+  findings: 'flag',
+  gates: 'shield-check',
+  batches: 'layers',
+  schedules: 'clock',
+  metrics: 'chart-column',
 }
 
 function NavIcon({ name }: { name: RouteName }) {
@@ -146,6 +151,7 @@ function initials(name: string): string {
 
 function detailTitle(name: RouteName, params: Record<string, string>): string {
   if (name === 'run') return `Run ${shortId(params.id ?? '')}`
+  if (name === 'gate' || name === 'batch') return `${ROUTES[name].title} ${shortId(params.id ?? '')}`
   return [ROUTES[name].title, ...Object.values(params)].join(' ')
 }
 

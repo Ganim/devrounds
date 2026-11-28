@@ -1,9 +1,13 @@
 // The only web file that imports server code, and only its types: erased by esbuild, so the bundle never pulls in the
 // control plane. The keys of these types are a contract (see planning/view.ts); boundaries.test.ts keeps every other
 // file off control-plane/src, and contract.test.ts fails an endpoint below that has no route on the server.
+
+import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
-import type { JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
+import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
+import type { GateView } from '../../../control-plane/src/gates/service.ts'
+import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type {
@@ -19,6 +23,8 @@ import type { QueueView } from '../../../control-plane/src/queues/service.ts'
 import type { IndicatorRow, IndicatorsNow } from '../../../control-plane/src/runs/indicators.ts'
 import type { LogLine } from '../../../control-plane/src/runs/log-store.ts'
 import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
+import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts'
+import type { ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 
 export type {
   BalanceRow,
@@ -57,6 +63,18 @@ export type ConventionsDiffJson = VersionDiff & { version: number; against: numb
 // GET/PUT /prefs/:name (prefs/service.ts): an unset pref reads as value null.
 export type PrefJson = Wire<Pref>
 export type SignedIn = { user: { email: string; name: string } }
+// GET /gates, /gates/:id (gates/service.ts; each check adds why a queued one is not placed), /batches, /batches/:id,
+// /schedules and /indicators/gates (P5-T13).
+export type GateSummaryJson = Wire<GateSummary>
+export type GateListJson = { gates: GateSummaryJson[]; nextCursor: string | null }
+export type GateJson = Wire<GateView> & {
+  checks: (Wire<GateView['checks'][number]> & { unplaced: Unplaced | null })[]
+}
+export type BatchListJson = { batches: Wire<BatchSummary>[]; nextCursor: string | null }
+export type BatchJson = Wire<BatchView>
+export type ScheduleJson = Wire<ScheduleView>
+export type { ScheduleSettings }
+export type GateIndicatorsJson = { gates: GateIndicatorRow[]; checks: CheckIndicatorRow[] }
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -72,6 +90,8 @@ export type Endpoint<T> = {
 const get = <T>(path: `/${string}`, project = true): Endpoint<T> => ({ method: 'GET', path, project })
 const post = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, project: false })
 const put = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'PUT', path, project: true })
+// A POST under the selected project (post above is for /api/auth).
+const act = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, project: true })
 
 export const PROJECT_PREFIX = '/api/projects/:key'
 
@@ -93,6 +113,16 @@ export const endpoints = {
   live: get<never>('/live'),
   pref: get<PrefJson>('/prefs/:name'),
   setPref: put<PrefJson>('/prefs/:name'),
+  stopRun: act<RunJson>('/runs/:id/stop'),
+  retryRun: act<RunJson>('/runs/:id/retry'),
+  setQueue: put<QueueJson>('/queues/:queue'),
+  gates: get<GateListJson>('/gates'),
+  gate: get<GateJson>('/gates/:id'),
+  gateIndicators: get<GateIndicatorsJson>('/indicators/gates'),
+  batches: get<BatchListJson>('/batches'),
+  batch: get<BatchJson>('/batches/:id'),
+  schedules: get<ScheduleJson[]>('/schedules'),
+  setSchedule: put<ScheduleJson>('/schedules/:schedule'),
   machines: get<MachineJson[]>('/api/machines', false),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),

@@ -1,9 +1,26 @@
-import { useQueues } from '../../data/resources.ts'
+import { useState } from 'react'
+import type { QueueJson } from '../../data/contract.ts'
+import { useQueueSettings, useQueues } from '../../data/resources.ts'
 import { formatDuration } from '../../lib/format.ts'
-import { EmptyState, Loading, Table, Text, useNow } from '../../ui/index.ts'
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  ErrorBox,
+  Field,
+  IconButton,
+  Input,
+  Loading,
+  Stack,
+  Table,
+  Text,
+  useNow,
+  useToast,
+} from '../../ui/index.ts'
 
 export function QueuesPage() {
   const queues = useQueues()
+  const [editing, setEditing] = useState<QueueJson | null>(null)
   const rows = queues.data ?? []
   // The shared 10 s clock moves the ages along between live updates.
   const now = useNow()
@@ -25,6 +42,9 @@ export function QueuesPage() {
               <th className="dr-num">Queued</th>
               <th className="dr-num">In flight</th>
               <th className="dr-num">Oldest wait</th>
+              <th>
+                <span className="dr-sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -52,11 +72,111 @@ export function QueuesPage() {
                 <td className="dr-num">
                   {formatDuration(q.oldestQueuedAt ? now - new Date(q.oldestQueuedAt).getTime() : null)}
                 </td>
+                <td>
+                  <IconButton
+                    icon="pencil"
+                    label={`Edit ${q.key}`}
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditing(q)}
+                  />
+                </td>
               </tr>
             ))}
           </tbody>
         </Table>
       )}
+      {editing ? <QueueDialog key={editing.key} queue={editing} onClose={() => setEditing(null)} /> : null}
     </Loading>
+  )
+}
+
+// A cap field: empty means no cap (null), anything else a whole number of at least 1.
+const capOf = (text: string): number | null | 'bad' => {
+  if (text.trim() === '') return null
+  const n = Number(text)
+  return Number.isInteger(n) && n >= 1 ? n : 'bad'
+}
+
+// `devrounds queue set <key>` from the page: priority and the two caps. The job type list stays with the CLI (it takes
+// the whole list). There is no pause in the control plane yet; a queue drains by its cap only.
+function QueueDialog({ queue, onClose }: { queue: QueueJson; onClose: () => void }) {
+  const [priority, setPriority] = useState(String(queue.priority))
+  const [concurrency, setConcurrency] = useState(queue.concurrency === null ? '' : String(queue.concurrency))
+  const [perMachine, setPerMachine] = useState(
+    queue.machineConcurrency === null ? '' : String(queue.machineConcurrency),
+  )
+  const settings = useQueueSettings()
+  const toast = useToast()
+  const p = Number(priority)
+  const cap = capOf(concurrency)
+  const machineCap = capOf(perMachine)
+  const valid = priority.trim() !== '' && Number.isInteger(p) && cap !== 'bad' && machineCap !== 'bad'
+  const save = () => {
+    if (!valid) return
+    settings.save({ key: queue.key, settings: { priority: p, concurrency: cap, machineConcurrency: machineCap } }).then(
+      () => {
+        toast({ text: `Queue ${queue.key} saved.`, tone: 'ok' })
+        onClose()
+      },
+      () => {},
+    )
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Queue ${queue.key}`}
+      subtitle="Higher priority is offered first. An empty cap means no cap."
+      actions={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!valid || settings.pending} onClick={save}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <Stack>
+        <Field label="Priority" error={priority.trim() !== '' && Number.isInteger(p) ? null : 'A whole number.'}>
+          {({ id, describedBy }) => (
+            <Input
+              id={id}
+              aria-describedby={describedBy}
+              inputMode="numeric"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+            />
+          )}
+        </Field>
+        <Field label="Concurrency" error={cap === 'bad' ? 'Empty, or a whole number of at least 1.' : null}>
+          {({ id, describedBy }) => (
+            <Input
+              id={id}
+              aria-describedby={describedBy}
+              inputMode="numeric"
+              placeholder="no cap"
+              value={concurrency}
+              onChange={(e) => setConcurrency(e.target.value)}
+            />
+          )}
+        </Field>
+        <Field label="Per machine" error={machineCap === 'bad' ? 'Empty, or a whole number of at least 1.' : null}>
+          {({ id, describedBy }) => (
+            <Input
+              id={id}
+              aria-describedby={describedBy}
+              inputMode="numeric"
+              placeholder="no cap"
+              value={perMachine}
+              onChange={(e) => setPerMachine(e.target.value)}
+            />
+          )}
+        </Field>
+        <ErrorBox error={settings.error} />
+      </Stack>
+    </Dialog>
   )
 }

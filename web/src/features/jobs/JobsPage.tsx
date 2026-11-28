@@ -40,7 +40,13 @@ export function JobsPage() {
                 <tr key={j.id}>
                   <td>{j.ref ?? <Mono muted>{shortId(j.id)}</Mono>}</td>
                   <td>
-                    <Mono muted>{j.batch ? shortId(j.batch) : '—'}</Mono>
+                    {j.batch ? (
+                      <a href={`#/batches/${j.batch}`}>
+                        <Mono>{shortId(j.batch)}</Mono>
+                      </a>
+                    ) : (
+                      <Mono muted>—</Mono>
+                    )}
                   </td>
                   <td>{j.jobType}</td>
                   <td>

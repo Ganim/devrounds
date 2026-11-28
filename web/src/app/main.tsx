@@ -5,16 +5,23 @@ import { useLive } from '../data/live.ts'
 import { DataProvider } from '../data/query.tsx'
 import { getSession, type Remote, signOut, usePlan } from '../data/resources.ts'
 import { BalancePage } from '../features/balance/BalancePage.tsx'
+import { BatchesPage } from '../features/batches/BatchesPage.tsx'
+import { BatchPage } from '../features/batches/BatchPage.tsx'
 import { ConventionsPage } from '../features/conventions/ConventionsPage.tsx'
+import { FindingsPage } from '../features/findings/FindingsPage.tsx'
+import { GatePage } from '../features/gates/GatePage.tsx'
+import { GatesPage } from '../features/gates/GatesPage.tsx'
 import { HistoryPage } from '../features/history/HistoryPage.tsx'
 import { JobsPage } from '../features/jobs/JobsPage.tsx'
 import { MachinesPage } from '../features/machines/MachinesPage.tsx'
+import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
 import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
 import { QueuesPage } from '../features/queues/QueuesPage.tsx'
 import { RunPage } from '../features/runs/RunPage.tsx'
 import { RunsPage } from '../features/runs/RunsPage.tsx'
-import { Spinner } from '../ui/index.ts'
+import { SchedulesPage } from '../features/schedules/SchedulesPage.tsx'
+import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
 import { matchRoute, type Route, type RouteName } from './routes.ts'
 import { Shell } from './Shell.tsx'
@@ -43,6 +50,19 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   jobs: () => <JobsPage />,
   runs: ({ query }) => <RunsPage filters={query} />,
   run: ({ params }) => <RunPage runId={params.id} />,
+  findings: (_, plan) => <FindingsPage plan={plan} />,
+  // A list beside its open detail gets the route of the list only; the selected id comes from the hash.
+  gates: ({ query }) => <GatesPage filters={query} selected={selectedId('gate')} />,
+  gate: ({ params }) => <GatePage gateId={params.id} />,
+  batches: () => <BatchesPage selected={selectedId('batch')} />,
+  batch: ({ params }) => <BatchPage batchId={params.id} />,
+  schedules: () => <SchedulesPage />,
+  metrics: () => <MetricsPage />,
+}
+
+function selectedId(detail: RouteName): string | undefined {
+  const shown = matchRoute(location.hash)
+  return shown.name === detail ? shown.params.id : undefined
 }
 
 function App({ onSignedOut }: { onSignedOut: () => void }) {
@@ -97,6 +117,8 @@ publishViewport()
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <DataProvider>
-    <Root />
+    <ToastProvider>
+      <Root />
+    </ToastProvider>
   </DataProvider>,
 )

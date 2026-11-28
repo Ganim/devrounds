@@ -1,6 +1,16 @@
 import { type QueryKey, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { type Endpoint, endpoints, type LogPageJson, type PrefJson, type SignedIn } from './contract.ts'
+import {
+  type Endpoint,
+  endpoints,
+  type LogPageJson,
+  type PrefJson,
+  type QueueJson,
+  type RunJson,
+  type ScheduleJson,
+  type ScheduleSettings,
+  type SignedIn,
+} from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
 import { onRunLog, useLiveConnected } from './live.ts'
 import { queryClient, queryKeyOf } from './query.tsx'
@@ -61,6 +71,81 @@ export const useJobs = (query: URLSearchParams) => useEndpoint('jobs', {}, query
 export const useRuns = (query: URLSearchParams) => useEndpoint('runs', {}, query)
 export const useRun = (id: string) => useEndpoint('run', { id })
 export const useMachines = () => useEndpoint('machines')
+export const useGates = (query: URLSearchParams) => useEndpoint('gates', {}, query)
+export const useGate = (id: string) => useEndpoint('gate', { id })
+export const useGateIndicators = (period: string) => useEndpoint('gateIndicators', {}, new URLSearchParams({ period }))
+export const useBatches = (query: URLSearchParams) => useEndpoint('batches', {}, query)
+export const useBatch = (id: string) => useEndpoint('batch', { id })
+export const useSchedules = () => useEndpoint('schedules')
+
+// Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
+// verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.
+const projectKeyOf = (name: keyof Endpoints) => queryKeyOf(name).slice(0, 2)
+
+/** Stop a live run or retry an ended one (a new attempt of the same job). */
+export function useRunAction() {
+  const action = useWrite<{ id: string; verb: 'stop' | 'retry' }, RunJson, never>({
+    send: ({ id, verb }) =>
+      write<RunJson>(urlOf(verb === 'stop' ? endpoints.stopRun : endpoints.retryRun, { id }), {
+        method: 'POST',
+        action: `run.${verb}`,
+      }),
+    refresh: [projectKeyOf('run'), projectKeyOf('runs'), projectKeyOf('jobs')],
+  })
+  return { run: action.write, pending: action.pending, error: action.error }
+}
+
+/** Change a queue's priority and caps, as `devrounds queue set` does; omitted fields keep their value. */
+export function useQueueSettings() {
+  const action = useWrite<
+    { key: string; settings: { priority?: number; concurrency?: number | null; machineConcurrency?: number | null } },
+    QueueJson,
+    never
+  >({
+    send: ({ key, settings }) =>
+      write<QueueJson>(urlOf(endpoints.setQueue, { queue: key }), {
+        method: 'PUT',
+        action: 'queue.set',
+        body: settings,
+      }),
+    refresh: [projectKeyOf('queues')],
+  })
+  return { save: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * Pause or resume a schedule. PUT /schedules/:schedule replaces the whole definition (`schedule set`), so the listed
+ * definition goes back with only `enabled` changed; the list shows the new state at once and reverts on failure.
+ */
+export function useScheduleToggle() {
+  const key = queryKeyOf('schedules')
+  const action = useWrite<ScheduleJson, ScheduleJson, ScheduleJson[]>({
+    send: (s) =>
+      write<ScheduleJson>(urlOf(endpoints.setSchedule, { schedule: s.key }), {
+        method: 'PUT',
+        action: s.enabled ? 'schedule.resume' : 'schedule.pause',
+        body: {
+          jobType: s.jobType,
+          cwd: s.cwd,
+          queue: s.queue,
+          ...(s.machine === null ? {} : { machine: s.machine }),
+          ...(s.every === null ? {} : { everyS: s.every }),
+          ...(s.dailyAt === null ? {} : { dailyAt: s.dailyAt }),
+          enabled: s.enabled,
+        } satisfies ScheduleSettings,
+      }),
+    optimistic: {
+      key,
+      apply: (current, next) => (current ?? []).map((s) => (s.key === next.key ? next : s)),
+    },
+    refresh: [key],
+  })
+  return {
+    toggle: (s: ScheduleJson) => action.write({ ...s, enabled: !s.enabled }),
+    pending: action.pending,
+    error: action.error,
+  }
+}
 
 const fetchRunLogs = (id: string, cursor: number | null) =>
   request<LogPageJson>(

@@ -12,12 +12,15 @@ type QueryName = keyof typeof endpoints
 export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   reset: 'all',
   plan: ['plan', 'balance', 'events'],
-  job: ['jobs', 'queues'],
-  run: ['runs', 'run', 'jobs', 'queues', 'machines', 'indicators', 'indicatorsNow'],
+  // A job's state feeds the job counts of the batch and gate lists.
+  job: ['jobs', 'queues', 'batches', 'batch', 'gates'],
+  // A check's run is listed in its gate and batch.
+  run: ['runs', 'run', 'jobs', 'queues', 'machines', 'indicators', 'indicatorsNow', 'gate', 'batch', 'gateIndicators'],
   log: [],
-  queue: ['queues', 'jobs'],
+  // Schedules notify as `queue` (0035_live_notify.ts).
+  queue: ['queues', 'jobs', 'schedules'],
   machine: ['machines', 'indicatorsNow'],
-  gate: ['indicators', 'indicatorsNow'],
+  gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   flow: [],
 }

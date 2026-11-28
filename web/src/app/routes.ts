@@ -13,6 +13,13 @@ export type RouteName =
   | 'jobs'
   | 'runs'
   | 'run'
+  | 'findings'
+  | 'gates'
+  | 'gate'
+  | 'batches'
+  | 'batch'
+  | 'schedules'
+  | 'metrics'
 
 /** Rail section on a wide screen; the rail draws a divider between groups. */
 export type NavGroup = 'plan' | 'operate'
@@ -39,11 +46,24 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
     title: 'Conventions',
     nav: { label: 'Conventions', group: 'plan', phone: 'more' },
   },
+  // Here, not with the other P5-T13 pages below: the rail draws a group's entries together, in this order.
+  findings: { pattern: '/findings', title: 'Findings', nav: { label: 'Findings', group: 'plan', phone: 'more' } },
   machines: { pattern: '/machines', title: 'Machines', nav: { label: 'Machines', group: 'operate', phone: 'bar' } },
   queues: { pattern: '/queues', title: 'Queues', nav: { label: 'Queues', group: 'operate', phone: 'more' } },
   jobs: { pattern: '/jobs', title: 'Jobs', nav: { label: 'Jobs', group: 'operate', phone: 'bar' } },
   runs: { pattern: '/runs', title: 'Runs', nav: { label: 'Runs', group: 'operate', phone: 'bar' } },
   run: { pattern: '/runs/:id', title: 'Run', master: 'runs' },
+  // P5-T13 ops pages; on a phone they sit in "More".
+  gates: { pattern: '/gates', title: 'Gates', nav: { label: 'Gates', group: 'operate', phone: 'more' } },
+  gate: { pattern: '/gates/:id', title: 'Gate', master: 'gates' },
+  batches: { pattern: '/batches', title: 'Batches', nav: { label: 'Batches', group: 'operate', phone: 'more' } },
+  batch: { pattern: '/batches/:id', title: 'Batch', master: 'batches' },
+  schedules: {
+    pattern: '/schedules',
+    title: 'Schedules',
+    nav: { label: 'Schedules', group: 'operate', phone: 'more' },
+  },
+  metrics: { pattern: '/metrics', title: 'Metrics', nav: { label: 'Metrics', group: 'operate', phone: 'more' } },
 }
 
 // Paths older links still use: bookmarks and P1-era notes say #/run/<id>; pages link #/runs/<id> since P5-T12.

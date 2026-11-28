@@ -1,4 +1,5 @@
-import { useRun, useRunLog } from '../../data/resources.ts'
+import type { ApiError } from '../../data/http.ts'
+import { useRun, useRunAction, useRunLog } from '../../data/resources.ts'
 import { formatBytes, formatDuration, when } from '../../lib/format.ts'
 import {
   Button,
@@ -13,6 +14,7 @@ import {
   Stack,
   Table,
   Text,
+  useToast,
 } from '../../ui/index.ts'
 import { RunState } from './RunState.tsx'
 
@@ -36,6 +38,7 @@ export function RunPage({ runId }: { runId: string }) {
                     <Mono>{r.id}</Mono>
                   </>
                 }
+                actions={<RunActions runId={r.id} ended={ENDED.includes(r.state)} />}
               />
               {r.cachedFrom ? (
                 <Text muted>
@@ -170,6 +173,44 @@ export function RunPage({ runId }: { runId: string }) {
         </Stack>
       ) : null}
     </Loading>
+  )
+}
+
+// Stop a live run (`run stop`; a second click confirms, as cx-env's destructive buttons do) or retry an ended one: a
+// new attempt of the same job, opened here once queued. A failure (DR350 machine unreachable, DR351 already ended)
+// shows as a toast with its hint; the live stream then shows the run as it is.
+function RunActions({ runId, ended }: { runId: string; ended: boolean }) {
+  const action = useRunAction()
+  const toast = useToast()
+  const fail = (err: ApiError) =>
+    toast({ text: `${err.code} ${err.message}${err.hint ? ` ${err.hint}` : ''}`, tone: 'danger' })
+  return ended ? (
+    <Button
+      size="sm"
+      icon="rotate-cw"
+      disabled={action.pending}
+      onClick={() =>
+        action.run({ id: runId, verb: 'retry' }).then((next) => {
+          toast({ text: `Queued attempt ${next.attempt}.`, tone: 'ok' })
+          location.hash = `#/runs/${next.id}`
+        }, fail)
+      }
+    >
+      Retry
+    </Button>
+  ) : (
+    <Button
+      size="sm"
+      variant="danger"
+      icon="square"
+      confirm="Stop this run?"
+      disabled={action.pending}
+      onClick={() =>
+        action.run({ id: runId, verb: 'stop' }).then(() => toast({ text: 'Run stopped.', tone: 'ok' }), fail)
+      }
+    >
+      Stop
+    </Button>
   )
 }
 
