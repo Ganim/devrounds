@@ -2,13 +2,15 @@ import { EventEmitter } from 'node:events'
 import { sql } from 'kysely'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { type AgentDispatch, agentCommand } from '../engines/agent-runtime/engine.ts'
+import { HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
+import { mintHubToken } from '../engines/hub/tokens.ts'
 import type { ProviderManifest } from '../engines/manifest.ts'
 import { findAgentRuntime } from '../engines/registry.ts'
 import { environmentOffer, type JobTypeEnvironment } from '../environments/index.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { ControlPlaneMessage } from '../executor/protocol.ts'
-import { type JobTypeSecret, RUN_ID_VAR, sameEnvName, secretEnvName } from '../job-types/file.ts'
+import { type JobTypeHub, type JobTypeSecret, RESERVED_VARS, sameEnvName, secretEnvName } from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
@@ -57,6 +59,7 @@ function offerRows(trx: Trx) {
       'job_types.agent',
       'job_types.stall_s',
       'job_types.secrets',
+      'job_types.hub',
     ])
 }
 
@@ -128,7 +131,7 @@ const NO_SECRET_ENV = 'its executor does not speak secret-env; update the execut
  * The secrets a run asks for: its job type's, then (for an agent run) those its runtime's manifest names, each with
  * the provider, so its grant is the provider's. Precedence: the executor sets secret variables last, over the machine
  * allowlist only (P4 design §2.A 6). A secret never replaces a variable the Offer sets itself (`explicit`: job type,
- * job, agent runtime, the executor's DEVROUNDS_RUN_ID), and two secrets never share one: either is a refusal, so a
+ * job, agent runtime, the executor's DEVROUNDS_RUN_ID, the run's hub token), and two secrets never share one: either is a refusal, so a
  * run never gets a value in place of the one its configuration names. putJobType already refuses the job type's own
  * clashes; the runtime's variables are only known here.
  */
@@ -146,7 +149,7 @@ export function runSecretWants(
       provider: provider?.id,
     })),
   ]
-  const taken = [RUN_ID_VAR, ...explicit]
+  const taken = [...RESERVED_VARS, ...explicit]
   for (const want of wants) {
     if (taken.some((name) => sameEnvName(name, want.as))) {
       return { failureClass: 'environment', summary: `secret variable ${want.as} is already set for this run` }
@@ -246,7 +249,33 @@ function credentialRefusal(agent: AgentDispatch | null, env: readonly SecretEnv[
   return { failureClass: 'environment', summary: `the model credential ${name} is not one of the run's secrets` }
 }
 
-/** The run's secrets, or why it cannot go to this executor (sessionRefusal, secretEnvOf, credentialRefusal). */
+// The marker a hub token shows as where redaction finds it in a run's output.
+const HUB_TOKEN_MARKER = 'hub-token'
+
+/**
+ * The run's hub token as one more secret_env entry, for a job type with a `hub` block (engines/hub/tokens.ts). Minted
+ * per Offer: a re-sent Offer carries a new one, while the one an executor may already hold stays good for the run.
+ * It travels like a vault value (feature secret-env, never stored by the executor, redacted from the run's output by
+ * both fences), so a run on an executor without the feature is refused instead of running without its hub.
+ */
+async function hubTokenEnv(
+  trx: Trx,
+  tenantId: string,
+  row: OfferRow,
+  dispatch: DispatchContext,
+): Promise<SecretEnv[] | Refusal> {
+  const hub = row.hub as JobTypeHub | null
+  if (hub === null) return []
+  if (!dispatch.features.includes('secret-env')) return { failureClass: 'environment', summary: NO_SECRET_ENV }
+  const value = await mintHubToken(trx, tenantId, row.id, hub, row.timeout_s)
+  dispatch.vault.rememberMinted(row.id, { name: HUB_TOKEN_MARKER, value })
+  return [{ name: HUB_TOKEN_VAR, secret: HUB_TOKEN_MARKER, value }]
+}
+
+/**
+ * The run's secrets and hub token, or why it cannot go to this executor (sessionRefusal, secretEnvOf,
+ * credentialRefusal, hubTokenEnv).
+ */
 async function dispatchSecrets(
   trx: Trx,
   tenantId: string,
@@ -256,7 +285,10 @@ async function dispatchSecrets(
 ): Promise<{ env: SecretEnv[] } | Refusal> {
   const secrets = sessionRefusal(agent, dispatch) ?? (await secretEnvOf(trx, tenantId, row, agent, dispatch))
   if ('summary' in secrets) return secrets
-  return credentialRefusal(agent, secrets.env) ?? secrets
+  const credential = credentialRefusal(agent, secrets.env)
+  if (credential) return credential
+  const hub = await hubTokenEnv(trx, tenantId, row, dispatch)
+  return 'summary' in hub ? hub : { env: [...secrets.env, ...hub] }
 }
 
 /**

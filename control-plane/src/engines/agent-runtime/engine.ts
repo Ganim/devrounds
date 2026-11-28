@@ -6,6 +6,7 @@ import type { Trx } from '../../planning/resolve.ts'
 import type { Classification } from '../../runs/classify.ts'
 import { type SegmentInput, segmentLines } from '../../runs/log-store.ts'
 import { NO_REDACTION, type Redactor } from '../../secrets/redact.ts'
+import { HUB_MCP_URL, HUB_TOKEN_VAR } from '../hub/contract.ts'
 import { findAgentRuntime } from '../registry.ts'
 import { usdPerRun } from './budgets.ts'
 import type { AgentCommand, AgentDef, AgentEvent, AgentLaunch, AgentRuntimeProvider, Tokens } from './contract.ts'
@@ -30,6 +31,8 @@ export type AgentOfferRow = {
   input: unknown
   agent_session_id: string | null
   resumed_from_run_id: string | null
+  // The job type's hub block (job-types/file.ts JobTypeHub): a client one gives the runtime the hub's MCP server.
+  hub: unknown
 }
 
 /**
@@ -75,6 +78,7 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
       ? {}
       : { systemPromptAppend: renderPrompt(agent.system_prompt_append, values) }),
     ...(agent.result.schema === undefined ? {} : { resultSchema: agent.result.schema }),
+    ...(hubClient(row.hub) ? { hub: { url: HUB_MCP_URL, tokenVar: HUB_TOKEN_VAR } } : {}),
   }
   const command: AgentCommand = provider.mode === 'cli' ? provider.command(launch) : { args: [], env: {} }
   const project = await trx
@@ -86,6 +90,9 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
   const dispatch = { args: command.args, env: { ...command.env, DEVROUNDS_PROJECT: project.key } }
   return provider.mode === 'cli' ? dispatch : { ...dispatch, session: sessionSpec(provider, agent, launch) }
 }
+
+// A job type whose runs call hub tools; a serving hub (`serve: true`) is the hub itself.
+const hubClient = (hub: unknown) => hub !== null && hub !== undefined && (hub as { serve: boolean }).serve === false
 
 /** A provider that can continue a session it left: only its runs resume on a retry (resumeOf). */
 const resumable = (provider: AgentRuntimeProvider) => provider.manifest.capabilities.includes('resume')

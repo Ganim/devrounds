@@ -11,8 +11,9 @@ import {
 import type { Issue } from '../../yaml-file.ts'
 
 // Claude Code headless (`claude -p`) as an agent runtime: the flags of cx-env's launcher (P4 design §1.1), output as
-// stream-json, one JSON object per line. MCP config and the hub token are P4-T02's: it adds `--mcp-config` and
-// `--strict-mcp-config` here once runs have a hub.
+// stream-json, one JSON object per line. A run with a hub gets it as its only MCP server (`--strict-mcp-config`): the
+// config names the token's variable as `${VAR}`, which Claude Code expands from its environment, so the token itself
+// never lands in argv, where the machine's process list would show it.
 
 const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default', 'dontAsk', 'plan']
 
@@ -24,6 +25,14 @@ function command(launch: AgentLaunch): AgentCommand {
   if (launch.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(launch.maxBudgetUsd))
   if (launch.systemPromptAppend !== undefined) args.push('--append-system-prompt', launch.systemPromptAppend)
   if (launch.resultSchema !== undefined) args.push('--json-schema', JSON.stringify(launch.resultSchema))
+  if (launch.hub !== undefined) {
+    const server = {
+      type: 'http',
+      url: launch.hub.url,
+      headers: { Authorization: `Bearer \${${launch.hub.tokenVar}}` },
+    }
+    args.push('--mcp-config', JSON.stringify({ mcpServers: { devrounds: server } }), '--strict-mcp-config')
+  }
   return { args, env: {} }
 }
 

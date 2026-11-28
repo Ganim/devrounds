@@ -5,7 +5,14 @@ import type { JobTypeEnvironment } from '../environments/index.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import type { ClassifyRule } from '../runs/classify.ts'
-import { findJobTypeIssue, type JobTypeDef, type JobTypeFile, type JobTypeSecret, withDefaults } from './file.ts'
+import {
+  findJobTypeIssue,
+  type JobTypeDef,
+  type JobTypeFile,
+  type JobTypeHub,
+  type JobTypeSecret,
+  withDefaults,
+} from './file.ts'
 
 const COLUMNS = [
   'id',
@@ -27,6 +34,7 @@ const COLUMNS = [
   'environment',
   'agent',
   'stall_s',
+  'hub',
 ] as const
 
 type JobTypeRow = {
@@ -49,6 +57,7 @@ type JobTypeRow = {
   environment: unknown
   agent: unknown
   stall_s: number | null
+  hub: unknown
 }
 
 const MIB = 1048576n
@@ -70,6 +79,7 @@ export function toDef(row: JobTypeRow): JobTypeDef {
     environment: row.environment as JobTypeEnvironment | null,
     agent: row.agent as AgentDef | null,
     stall_s: row.stall_s,
+    hub: row.hub as JobTypeHub | null,
   }
 }
 
@@ -84,6 +94,25 @@ export async function findJobType(trx: Trx, projectId: string, key: string): Pro
 }
 
 /**
+ * What only a human may give a job type's hub block (P4 design §2.B 12): a publish-external tool in allow_publish the
+ * stored job type does not already list, or `serve` (the machine's hub process) where it is not already set.
+ */
+async function requireHumanForHub(trx: Trx, projectId: string, def: JobTypeDef): Promise<void> {
+  if (def.hub === null) return
+  const stored = await trx
+    .selectFrom('job_types')
+    .select('hub')
+    .where('project_id', '=', projectId)
+    .where('key', '=', def.key)
+    .executeTakeFirst()
+  const before = (stored?.hub ?? null) as JobTypeHub | null
+  if (def.hub.allow_publish.some((tool) => !(before?.allow_publish ?? []).includes(tool))) {
+    fail('DR453', { action: 'let a job type publish externally (hub.allow_publish)' })
+  }
+  if (def.hub.serve && before?.serve !== true) fail('DR453', { action: 'make a job type serve the hub (hub.serve)' })
+}
+
+/**
  * Creates or replaces the job type `input.key` of the project. Runs read the classify rules and the retry policy
  * when they end, so a change also applies to runs still in flight.
  */
@@ -93,6 +122,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
   const def = withDefaults(input)
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
+    if (ctx.actor.kind !== 'human') await requireHumanForHub(trx, project.id, def)
     const values = {
       program: def.command.program,
       args: JSON.stringify(def.command.args),
@@ -111,6 +141,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
       environment: def.environment === null ? null : JSON.stringify(def.environment),
       agent: def.agent === null ? null : JSON.stringify(def.agent),
       stall_s: def.stall_s,
+      hub: def.hub === null ? null : JSON.stringify(def.hub),
     }
     await trx
       .insertInto('job_types')

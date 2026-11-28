@@ -1,9 +1,10 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import type { FailureClass } from '../db/schema.ts'
+import type { FailureClass, MaxRisk } from '../db/schema.ts'
 import { agentWithDefaults, findAgentIssue } from '../engines/agent-runtime/agent-def.ts'
 import { type AgentDef, AgentSchema, SESSION_PROGRAM } from '../engines/agent-runtime/contract.ts'
-import { findAgentRuntime } from '../engines/registry.ts'
+import { HUB_TOKEN_VAR, MACHINE_FAMILIES } from '../engines/hub/contract.ts'
+import { findAgentRuntime, findHubTool, hubFamilies } from '../engines/registry.ts'
 import { ENVIRONMENT_MODES, ENVIRONMENT_PROVIDERS, type JobTypeEnvironment } from '../environments/index.ts'
 import { FAILURE_CLASSES, RULE_CLASSES } from '../runs/classify.ts'
 import { type Issue, parseYamlFile } from '../yaml-file.ts'
@@ -21,6 +22,8 @@ export const EnvValues = Type.Record(EnvName, Type.String({ maxLength: 4096 }), 
 export const JobArgs = Type.Array(Type.String({ maxLength: 4096 }), { maxItems: 200 })
 // The executor sets it to the run's id (executor/crates/executor/src/isolation.rs); nothing else may.
 export const RUN_ID_VAR = 'DEVROUNDS_RUN_ID'
+// Variables only the executor or the dispatch set: the run id, and the run's hub token (engines/hub, secret_env).
+export const RESERVED_VARS = [RUN_ID_VAR, HUB_TOKEN_VAR]
 
 // Windows compares variable names ignoring case, so every check on names does too (names are ASCII by EnvName).
 export const sameEnvName = (a: string, b: string) => a.toUpperCase() === b.toUpperCase()
@@ -47,6 +50,25 @@ const Rule = Type.Object(
   },
   { additionalProperties: false },
 )
+
+// The integration hub (engines/hub/contract.ts). A client job type names the tool families its runs may call, the
+// highest risk (default read) and the publish-external tools a human allowed (job-types/service.ts refuses an agent
+// token that adds one, DR453); `serve: true` instead makes its runs the machine's hub process (hub/server.ts). Either
+// way each run gets its own hub token in DEVROUNDS_HUB_TOKEN, good only while that run is live.
+const HubSchema = Type.Object(
+  {
+    serve: Type.Optional(Type.Boolean()),
+    families: Type.Optional(
+      Type.Array(Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }), { maxItems: 20, uniqueItems: true }),
+    ),
+    max_risk: Type.Optional(OneOf('read', 'write-internal')),
+    allow_publish: Type.Optional(
+      Type.Array(Type.String({ pattern: '^[a-z][a-z0-9_]{0,63}$' }), { maxItems: 50, uniqueItems: true }),
+    ),
+  },
+  { additionalProperties: false },
+)
+export type JobTypeHub = { serve: boolean; families: string[]; max_risk: MaxRisk; allow_publish: string[] }
 
 const Environment = Type.Object(
   { provider: Type.String({ minLength: 1, maxLength: 100 }), mode: OneOf(...ENVIRONMENT_MODES) },
@@ -78,6 +100,7 @@ export const JobTypeFileSchema = Type.Object(
     job_env: Type.Optional(Type.Array(EnvName, { maxItems: 50 })),
     env_set: Type.Optional(EnvValues),
     secrets: Type.Optional(Type.Array(JobTypeSecretSchema, { maxItems: 20 })),
+    hub: Type.Optional(Type.Union([HubSchema, Type.Null()])),
     // MiB the job type is assumed to need until its key has 3 samples; the learned need takes over after that.
     // null is a def without one (a JobTypeDef is accepted back as a file).
     need_mb: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 1048576 }), Type.Null()])),
@@ -120,6 +143,37 @@ export type JobTypeDef = {
   environment: JobTypeEnvironment | null
   agent: AgentDef | null
   stall_s: number | null
+  hub: JobTypeHub | null
+}
+
+// What a schema cannot say about a hub block: client or server, families that exist, and allow_publish naming
+// publish-external tools of its own families.
+function findHubIssue(hub: Static<typeof HubSchema>): Issue | null {
+  if (hub.serve === true) {
+    // Empty lists and `read` are what withDefaults stores, so a stored definition checks again as it was written.
+    const extra = [
+      (hub.families ?? []).length > 0 && 'families',
+      (hub.max_risk ?? 'read') !== 'read' && 'max_risk',
+      (hub.allow_publish ?? []).length > 0 && 'allow_publish',
+    ].find((field) => field !== false)
+    return extra === undefined ? null : { path: `/hub/${extra}`, reason: 'a serving hub calls no tools of its own' }
+  }
+  const families = hub.families ?? []
+  if (families.length === 0) return { path: '/hub/families', reason: 'name the tool families its runs may call' }
+  const known = hubFamilies()
+  const unknown = families.findIndex((family) => !known.includes(family))
+  if (unknown !== -1) return { path: `/hub/families/${unknown}`, reason: `unknown family; one of: ${known.join(', ')}` }
+  for (const [i, name] of (hub.allow_publish ?? []).entries()) {
+    const family = families.find((listed) => name.startsWith(`${listed}_`))
+    if (family === undefined) return { path: `/hub/allow_publish/${i}`, reason: 'not a tool of a listed family' }
+    // A machine family has no provider in this build yet, so its tool names cannot be checked here.
+    if ((MACHINE_FAMILIES as readonly string[]).includes(family)) continue
+    const found = findHubTool(name)
+    if (found?.tool.risk !== 'publish-external') {
+      return { path: `/hub/allow_publish/${i}`, reason: found ? 'not a publish-external tool' : 'unknown tool' }
+    }
+  }
+  return null
 }
 
 // Schema first, then what a schema cannot say: a rule needs a condition (or it would swallow every failure), a
@@ -130,6 +184,11 @@ export function findJobTypeIssue(value: unknown): Issue | null {
   if (typeof environment === 'object' && environment !== null) {
     const wrong = Value.Errors(Environment, environment).First()
     if (wrong) return { path: `/environment${wrong.path}`, reason: wrong.message }
+  }
+  const hub = (value as { hub?: unknown } | null)?.hub
+  if (typeof hub === 'object' && hub !== null) {
+    const wrong = Value.Errors(HubSchema, hub).First()
+    if (wrong) return { path: `/hub${wrong.path}`, reason: wrong.message }
   }
   const first = Value.Errors(JobTypeFileSchema, value).First()
   if (first) return { path: first.path || '/', reason: first.message }
@@ -160,18 +219,22 @@ export function findJobTypeIssue(value: unknown): Issue | null {
       }
     }
   }
-  const isRunId = (name: string) => sameEnvName(name, RUN_ID_VAR)
-  const named = Object.keys(file.env_set ?? {}).find(isRunId)
+  const isReserved = (name: string) => RESERVED_VARS.some((reserved) => sameEnvName(name, reserved))
+  const named = Object.keys(file.env_set ?? {}).find(isReserved)
   if (named !== undefined) return { path: `/env_set/${named}`, reason: 'set by the executor' }
-  const listed = (file.job_env ?? []).findIndex(isRunId)
+  const listed = (file.job_env ?? []).findIndex(isReserved)
   if (listed !== -1) return { path: `/job_env/${listed}`, reason: 'set by the executor' }
+  if (file.hub) {
+    const issue = findHubIssue(file.hub)
+    if (issue) return issue
+  }
   const provider = file.environment?.provider
   if (provider !== undefined && !Object.hasOwn(ENVIRONMENT_PROVIDERS, provider)) {
     const known = Object.keys(ENVIRONMENT_PROVIDERS).join(', ')
     return { path: '/environment/provider', reason: `unknown provider; one of: ${known}` }
   }
   // A secret's variable is the vault's alone: another value of the same name would read as one variable.
-  const taken = [RUN_ID_VAR, ...Object.keys(file.env_set ?? {}), ...(file.job_env ?? [])]
+  const taken = [...RESERVED_VARS, ...Object.keys(file.env_set ?? {}), ...(file.job_env ?? [])]
   for (const [i, secret] of (file.secrets ?? []).entries()) {
     const as = secret.as ?? secretEnvName(secret.name)
     if (taken.some((name) => sameEnvName(name, as))) {
@@ -216,6 +279,14 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
     environment: file.environment ?? null,
     agent,
     stall_s: file.stall_s ?? null,
+    hub: file.hub
+      ? {
+          serve: file.hub.serve === true,
+          families: file.hub.families ?? [],
+          max_risk: file.hub.max_risk ?? 'read',
+          allow_publish: file.hub.allow_publish ?? [],
+        }
+      : null,
   }
 }
 

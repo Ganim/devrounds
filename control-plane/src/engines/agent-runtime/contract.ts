@@ -87,6 +87,9 @@ export type AgentLaunch = {
   maxBudgetUsd?: number
   systemPromptAppend?: string
   resultSchema?: Record<string, unknown>
+  // The machine's hub (engines/hub) when the job type has a client hub block: its MCP URL and the variable that holds
+  // the run's token. The runtime reads the token from its environment; it is never written into argv or a file.
+  hub?: { url: string; tokenVar: string }
 }
 
 /** Arguments after the job type's own command args, and values the run gets over the job type's env_set. */
