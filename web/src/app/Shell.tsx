@@ -23,6 +23,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   history: 'history',
   conventions: 'book-check',
   machines: 'server',
+  system: 'gauge',
   queues: 'list-ordered',
   jobs: 'briefcase',
   runs: 'activity',

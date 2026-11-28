@@ -9,6 +9,7 @@ import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
+import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type {
   CriterionView,
@@ -53,6 +54,9 @@ export type JobListJson = { jobs: Wire<JobSummary>[]; nextCursor: string | null 
 export type QueueJson = Wire<QueueView>
 // GET /api/machines adds whether the machine has a live session.
 export type MachineJson = Wire<MachineView> & { connected: boolean }
+// GET /api/system (machines/system.ts), each machine with whether it has a live session.
+export type SystemMachineJson = Wire<SystemMachine> & { connected: boolean }
+export type SystemJson = Omit<Wire<SystemView>, 'machines'> & { machines: SystemMachineJson[] }
 export type RunJson = Wire<RunView>
 // GET /runs/:id/logs: the cursor is a line seq.
 export type LogPageJson = { lines: LogLine[]; nextCursor: number | null }
@@ -133,6 +137,7 @@ export const endpoints = {
   checkCriterion: write<MutationJson>('POST', '/criteria/check'),
   addLink: write<MutationJson>('POST', '/links'),
   machines: get<MachineJson[]>('/api/machines', false),
+  system: get<SystemJson>('/api/system', false),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),
   signIn: post<unknown>('/api/auth/sign-in/email'),

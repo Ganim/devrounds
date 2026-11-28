@@ -11,6 +11,7 @@ export type RouteName =
   | 'history'
   | 'conventions'
   | 'machines'
+  | 'system'
   | 'queues'
   | 'jobs'
   | 'runs'
@@ -54,6 +55,7 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   // Here, not with the other P5-T13 pages below: the rail draws a group's entries together, in this order.
   findings: { pattern: '/findings', title: 'Findings', nav: { label: 'Findings', group: 'plan', phone: 'more' } },
   machines: { pattern: '/machines', title: 'Machines', nav: { label: 'Machines', group: 'operate', phone: 'bar' } },
+  system: { pattern: '/system', title: 'System', nav: { label: 'System', group: 'operate', phone: 'more' } },
   queues: { pattern: '/queues', title: 'Queues', nav: { label: 'Queues', group: 'operate', phone: 'more' } },
   jobs: { pattern: '/jobs', title: 'Jobs', nav: { label: 'Jobs', group: 'operate', phone: 'bar' } },
   runs: { pattern: '/runs', title: 'Runs', nav: { label: 'Runs', group: 'operate', phone: 'bar' } },

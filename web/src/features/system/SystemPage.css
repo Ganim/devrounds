@@ -1,0 +1,45 @@
+/* Layout of the System page only; colors and surfaces come from the primitives. */
+.sys-page {
+  display: grid;
+  gap: var(--space-8);
+}
+.sys-machine {
+  display: grid;
+  gap: var(--space-5);
+}
+.sys-machine__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.sys-machine__head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.sys-machine__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--space-5);
+}
+.sys-card {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+}
+.sys-card h3 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+.sys-card--wide {
+  grid-column: 1 / -1;
+}
+.sys-muted {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.sys-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}

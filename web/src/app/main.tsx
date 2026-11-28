@@ -23,6 +23,7 @@ import { QueuesPage } from '../features/queues/QueuesPage.tsx'
 import { RunPage } from '../features/runs/RunPage.tsx'
 import { RunsPage } from '../features/runs/RunsPage.tsx'
 import { SchedulesPage } from '../features/schedules/SchedulesPage.tsx'
+import { SystemPage } from '../features/system/SystemPage.tsx'
 import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
 import { matchRoute, type Route, type RouteName } from './routes.ts'
@@ -53,6 +54,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   history: () => <HistoryPage />,
   conventions: () => <ConventionsPage />,
   machines: () => <MachinesPage />,
+  system: () => <SystemPage />,
   queues: () => <QueuesPage />,
   jobs: () => <JobsPage />,
   runs: ({ query }) => <RunsPage filters={query} />,

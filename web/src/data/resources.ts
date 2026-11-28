@@ -77,6 +77,7 @@ export const useGateIndicators = (period: string) => useEndpoint('gateIndicators
 export const useBatches = (query: URLSearchParams) => useEndpoint('batches', {}, query)
 export const useBatch = (id: string) => useEndpoint('batch', { id })
 export const useSchedules = () => useEndpoint('schedules')
+export const useSystem = () => useEndpoint('system')
 
 // Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
 // verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.
