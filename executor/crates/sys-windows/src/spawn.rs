@@ -19,7 +19,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList, GetProcessId,
     EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -307,6 +307,25 @@ pub struct Child {
 }
 
 impl Child {
+    /// A process handle another process handed over
+    /// ([`crate::handoff::take_handle`]), checked to be process `pid` started
+    /// at `start_time`.
+    pub fn from_handle(handle: OwnedHandle, pid: u32, start_time: u64) -> io::Result<Self> {
+        // SAFETY: the handle is open; GetProcessId only reads it.
+        let actual = unsafe { GetProcessId(raw(&handle)) };
+        if actual != pid || creation_time(&handle)? != start_time {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the handle is not process {pid} started at {start_time}"),
+            ));
+        }
+        Ok(Self {
+            handle,
+            pid,
+            start_time,
+        })
+    }
+
     /// The process ID.
     pub fn pid(&self) -> u32 {
         self.pid

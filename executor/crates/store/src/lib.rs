@@ -23,6 +23,13 @@ use tokio::sync::{oneshot, watch};
 /// `outbox.seq` is AUTOINCREMENT so a seq is never reused once its row is
 /// acked and deleted: the control plane keeps the last applied seq per
 /// machine and treats anything at or below it as a duplicate.
+///
+/// Schema 2 adds `handover`: the runs an executor that is being upgraded
+/// left running for its successor, each with where its output was read to.
+/// Only the successor that took over reads it, once
+/// ([`Store::take_handover`]); every other start drops it, so a run in it
+/// without a successor is a crash orphan as before. A schema 1 binary
+/// opening a schema 2 file ignores the table.
 const SCHEMA: &str = "
 create table if not exists runs (
     run_id text primary key,
@@ -44,6 +51,16 @@ create table if not exists meta (
 );
 insert or ignore into meta (key, value) values ('schema', '1');
 create index if not exists outbox_run on outbox (json_extract(message, '$.event.run'));
+create table if not exists handover (
+    run_id text primary key,
+    pid integer not null,
+    start_time integer not null,
+    boot_id text not null,
+    run_dir text not null,
+    log_cursor text not null,
+    written_at text not null
+);
+update meta set value = '2' where key = 'schema' and value = '1';
 ";
 
 // Both name the run exactly as `outbox_run` indexes it: SQLite uses an
@@ -75,6 +92,17 @@ pub struct RunIdentity {
     pub pid: u32,
     pub start_time: u64,
     pub boot_id: String,
+}
+
+/// A run an executor handed to its successor on an upgrade: the leader it
+/// was following and how far its output was read (`log_cursor`, the run
+/// loop's JSON, opaque here).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedRun {
+    pub run_id: String,
+    pub identity: RunIdentity,
+    pub run_dir: PathBuf,
+    pub log_cursor: String,
 }
 
 type Failure = Box<dyn Error + Send + Sync>;
@@ -415,6 +443,82 @@ impl Store {
         self.call(move |connection| {
             connection.execute("delete from runs where run_id = ?1", params![run])?;
             Ok(())
+        })
+        .await
+    }
+
+    /// Replaces the hand-over record with `runs`, in one transaction.
+    pub async fn write_handover(&self, runs: Vec<HandedRun>) -> Result<(), DrError> {
+        let at = OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .map_err(|error| self.unusable(&error.to_string()))?;
+        self.call(move |connection| {
+            let trx = connection.transaction()?;
+            trx.execute("delete from handover", [])?;
+            for run in runs {
+                let run_dir = run
+                    .run_dir
+                    .to_str()
+                    .ok_or_else(|| format!("run dir {} is not UTF-8", run.run_dir.display()))?;
+                trx.execute(
+                    "insert into handover (run_id, pid, start_time, boot_id, run_dir, log_cursor, written_at)
+                     values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        run.run_id,
+                        run.identity.pid,
+                        run.identity.start_time,
+                        run.identity.boot_id,
+                        run_dir,
+                        run.log_cursor,
+                        at,
+                    ],
+                )?;
+            }
+            trx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The hand-over record, emptied in the same transaction: a run is
+    /// adopted by one successor at most, and a later start finds nothing.
+    pub async fn take_handover(&self) -> Result<Vec<HandedRun>, DrError> {
+        self.call(|connection| {
+            let trx = connection.transaction()?;
+            let runs = {
+                let mut statement = trx.prepare(
+                    "select run_id, pid, start_time, boot_id, run_dir, log_cursor from handover order by rowid",
+                )?;
+                let rows = statement.query_map([], |row| {
+                    Ok(HandedRun {
+                        run_id: row.get(0)?,
+                        identity: RunIdentity {
+                            pid: row.get(1)?,
+                            start_time: row.get(2)?,
+                            boot_id: row.get(3)?,
+                        },
+                        run_dir: PathBuf::from(row.get::<_, String>(4)?),
+                        log_cursor: row.get(5)?,
+                    })
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            trx.execute("delete from handover", [])?;
+            trx.commit()?;
+            Ok(runs)
+        })
+        .await
+    }
+
+    /// The store's schema version, `meta.schema`.
+    pub async fn schema_version(&self) -> Result<u32, DrError> {
+        self.call(|connection| {
+            let version: String = connection.query_row(
+                "select value from meta where key = 'schema'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(version.parse()?)
         })
         .await
     }

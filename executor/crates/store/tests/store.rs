@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use devrounds_core::{JobSpec, ProcessIdentity};
 use devrounds_protocol::{ClientMessage, RunEvent, decode_client};
-use devrounds_store::{RunIdentity, Store, StoredRun};
+use devrounds_store::{HandedRun, RunIdentity, Store, StoredRun};
 
 fn dir() -> tempfile::TempDir {
     tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir")
@@ -270,4 +270,37 @@ async fn a_file_that_is_not_a_database_is_dr550() {
     let error = Store::open(&path).await.err().expect("refused");
     assert_eq!(error.code, "DR550");
     assert_eq!(error.data["path"], path.display().to_string());
+}
+
+// A successor adopts only what the hand-over lists, once: a second take, or
+// a later start after a crash, must find nothing and leave the runs orphans.
+#[tokio::test]
+async fn a_schema_1_store_opens_as_2_and_its_handover_is_taken_once() {
+    let dir = dir();
+    let path = dir.path().join("executor.db");
+    drop(Store::open(&path).await.expect("open"));
+    // What a schema 1 binary left: the same tables, no handover, version 1.
+    let old = rusqlite::Connection::open(&path).expect("sqlite");
+    old.execute_batch("drop table handover; update meta set value = '1' where key = 'schema';")
+        .expect("downgrade");
+    drop(old);
+
+    let store = Store::open(&path).await.expect("reopen");
+    assert_eq!(store.schema_version().await.expect("version"), 2);
+    let handed = HandedRun {
+        run_id: "r1".to_owned(),
+        identity: RunIdentity {
+            pid: 42,
+            start_time: 133_000_000_000_000_000,
+            boot_id: "boot".to_owned(),
+        },
+        run_dir: dir.path().join("runs").join("r1"),
+        log_cursor: r#"{"stdout":12}"#.to_owned(),
+    };
+    store
+        .write_handover(vec![handed.clone()])
+        .await
+        .expect("write");
+    assert_eq!(store.take_handover().await.expect("take"), [handed]);
+    assert_eq!(store.take_handover().await.expect("take again"), []);
 }

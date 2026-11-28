@@ -29,6 +29,8 @@ pub mod console;
 #[allow(unsafe_code)]
 pub mod file;
 #[allow(unsafe_code)]
+pub mod handoff;
+#[allow(unsafe_code)]
 pub mod job;
 #[allow(unsafe_code)]
 pub mod proc;

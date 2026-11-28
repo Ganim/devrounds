@@ -77,6 +77,15 @@ impl Job {
         Ok(job)
     }
 
+    /// A job handle another process handed over
+    /// ([`crate::handoff::take_handle`]); an error unless it is a job this
+    /// process may query.
+    pub fn from_handle(handle: OwnedHandle) -> io::Result<Self> {
+        let job = Self(handle);
+        job.accounting()?;
+        Ok(job)
+    }
+
     /// PIDs of the processes in the job now; exited members are not listed.
     pub fn members(&self) -> io::Result<Vec<u32>> {
         let header = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
