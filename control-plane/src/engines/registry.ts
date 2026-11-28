@@ -1,13 +1,26 @@
 import { fail } from '../errors/error.ts'
 import { anthropicApi } from '../providers/anthropic-api/provider.ts'
 import { claudeCode } from '../providers/claude-code/provider.ts'
+import { github } from '../providers/github/provider.ts'
+import { linear } from '../providers/linear/provider.ts'
+import { sentry } from '../providers/sentry/provider.ts'
 import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider } from './agent-runtime/contract.ts'
+import {
+  familyOf,
+  HUB_CONTRACT,
+  HUB_ENGINES,
+  type HubProvider,
+  type HubTool,
+  MACHINE_FAMILIES,
+} from './hub/contract.ts'
 import { checkManifest } from './manifest.ts'
 
 // Every provider this build ships, registered here and nowhere else (P4 design §2.B 14): an engine asks the registry
 // for a provider by id, so the engine's code never imports one. Manifests are checked at load, so a bad one fails the
-// start, not a run. Other engines (secrets, the hub's) add their own list here.
+// start, not a run. Other engines (secrets, storage) add their own list here.
 const AGENT_RUNTIMES: AgentRuntimeProvider[] = [claudeCode, anthropicApi]
+// The hub's HTTP-API providers, which run in the control plane (engines/hub/contract.ts).
+const HUB_PROVIDERS: HubProvider[] = [linear, github, sentry]
 
 const agentRuntimes = new Map<string, AgentRuntimeProvider>()
 
@@ -34,4 +47,61 @@ export function findAgentRuntime(id: string): AgentRuntimeProvider | undefined {
 /** Ids of the registered agent runtimes, for a DR101 that lists them. */
 export function agentRuntimeIds(): string[] {
   return [...agentRuntimes.keys()].sort()
+}
+
+const hubProviders = new Map<string, HubProvider>()
+const hubTools = new Map<string, { provider: HubProvider; tool: HubTool }>()
+
+/**
+ * Adds a hub provider after checking (DR501) its manifest, that its id is a family no one else serves, that every
+ * tool is named `<id>_...`, and that the manifest's tools are exactly the provider's, with the same risks: the
+ * manifest is what the integrations page and the policy read, so it may not drift from the code.
+ */
+export function registerHubProvider(provider: HubProvider): void {
+  const engine = (provider.manifest as { engine?: unknown }).engine
+  if (!HUB_ENGINES.includes(engine as (typeof HUB_ENGINES)[number])) {
+    fail('DR501', { reason: `hub provider ${provider.manifest.id} names engine ${String(engine)}` })
+  }
+  const manifest = checkManifest(provider.manifest, engine as string, HUB_CONTRACT)
+  const id = manifest.id
+  if (hubProviders.has(id) || (MACHINE_FAMILIES as readonly string[]).includes(id)) {
+    fail('DR501', { reason: `hub family ${id} is registered twice` })
+  }
+  const declared = new Map(manifest.tools.map((entry) => [entry.name, entry.risk]))
+  if (declared.size !== provider.tools.length) {
+    fail('DR501', {
+      reason: `hub provider ${id} manifest lists ${declared.size} tools, the provider has ${provider.tools.length}`,
+    })
+  }
+  for (const tool of provider.tools) {
+    if (familyOf(tool.name) !== id || tool.name === id) {
+      fail('DR501', { reason: `hub tool ${tool.name} is not named ${id}_<verb>` })
+    }
+    if (declared.get(tool.name) !== tool.risk) {
+      fail('DR501', { reason: `hub tool ${tool.name} is not in provider ${id} manifest with risk ${tool.risk}` })
+    }
+  }
+  hubProviders.set(id, provider)
+  for (const tool of provider.tools) hubTools.set(tool.name, { provider, tool })
+}
+
+for (const provider of HUB_PROVIDERS) registerHubProvider(provider)
+
+/** The registered hub providers, by id. */
+export function listHubProviders(): HubProvider[] {
+  return [...hubProviders.values()].sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
+}
+
+export function findHubProvider(id: string): HubProvider | undefined {
+  return hubProviders.get(id)
+}
+
+/** The provider and definition of hub tool `name`, or undefined. */
+export function findHubTool(name: string): { provider: HubProvider; tool: HubTool } | undefined {
+  return hubTools.get(name)
+}
+
+/** Every family a job type's hub block may name: the providers' and the reserved machine ones. */
+export function hubFamilies(): string[] {
+  return [...hubProviders.keys(), ...MACHINE_FAMILIES].sort()
 }

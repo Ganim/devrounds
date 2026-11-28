@@ -6,6 +6,8 @@ import { type Redactor, type Resolved, redactor } from './redact.ts'
 // database (service.ts runRedactor) when their output arrives.
 const REMEMBERED_RUNS = 4096
 
+type Remembered = { resolved: readonly Resolved[]; minted: Resolved[]; redact: Redactor }
+
 /**
  * The control plane's vault: the KEK read once at start (main.ts), or none until `devrounds-admin kek init` or
  * `kek import`, in which case every operation that encrypts or decrypts answers DR505. It also remembers the values
@@ -14,7 +16,7 @@ const REMEMBERED_RUNS = 4096
  */
 export class Vault {
   readonly #kek: Kek | null
-  readonly #runs = new Map<string, Redactor>()
+  readonly #runs = new Map<string, Remembered>()
 
   constructor(kek: Kek | null) {
     this.#kek = kek
@@ -30,15 +32,28 @@ export class Vault {
 
   /** Remembers what run `runId` was given; values resolved again (a re-sent Offer) replace the earlier set. */
   remember(runId: string, resolved: readonly Resolved[]): void {
+    this.#store(runId, resolved, this.#runs.get(runId)?.minted ?? [])
+  }
+
+  /**
+   * Adds a value the control plane made for run `runId` (its hub token) to what is redacted from its output. Kept
+   * across `remember`: each Offer of a run mints its own token, and the executor may hold an earlier one.
+   */
+  rememberMinted(runId: string, value: Resolved): void {
+    const known = this.#runs.get(runId)
+    this.#store(runId, known?.resolved ?? [], [...(known?.minted ?? []), value])
+  }
+
+  remembered(runId: string): Redactor | undefined {
+    return this.#runs.get(runId)?.redact
+  }
+
+  #store(runId: string, resolved: readonly Resolved[], minted: Resolved[]): void {
     this.#runs.delete(runId)
-    this.#runs.set(runId, redactor(resolved))
+    this.#runs.set(runId, { resolved, minted, redact: redactor([...resolved, ...minted]) })
     if (this.#runs.size > REMEMBERED_RUNS) {
       const oldest = this.#runs.keys().next().value
       if (oldest !== undefined) this.#runs.delete(oldest)
     }
-  }
-
-  remembered(runId: string): Redactor | undefined {
-    return this.#runs.get(runId)
   }
 }

@@ -561,3 +561,81 @@ export function runRedactor(ctx: TenantCtx, vault: Vault, runId: string): Promis
     return redactor(resolved)
   })
 }
+
+export type ProviderSecretInput = {
+  name: string
+  provider: string
+  tool: string
+  runId: string
+  projectId: string
+  taskId: string | null
+  memberId: string
+}
+
+/**
+ * The value of secret `name` for a hub provider's call (engines/hub/calls.ts): the project's secret of that name in
+ * environment `default`, else the tenant-wide one (DR201 kind secret), granted to the provider (DR403 otherwise),
+ * recorded as a secret_uses row naming the run, the provider and the tool. The value stays in the control plane: it
+ * goes into the provider's request and nowhere else.
+ */
+export async function resolveProviderSecret(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  input: ProviderSecretInput,
+): Promise<Resolved> {
+  const row = await liveSecrets(trx)
+    .select(SECRET_COLUMNS)
+    .where('name', '=', input.name)
+    .where('environment', '=', 'default')
+    .where((eb) => eb.or([eb('project_id', '=', input.projectId), eb('project_id', 'is', null)]))
+    .orderBy(sql`project_id is null`)
+    .executeTakeFirst()
+  if (!row) fail('DR201', { kind: 'secret', key: input.name })
+  if (!(await isGranted(trx, row.id, { kind: 'provider', provider: input.provider }))) {
+    fail('DR403', { name: input.name, subject: `provider ${input.provider}` })
+  }
+  const value = (await decrypt(trx, vault, tenantId, row)).toString('utf8')
+  await trx
+    .insertInto('secret_uses')
+    .values({
+      tenant_id: tenantId,
+      secret_id: row.id,
+      version: row.version,
+      run_id: input.runId,
+      task_id: input.taskId,
+      member_id: input.memberId,
+      provider: input.provider,
+      tool: input.tool,
+    })
+    .execute()
+  return { name: input.name, value }
+}
+
+/**
+ * Which of `names` the run's project cannot use from `provider` right now: no live secret of that name (project or
+ * tenant-wide, environment default), or one not granted to the provider. For the integrations list; reads no value.
+ */
+export async function missingProviderSecrets(
+  trx: Trx,
+  provider: string,
+  names: readonly string[],
+  projectId: string | null,
+): Promise<string[]> {
+  const missing: string[] = []
+  for (const name of names) {
+    const row = await liveSecrets(trx)
+      .select('id')
+      .where('name', '=', name)
+      .where('environment', '=', 'default')
+      .where((eb) =>
+        projectId === null
+          ? eb('project_id', 'is', null)
+          : eb.or([eb('project_id', '=', projectId), eb('project_id', 'is', null)]),
+      )
+      .orderBy(sql`project_id is null`)
+      .executeTakeFirst()
+    if (!row || !(await isGranted(trx, row.id, { kind: 'provider', provider }))) missing.push(name)
+  }
+  return missing
+}

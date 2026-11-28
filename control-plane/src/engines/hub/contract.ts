@@ -1,0 +1,100 @@
+import type { Static, TObject } from '@sinclair/typebox'
+import type { MaxRisk, ToolRisk } from '../../db/schema.ts'
+import type { ProviderManifest } from '../manifest.ts'
+
+// The integration hub's provider contract (P4 design §2.B). A tool is a named operation an agent run calls over MCP
+// through its machine's hub process (hub/server.ts). Every tool belongs to a family, which is its provider's id and
+// the prefix of its name (`<family>_<verb>`), and declares a risk. A job type's `hub` block names the families its
+// runs may use, the highest risk, and the publish-external tools a human allowed (policy/hub.ts).
+//
+// Where a tool executes is the provider's `where`:
+// - `control-plane`: an HTTP-API provider. The hub forwards the call to `POST /api/hub/calls` and it runs here, with
+//   the vault value read through `io.secret`, so the stored credential never reaches a machine (§2.B 10). Every one
+//   of these ships today.
+// - `machine`: a provider that acts on the machine (browser, terminal, environment). It runs inside the hub process;
+//   none ships yet, MACHINE_FAMILIES reserves their names so job types can list them, and hub/server.ts has the slot
+//   (P4-T05 adds the browser). Such a call still needs the control plane's policy and audit before it runs.
+//
+// Adding a provider: a module under providers/<id>/ exporting a HubProvider, listed in engines/registry.ts. Its
+// manifest's `tools` must name exactly its tools with the same risks (the registry checks), and its `secrets` the
+// vault names `io.secret` may ask for; a human grants each to the provider (`devrounds secret grant <name> --provider
+// <id>`). Nothing outside providers/ names a vendor.
+
+export const HUB_CONTRACT = 1
+// The engines whose providers serve hub tools; a provider's manifest names one of them.
+export const HUB_ENGINES = ['issue-tracking', 'vcs', 'monitoring', 'messaging', 'mail-calendar'] as const
+// Families of machine-local tools no provider serves yet; a job type may already list them.
+export const MACHINE_FAMILIES = ['browser', 'terminal', 'environment'] as const
+// The variable a run gets its hub token in (secret_env), and the hub's fixed local address (AGENTS.md: fixed ports).
+export const HUB_TOKEN_VAR = 'DEVROUNDS_HUB_TOKEN'
+export const HUB_PORT = 4993
+export const HUB_MCP_URL = `http://127.0.0.1:${HUB_PORT}/mcp`
+
+export const RISKS: readonly ToolRisk[] = ['read', 'write-internal', 'publish-external']
+export const MAX_RISKS: readonly MaxRisk[] = ['read', 'write-internal']
+
+/** What the provider sent for one call, kept in hub_calls.requests: never a header, body or query. */
+export type ProviderRequest = { method: string; url: string; status: number | null; ms: number }
+
+export type HttpRequest = {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  url: string
+  headers?: Record<string, string>
+  // Sent as JSON.
+  body?: unknown
+}
+
+export type HttpAnswer = { status: number; body: unknown }
+
+/** What a tool reaches the world through. Everything a call does outside the control plane goes through here. */
+export type HubIo = {
+  // The provider's settings for the run's tenant (`config` checked against its configSchema, defaults filled).
+  config: Record<string, unknown>
+  // The value of vault secret `name` (one of the manifest's), granted to this provider; DR201 or DR403 otherwise.
+  // Each read is a secret_uses row naming the run, provider and tool.
+  secret(name: string): Promise<string>
+  // One HTTP request; JSON in and out, no redirects, a timeout and a size cap (engines/hub/http.ts). A status >= 400
+  // comes back as an answer, for the provider to turn into DR506 with what the service said.
+  http(request: HttpRequest): Promise<HttpAnswer>
+  // DR506 for this call, naming the provider and tool.
+  failure(reason: string): never
+}
+
+export type HubTool<Input extends TObject = TObject> = {
+  // `<family>_<verb>`, e.g. `tracker_get_issue` for family `tracker`.
+  name: string
+  risk: ToolRisk
+  // What the agent reads in tools/list: what the tool does and what it returns, in one or two sentences.
+  description: string
+  // Arguments, checked before `call` (DR101 at `/args/...`); also the MCP inputSchema.
+  input: Input
+  // The tool's answer: plain JSON, shaped to what an agent needs (not the service's whole payload).
+  call(args: Static<Input>, io: HubIo): Promise<unknown>
+}
+
+/** Keeps a tool's `call` typed by its own `input`, while the provider lists tools of any shape. */
+export function tool<Input extends TObject>(definition: HubTool<Input>): HubTool {
+  return definition as unknown as HubTool
+}
+
+export type HubProvider = {
+  manifest: ProviderManifest
+  where: 'control-plane'
+  // A tenant's settings (providers.config): no secret ever goes here, only names and addresses.
+  configSchema: TObject
+  defaults: Record<string, unknown>
+  // What a tenant's settings still lack before any tool can run (DR315), e.g. a required account name.
+  notReady?(config: Record<string, unknown>): string | null
+  tools: HubTool[]
+}
+
+/** True when `risk` is at most `max`; publish-external is never below a max (it needs allow_publish). */
+export function riskWithin(risk: ToolRisk, max: MaxRisk): boolean {
+  return risk !== 'publish-external' && RISKS.indexOf(risk) <= RISKS.indexOf(max)
+}
+
+/** The family a tool name belongs to: what comes before its first `_`. */
+export const familyOf = (toolName: string) => toolName.split('_', 1)[0] ?? toolName
+
+/** A tool as the integrations page and `provider list` show it. */
+export type ToolView = { name: string; risk: ToolRisk; description: string }

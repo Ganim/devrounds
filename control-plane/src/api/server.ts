@@ -21,10 +21,12 @@ import { agentRoutes } from './agent-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
+import { hubRoutes } from './hub-routes.ts'
 import { jobRoutes } from './job-routes.ts'
 import { liveRoutes } from './live-routes.ts'
 import { machineRoutes } from './machine-routes.ts'
 import { prefRoutes } from './pref-routes.ts'
+import { providerRoutes } from './provider-routes.ts'
 import { reportRoutes } from './report-routes.ts'
 import { projectRoutes } from './routes.ts'
 import { runRoutes } from './run-routes.ts'
@@ -34,8 +36,8 @@ import { viewRoutes } from './view-routes.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
-    // Set by the member auth hook on every /api/projects, /api/machines, /api/secrets and /api/system route; null
-    // elsewhere.
+    // Set by the member auth hook on every /api/projects, /api/machines, /api/secrets, /api/providers, /api/system and
+    // member /api/hub route; null elsewhere.
     owner: TokenOwner | null
   }
   interface FastifyInstance {
@@ -156,6 +158,8 @@ export function buildServer(opts: ServerOptions) {
   app.register(liveRoutes, { prefix: '/api/projects/:key', db: opts.db, live })
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions })
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
+  app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault })
+  app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
   app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })
   app.register(executorRoutes, {
     prefix: '/api/executor',
