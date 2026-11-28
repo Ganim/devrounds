@@ -10,6 +10,7 @@ import { getJobType, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { readRunLog } from '../runs/log-store.ts'
+import { retryRun } from '../runs/record.ts'
 import { unplacedReasons } from '../scheduler/placeable.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -131,6 +132,11 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
       // Seqs fit a JS number: the protocol refuses any past 2^53 (executor/protocol.ts).
       return { lines: page.lines, nextCursor: page.nextCursor === null ? null : Number(page.nextCursor) }
     },
+  )
+
+  // A person's retry of an ended run (runs/record.ts retryRun): the scheduler is woken at the commit.
+  app.post('/runs/:id/retry', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) => retryRun(ctx, request.params.id, request.params.key)),
   )
 
   app.post('/runs/:id/stop', { schema: { params: RunParams, headers: Headers } }, async (request, reply) => {

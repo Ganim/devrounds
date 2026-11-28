@@ -4,6 +4,7 @@ import { sql } from 'kysely'
 import { createToken } from '../auth/tokens.ts'
 import { recordCheck } from '../conventions/results.ts'
 import { decide, propose } from '../conventions/service.ts'
+import { submitGate } from '../gates/service.ts'
 import { putJobType } from '../job-types/service.ts'
 import { enqueueRun, submitBatch } from '../jobs/enqueue.ts'
 import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machines/pairing.ts'
@@ -51,7 +52,7 @@ async function setup() {
     const res = await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } })
     return { status: res.statusCode, body: res.json() }
   }
-  return { tenant, ctx, machineId, get }
+  return { tenant, ctx, machineId, token, get }
 }
 
 const enqueue = (ctx: Ctx, jobTypeKey: string, queueKey?: string) =>
@@ -250,6 +251,67 @@ test("another tenant's conventions indicators never appear", async () => {
   const hidden = await mine.get('/api/projects/hidden/indicators/conventions')
   assert.equal(hidden.status, 404)
   assert.equal(hidden.body.code, 'DR201')
+})
+
+test('gate and batch lists page newest first with job counts and stay in their tenant', async () => {
+  const mine = await setup()
+  const other = await setup()
+  const jobs = [{ ref: 'a', job_type: 'check', cwd: 'C:\\work' }]
+  const older = await submitBatch(mine.ctx, projectKey, { jobs })
+  const file = { key: 'pr', checks: [{ ref: 'lint', job_type: 'lint' }] }
+  const gate = await submitGate(mine.ctx, projectKey, { file, cwd: 'C:\\work', machine: 'build-01' })
+  await submitBatch(other.ctx, projectKey, { jobs })
+  await t.admin
+    .updateTable('job_batches')
+    .set({ created_at: sql<Date>`'2026-11-01 10:00:00+00'::timestamptz` })
+    .where('id', '=', older.id)
+    .execute()
+
+  const first = await mine.get(`/api/projects/${projectKey}/batches?limit=1`)
+  assert.deepEqual(
+    first.body.batches.map((b: { id: string; gate: unknown }) => [b.id, b.gate]),
+    [[gate.batch, { id: gate.id, key: 'pr' }]],
+  )
+  const rest = await mine.get(`/api/projects/${projectKey}/batches?limit=1&cursor=${first.body.nextCursor}`)
+  assert.deepEqual(
+    rest.body.batches.map((b: { id: string; jobs: { open: number }; gate: unknown }) => [b.id, b.jobs.open, b.gate]),
+    [[older.id, 1, null]],
+  )
+  assert.equal(rest.body.nextCursor, null)
+
+  const gates = await mine.get(`/api/projects/${projectKey}/gates?state=running`)
+  assert.deepEqual(
+    gates.body.gates.map((g: { id: string; machine: string; checks: { open: number } }) => [
+      g.id,
+      g.machine,
+      g.checks.open,
+    ]),
+    [[gate.id, 'build-01', 1]],
+  )
+  assert.deepEqual((await mine.get(`/api/projects/${projectKey}/gates?state=passed`)).body.gates, [])
+  assert.deepEqual((await other.get(`/api/projects/${projectKey}/gates`)).body.gates, [])
+})
+
+test("a retry of another project's run answers DR201", async () => {
+  const { ctx, token } = await setup()
+  await createProject(ctx, { key: 'side', name: 'Side' })
+  await putJobType(ctx, 'side', { key: 'check', command: { program: 'pnpm', args: ['check'] } })
+  const run = await enqueueRun(ctx, { projectKey: 'side', jobTypeKey: 'check', cwd: 'C:\\work' })
+  await t.admin
+    .updateTable('runs')
+    .set({ state: 'failed', finished_at: sql<Date>`now()` })
+    .where('id', '=', run.id)
+    .execute()
+  const retry = (key: string) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/projects/${key}/runs/${run.id}/retry`,
+      headers: { authorization: `Bearer ${token}` },
+    })
+  const wrong = await retry(projectKey)
+  assert.deepEqual([wrong.statusCode, wrong.json().code], [404, 'DR201'])
+  const right = await retry('side')
+  assert.deepEqual([right.statusCode, right.json().attempt, right.json().state], [200, 2, 'queued'])
 })
 
 test('job list shows dependsOn refs and the last run', async () => {

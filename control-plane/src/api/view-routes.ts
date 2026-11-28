@@ -1,11 +1,11 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import { type Kysely, sql } from 'kysely'
-import type { Database, JobState, RunState } from '../db/schema.ts'
+import type { Database, GateState, JobState, RunState } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import { gateIndicators } from '../gates/indicators.ts'
 import type { JobSummary } from '../jobs/enqueue.ts'
-import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
+import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { indicatorsNow, runIndicators } from '../runs/indicators.ts'
 import type { RunSummary } from '../runs/view.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -25,6 +25,7 @@ const RUN_STATES: RunState[] = [
   'skipped',
 ]
 const JOB_STATES: JobState[] = ['open', 'finished', 'failed', 'stopped', 'skipped']
+const GATE_STATES: GateState[] = ['running', 'passed', 'failed', 'cancelled']
 const Page = {
   cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   limit: Type.Integer({ minimum: 1, maximum: 100, default: 50 }),
@@ -201,6 +202,154 @@ export function listJobs(
   })
 }
 
+/** Jobs per job state (every state present, 0 when none); a job's state is its latest run's outcome (jobs/outcome.ts). */
+export type JobCounts = Record<JobState, number>
+
+// One row of GET /gates: the gate without its checks (GET /gates/:id lists them), its checks counted by job state.
+export type GateSummary = {
+  id: string
+  key: string
+  state: GateState
+  machine: string
+  cwd: string
+  headSha: string | null
+  dirty: boolean | null
+  batch: string
+  createdAt: Date
+  finishedAt: Date | null
+  wallMs: number | null
+  checks: JobCounts
+}
+
+// One row of GET /batches. `gate` is set for a batch a gate submitted; `createdBy` is the member's name.
+export type BatchSummary = {
+  id: string
+  createdAt: Date
+  createdBy: string
+  gate: { id: string; key: string } | null
+  jobs: JobCounts
+}
+
+async function jobCounts(trx: Trx, batchIds: string[]): Promise<Map<string, JobCounts>> {
+  const counts = new Map<string, JobCounts>()
+  for (const id of batchIds) counts.set(id, Object.fromEntries(JOB_STATES.map((s) => [s, 0])) as JobCounts)
+  if (batchIds.length === 0) return counts
+  const rows = await trx
+    .selectFrom('jobs')
+    .select((eb) => ['batch_id', 'state', eb.fn.countAll<string>().as('n')])
+    .where('batch_id', 'in', batchIds)
+    .groupBy(['batch_id', 'state'])
+    .execute()
+  for (const row of rows) {
+    const of = row.batch_id === null ? undefined : counts.get(row.batch_id)
+    if (of) of[row.state] = Number(row.n)
+  }
+  return counts
+}
+
+/** Gates of the project, newest first. */
+export function listGates(
+  ctx: TenantCtx,
+  projectKey: string,
+  q: { state?: GateState; key?: string; cursor?: string; limit: number },
+): Promise<{ gates: GateSummary[]; nextCursor: string | null }> {
+  const cursor = decodeCursor(q.cursor)
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const rows = await trx
+      .selectFrom('gates as g')
+      .innerJoin('machines as m', 'm.id', 'g.machine_id')
+      .select([
+        'g.id',
+        'g.key',
+        'g.state',
+        'm.name as machine',
+        'g.cwd',
+        'g.head_sha',
+        'g.dirty',
+        'g.batch_id',
+        'g.created_at',
+        'g.finished_at',
+        micros('g.created_at').as('us'),
+      ])
+      .where('g.project_id', '=', project.id)
+      .$if(q.state !== undefined, (query) => query.where('g.state', '=', q.state as GateState))
+      .$if(q.key !== undefined, (query) => query.where('g.key', '=', q.key as string))
+      .$if(cursor !== null, (query) => query.where(before('g.created_at', 'g.id', cursor as Cursor)))
+      .orderBy('g.created_at', 'desc')
+      .orderBy('g.id', 'desc')
+      .limit(q.limit + 1)
+      .execute()
+    const { page, nextCursor } = paged(rows, q.limit)
+    const counts = await jobCounts(
+      trx,
+      page.map((g) => g.batch_id),
+    )
+    return {
+      gates: page.map((g) => ({
+        id: g.id,
+        key: g.key,
+        state: g.state,
+        machine: g.machine,
+        cwd: g.cwd,
+        headSha: g.head_sha,
+        dirty: g.dirty,
+        batch: g.batch_id,
+        createdAt: g.created_at,
+        finishedAt: g.finished_at,
+        wallMs: g.finished_at ? g.finished_at.getTime() - g.created_at.getTime() : null,
+        checks: counts.get(g.batch_id) as JobCounts,
+      })),
+      nextCursor,
+    }
+  })
+}
+
+/** Batches of the project, from `batch submit` and from gates, newest first. */
+export function listBatches(
+  ctx: TenantCtx,
+  projectKey: string,
+  q: { cursor?: string; limit: number },
+): Promise<{ batches: BatchSummary[]; nextCursor: string | null }> {
+  const cursor = decodeCursor(q.cursor)
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const rows = await trx
+      .selectFrom('job_batches as b')
+      .innerJoin('members as mb', 'mb.id', 'b.created_by')
+      .leftJoin('gates as g', 'g.batch_id', 'b.id')
+      .select([
+        'b.id',
+        'b.created_at',
+        'mb.name as created_by',
+        'g.id as gate_id',
+        'g.key as gate_key',
+        micros('b.created_at').as('us'),
+      ])
+      .where('b.project_id', '=', project.id)
+      .$if(cursor !== null, (query) => query.where(before('b.created_at', 'b.id', cursor as Cursor)))
+      .orderBy('b.created_at', 'desc')
+      .orderBy('b.id', 'desc')
+      .limit(q.limit + 1)
+      .execute()
+    const { page, nextCursor } = paged(rows, q.limit)
+    const counts = await jobCounts(
+      trx,
+      page.map((b) => b.id),
+    )
+    return {
+      batches: page.map((b) => ({
+        id: b.id,
+        createdAt: b.created_at,
+        createdBy: b.created_by,
+        gate: b.gate_id === null || b.gate_key === null ? null : { id: b.gate_id, key: b.gate_key },
+        jobs: counts.get(b.id) as JobCounts,
+      })),
+      nextCursor,
+    }
+  })
+}
+
 // Read-only lists and indicators for the operational view, `devrounds run list` and `devrounds indicators`. Queues,
 // a run and its log page are on the routes of job-routes.ts and run-routes.ts.
 export const viewRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (app, { db }) => {
@@ -229,6 +378,34 @@ export const viewRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = a
       },
     },
     (request) => listJobs(memberCtx(db, request), request.params.key, request.query),
+  )
+
+  app.get(
+    '/gates',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object(
+          { state: Type.Optional(oneOf(GATE_STATES)), gate: Type.Optional(Key), ...Page },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) => {
+      const { state, gate, cursor, limit } = request.query
+      return listGates(memberCtx(db, request), request.params.key, { state, key: gate, cursor, limit })
+    },
+  )
+
+  app.get(
+    '/batches',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({ ...Page }, { additionalProperties: false }),
+      },
+    },
+    (request) => listBatches(memberCtx(db, request), request.params.key, request.query),
   )
 
   app.get(

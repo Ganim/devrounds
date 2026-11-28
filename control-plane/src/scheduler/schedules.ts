@@ -34,6 +34,11 @@ export type ScheduleSettings = Static<typeof ScheduleSettings>
 export type ScheduleView = {
   key: string
   jobType: string
+  // The definition PUT /schedules/:schedule replaces, so a caller can send it back with one field changed (the web
+  // view's pause and resume). `machine` null: any machine.
+  cwd: string
+  queue: string
+  machine: string | null
   every: number | null
   // HH:MM in the tenant time zone.
   dailyAt: string | null
@@ -247,10 +252,15 @@ async function scheduleViews(trx: Trx, projectId: string, onlyKey?: string): Pro
     .selectFrom('schedules as s')
     .innerJoin('job_types as jt', 'jt.id', 's.job_type_id')
     .innerJoin('tenants as t', 't.id', 's.tenant_id')
+    .innerJoin('queues as q', 'q.id', 's.queue_id')
+    .leftJoin('machines as m', 'm.id', 's.machine_id')
     .leftJoin('jobs as j', 'j.id', 's.last_job_id')
     .select([
       's.key',
       'jt.key as job_type',
+      's.cwd',
+      'q.key as queue',
+      'm.name as machine',
       's.every_s',
       's.daily_at',
       's.enabled',
@@ -265,6 +275,9 @@ async function scheduleViews(trx: Trx, projectId: string, onlyKey?: string): Pro
   return (await query.execute()).map((row) => ({
     key: row.key,
     jobType: row.job_type,
+    cwd: row.cwd,
+    queue: row.queue,
+    machine: row.machine,
     every: row.every_s,
     dailyAt: row.daily_at === null ? null : row.daily_at.slice(0, 5),
     enabled: row.enabled,

@@ -71,11 +71,13 @@ export function createRun(
  * the job open again. Only an ended run is retried; the job type's max_attempts bounds automatic retries only. A job
  * pinned to a revoked machine answers DR201 for the machine, as a new pin to it would (jobs/enqueue.ts): no claim
  * would ever take the run. The job's skipped dependents open again too (reopenDependents), unless a dependency of the
- * job is still red: then the new run is skipped at once, naming that dependency, and nothing reopens.
+ * job is still red: then the new run is skipped at once, naming that dependency, and nothing reopens. With
+ * `projectKey`, a run of another project answers DR201 as if it did not exist (POST /runs/:id/retry).
  */
-export async function retryRun(ctx: Ctx, runId: string): Promise<RunView> {
+export async function retryRun(ctx: Ctx, runId: string, projectKey?: string): Promise<RunView> {
   requireRunId(runId)
   return run(ctx, async (trx) => {
+    if (projectKey !== undefined) await loadRunView(trx, runId, projectKey)
     const previous = await trx
       .selectFrom('runs as r')
       .innerJoin('jobs as j', 'j.id', 'r.job_id')
