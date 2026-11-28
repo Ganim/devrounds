@@ -29,9 +29,9 @@ The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch
 
 - `pnpm typecheck`: ok.
 - `pnpm lint` (biome): no issues.
-- `pnpm test` on `devrounds_test_p4_t01`: 595/595 pass (after the rebase onto main).
-- `cargo build --release --workspace`: ok. `cargo test --workspace`: 274 passed, 0 failed. `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`: clean.
-- `pnpm e2e` (`node scripts/e2e/executor.e2e.ts`, `DEVROUNDS_E2E_PORT=4995`, private DB): PASS, again after the rebase (secret and lane stages both green).
+- `pnpm test` on `devrounds_test_p4_t01`: 612/612 pass (after the rebase onto main with P4-T03).
+- `cargo build --release --workspace`: ok. `cargo test --workspace`: 277 passed, 0 failed. `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`: clean.
+- `pnpm e2e` (`node scripts/e2e/executor.e2e.ts`, `DEVROUNDS_E2E_PORT=4995`, private DB): PASS after each rebase, last on main with P4-T03 (230 s; secret and lane stages green).
 - Not run, per the brief: `devrounds gate run`.
 
 ## Decisions
@@ -40,6 +40,7 @@ The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch
 - An extra positional on a `secret` CLI command is refused without echoing it, so a value typed on the command line is never printed back.
 - Base64 matches only the alignment-independent core, so one or two padding characters can stay beside the marker (`[secret:x]Q=`). They reveal at most a few bits.
 - The P4-T12 environment probe runs with the run's environment, secrets included, so the executor redacts its reading (output and error) before RunStarted. An output that stops being JSON once redacted is dropped. The control plane keeps only the reduced lane and does not redact it a second time.
+- Agent runs (P4-T03): the runtime's manifest `secrets` are asked for after the job type's, each as `{name, as ?? NAME_IN_CAPS, environment default, provider}`, and need a grant to the provider (DR403 `provider <id>` otherwise); the use row names the provider. Precedence rule (`runSecretWants`, runs/dispatch.ts): the executor sets secret variables last, over the machine allowlist only (design §2.A 6); a secret never replaces a variable the Offer sets (job type env_set, job env, the runtime's env such as DEVROUNDS_PROJECT, DEVROUNDS_RUN_ID) and two secrets never share one. Either is a refusal before any value is decrypted (failed, class environment), not a silent override. Agent events read from a segment go through the same control-plane redactor as the stored segment.
 - `orphan_segment_event` (output recovered after an executor restart) has no secrets in memory, so only the control-plane fence redacts it.
 
 ## Leftovers and risks
@@ -50,5 +51,6 @@ The job type field `secrets: [{name, as, environment?}]` is resolved at dispatch
 - After a control-plane restart, `runRedactor` rebuilds from `secret_uses` with the current version only. Output from a run that used a since-rotated or removed secret is not redacted by the control-plane fence; the executor fence already ran.
 - The run's raw output files and the executor's local segments hold unredacted output on the executor's disk until they are acked and reaped. Redaction happens when lines are read for steps and the tail, and at shipment. The e2e found no canary in `executor.db*` or `logs/*` after the run, but the window exists while the run is live.
 - `secret-env` rides the executor WebSocket. P6 needs TLS before any non-local executor negotiates it.
-- P4-T03 (0032/0033, protocol FEATURES, Hello fixture, executor) lands before this branch; expect another rebase on the same files.
+- Rebased onto main after P4-T03 (agent runtime, 0032/0033, `stall`). Protocol features now end `environment, stall, secret-env`.
+- `run_results` (what an agent reports with `devrounds run result`) arrive through the API, not the log path, and are not redacted. An agent that holds an env-injected value could report it there; P4-T02 or a follow-up should pass reported data through the run's redactor.
 - The private test DB holds stale machines and runs from earlier unit tests. The e2e logs many "offer expired" warnings from them, which crowd the "last 100 warnings" dump on failure. This is cosmetic.
