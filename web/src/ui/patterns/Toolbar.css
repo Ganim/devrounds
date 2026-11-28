@@ -1,0 +1,7 @@
+.dr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-5) var(--space-7);
+  min-width: 0;
+}

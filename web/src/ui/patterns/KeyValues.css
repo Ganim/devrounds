@@ -1,0 +1,27 @@
+.dr-kv {
+  margin: 0;
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  font-size: var(--text-md);
+}
+.dr-kv__row {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) minmax(0, 1fr);
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: var(--hair) solid var(--border);
+}
+.dr-kv__row:last-child {
+  border-bottom: 0;
+}
+.dr-kv dt {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dr-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}

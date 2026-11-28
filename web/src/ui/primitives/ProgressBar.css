@@ -18,6 +18,13 @@
 .dr-bar__fill--toned {
   background: var(--tone);
 }
+.dr-bar__fill--rest {
+  background: var(--surface-3);
+}
+/* In a table cell a bar would shrink to nothing beside wide text columns. */
+.dr-table .dr-bar {
+  min-width: 140px;
+}
 /* A gap between stacked segments, so two neighbours of close hues stay apart. */
 .dr-bar__fill + .dr-bar__fill {
   margin-left: 1px;

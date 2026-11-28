@@ -1,0 +1,36 @@
+.dr-graph {
+  height: 380px;
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  overflow: hidden;
+  /* React Flow's own variables, pointed at tokens so the canvas follows the theme. */
+  --xy-edge-stroke-default: var(--text-dim);
+  --xy-background-pattern-dots-color-default: var(--border-strong);
+  --xy-attribution-background-color-default: transparent;
+}
+.dr-graph > .dr-spinner-wrap {
+  margin: var(--space-6);
+}
+.dr-graph .react-flow__node.dr-graph__node {
+  padding: var(--space-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  text-align: center;
+}
+.dr-graph .react-flow__node.dr-graph__node--solid {
+  background: var(--tone);
+  color: var(--on-state);
+}
+.dr-graph .react-flow__node.dr-graph__node--soft {
+  background: color-mix(in srgb, var(--tone) 14%, var(--panel));
+  color: var(--text);
+}
+.dr-graph .react-flow__node.dr-graph__node--ghost {
+  background: var(--panel);
+  border: var(--hair) dashed var(--text-dim);
+  color: var(--text-muted);
+}

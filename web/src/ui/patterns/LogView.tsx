@@ -9,7 +9,7 @@ const OVERSCAN = 30
 /**
  * Process output, windowed: only the lines in view (plus a margin) are in the DOM, so a run with 100k lines scrolls
  * as smoothly as one with 100. While the reader is at the bottom it follows new lines (tail); scrolling up stops
- * following until they come back down.
+ * following until they come back down. `height` is the most it grows to; a short log takes only its lines.
  */
 export function LogView({
   lines,
@@ -40,7 +40,7 @@ export function LogView({
       className="dr-log"
       role="log"
       aria-label={label}
-      style={{ height }}
+      style={{ maxHeight: height }}
       onScroll={(event) => {
         const el = event.currentTarget
         setTop(el.scrollTop)

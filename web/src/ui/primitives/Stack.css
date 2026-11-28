@@ -1,0 +1,19 @@
+.dr-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dr-stack--xs {
+  gap: 2px;
+}
+.dr-stack--sm {
+  gap: var(--space-2);
+}
+.dr-stack--md {
+  gap: var(--space-5);
+}
+.dr-stack--lg {
+  gap: var(--space-8);
+}

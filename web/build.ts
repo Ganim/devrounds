@@ -24,23 +24,29 @@ const page = (title: string, name: string) => `<!doctype html>
 </html>
 `
 
-const bundle = (entry: string, name: string) =>
-  build({
-    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
-    outfile: `${dist}${name}.js`,
-    bundle: true,
-    format: 'esm',
-    target: 'es2022',
-    jsx: 'automatic',
-    minify: true,
-    sourcemap: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
-  })
-
+// splitting: code behind a dynamic import (the graph pattern: React Flow and dagre) goes to its own chunk under
+// chunks/ and loads on first use, so the first paint does not wait for it (P5 design §3 call 13). CSS stays one file
+// per entry (app.css, gallery.css): a lazy module imports no CSS; ui/patterns/Graph.tsx, loaded eagerly, imports the
+// graph styles.
 await rm(dist, { recursive: true, force: true })
 await mkdir(dist, { recursive: true })
-// gallery: every primitive and pattern in both themes, no data (ui/gallery.tsx); a separate bundle, so the app's
-// does not grow.
-await Promise.all([bundle('./src/app/main.tsx', 'app'), bundle('./src/ui/gallery.tsx', 'gallery')])
+// gallery: every primitive and pattern in both themes, no data (ui/gallery.tsx); its own entry, so the app's code
+// does not grow (shared modules land in a shared chunk).
+await build({
+  entryPoints: {
+    app: fileURLToPath(new URL('./src/app/main.tsx', import.meta.url)),
+    gallery: fileURLToPath(new URL('./src/ui/gallery.tsx', import.meta.url)),
+  },
+  outdir: dist,
+  chunkNames: 'chunks/[name]-[hash]',
+  splitting: true,
+  bundle: true,
+  format: 'esm',
+  target: 'es2022',
+  jsx: 'automatic',
+  minify: true,
+  sourcemap: true,
+  define: { 'process.env.NODE_ENV': '"production"' },
+})
 await writeFile(`${dist}index.html`, page('DevRounds', 'app'))
 await writeFile(`${dist}gallery.html`, page('DevRounds UI gallery', 'gallery'))

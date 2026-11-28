@@ -3,7 +3,8 @@ import { cx } from '../cx.ts'
 import './tone.css'
 import './ProgressBar.css'
 
-export type BarSegment = { key: string; value: number; tone: Tone; title?: string }
+/** `rest` is the part not started (todo): a plain surface, not a state color. */
+export type BarSegment = { key: string; value: number; tone: Tone | 'rest'; title?: string }
 
 /**
  * A thin bar. `value` (0..1) draws one fill: no tone = progress, always blue to cyan ("how far along"; cx-env keeps
@@ -31,7 +32,10 @@ export function ProgressBar({
           s.value > 0 ? (
             <span
               key={s.key}
-              className={`dr-bar__fill dr-bar__fill--toned dr-tone-${s.tone}`}
+              className={cx(
+                'dr-bar__fill',
+                s.tone === 'rest' ? 'dr-bar__fill--rest' : `dr-bar__fill--toned dr-tone-${s.tone}`,
+              )}
               style={{ width: `${(100 * s.value) / total}%` }}
               title={s.title}
             />

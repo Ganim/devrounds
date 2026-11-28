@@ -1,0 +1,10 @@
+.dr-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dr-text--muted {
+  color: var(--text-muted);
+}
+.dr-text--small {
+  font-size: var(--text-sm);
+}

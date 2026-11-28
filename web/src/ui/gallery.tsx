@@ -8,6 +8,7 @@ import {
   Bubble,
   Button,
   Card,
+  CodeBlock,
   Combobox,
   ComposerShell,
   Dialog,
@@ -15,17 +16,20 @@ import {
   EmptyState,
   ErrorBox,
   Field,
+  Graph,
   Icon,
   IconButton,
   Input,
   Kanban,
   type KanbanColumn,
+  KeyValues,
   ListCard,
   Loading,
   LogView,
   Menu,
   Mono,
   Pager,
+  Section as PageSection,
   Popover,
   ProgressBar,
   Ring,
@@ -33,14 +37,17 @@ import {
   Select,
   SortableList,
   Spinner,
+  Stack,
   StatStrip,
   Table,
+  Text,
   Textarea,
   ThemeToggle,
   Thread,
   Time,
   ToastProvider,
   Toggle,
+  Toolbar,
   Tooltip,
   useToast,
 } from './index.ts'
@@ -394,9 +401,69 @@ function Samples() {
           <Pager page={2} next="cursor" onNewer={() => {}} onOlder={() => {}} />
         </div>
       </Section>
+      <Section title="Page layout: Section, Toolbar, Stack, Text, CodeBlock, KeyValues">
+        <div className="g-stack">
+          <PageSection
+            title={
+              <>
+                Proposal 4 <Badge tone="info">proposed</Badge>
+              </>
+            }
+            meta="Proposed by agent for P5-T12, based on version 3."
+            actions={<Button size="sm">Refresh</Button>}
+          >
+            <Toolbar label="Filters">
+              <Field label="State">
+                {({ id }) => <Select id={id} size="sm" options={[{ value: '', label: 'any' }, ...SAMPLE_STATES]} />}
+              </Field>
+              <Field label="Job type">{({ id }) => <Input id={id} placeholder="any" />}</Field>
+            </Toolbar>
+            <Stack gap="sm">
+              <Text>Approve with a human token:</Text>
+              <CodeBlock>devrounds conventions approve 4 --project devrounds</CodeBlock>
+              <CodeBlock tone="danger">check failed: 2 rules broke</CodeBlock>
+              <Text muted small>
+                Against version 3: 1 added, 0 removed, 2 changed.
+              </Text>
+            </Stack>
+            <KeyValues
+              label="Timeline"
+              items={[
+                { key: 'queued', label: 'Queued', value: '2026-11-28 10:02' },
+                { key: 'started', label: 'Started', value: '2026-11-28 10:03' },
+                { key: 'finished', label: 'Finished', value: '' },
+              ]}
+            />
+          </PageSection>
+        </div>
+      </Section>
+      <Section title="Graph (lazy)">
+        <div className="g-stack">
+          <Graph
+            label="Sample dependencies"
+            nodes={[
+              ...TASKS.map((t) => ({
+                id: t.key,
+                label: `${t.key}  ${t.title}`,
+                tone: taskTone(t.state),
+                fill: t.state === 'todo' ? ('soft' as const) : ('solid' as const),
+              })),
+              { id: 'P4-T03', label: 'P4-T03 (other phase)', fill: 'ghost' as const },
+            ]}
+            edges={[
+              { from: 'P5-T06', to: 'P5-T07' },
+              { from: 'P5-T06', to: 'P5-T08' },
+              { from: 'P4-T03', to: 'P5-T08' },
+              { from: 'P5-T08', to: 'P5-T09' },
+            ]}
+          />
+        </div>
+      </Section>
     </>
   )
 }
+
+const SAMPLE_STATES = ['queued', 'running', 'failed'].map((s) => ({ value: s, label: s }))
 
 // The page shows both themes anyway, so the sample only flips its own icon.
 function SampleThemeToggle() {
