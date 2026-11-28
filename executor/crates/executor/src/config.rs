@@ -4,6 +4,7 @@
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use devrounds_core::DrError;
 use devrounds_sys_windows::security::{self, Problem};
@@ -202,6 +203,21 @@ impl HomeLock {
             Ok(HomeLock { _file: file })
         })
         .await
+    }
+
+    /// [`HomeLock::acquire`], retried while another process holds the lock,
+    /// for at most `wait`: a successor taking over waits for the old `run`
+    /// to exit after the hand-over.
+    pub async fn acquire_waiting(home: &Path, wait: Duration) -> Result<HomeLock, DrError> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            match Self::acquire(home).await {
+                Err(error) if error.code == "DR352" && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                done => return done,
+            }
+        }
     }
 }
 

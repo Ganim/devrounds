@@ -23,12 +23,14 @@ use std::{
     io::{self, PipeReader, Read, Write},
     os::windows::io::AsHandle,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use devrounds_sys_windows::spawn::{self, CreationFlags, Spawn, Stdio, Stream};
+
+use crate::handover::{HANDOVER_EXIT, TAKE_OVER_ARG};
 
 /// The first restart delay, and the one after a healthy uptime.
 pub const FIRST_DELAY: Duration = Duration::from_secs(1);
@@ -60,16 +62,40 @@ pub fn next_delay(previous: Option<Duration>, uptime: Duration) -> Duration {
 }
 
 /// Runs `exe run --supervised` for good, restarting it with [`next_delay`],
-/// until it exits with [`AUTH_EXIT`]: then it logs why and parks. Returns
-/// only when the log directory cannot be created.
-pub fn supervise(exe: &Path, logs: &Path) -> io::Result<Infallible> {
+/// until it exits with [`AUTH_EXIT`]: then it logs why and parks. A `run`
+/// that exits with [`HANDOVER_EXIT`] handed its runs to a successor with a
+/// supervisor of its own, so this process exits too. With `take_over` this
+/// is that successor supervisor: the first `run` takes the runs over, and if
+/// it fails while the old supervisor still holds `supervise.lock` (the old
+/// `run` goes on), this process exits instead of crash looping beside it.
+/// Returns only when the log directory cannot be created.
+pub fn supervise(
+    exe: &Path,
+    logs: &Path,
+    take_over: Option<Arc<OnceLock<File>>>,
+) -> io::Result<Infallible> {
     fs::create_dir_all(logs)?;
     let log = Arc::new(DailyLog::new(logs.to_path_buf(), MAX_LOG_BYTES));
     log.line(&format!("supervisor started (pid {})", std::process::id()));
     let mut delay = None;
+    let mut take_over = take_over;
     loop {
         let started = Instant::now();
-        let exited = run_once(exe, &log);
+        let successor = take_over.take();
+        let exited = run_once(exe, &log, successor.is_some());
+        if matches!(exited, Ok(HANDOVER_EXIT)) {
+            log.line(&format!(
+                "run handed its runs to a successor executor after {} s; this supervisor exits",
+                started.elapsed().as_secs()
+            ));
+            std::process::exit(0);
+        }
+        if successor.is_some_and(|lock| lock.get().is_none()) {
+            log.line(
+                "the take-over failed and the old supervisor still runs; this supervisor exits",
+            );
+            std::process::exit(0);
+        }
         let uptime = started.elapsed();
         if matches!(exited, Ok(AUTH_EXIT)) {
             log.line(&format!(
@@ -96,6 +122,28 @@ pub fn supervise(exe: &Path, logs: &Path) -> io::Result<Infallible> {
     }
 }
 
+/// For the successor supervisor of an upgrade: takes `supervise.lock` on a
+/// thread as soon as the old supervisor exits, and keeps it in the returned
+/// cell for the life of this process. Until then the old supervisor's lock
+/// keeps the task's trigger from starting a third one.
+pub fn lock_supervisor_later(home: &Path) -> Arc<OnceLock<File>> {
+    let cell = Arc::new(OnceLock::new());
+    let (home, held) = (home.to_path_buf(), Arc::clone(&cell));
+    thread::spawn(move || {
+        loop {
+            match lock_supervisor(&home) {
+                Ok(Some(lock)) => {
+                    let _ = held.set(lock);
+                    return;
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(100)),
+                Err(_) => thread::sleep(Duration::from_secs(1)),
+            }
+        }
+    });
+    cell
+}
+
 /// Takes `<home>/supervise.lock`, held while the file lives; `None` when
 /// another supervisor holds it. Stopping the task ends only its conhost, so
 /// the task's next trigger starts a `supervise` beside the running one; that
@@ -114,15 +162,19 @@ pub fn lock_supervisor(home: &Path) -> io::Result<Option<File>> {
     }
 }
 
-/// Starts `run` and waits for it; its exit code.
-fn run_once(exe: &Path, log: &Arc<DailyLog>) -> io::Result<u32> {
+/// Starts `run` (as the successor of an upgrade with `take_over`) and waits
+/// for it; its exit code.
+fn run_once(exe: &Path, log: &Arc<DailyLog>, take_over: bool) -> io::Result<u32> {
     let program = exe.to_str().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "the executor path is not Unicode",
         )
     })?;
-    let line = format!("{} run {SUPERVISED_ARG}", spawn::quote_arg(program));
+    let mut line = format!("{} run {SUPERVISED_ARG}", spawn::quote_arg(program));
+    if take_over {
+        line.push_str(&format!(" {TAKE_OVER_ARG}"));
+    }
     let (stdin_read, stdin_write) = spawn::pipe()?;
     let (output_read, output_write) = spawn::pipe()?;
     let child = spawn::spawn(&Spawn {

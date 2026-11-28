@@ -369,3 +369,11 @@ A process still holds {path}: the installed executor itself when `service uninst
 ### Fix
 
 Sign {path} with the code-signing certificate this machine trusts (Set-AuthenticodeSignature), then install again. An antivirus may delete an unsigned executor once it is installed, leaving the service with nothing to run; pass --unsigned only where none does.
+
+## DR554
+
+Hand-over refused: {reason}.
+
+### Fix
+
+Fix what {reason} names and run `devrounds-executor upgrade` again; until its runs are handed, the running executor keeps them. An executor older than hand-over cannot hand its runs over: replace it once with `service install` while no run is running.

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 mod serve;
 
 const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run | supervise \
-                     | service install [--unsigned]|uninstall | version";
+                     | service install [--unsigned]|uninstall | upgrade <binary> [--unsigned] | version";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -36,16 +36,38 @@ fn main() -> ExitCode {
         #[cfg(windows)]
         Some("pair") => pair(args.collect()),
         #[cfg(windows)]
-        Some("run") => match (args.next(), args.next()) {
-            (None, _) => run(),
-            (Some(flag), None) if flag == devrounds_executor::supervise::SUPERVISED_ARG => {
+        Some("run") => {
+            let (mut supervised, mut take_over) = (false, false);
+            for arg in args {
+                if arg == devrounds_executor::supervise::SUPERVISED_ARG && !supervised {
+                    supervised = true;
+                } else if arg == devrounds_executor::handover::TAKE_OVER_ARG && !take_over {
+                    take_over = true;
+                } else {
+                    return usage();
+                }
+            }
+            if supervised {
                 devrounds_executor::supervise::exit_with_supervisor();
-                run()
+            }
+            run(take_over)
+        }
+        #[cfg(windows)]
+        Some("supervise") => match (args.next(), args.next()) {
+            (None, _) => supervise(false),
+            (Some(flag), None) if flag == devrounds_executor::handover::TAKE_OVER_ARG => {
+                supervise(true)
             }
             _ => usage(),
         },
         #[cfg(windows)]
-        Some("supervise") if args.next().is_none() => supervise(),
+        Some("upgrade") => match (args.next(), args.next(), args.next()) {
+            (Some(binary), None, _) => upgrade(binary.into(), false),
+            (Some(binary), Some(flag), None) if flag == "--unsigned" => {
+                upgrade(binary.into(), true)
+            }
+            _ => usage(),
+        },
         #[cfg(windows)]
         Some("service") => match (args.next(), args.next()) {
             (Some(verb), None) if verb == "install" => service(true, false),
@@ -68,8 +90,10 @@ fn usage() -> ExitCode {
 }
 
 /// `supervise`: keeps `run --supervised` going and logs to `<home>/logs`.
+/// `take_over`: started by the `run` of an upgrade as its successor, so the
+/// old supervisor still holds the lock (see `supervise::supervise`).
 #[cfg(windows)]
-fn supervise() -> ExitCode {
+fn supervise(take_over: bool) -> ExitCode {
     let prepared = devrounds_executor::config::executor_home().and_then(|home| {
         runtime()?.block_on(devrounds_executor::config::prepare_home(&home))?;
         Ok(home)
@@ -78,10 +102,18 @@ fn supervise() -> ExitCode {
         Ok(home) => home,
         Err(error) => return fail(&error),
     };
+    // A successor's lock comes once the old supervisor exits.
+    let successor = take_over.then(|| devrounds_executor::supervise::lock_supervisor_later(&home));
     // Held until this process ends; another supervisor of this home means
     // there is nothing to do.
-    let _lock = match devrounds_executor::supervise::lock_supervisor(&home) {
+    let locked = if successor.is_some() {
+        Ok(None)
+    } else {
+        devrounds_executor::supervise::lock_supervisor(&home).map(|lock| lock.map(Some))
+    };
+    let _lock = match locked {
         Ok(Some(lock)) => lock,
+        Ok(None) if successor.is_some() => None,
         Ok(None) => return ExitCode::SUCCESS,
         Err(error) => {
             return fail(&devrounds_core::DrError::new(
@@ -93,8 +125,9 @@ fn supervise() -> ExitCode {
             ));
         }
     };
-    let supervised = std::env::current_exe()
-        .and_then(|exe| devrounds_executor::supervise::supervise(&exe, &home.join("logs")));
+    let supervised = std::env::current_exe().and_then(|exe| {
+        devrounds_executor::supervise::supervise(&exe, &home.join("logs"), successor)
+    });
     match supervised {
         Err(error) => fail(&devrounds_core::DrError::new(
             "DR501",
@@ -148,6 +181,116 @@ fn service(install: bool, unsigned: bool) -> ExitCode {
         }
         Ok(_) => {
             println!("scheduled task {TASK_NAME} removed");
+            ExitCode::SUCCESS
+        }
+        Err(error) => fail(&error),
+    }
+}
+
+/// `upgrade <binary>`: replaces the running executor of this home by
+/// `binary` without stopping its runs (`devrounds_executor::handover`).
+/// Copies `binary` into `<home>/bin` under a new name, asks the running `run`
+/// to start it, waits for the new `run` to be connected, then makes the
+/// scheduled task's copy the new binary, so the task's next start runs it
+/// too. DR554 when the running executor refuses or cannot be reached (none
+/// runs, or it predates hand-over: then `service install` replaces it, which
+/// stops it). `--unsigned` skips the signature check, as for `service install`.
+#[cfg(windows)]
+fn upgrade(binary: std::path::PathBuf, unsigned: bool) -> ExitCode {
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use devrounds_executor::handover::{Reply, Request, request};
+    let refused = |reason: String| {
+        devrounds_core::DrError::new("DR554", serde_json::json!({ "reason": reason }))
+    };
+    let status = |home: &std::path::Path| match request(home, &Request::Status) {
+        Ok((Reply::Status { pid, connected, .. }, _)) => Ok((pid, connected)),
+        Ok((other, _)) => Err(format!("unexpected reply {other:?}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(
+            "no executor of this home serves hand-over: none runs, or it predates hand-over \
+             (replace that one with `service install`)"
+                .to_owned(),
+        ),
+        Err(error) => Err(format!("the running executor did not answer: {error}")),
+    };
+    let done = devrounds_executor::config::executor_home().and_then(|home| {
+        let target = devrounds_executor::service::current_target(&home)
+            .map_err(|error| refused(format!("current executable: {error}")))?;
+        if !unsigned {
+            // DR553 names `service install`; the same refusal here reads as a hand-over refused.
+            check_signed(&binary).map_err(|error| {
+                refused(format!("{}: {}", binary.display(), error.data["status"].as_str().unwrap_or("not signed")))
+            })?;
+        }
+        let (old, connected) = status(&home).map_err(refused)?;
+        if !connected {
+            return Err(refused(
+                "the running executor is not connected to the control plane".to_owned(),
+            ));
+        }
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis());
+        let bin = target.exe.parent().unwrap_or(&target.home).to_path_buf();
+        let copy = bin.join(format!("devrounds-executor-{stamp}.exe"));
+        std::fs::copy(&binary, &copy)
+            .map_err(|error| refused(format!("{} not copied: {error}", copy.display())))?;
+        match request(&home, &Request::Upgrade { exe: copy.clone() }) {
+            Ok((Reply::Upgrading { .. }, _)) => {}
+            Ok((Reply::Refused { reason }, _)) => return Err(refused(reason)),
+            Ok((other, _)) => return Err(refused(format!("unexpected reply {other:?}"))),
+            Err(error) => return Err(refused(format!("the running executor did not answer: {error}"))),
+        }
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let new = loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if let Ok((pid, true)) = status(&home)
+                && pid != old
+            {
+                break pid;
+            }
+            if Instant::now() > deadline {
+                return Err(refused(format!(
+                    "the new executor was not connected within 120 s; see {}",
+                    target.home.join("logs").display()
+                )));
+            }
+        };
+        // The old image is no longer running: the task's copy becomes the new
+        // binary. Retried while the old process's image is still being released.
+        let mut replaced = std::fs::copy(&copy, &target.exe);
+        for _ in 0..20 {
+            if replaced.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            replaced = std::fs::copy(&copy, &target.exe);
+        }
+        if let Err(error) = replaced {
+            eprintln!(
+                "devrounds-executor: {} not replaced ({error}); the task's next start runs the old binary",
+                target.exe.display()
+            );
+        }
+        // Copies of earlier upgrades; the running one is in use and stays.
+        if let Ok(entries) = std::fs::read_dir(&bin) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if path != copy && name.starts_with("devrounds-executor-") && name.ends_with(".exe") {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        Ok((old, new, copy))
+    });
+    match done {
+        Ok((old, new, copy)) => {
+            println!(
+                "executor upgraded: pid {old} handed its runs to pid {new}\nexe: {}",
+                copy.display()
+            );
             ExitCode::SUCCESS
         }
         Err(error) => fail(&error),
@@ -243,7 +386,7 @@ fn pair(args: Vec<OsString>) -> ExitCode {
 /// `run`: keeps the session with the control plane and runs what it offers,
 /// until the token is revoked or a newer session of this machine takes over.
 #[cfg(windows)]
-fn run() -> ExitCode {
+fn run(take_over: bool) -> ExitCode {
     let served = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -253,7 +396,7 @@ fn run() -> ExitCode {
                 serde_json::json!({ "reason": format!("tokio runtime: {error}") }),
             )
         })
-        .and_then(|runtime| runtime.block_on(serve::serve()));
+        .and_then(|runtime| runtime.block_on(serve::serve(take_over)));
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

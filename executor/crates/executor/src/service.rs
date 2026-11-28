@@ -107,13 +107,17 @@ pub fn reenable_on_failure(body: &str) -> String {
 /// and so does [`ServiceTarget::own_pid`].
 pub fn stop_processes_script(target: &ServiceTarget) -> String {
     [
+        // `upgrade` runs the executor from `devrounds-executor-<stamp>.exe`
+        // copies beside the task's one; those are the service too.
         format!(
-            "$running = @(Get-CimInstance Win32_Process -Filter \"name='{EXE_NAME}'\" | \
-             Where-Object {{ $_.ExecutablePath -eq {} -and $_.ProcessId -ne {} }})",
+            "$running = @(Get-CimInstance Win32_Process -Filter \"name LIKE 'devrounds-executor%.exe'\" | \
+             Where-Object {{ $_.ExecutablePath -and ($_.ExecutablePath -eq {} -or ((Split-Path -Parent $_.ExecutablePath) -eq {} \
+             -and $_.Name -like 'devrounds-executor-*.exe')) -and $_.ProcessId -ne {} }})",
             ps(&target.exe),
+            ps(target.exe.parent().unwrap_or(&target.home)),
             target.own_pid
         ),
-        "$running | Sort-Object { $_.CommandLine -notmatch ' supervise$' } | \
+        "$running | Sort-Object { $_.CommandLine -notmatch ' supervise( --take-over)?$' } | \
          ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
             .to_owned(),
         "if ($running) { Wait-Process -Id $running.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }"
@@ -192,6 +196,10 @@ pub fn unregister_script(target: &ServiceTarget) -> String {
         format!(
             "Remove-Item -LiteralPath {} -Force -ErrorAction SilentlyContinue",
             ps(&target.exe)
+        ),
+        format!(
+            "Remove-Item -Path (Join-Path {} 'devrounds-executor-*.exe') -Force -ErrorAction SilentlyContinue",
+            ps(target.exe.parent().unwrap_or(&target.home))
         ),
     ]
     .join("\n")

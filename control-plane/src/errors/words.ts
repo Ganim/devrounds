@@ -280,4 +280,10 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 500,
     keys: ['path', 'status'],
   },
+  DR554: {
+    text: 'Hand-over refused: {reason}.',
+    hint: 'Fix what {reason} names and run `devrounds-executor upgrade` again; until its runs are handed, the running executor keeps them. An executor older than hand-over cannot hand its runs over: replace it once with `service install` while no run is running.',
+    httpStatus: 500,
+    keys: ['reason'],
+  },
 }

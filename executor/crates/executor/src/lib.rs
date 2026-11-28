@@ -8,6 +8,8 @@ pub mod config;
 pub mod connection;
 #[cfg(windows)]
 mod environment;
+#[cfg(windows)]
+pub mod handover;
 pub mod isolation;
 #[cfg(windows)]
 pub mod orphans;

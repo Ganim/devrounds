@@ -1,5 +1,6 @@
 //! `devrounds-executor run`: config, home lock, store, orphans, connection,
-//! admission and the run loop of one executor process.
+//! admission and the run loop of one executor process, and the hand-over
+//! pipe an upgrade goes through (`devrounds_executor::handover`).
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -12,6 +13,7 @@ use devrounds_executor::{
     admission::Admission,
     config::{self, HomeLock, STORE_FILE},
     connection::{Connection, Handler},
+    handover::{self, HandedHandles, PipeServer},
     orphans,
     runs::{RunLoop, RunLoopDeps, run_log_options},
     telemetry::Telemetry,
@@ -26,11 +28,27 @@ use tokio::sync::watch;
 
 /// How often the machine figures of `MachineReport` are read.
 const FIGURES_EVERY: Duration = Duration::from_secs(5);
+/// How long a successor waits for the old `run` to exit and free the home.
+const HOME_WAIT: Duration = Duration::from_secs(30);
 
-pub async fn serve() -> Result<(), DrError> {
+/// `take_over`: this process is the successor of an upgrade and takes the
+/// runs of the `run` holding the home first.
+pub async fn serve(take_over: bool) -> Result<(), DrError> {
     let home = config::executor_home()?;
     config::prepare_home(&home).await?;
-    let _lock = HomeLock::acquire(&home).await?;
+    let handed = if take_over {
+        let home = home.clone();
+        tokio::task::spawn_blocking(move || handover::take_over(&home))
+            .await
+            .map_err(|error| internal(&error))??
+    } else {
+        Vec::new()
+    };
+    let _lock = if take_over {
+        HomeLock::acquire_waiting(&home, HOME_WAIT).await?
+    } else {
+        HomeLock::acquire(&home).await?
+    };
     let (config, token) = config::load_pairing(&home).await?;
     let store = Store::open(&home.join(STORE_FILE)).await?;
     let connection = Connection::new(store.clone());
@@ -53,8 +71,24 @@ pub async fn serve() -> Result<(), DrError> {
     });
     // Before the session exists, so nothing is offered or admitted ahead of
     // the report; the sweep then skips every orphan, which is still stored.
-    let orphans = orphans::scan_orphans(&store).await?;
+    let adopted = adopt(&store, &runs, handed).await?;
+    let orphans = orphans::scan_orphans(&store)
+        .await?
+        .into_iter()
+        .filter(|(stored, _)| !adopted.contains(&stored.run_id))
+        .collect();
     runs.report_orphans(orphans).await?;
+    // After the lock: the old process held the pipe until it exited.
+    let pipe = PipeServer::new(
+        runs.clone(),
+        connection.connected(),
+        tokio::runtime::Handle::current(),
+    );
+    if let Err(error) = Arc::new(pipe).serve(&home) {
+        eprintln!(
+            "devrounds-executor: hand-over pipe not served ({error}); this executor cannot be upgraded in place"
+        );
+    }
     tokio::spawn(orphans::sweep_forever(store, home.join("runs")));
     let boot_id = tokio::task::spawn_blocking(proc::boot_id)
         .await
@@ -62,10 +96,55 @@ pub async fn serve() -> Result<(), DrError> {
         .map_err(|error| internal(&error))?;
     let mut machine = Machine {
         boot_id,
+        adopted,
         runs,
         figures: figures(),
     };
     connection.run(&config, &token, &mut machine).await
+}
+
+/// Takes the store's hand-over records (always, so a stale one never
+/// outlives this start) and adopts each run that has both a record and the
+/// handles `handed` brought; every other run stays for the orphan pass.
+/// The run ids adopted.
+async fn adopt(
+    store: &Store,
+    runs: &RunLoop,
+    handed: Vec<HandedHandles>,
+) -> Result<Vec<String>, DrError> {
+    let records = store.take_handover().await?;
+    let mut in_flight = store.runs_in_flight().await?;
+    let mut adopted = Vec::new();
+    for record in records {
+        let Some(handles) = handed.iter().find(|handles| handles.run == record.run_id) else {
+            eprintln!(
+                "devrounds-executor: run {}: hand-over record without handles; it is an orphan",
+                record.run_id
+            );
+            continue;
+        };
+        let Some(at) = in_flight
+            .iter()
+            .position(|stored| stored.run_id == record.run_id)
+        else {
+            eprintln!(
+                "devrounds-executor: run {}: handed but not in the store; ignored",
+                record.run_id
+            );
+            continue;
+        };
+        let stored = in_flight.swap_remove(at);
+        match runs.adopt(stored, &record, handles.handles()) {
+            Ok(()) => adopted.push(record.run_id),
+            Err(error) => {
+                eprintln!(
+                    "devrounds-executor: run {}: not adopted ({error}); it is an orphan",
+                    record.run_id
+                );
+            }
+        }
+    }
+    Ok(adopted)
 }
 
 fn internal(error: &dyn std::fmt::Display) -> DrError {
@@ -74,6 +153,7 @@ fn internal(error: &dyn std::fmt::Display) -> DrError {
 
 struct Machine {
     boot_id: String,
+    adopted: Vec<String>,
     runs: RunLoop,
     figures: watch::Receiver<Figures>,
 }
@@ -81,6 +161,10 @@ struct Machine {
 impl Handler for Machine {
     fn boot_id(&self) -> String {
         self.boot_id.clone()
+    }
+
+    fn adopted(&self) -> Vec<String> {
+        self.adopted.clone()
     }
 
     fn report(&mut self) -> MachineReport {
