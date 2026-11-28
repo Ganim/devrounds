@@ -69,6 +69,10 @@ pub struct AgentSession {
     /// once the cost its model client reports reaches it. Absent: uncapped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_budget_usd: Option<f64>,
+    /// The JSON schema of a `json` result, for a model client that can
+    /// constrain the final answer to it. Absent: the answer is free text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_schema: Option<serde_json::Value>,
 }
 
 // JSON carries no NaN, so the budget is never one and equality is total.

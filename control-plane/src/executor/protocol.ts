@@ -62,6 +62,8 @@ const JobSpec = Type.Object({
       tool_timeout_s: U32,
       // The run's per-run cap in USD (agent max_budget_usd and budgets, the lowest); the session stops at it.
       max_budget_usd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+      // A json result's schema, for a model client that can hold the final answer to it.
+      result_schema: Type.Optional(Type.Object({}, { additionalProperties: true })),
     }),
   ),
 })

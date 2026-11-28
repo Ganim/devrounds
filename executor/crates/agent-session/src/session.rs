@@ -55,6 +55,7 @@ pub async fn run_session(
             system: spec.system.as_deref(),
             messages: &transcript,
             tools: defs,
+            result_schema: spec.result_schema.as_ref(),
         };
         let reply = match client.complete(request).await {
             Ok(reply) => reply,
@@ -130,8 +131,19 @@ pub async fn run_session(
             speaker: Speaker::Assistant,
             content,
         });
-        if stop == StopReason::Limit {
-            return finish(spec, out, Outcome::Limit, usage, cost, last_text);
+        match stop {
+            StopReason::EndTurn => {}
+            StopReason::Limit => return finish(spec, out, Outcome::Limit, usage, cost, last_text),
+            // A declined turn may stop inside a tool use, so nothing it asks
+            // for runs, and its text is not an answer.
+            StopReason::Refused { category } => {
+                let declined = DrError::new(
+                    "DR557",
+                    serde_json::json!({ "client": spec.client, "category": category }),
+                );
+                eprintln!("{declined}\nsee docs/errors.md");
+                return finish(spec, out, Outcome::Error, usage, cost, None);
+            }
         }
         if calls.is_empty() {
             return finish(spec, out, Outcome::Success, usage, cost, last_text);

@@ -85,6 +85,7 @@ async fn a_session_runs_shell_and_file_tools_in_the_checkout_and_refuses_a_path_
         max_turns: 5,
         tool_timeout_s: 60,
         max_budget_usd: None,
+        result_schema: None,
     };
     let spec_file = dir.path().join("agent-session.json");
     std::fs::write(&spec_file, serde_json::to_vec(&spec).expect("spec")).expect("spec file");
@@ -231,6 +232,7 @@ async fn a_capped_session_stops_at_its_budget() {
         max_turns: 5,
         tool_timeout_s: 60,
         max_budget_usd: Some(0.5),
+        result_schema: None,
     };
     let defs = tool_defs(&spec.tools).expect("defs");
     let reply = |cost_usd| Reply {

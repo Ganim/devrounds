@@ -1,8 +1,7 @@
 //! The model client seam: one call per turn, the whole transcript in, the
 //! assistant's reply out. The session loop turns replies into `AgentEvent`s,
 //! so every client reports the same events. A client is a provider of the
-//! control plane's agent-runtime registry by id; this build registers none
-//! (`client_for`), the first comes with the Messages-API provider (P4-T21).
+//! control plane's agent-runtime registry by id, matched in `client_for`.
 
 use async_trait::async_trait;
 use devrounds_core::{AgentSession, DrError};
@@ -26,6 +25,13 @@ pub enum Block {
         output: String,
         is_error: bool,
     },
+    /// A block only the client that produced it reads (the model's
+    /// reasoning, the marker where another model took over). The transcript
+    /// keeps it where it came and the client sends it back unchanged: a
+    /// provider may refuse a turn whose earlier blocks came back edited.
+    Opaque {
+        value: Value,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,14 +53,21 @@ pub struct ModelRequest<'a> {
     pub system: Option<&'a str>,
     pub messages: &'a [Message],
     pub tools: &'a [ToolDef],
+    /// The JSON schema the final answer must match, for a client that can
+    /// constrain the model to it.
+    pub result_schema: Option<&'a Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopReason {
     /// The answer is complete; with tool uses, the model waits for them.
     EndTurn,
     /// The model stopped at its own limit (output tokens, budget).
     Limit,
+    /// The model declined the request; `category` is the provider's word
+    /// for why, when it gives one. What the reply holds is incomplete and
+    /// none of its tool uses runs.
+    Refused { category: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,10 +95,14 @@ pub fn client_for(
     spec: &AgentSession,
     credential: Option<String>,
 ) -> Result<Box<dyn ModelClient>, DrError> {
-    // Each client is matched here by id once it exists; none does yet.
-    let _ = credential;
-    Err(DrError::new(
-        "DR555",
-        serde_json::json!({ "reason": format!("this executor has no model client {}", spec.client) }),
-    ))
+    match spec.client.as_str() {
+        crate::anthropic::CLIENT_ID => Ok(Box::new(crate::anthropic::MessagesClient::new(
+            crate::anthropic::API_URL,
+            credential,
+        )?)),
+        other => Err(DrError::new(
+            "DR555",
+            serde_json::json!({ "reason": format!("this executor has no model client {other}") }),
+        )),
+    }
 }

@@ -9,6 +9,7 @@
 //! agent-session <spec file>` ([`session_main`]) as its process, so the run
 //! loop supervises it like any run.
 
+pub mod anthropic;
 mod event;
 #[cfg(windows)]
 mod host;

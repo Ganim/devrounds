@@ -21,7 +21,13 @@
       "tools": ["shell", "read_file", "write_file", "list_files"],
       "max_turns": 40,
       "tool_timeout_s": 300,
-      "max_budget_usd": 2.5
+      "max_budget_usd": 2.5,
+      "result_schema": {
+        "type": "object",
+        "properties": { "verdict": { "type": "string" } },
+        "required": ["verdict"],
+        "additionalProperties": false
+      }
     }
   },
   "memory_need": 536870912,
