@@ -57,3 +57,14 @@ Invariants derived from `MANIFESTO.md`. Change them only together with it, with 
 - The directory names `.git`, `node_modules` and `.superpowers` in `conventions/candidates.ts` (`SKIPPED_DIRS`), and
   `.git` with its 8.3 name `git~N` in `conventions/file.ts` (`targetPathIssue`): data the engine skips or refuses, not
   an adapter naming a tool. Added in P3.
+
+## Accepted P4 exceptions
+
+Credentials outside the vault (`devrounds secret list`) in P4. Moving them is P6 work (cloud machines get deploy
+credentials from the vault).
+
+- The executor's machine token file in its home: it authenticates the executor that the vault would be read through.
+- The SSH authentication and commit-signing keys: git transport and signatures belong to the machine's user, and the
+  repo requires signed commits.
+- The agent runtime's own login (`CLAUDE_CONFIG_DIR` OAuth). An API key or gateway token for the runtime
+  (`ANTHROPIC_AUTH_TOKEN`) is a vault secret injected through the job type's `secrets`.
