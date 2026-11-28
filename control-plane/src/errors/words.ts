@@ -298,4 +298,16 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 500,
     keys: ['reason'],
   },
+  DR556: {
+    text: 'The model call of {client} failed: {reason} (request {request_id}).',
+    hint: "A rate limit, an overload or a server error was already retried; run the job again later. An HTTP 401 or 403 means the vault secret granted to the provider is not a valid key: replace it with `devrounds secret set`. An HTTP 400 names what the API refused, often the job type's model or its result schema. Quote the request id to the model provider's support.",
+    httpStatus: 500,
+    keys: ['client', 'reason', 'request_id'],
+  },
+  DR557: {
+    text: 'The model of {client} declined the request ({category}).',
+    hint: "The provider's safety classifier stopped the turn, so the session ended without running its tools. Reword the job type's prompt or system prompt (asking the model to write out its reasoning is a common cause), or pick another model for the job type.",
+    httpStatus: 500,
+    keys: ['client', 'category'],
+  },
 }

@@ -46,5 +46,6 @@ export function sessionSpec(provider: SessionRuntimeProvider, agent: AgentDef, l
     tool_timeout_s: agent.tool_timeout_s ?? DEFAULT_TOOL_TIMEOUT_S,
     // A capped run stays capped in session mode: the executor's loop ends it with outcome limit at the cap.
     ...(launch.maxBudgetUsd === undefined ? {} : { max_budget_usd: launch.maxBudgetUsd }),
+    ...(launch.resultSchema === undefined ? {} : { result_schema: launch.resultSchema }),
   }
 }

@@ -401,8 +401,8 @@ test("a retry resumes the session its run left, on the run's machine, up to resu
   exec.close()
 })
 
-// A session runtime: the executor drives the loop and writes AgentEvent lines (executor/crates/agent-session). The
-// shipped build has no session provider yet, so the test registers a stand-in whose model credential would come from
+// A session runtime: the executor drives the loop and writes AgentEvent lines (executor/crates/agent-session). Most
+// session tests use a stand-in, so they read the shipped fixture whatever model it names; its credential comes from
 // the vault as TEST_MODEL_KEY.
 const testSession: SessionRuntimeProvider = {
   mode: 'session',
@@ -522,6 +522,83 @@ test("a session-mode run: the Offer carries the session, and the executor's even
   )
   assert.ok(!log.includes(credential), log)
   assert.ok(log.includes('a stray print is no event: [secret:test-model-key]'), log)
+  exec.close()
+})
+
+test('an anthropic-api triage run: its vault key reaches only secret_env, its schema the session, its JSON answer the result', async () => {
+  const { ctx, agentCtx, machine } = await setup()
+  const schema = {
+    type: 'object',
+    properties: { class: { type: 'string', enum: ['flaky', 'regression', 'infra'] }, evidence: { type: 'string' } },
+    required: ['class', 'evidence'],
+    additionalProperties: false,
+  }
+  await putJobType(ctx, projectKey, {
+    key: 'triage',
+    env: ['PATH'],
+    timeout_s: 600,
+    agent: { runtime: 'anthropic-api', prompt: 'Triage this log: {{input.log}}', result: { kind: 'json', schema } },
+  })
+  const key = 'sk-ant-canary-5b0c1f9e3a'
+  const tenantWide = { project: null, environment: 'default' }
+  await setSecret(ctx, vault, { name: 'anthropic-api-key', scope: tenantWide, value: key })
+  await grantSecret(ctx, 'anthropic-api-key', tenantWide, { provider: 'anthropic-api' })
+  const exec = await executor(machine.token)
+  const queued = await enqueueRun(agentCtx, {
+    projectKey,
+    jobTypeKey: 'triage',
+    cwd: 'C:\\work',
+    input: { log: 'FAIL src/a.test.ts: timeout after 5000 ms' },
+  })
+  const offer = (await exec.next()) as unknown as Offer & { job: { agent_session?: Record<string, unknown> } }
+  assert.deepEqual(
+    offer.secret_env?.map(({ name, value }) => ({ name, value })),
+    [{ name: 'ANTHROPIC_API_KEY', value: key }],
+  )
+  const spec = offer.job.agent_session
+  assert.deepEqual(spec, {
+    client: 'anthropic-api',
+    model: 'claude-opus-5-5',
+    credential_env: 'ANTHROPIC_API_KEY',
+    session_id: spec?.session_id,
+    prompt: 'Triage this log: FAIL src/a.test.ts: timeout after 5000 ms',
+    tools: [],
+    max_turns: 50,
+    tool_timeout_s: 300,
+    result_schema: schema,
+  })
+  assert.ok(!JSON.stringify(offer.job).includes(key))
+
+  const answer = { class: 'flaky', evidence: 'timeout after 5000 ms' }
+  const event = (agent_event: Record<string, unknown>) => JSON.stringify({ agent_event })
+  const usage = { tokensIn: 900, tokensOut: 120, cacheRead: 0, cacheWrite: 0 }
+  await exec.ship(queued.id, [
+    event({ kind: 'message', role: 'user', chars: 57 }),
+    event({ kind: 'usage', message: 'msg_1', ...usage }),
+    event({
+      kind: 'result',
+      outcome: 'success',
+      sessionId: spec?.session_id,
+      costUsd: 0.006,
+      usage,
+      text: JSON.stringify(answer),
+      structured: null,
+    }),
+  ])
+  await exec.finish(queued.id)
+
+  const view = await runView(ctx, queued.id)
+  assert.equal(view.state, 'finished')
+  assert.deepEqual(view.agent?.usage, {
+    source: 'result',
+    tokensIn: 900,
+    tokensOut: 120,
+    cacheRead: 0,
+    cacheWrite: 0,
+    costUsd: 0.006,
+  })
+  assert.deepEqual(view.agent?.result, { label: 'json', data: { value: answer } })
+  assert.ok(!JSON.stringify(view).includes(key))
   exec.close()
 })
 

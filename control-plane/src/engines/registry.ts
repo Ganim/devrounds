@@ -1,4 +1,5 @@
 import { fail } from '../errors/error.ts'
+import { anthropicApi } from '../providers/anthropic-api/provider.ts'
 import { claudeCode } from '../providers/claude-code/provider.ts'
 import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider } from './agent-runtime/contract.ts'
 import { checkManifest } from './manifest.ts'
@@ -6,13 +7,12 @@ import { checkManifest } from './manifest.ts'
 // Every provider this build ships, registered here and nowhere else (P4 design §2.B 14): an engine asks the registry
 // for a provider by id, so the engine's code never imports one. Manifests are checked at load, so a bad one fails the
 // start, not a run. Other engines (secrets, the hub's) add their own list here.
-const AGENT_RUNTIMES: AgentRuntimeProvider[] = [claudeCode]
+const AGENT_RUNTIMES: AgentRuntimeProvider[] = [claudeCode, anthropicApi]
 
 const agentRuntimes = new Map<string, AgentRuntimeProvider>()
 
 /**
- * Adds `provider` after checking its manifest (DR501): the shipped list at load, and the stand-ins tests run (a
- * session runtime has no shipped provider until the Messages-API one, P4-T21).
+ * Adds `provider` after checking its manifest (DR501): the shipped list at load, and the stand-ins tests run.
  */
 export function registerAgentRuntime(provider: AgentRuntimeProvider): void {
   const manifest = checkManifest(provider.manifest, AGENT_RUNTIME_ENGINE, AGENT_RUNTIME_CONTRACT)
