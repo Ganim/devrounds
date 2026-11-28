@@ -1,0 +1,52 @@
+[
+  {
+    "value": "canary-7f3a9c41d2e8",
+    "forms": [
+      "63616e6172792d376633613963343164326538",
+      "63616E6172792D376633613963343164326538",
+      "Y2FuYXJ5LTdmM2E5YzQxZDJlO",
+      "jYW5hcnktN2YzYTljNDFkMmU4",
+      "NhbmFyeS03ZjNhOWM0MWQyZT",
+      "canary-7f3a9c41d2e8"
+    ]
+  },
+  {
+    "value": "user:p@ss w/\"quote\"\\é\n\t\u0001",
+    "forms": [
+      "757365723a7040737320772f2271756f7465225cc3a90a0901",
+      "757365723A7040737320772F2271756F7465225CC3A90A0901",
+      "user%3Ap%40ss%20w%2F%22quote%22%5C%C3%A9%0A%09%01",
+      "user:p@ss w/\\\"quote\\\"\\\\é\\n\\t\\u0001",
+      "dXNlcjpwQHNzIHcvInF1b3RlIlzDqQoJA",
+      "1c2VyOnBAc3Mgdy8icXVvdGUiXMOpCgkB",
+      "VzZXI6cEBzcyB3LyJxdW90ZSJcw6kKCQ",
+      "user:p@ss w/\"quote\"\\é\n\t\u0001"
+    ]
+  },
+  {
+    "value": "secret>>>???~~~value",
+    "forms": [
+      "7365637265743e3e3e3f3f3f7e7e7e76616c7565",
+      "7365637265743E3E3E3F3F3F7E7E7E76616C7565",
+      "secret%3E%3E%3E%3F%3F%3F~~~value",
+      "c2VjcmV0Pj4+Pz8/fn5+dmFsdW",
+      "NlY3JldD4+Pj8/P35+fnZhbHVl",
+      "zZWNyZXQ+Pj4/Pz9+fn52YWx1Z",
+      "c2VjcmV0Pj4-Pz8_fn5-dmFsdW",
+      "NlY3JldD4-Pj8_P35-fnZhbHVl",
+      "zZWNyZXQ-Pj4_Pz9-fn52YWx1Z",
+      "secret>>>???~~~value"
+    ]
+  },
+  {
+    "value": "ghp_AbCdEf0123456789",
+    "forms": [
+      "6768705f41624364456630313233343536373839",
+      "6768705F41624364456630313233343536373839",
+      "Z2hwX0FiQ2RFZjAxMjM0NTY3OD",
+      "docF9BYkNkRWYwMTIzNDU2Nzg5",
+      "naHBfQWJDZEVmMDEyMzQ1Njc4O",
+      "ghp_AbCdEf0123456789"
+    ]
+  }
+]

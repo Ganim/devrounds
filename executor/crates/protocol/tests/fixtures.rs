@@ -158,6 +158,39 @@ fn environment_fields_are_optional() {
 }
 
 #[test]
+/// The Offer fixture carries `secret_env`; its Debug never prints a value,
+/// and a control plane that predates feature `secret-env` sends none.
+fn offer_secret_env_reads_hides_its_value_and_defaults_to_empty() {
+    let text = fixtures()
+        .into_iter()
+        .find(|(name, _)| name == "Offer")
+        .map(|(_, text)| text)
+        .expect("Offer fixture");
+    match decode_server(&text) {
+        Ok(ServerMessage::Offer(offer)) => {
+            assert_eq!(offer.secret_env[0].name, "GH_TOKEN");
+            assert_eq!(
+                offer.secret_env[0].value.expose(),
+                "fixture-not-a-real-token"
+            );
+            let debug = format!("{offer:?}");
+            assert!(!debug.contains("fixture-not-a-real-token"), "{debug}");
+        }
+        other => panic!("expected an Offer, got {other:?}"),
+    }
+    let mut value: Value = serde_json::from_str(&text).expect("fixture is JSON");
+    value
+        .as_object_mut()
+        .expect("offer")
+        .remove("secret_env")
+        .expect("secret_env");
+    match decode_server(&value.to_string()) {
+        Ok(ServerMessage::Offer(offer)) => assert!(offer.secret_env.is_empty()),
+        other => panic!("expected an Offer, got {other:?}"),
+    }
+}
+
+#[test]
 /// Fixture names cover every message type and event kind, and nothing else.
 fn every_message_type_has_a_fixture() {
     let expected: BTreeSet<String> = CLIENT_TYPES

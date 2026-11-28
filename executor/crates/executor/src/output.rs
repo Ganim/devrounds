@@ -12,6 +12,7 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,6 +26,7 @@ use tokio::{
     task::JoinHandle,
 };
 
+use crate::redact::Redactor;
 use crate::steps::{StepChange, Steps, parse_step_marker};
 
 /// How often the files are read while the run is alive.
@@ -55,13 +57,16 @@ pub struct OutputTail {
 
 impl OutputTail {
     /// `segments` is the directory the run's log segments are cut into,
-    /// with `options`.
+    /// with `options`. `redactor` is applied to each line before it reaches
+    /// the tail, a step name or a shipped segment; the files on disk keep the
+    /// raw output until the reaper removes them.
     pub fn spawn(
         run: String,
         output: RunOutput,
         store: Store,
         segments: PathBuf,
         options: SegmentOptions,
+        redactor: Arc<Redactor>,
     ) -> Self {
         let (stop, stopped) = oneshot::channel();
         let offsets = offsets_file(&segments);
@@ -83,6 +88,7 @@ impl OutputTail {
             },
             offsets,
             offsets_written: None,
+            redactor,
             #[cfg(test)]
             largest_read: 0,
         };
@@ -348,7 +354,7 @@ impl RunLog {
     }
 
     /// Closed segments not handed out yet, as shipments.
-    fn closed(&mut self, run: &str) -> Vec<Shipment> {
+    fn closed(&mut self, run: &str, redactor: &Redactor) -> Vec<Shipment> {
         let Self::Open {
             log,
             shipped_through,
@@ -366,7 +372,7 @@ impl RunLog {
             }
             // Handed out once either way: a segment that cannot ship is never retried.
             *shipped_through = meta.last_seq;
-            match shipment(&dir, meta, run, *max_event_bytes) {
+            match shipment(&dir, meta, run, *max_event_bytes, redactor) {
                 Ok(shipment) => shipments.push(shipment),
                 Err(error) => {
                     *lost = true;
@@ -390,14 +396,26 @@ const FRAME_OVERHEAD: usize = 1024;
 /// The segment as zstd-compressed JSON lines, one `LogLine` per record,
 /// base64 in the event. One segment at a time, so what this holds is bounded
 /// by the segment size. An event past `max_event_bytes` could never be sent,
-/// so it fails here instead of sitting at the head of the outbox.
+/// so it fails here instead of sitting at the head of the outbox. A line
+/// `redactor` changes loses its `styled` copy: escape sequences inside a
+/// value would hide it from the redaction.
 fn shipment(
     dir: &Path,
     meta: &SegmentMetadata,
     run: &str,
     max_event_bytes: usize,
+    redactor: &Redactor,
 ) -> Result<Shipment, String> {
-    let lines = read_segment(meta, run).map_err(|error| error.to_string())?;
+    let mut lines = read_segment(meta, run).map_err(|error| error.to_string())?;
+    if !redactor.is_empty() {
+        for line in &mut lines {
+            let text = redactor.redact(&line.text);
+            if text != line.text {
+                line.text = text;
+                line.styled = None;
+            }
+        }
+    }
     let mut json = Vec::with_capacity(usize::try_from(meta.uncompressed_bytes).unwrap_or(0));
     for line in &lines {
         serde_json::to_writer(&mut json, line).map_err(|error| error.to_string())?;
@@ -558,6 +576,8 @@ pub(crate) fn recover_orphan_log(
 }
 
 /// One recovered segment of orphan `run` as its `LogSegment` event. Blocking.
+/// The orphan's secrets went with the process that ran it, so nothing is
+/// redacted here; the control plane redacts the values it resolved for the run.
 pub(crate) fn orphan_segment_event(
     run: &str,
     run_dir: &Path,
@@ -569,6 +589,7 @@ pub(crate) fn orphan_segment_event(
         meta,
         run,
         options.max_event_bytes,
+        &Redactor::default(),
     )
     .map(|shipment| shipment.event)
 }
@@ -581,6 +602,7 @@ struct State {
     /// [`offsets_file`] of this run, and the offsets last written to it.
     offsets: PathBuf,
     offsets_written: Option<Vec<u64>>,
+    redactor: Arc<Redactor>,
     /// The largest chunk one read returned: with lines handed on per chunk,
     /// it bounds what a poll holds besides the tail.
     #[cfg(test)]
@@ -603,12 +625,18 @@ impl State {
             log,
             offsets,
             offsets_written,
+            redactor,
             #[cfg(test)]
             largest_read,
         } = self;
         log.open(run);
         let mut changes = Vec::new();
         let mut take = |line: String| {
+            let line = if redactor.is_empty() {
+                line
+            } else {
+                redactor.redact(&line)
+            };
             if let Some(change) = parse_step_marker(&line).and_then(|marker| steps.apply(marker)) {
                 changes.push(change);
             }
@@ -642,7 +670,7 @@ impl State {
                 if !more {
                     break;
                 }
-                let segments = log.closed(run);
+                let segments = log.closed(run, redactor);
                 if !segments.is_empty() {
                     return Polled {
                         changes,
@@ -679,7 +707,7 @@ impl State {
                 }
             }
         }
-        let segments = log.closed(run);
+        let segments = log.closed(run, redactor);
         Polled {
             changes,
             segments,
@@ -762,6 +790,7 @@ mod tests {
             log: RunLog::Off,
             offsets: dir.path().join("output.offsets"),
             offsets_written: None,
+            redactor: std::sync::Arc::default(),
             largest_read: 0,
         };
         let polled = state.poll("run", true);

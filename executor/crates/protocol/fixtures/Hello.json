@@ -12,7 +12,8 @@
     "withdraw",
     "job-env",
     "environment",
-    "stall"
+    "stall",
+    "secret-env"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41

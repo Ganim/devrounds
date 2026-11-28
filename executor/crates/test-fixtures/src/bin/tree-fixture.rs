@@ -6,7 +6,7 @@
 //!              [--print N] [--steps NAME,...] [--print-env] [--exit CODE]
 //!              [--alloc-mb MB [--touch] [--alloc-hold-ms MS]]
 //!              [--ctrl-c ignore|bye] [--ready] [--breakaway] [--raw-hex HEX]
-//!              [--fail-once PATH]
+//!              [--fail-once PATH] [--print-encoded NAME]
 //! ```
 //!
 //! - `--children N --depth D`: every process above depth `D` starts `N`
@@ -43,6 +43,10 @@
 //!   does not exist, the leader creates it and exits 1 before anything else;
 //!   when it exists, the flag does nothing. A job of it is red on its first
 //!   run in a directory and green from then on (retry and dependency tests).
+//! - `--print-encoded NAME`: the leader prints the value of variable `NAME`
+//!   as is, in base64 (alone and inside `user:<value>`, so at another byte
+//!   alignment), percent-encoded and as hex, on stdout and stderr, then as a
+//!   step name; nothing when it is unset (the secret redaction tests).
 //!
 //! Exits 2 on an unknown or malformed argument.
 
@@ -96,6 +100,7 @@ struct Args {
     breakaway: bool,
     raw: Vec<u8>,
     fail_once: Option<PathBuf>,
+    print_encoded: Option<String>,
     /// Set on the children this program starts.
     child: bool,
 }
@@ -143,6 +148,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         breakaway: false,
         raw: Vec::new(),
         fail_once: None,
+        print_encoded: None,
         child: false,
     };
     let mut args = args.into_iter();
@@ -179,6 +185,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--breakaway" => parsed.breakaway = true,
             "--raw-hex" => parsed.raw = hex(&flag, &value()?)?,
             "--fail-once" => parsed.fail_once = Some(PathBuf::from(value()?)),
+            "--print-encoded" => parsed.print_encoded = Some(value()?),
             "--child" => parsed.child = true,
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -319,8 +326,67 @@ fn leader_output(args: &Args) -> io::Result<()> {
     if args.breakaway {
         writeln!(out, "breakaway: {}", try_breakaway())?;
     }
+    if let Some(value) = args.print_encoded.as_ref().and_then(std::env::var_os) {
+        let value = value.to_string_lossy().into_owned();
+        let lines = [
+            format!("raw {value}"),
+            format!("base64 {}", base64(value.as_bytes())),
+            format!("basic {}", base64(format!("user:{value}").as_bytes())),
+            format!("url {}", percent(value.as_bytes())),
+            format!(
+                "hex {}",
+                value
+                    .bytes()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ),
+        ];
+        let mut err = io::stderr().lock();
+        for line in &lines {
+            writeln!(out, "{line}")?;
+            writeln!(err, "{line}")?;
+        }
+        writeln!(out, "::devrounds::step-start name={value}")?;
+        writeln!(out, "::devrounds::step-end name={value} outcome=finished")?;
+    }
     out.write_all(&args.raw)?;
     out.flush()
+}
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let group = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = u32::from(group[0]) << 16 | u32::from(group[1]) << 8 | u32::from(group[2]);
+        for (index, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if index <= chunk.len() {
+                out.push(char::from(ALPHABET[((n >> shift) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Percent-encoding of everything but the URL unreserved characters.
+fn percent(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|&byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 
 /// Commits `mb` MiB, writing every page when `touch` is set.

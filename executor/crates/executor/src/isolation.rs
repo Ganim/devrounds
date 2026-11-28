@@ -6,6 +6,7 @@
 use std::{collections::BTreeMap, fmt, path::Path};
 
 use devrounds_core::{JobSpec, LaunchSpec, RunOutput};
+use devrounds_protocol::SecretEnv;
 
 /// Name of the variable that tells a run which run it is.
 pub const RUN_ID_VAR: &str = "DEVROUNDS_RUN_ID";
@@ -31,11 +32,13 @@ impl std::error::Error for PrepareError {}
 pub trait Isolation {
     /// Builds the launch spec of run `run`, writing output into `run_dir`.
     /// `machine_env` is the executor's own environment; only the names in the
-    /// job's allowlist are copied from it, then the job's `env_set` values.
+    /// job's allowlist are copied from it, then the job's `env_set` values,
+    /// then the Offer's `secrets`.
     fn prepare(
         &self,
         run: &str,
         job: &JobSpec,
+        secrets: &[SecretEnv],
         run_dir: &Path,
         machine_env: &BTreeMap<String, String>,
     ) -> Result<LaunchSpec, PrepareError>;
@@ -50,6 +53,7 @@ impl Isolation for NoneIsolation {
         &self,
         run: &str,
         job: &JobSpec,
+        secrets: &[SecretEnv],
         run_dir: &Path,
         machine_env: &BTreeMap<String, String>,
     ) -> Result<LaunchSpec, PrepareError> {
@@ -80,6 +84,11 @@ impl Isolation for NoneIsolation {
         // spelling: Windows would see `Path` and `PATH` as one variable.
         for (name, value) in &job.env_set {
             set_ignoring_case(&mut env, name, value);
+        }
+        // The control plane refuses a secret named like an `env_set` entry
+        // or the run id; here a secret wins over `env_set` regardless.
+        for secret in secrets {
+            set_ignoring_case(&mut env, &secret.name, secret.value.expose());
         }
         // Last, so no `env_set` entry in any spelling can replace it.
         set_ignoring_case(&mut env, RUN_ID_VAR, run);

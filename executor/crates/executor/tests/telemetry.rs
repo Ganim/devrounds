@@ -165,6 +165,7 @@ mod live {
                 },
                 memory_need: DEFAULT_MEMORY_NEED,
                 trace_parent: Some(format!("00-{TRACE_ID}-{DISPATCH_SPAN}-01")),
+                secret_env: Vec::new(),
             }));
 
             let mut exported = Vec::new();

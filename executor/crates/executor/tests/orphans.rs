@@ -128,6 +128,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
+        secret_env: Vec::new(),
     })
 }
 

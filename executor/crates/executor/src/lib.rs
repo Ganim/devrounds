@@ -16,6 +16,8 @@ mod output;
 #[cfg(windows)]
 pub mod pair;
 #[cfg(windows)]
+pub mod redact;
+#[cfg(windows)]
 pub mod runs;
 #[cfg(windows)]
 mod sampler;

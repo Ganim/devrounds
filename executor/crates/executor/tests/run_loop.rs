@@ -132,6 +132,7 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
+        secret_env: Vec::new(),
     })
 }
 

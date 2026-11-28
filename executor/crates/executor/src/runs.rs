@@ -19,7 +19,7 @@ use devrounds_core::{
 };
 use devrounds_logs::LogOptions;
 use devrounds_protocol::{
-    EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, ServerMessage,
+    EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, SecretEnv, ServerMessage,
 };
 use devrounds_runner_windows::{ExitReport, WindowsRunner, WindowsUnit};
 use devrounds_store::{RunIdentity, Store, StoredRun};
@@ -33,6 +33,7 @@ use crate::{
     isolation::{Isolation, NoneIsolation, PrepareError},
     orphans::{OrphanDeps, follow_orphan},
     output::OutputTail,
+    redact::Redactor,
     stall::{STALL_EVERY, StallWatch},
     telemetry::{RunTimes, RunTrace, Telemetry},
 };
@@ -116,6 +117,17 @@ struct Ending {
 }
 
 impl Ending {
+    /// The ending with every injected value redacted from what it reports.
+    fn redacted(mut self, redactor: &Redactor) -> Self {
+        if !redactor.is_empty() {
+            for line in &mut self.tail {
+                *line = redactor.redact(line);
+            }
+            self.summary = self.summary.map(|summary| redactor.redact(&summary));
+        }
+        self
+    }
+
     /// A run that never got a process.
     fn before_start(reason: FinishReason, summary: Option<String>) -> Self {
         Self {
@@ -414,17 +426,33 @@ fn usable_run_id(run: &str) -> bool {
 }
 
 /// Fills `times` as the run reaches admission and its spawn. `None` for a
-/// withdrawn run stopped before it spawned (see [`RunLoop::handle`]).
+/// withdrawn run stopped before it spawned (see [`RunLoop::handle`]). The
+/// Offer's secrets go into the launch spec and are dropped (zeroed) once it is
+/// built; what they leave is the redactor, applied to the run's output as it
+/// ships and to its ending.
 async fn run_once(
+    shared: &Shared,
+    offer: Offer,
+    stopped: watch::Receiver<bool>,
+    times: &mut RunTimes,
+) -> Option<Ending> {
+    let redactor = Arc::new(Redactor::new(&offer.secret_env));
+    let ending = run_offer(shared, offer, stopped, times, Arc::clone(&redactor)).await;
+    ending.map(|ending| ending.redacted(&redactor))
+}
+
+async fn run_offer(
     shared: &Shared,
     offer: Offer,
     mut stopped: watch::Receiver<bool>,
     times: &mut RunTimes,
+    redactor: Arc<Redactor>,
 ) -> Option<Ending> {
     let Offer {
         run,
         job,
         memory_need,
+        secret_env,
         ..
     } = offer;
     if !usable_run_id(&run) {
@@ -449,7 +477,7 @@ async fn run_once(
             Some(error.to_string()),
         ));
     }
-    let spec = match prepare(shared, &run, &job, run_dir).await {
+    let spec = match prepare(shared, &run, &job, secret_env, run_dir).await {
         Ok(spec) => spec,
         Err(ending) => return Some(ending),
     };
@@ -489,6 +517,7 @@ async fn run_once(
     let launch = Launch {
         output: spec.output.clone(),
         environment,
+        redactor,
     };
     // Not cancellation safe, so never raced against a stop: a stop asked
     // meanwhile is seen once the unit exists.
@@ -515,20 +544,23 @@ async fn prepare(
     shared: &Shared,
     run: &str,
     job: &JobSpec,
+    secrets: Vec<SecretEnv>,
     run_dir: PathBuf,
 ) -> Result<LaunchSpec, Ending> {
     let env = Arc::clone(&shared.machine_env);
     let (run, job) = (run.to_owned(), job.clone());
+    // Moved in, so the values drop (and are zeroed) on the blocking thread
+    // once the launch spec holds them.
     let prepared = tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&run_dir).map_err(|error| {
             let summary = format!("run directory {} not created: {error}", run_dir.display());
             Ending::before_start(FinishReason::Infra, Some(summary))
         })?;
-        NoneIsolation.prepare(&run, &job, &run_dir, &env).map_err(
-            |PrepareError::Environment { summary }| {
+        NoneIsolation
+            .prepare(&run, &job, &secrets, &run_dir, &env)
+            .map_err(|PrepareError::Environment { summary }| {
                 Ending::before_start(FinishReason::SpawnFailed, Some(summary))
-            },
-        )
+            })
     })
     .await;
     prepared.unwrap_or_else(|error| {
@@ -582,11 +614,27 @@ async fn admit(
     }
 }
 
+/// The probe ran with the run's environment, secrets included, so its reading
+/// is redacted as the run's output is. An output that is no longer JSON once
+/// redacted is dropped.
+fn redacted_reading(mut reading: EnvironmentReading, redactor: &Redactor) -> EnvironmentReading {
+    if redactor.is_empty() {
+        return reading;
+    }
+    reading.error = reading.error.map(|error| redactor.redact(&error));
+    reading.output = reading
+        .output
+        .and_then(|output| serde_json::from_str(&redactor.redact(&output.to_string())).ok());
+    reading
+}
+
 /// What a spawned run carries into [`follow`] from before its spawn.
 struct Launch {
     output: devrounds_core::RunOutput,
     /// The job's environment probe reading, for `RunStarted`.
     environment: Option<EnvironmentReading>,
+    /// What is redacted from everything the run reports.
+    redactor: Arc<Redactor>,
 }
 
 /// From the spawned unit to its ending: identity, sampling and output, then
@@ -600,6 +648,7 @@ async fn follow(
     Launch {
         output,
         environment,
+        redactor,
     }: Launch,
     mut stopped: watch::Receiver<bool>,
 ) -> Ending {
@@ -619,7 +668,7 @@ async fn follow(
             pid: identity.leader.pid,
             start_time: identity.leader.start_time,
             boot_id: identity.boot_id,
-            environment,
+            environment: environment.map(|reading| redacted_reading(reading, &redactor)),
         },
     )
     .await;
@@ -639,6 +688,7 @@ async fn follow(
         shared.store.clone(),
         shared.runs_dir.join(run).join("segments"),
         shared.log_options.clone(),
+        redactor,
     );
 
     let timeout = tokio::time::sleep(Duration::from_secs(job.timeout_s.into()));

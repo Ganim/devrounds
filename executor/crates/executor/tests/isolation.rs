@@ -11,6 +11,7 @@ use std::{
 
 use devrounds_core::JobSpec;
 use devrounds_executor::isolation::{Isolation, NoneIsolation, PrepareError};
+use devrounds_protocol::{SecretEnv, SecretValue};
 use devrounds_runner_windows::{WindowsRunner, WindowsUnit};
 
 /// Upper bound for the test body.
@@ -69,6 +70,7 @@ async fn only_allowlisted_variables_reach_the_child() {
             .prepare(
                 "run-1",
                 &job(&dir.path().to_string_lossy(), &["path"]),
+                &[],
                 dir.path(),
                 &machine_env,
             )
@@ -97,7 +99,13 @@ fn missing_cwd_is_an_environment_failure() {
     let missing = dir.path().join("gone");
     let missing = missing.to_string_lossy().into_owned();
     let error = NoneIsolation
-        .prepare("run-1", &job(&missing, &[]), dir.path(), &BTreeMap::new())
+        .prepare(
+            "run-1",
+            &job(&missing, &[]),
+            &[],
+            dir.path(),
+            &BTreeMap::new(),
+        )
         .err()
         .expect("fails");
     assert!(environment_summary(error).contains(&missing));
@@ -109,6 +117,7 @@ fn relative_cwd_is_an_environment_failure() {
         .prepare(
             "run-1",
             &job("some/where", &[]),
+            &[],
             Path::new("."),
             &BTreeMap::new(),
         )
@@ -136,7 +145,7 @@ async fn env_set_reaches_the_child_without_an_allowlist_entry() {
             &[("DB_NAME", "devrounds_test_1")],
         );
         let spec = NoneIsolation
-            .prepare("run-1", &job, dir.path(), &BTreeMap::new())
+            .prepare("run-1", &job, &[], dir.path(), &BTreeMap::new())
             .expect("prepare");
         let stdout = spec.output.stdout.clone();
         let unit = WindowsRunner::default()
@@ -162,7 +171,7 @@ fn env_set_replaces_a_machine_variable_spelled_in_another_case() {
         &[("LOG_LEVEL", "warn")],
     );
     let spec = NoneIsolation
-        .prepare("run-1", &job, dir.path(), &machine_env)
+        .prepare("run-1", &job, &[], dir.path(), &machine_env)
         .expect("prepare");
     let matching: Vec<(&String, &String)> = spec
         .env
@@ -183,7 +192,7 @@ fn env_set_cannot_replace_run_id() {
         ],
     );
     let spec = NoneIsolation
-        .prepare("run-1", &job, dir.path(), &BTreeMap::new())
+        .prepare("run-1", &job, &[], dir.path(), &BTreeMap::new())
         .expect("prepare");
     let matching: Vec<(&String, &String)> = spec
         .env
@@ -193,5 +202,37 @@ fn env_set_cannot_replace_run_id() {
     assert_eq!(
         matching,
         [(&"DEVROUNDS_RUN_ID".to_owned(), &"run-1".to_owned())]
+    );
+}
+
+#[test]
+fn secret_env_is_set_after_env_set_and_before_run_id() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir");
+    let job = with_env_set(
+        job(&dir.path().to_string_lossy(), &[]),
+        &[("GH_TOKEN", "from-env-set")],
+    );
+    let secret = |name: &str, value: &str| SecretEnv {
+        name: name.to_owned(),
+        value: SecretValue::new(value.to_owned()),
+    };
+    let secrets = [
+        secret("gh_token", "from-the-vault"),
+        secret("DEVROUNDS_RUN_ID", "forged"),
+    ];
+    let spec = NoneIsolation
+        .prepare("run-1", &job, &secrets, dir.path(), &BTreeMap::new())
+        .expect("prepare");
+    let env: Vec<(&str, &str)> = spec
+        .env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(
+        env,
+        [
+            ("DEVROUNDS_RUN_ID", "run-1"),
+            ("gh_token", "from-the-vault")
+        ]
     );
 }

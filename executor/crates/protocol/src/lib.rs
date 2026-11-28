@@ -9,12 +9,13 @@
 use devrounds_core::{DrError, JobSpec, gate::MemoryPressure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use zeroize::Zeroize;
 
 /// The protocol version both sides send in `Hello` and `HelloAck`.
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 10] = [
+pub const FEATURES: [&str; 11] = [
     "seq",
     "steps",
     "log-segments",
@@ -25,6 +26,7 @@ pub const FEATURES: [&str; 10] = [
     "job-env",
     "environment",
     "stall",
+    "secret-env",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -267,6 +269,50 @@ pub struct Offer {
     pub memory_need: u64,
     /// W3C `traceparent` of the dispatch span.
     pub trace_parent: Option<String>,
+    /// Feature `secret-env`: vault values the job type declares, set in the
+    /// run's environment after the allowlist and `env_set`. They live on the
+    /// Offer, never on [`JobSpec`], so the store (which keeps the job) never
+    /// holds them, and they are redacted from everything the run reports.
+    /// Absent when the run gets none, and from control planes that predate
+    /// the feature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_env: Vec<SecretEnv>,
+}
+
+/// One injected variable: `name` is the variable, `value` the secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretEnv {
+    pub name: String,
+    pub value: SecretValue,
+}
+
+/// A secret's plain value. `Debug` prints a placeholder, so a logged Offer
+/// or a panic message never shows it, and the bytes are zeroed when it is
+/// dropped (copies the serializer or the OS environment make are not).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[secret]")
+    }
+}
+
+impl Drop for SecretValue {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

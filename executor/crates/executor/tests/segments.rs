@@ -21,12 +21,15 @@ use devrounds_core::{
     clock::{Clock, TokioClock},
     gate::{MemoryPressure, PressureSample, PressureSource},
 };
+use devrounds_executor::redact::forms;
 use devrounds_executor::{
     admission::{Admission, AdmissionConfig, DEFAULT_MEMORY_NEED},
     runs::{RunLoop, RunLoopDeps, SegmentOptions, run_log_options},
 };
 use devrounds_logs::{LogLine, LogOptions};
-use devrounds_protocol::{ClientMessage, Offer, RunEvent, ServerMessage, decode_client};
+use devrounds_protocol::{
+    ClientMessage, Offer, RunEvent, SecretEnv, SecretValue, ServerMessage, decode_client,
+};
 use devrounds_runner_windows::{ConsoleHelper, HELPER_ARG, WindowsRunner};
 use devrounds_store::Store;
 use tokio::sync::watch;
@@ -128,6 +131,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
+        secret_env: Vec::new(),
     })
 }
 
@@ -329,6 +333,73 @@ async fn partial_last_line_and_invalid_utf8_are_kept() {
         assert_eq!(
             lines[lines.len() - 2..],
             ["ok".to_owned(), "\u{fffd}\u{fffd}partial".to_owned()]
+        );
+    })
+    .await
+    .expect("bounded");
+}
+
+/// The canary the redaction tests inject. Never a real credential.
+const CANARY: &str = "dr-canary-5f1c9e27b3a84d06";
+
+#[tokio::test]
+/// A value injected through `secret_env` reaches the child, and no form of it
+/// leaves the run: not in a segment line, a step event, the tail nor the
+/// store, which never holds the Offer's secrets.
+async fn an_injected_secret_is_redacted_from_everything_the_run_reports() {
+    tokio::time::timeout(LIMIT, async {
+        let h = harness(run_log_options()).await;
+        let ServerMessage::Offer(mut offer) = offer(
+            "run-secret",
+            &["--print-encoded", "GH_TOKEN"],
+            h.home.path(),
+        ) else {
+            unreachable!("offer builds an Offer")
+        };
+        offer.secret_env = vec![SecretEnv {
+            name: "GH_TOKEN".to_owned(),
+            value: SecretValue::new(CANARY.to_owned()),
+        }];
+        h.runs.handle(ServerMessage::Offer(offer));
+        let events = until_finished(&h.store).await;
+
+        let mut reported: Vec<String> = segments(&events)
+            .into_iter()
+            .flat_map(|segment| segment.lines)
+            .map(|line| serde_json::to_string(&line).expect("line"))
+            .collect();
+        reported.extend(events.iter().map(|(_, event)| format!("{event:?}")));
+        let text = reported.join("\n");
+        // The child got it: every encoded line it printed came back redacted.
+        for label in ["raw", "base64", "url", "hex"] {
+            assert!(
+                text.contains(&format!("{label} [secret:GH_TOKEN]")),
+                "{label}: {text}"
+            );
+        }
+        assert!(text.contains("basic "), "{text}");
+        let leaks = |haystack: &str| {
+            forms(CANARY)
+                .into_iter()
+                .filter(|form| haystack.contains(form.as_str()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(leaks(&text), Vec::<String>::new(), "{text}");
+        let Some((_, RunEvent::RunFinished { tail, .. })) = events
+            .iter()
+            .find(|(_, event)| matches!(event, RunEvent::RunFinished { .. }))
+        else {
+            panic!("RunFinished")
+        };
+        assert!(
+            tail.iter().any(|line| line == "raw [secret:GH_TOKEN]"),
+            "{tail:?}"
+        );
+
+        let stored = std::fs::read(h.home.path().join("executor.db")).expect("store file");
+        assert_eq!(
+            leaks(&String::from_utf8_lossy(&stored)),
+            Vec::<String>::new()
         );
     })
     .await
