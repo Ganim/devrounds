@@ -675,8 +675,8 @@ impl WindowsUnit {
     /// unit stays supervised here too until this process exits; it must not
     /// stop the unit after this. Blocking.
     pub fn hand_to(&self, pid: u32) -> io::Result<UnitHandles> {
-        use std::os::windows::io::AsHandle;
         use devrounds_sys_windows::handoff::duplicate_into;
+        use std::os::windows::io::AsHandle;
         Ok(UnitHandles {
             job: duplicate_into(self.inner.job.as_handle(), pid)?,
             leader: duplicate_into(self.inner.leader.as_handle(), pid)?,

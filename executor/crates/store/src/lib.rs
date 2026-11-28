@@ -513,11 +513,10 @@ impl Store {
     /// The store's schema version, `meta.schema`.
     pub async fn schema_version(&self) -> Result<u32, DrError> {
         self.call(|connection| {
-            let version: String = connection.query_row(
-                "select value from meta where key = 'schema'",
-                [],
-                |row| row.get(0),
-            )?;
+            let version: String =
+                connection.query_row("select value from meta where key = 'schema'", [], |row| {
+                    row.get(0)
+                })?;
             Ok(version.parse()?)
         })
         .await

@@ -98,8 +98,9 @@ impl PipeListener {
         let name = wide(OsStr::new(&pipe_path(name)))?;
         let user = token::current_user()?;
         // Protected: nothing inherited, only the current user.
-        let attributes =
-            SecurityAttributes::new(SecurityDescriptor::from_sddl(&format!("D:P(A;;GA;;;{user})"))?);
+        let attributes = SecurityAttributes::new(SecurityDescriptor::from_sddl(&format!(
+            "D:P(A;;GA;;;{user})"
+        ))?);
         let waiting = create_instance(&name, &attributes, true)?;
         Ok(Self {
             name,
@@ -268,10 +269,7 @@ mod tests {
         let mut reply = String::new();
         BufReader::new(&mut client).read_line(&mut reply)?;
         assert_eq!(reply, "echo hello\n");
-        assert_eq!(
-            server.join().expect("server thread")?,
-            std::process::id()
-        );
+        assert_eq!(server.join().expect("server thread")?, std::process::id());
         assert_eq!(
             connect("devrounds-sys-test-nobody", Duration::from_millis(10))
                 .err()
