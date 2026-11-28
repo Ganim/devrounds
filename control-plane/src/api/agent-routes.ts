@@ -5,6 +5,7 @@ import type { Database } from '../db/schema.ts'
 import { listBudgets, setBudget } from '../engines/agent-runtime/budgets.ts'
 import { reportResult } from '../engines/agent-runtime/results.ts'
 import { runEvents } from '../runs/dispatch.ts'
+import type { Vault } from '../secrets/vault.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
@@ -13,7 +14,11 @@ const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
 const Cap = Type.Union([Type.Number({ minimum: 0, maximum: 1e9 }), Type.Null()])
 
 // Agent runs (engines/agent-runtime): the result a run reports, and the project's agent budgets.
-export const agentRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (app, { db }) => {
+// The vault redacts the run's secret values from the result it reports (reportResult).
+export const agentRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (
+  app,
+  { db, vault },
+) => {
   authenticateMembers(app, db)
 
   // `devrounds run result`, called by the agent from inside its run.
@@ -34,7 +39,7 @@ export const agentRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = 
     },
     async (request, reply) => {
       const answer = await mutateIdempotent(db, request, reply, (ctx) =>
-        reportResult(ctx, request.params.key, request.params.id, {
+        reportResult(ctx, vault, request.params.key, request.params.id, {
           label: request.body.label,
           data: request.body.data ?? {},
         }),

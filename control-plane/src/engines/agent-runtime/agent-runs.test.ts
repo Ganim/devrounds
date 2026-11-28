@@ -239,8 +239,11 @@ test('a fake agent runs as an agent job; its reported done label finishes the ru
   assert.equal(offer.job.env_set.DEVROUNDS_PROJECT, projectKey)
   const sessionId = flag(offer.job.args, '--session-id')
 
-  await reportResult(agentCtx, projectKey, queued.id, { label: 'shipped', data: { pr: 42 } })
-  await assert.rejects(reportResult(agentCtx, projectKey, queued.id, { label: 'shipped', data: {} }), code('DR353'))
+  await reportResult(agentCtx, vault, projectKey, queued.id, { label: 'shipped', data: { pr: 42 } })
+  await assert.rejects(
+    reportResult(agentCtx, vault, projectKey, queued.id, { label: 'shipped', data: {} }),
+    code('DR353'),
+  )
   await exec.finish(queued.id)
 
   const view = await runView(ctx, queued.id)
@@ -275,7 +278,7 @@ test('a park label fails the run as parked, and no report at all ends it no_outc
   const exec = await executor(machine.token)
   const parked = await enqueue('park me')
   await exec.start()
-  await reportResult(agentCtx, projectKey, parked.id, { label: 'needs_human', data: {} })
+  await reportResult(agentCtx, vault, projectKey, parked.id, { label: 'needs_human', data: {} })
   await exec.finish(parked.id)
   const parkedView = await runView(ctx, parked.id)
   assert.equal(parkedView.state, 'failed')
@@ -289,7 +292,65 @@ test('a park label fails the run as parked, and no report at all ends it no_outc
   assert.equal(view.state, 'failed')
   assert.equal(view.outcome.failureClass, 'no_outcome')
   // Ended: a late report is refused.
-  await assert.rejects(reportResult(agentCtx, projectKey, silent.id, { label: 'shipped', data: {} }), code('DR351'))
+  await assert.rejects(
+    reportResult(agentCtx, vault, projectKey, silent.id, { label: 'shipped', data: {} }),
+    code('DR351'),
+  )
+  exec.close()
+})
+
+test("a reported result is stored, answered and shown with the run's secret values redacted", async () => {
+  const { ctx, agentCtx, machine, enqueue } = await setup()
+  await putJobType(ctx, projectKey, agentType('work', {}, { secrets: [{ name: 'gh-token' }] }))
+  const canary = 'dr-result-canary-4f2a9c1e7b'
+  const tenantWide = { project: null, environment: 'default' }
+  await setSecret(ctx, vault, { name: 'gh-token', scope: tenantWide, value: canary })
+  await grantSecret(ctx, 'gh-token', tenantWide, { jobType: { project: projectKey, key: 'work' } })
+  const exec = await executor(machine.token)
+  const queued = await enqueue('ship it')
+  await exec.start()
+  const base64 = Buffer.from(canary).toString('base64')
+  const answer = await reportResult(agentCtx, vault, projectKey, queued.id, {
+    label: 'shipped',
+    data: { note: `pushed with ${canary}`, [canary]: [{ auth: `Basic ${base64}` }], pr: 7 },
+  })
+  await exec.finish(queued.id)
+
+  const redacted = {
+    note: 'pushed with [secret:gh-token]',
+    '[secret:gh-token]': [{ auth: 'Basic [secret:gh-token]' }],
+    pr: 7,
+  }
+  assert.deepEqual(answer.data, redacted)
+  const stored = await t.admin.selectFrom('run_results').select('data').where('run_id', '=', queued.id).execute()
+  assert.deepEqual(
+    stored.map((row) => row.data),
+    [redacted],
+  )
+  const view = await runView(ctx, queued.id)
+  assert.equal(view.state, 'finished')
+  assert.deepEqual(view.agent?.result, { label: 'shipped', data: redacted })
+  exec.close()
+})
+
+// The agent's post can beat the executor's Admitted and RunStarted (REPORTABLE in results.ts).
+test('a result reported for an offered or admitted run is recorded; a queued run is DR351', async () => {
+  const { agentCtx, machine, enqueue } = await setup()
+  const queued = await enqueue('ship it')
+  const report = (runId: string) => reportResult(agentCtx, vault, projectKey, runId, { label: 'shipped', data: {} })
+  await assert.rejects(report(queued.id), code('DR351'))
+  const exec = await executor(machine.token)
+  const offered = (await exec.next()) as unknown as Offer
+  assert.equal(offered.run, queued.id)
+  assert.equal((await report(offered.run)).label, 'shipped')
+  await exec.ship(offered.run, [])
+  await exec.finish(offered.run)
+
+  const second = await enqueue('ship it')
+  const admitted = (await exec.next()) as unknown as Offer
+  assert.equal(admitted.run, second.id)
+  await exec.event({ kind: 'Admitted', run: second.id })
+  assert.equal((await report(second.id)).label, 'shipped')
   exec.close()
 })
 
@@ -351,7 +412,7 @@ test('a spent daily budget keeps the next agent run queued with reason budget, w
   const offer = await exec.start()
   // The per-run cap reaches the runtime.
   assert.equal(flag(offer.job.args, '--max-budget-usd'), '0.5')
-  await reportResult(agentCtx, projectKey, first.id, { label: 'shipped', data: {} })
+  await reportResult(agentCtx, vault, projectKey, first.id, { label: 'shipped', data: {} })
   await exec.finish(first.id)
 
   // 0.0123 spent of 0.01.
