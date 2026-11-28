@@ -62,6 +62,8 @@ export type ConventionsVersionJson = Wire<VersionView>
 export type ConventionsDiffJson = VersionDiff & { version: number; against: number | null }
 // GET/PUT /prefs/:name (prefs/service.ts): an unset pref reads as value null.
 export type PrefJson = Wire<Pref>
+// What a planning write answers (planning/service.ts Mutation, plus `delivered` on moves that can deliver a phase).
+export type MutationJson = { eventId: string; delivered?: string | null }
 export type SignedIn = { user: { email: string; name: string } }
 // GET /gates, /gates/:id (gates/service.ts; each check adds why a queued one is not placed), /batches, /batches/:id,
 // /schedules and /indicators/gates (P5-T13).
@@ -81,7 +83,7 @@ export type GateIndicatorsJson = { gates: GateIndicatorRow[]; checks: CheckIndic
  * `/api/projects/:key` and get the selected project's key. `response` is never set: it only carries the type.
  */
 export type Endpoint<T> = {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   path: `/${string}`
   project: boolean
   response?: T
@@ -92,6 +94,8 @@ const post = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, pr
 const put = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'PUT', path, project: true })
 // A POST under the selected project (post above is for /api/auth).
 const act = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, project: true })
+// Project writes of the planning API (api/routes.ts); each answers the event it recorded.
+const write = <T>(method: 'POST' | 'PATCH', path: `/${string}`): Endpoint<T> => ({ method, path, project: true })
 
 export const PROJECT_PREFIX = '/api/projects/:key'
 
@@ -123,6 +127,11 @@ export const endpoints = {
   batch: get<BatchJson>('/batches/:id'),
   schedules: get<ScheduleJson[]>('/schedules'),
   setSchedule: put<ScheduleJson>('/schedules/:schedule'),
+  // The plan board (P5-T14): the same routes and rules as `devrounds task start|done|block|edit`, criterion check, link add.
+  transitionTask: write<MutationJson>('POST', '/tasks/:task/transition'),
+  editTask: write<MutationJson>('PATCH', '/tasks/:task'),
+  checkCriterion: write<MutationJson>('POST', '/criteria/check'),
+  addLink: write<MutationJson>('POST', '/links'),
   machines: get<MachineJson[]>('/api/machines', false),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),

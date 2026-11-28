@@ -1,12 +1,12 @@
+/* Flex rather than grid columns: a collapsed column is narrow while the others share the width. */
 .dr-kanban {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(260px, 1fr);
+  display: flex;
   gap: var(--space-5);
   overflow-x: auto;
   padding-bottom: var(--space-3);
 }
 .dr-kanban__column {
+  flex: 1 0 260px;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -44,4 +44,14 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.dr-kanban__column.is-collapsed {
+  flex: 0 0 56px;
+  padding: var(--space-4) var(--space-2);
+}
+.dr-kanban__column.is-collapsed .dr-kanban__title {
+  writing-mode: vertical-rl;
+}
+.dr-kanban__column.is-collapsed .dr-kanban__count {
+  margin-left: 0;
 }

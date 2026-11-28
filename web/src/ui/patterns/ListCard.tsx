@@ -8,7 +8,8 @@ import './ListCard.css'
 /**
  * A row card as in the cx-env task list: optional grip, a status dot in a square, title, a meta line, something on the
  * right (a percentage, a menu) and an optional progress line along the bottom edge. The body is a link (`href`) or a
- * button (`onOpen`), so the grip and trailing controls are never nested inside it.
+ * button (`onOpen`), so the grip and trailing controls are never nested inside it. `wrap` lets the title and meta run
+ * onto more lines instead of ending in an ellipsis (kanban cards in a narrow column).
  */
 export function ListCard({
   title,
@@ -20,6 +21,7 @@ export function ListCard({
   grip,
   href,
   onOpen,
+  wrap = false,
 }: {
   title: ReactNode
   meta?: ReactNode
@@ -30,6 +32,7 @@ export function ListCard({
   grip?: ReactNode
   href?: string
   onOpen?: () => void
+  wrap?: boolean
 }) {
   const body = (
     <>
@@ -45,7 +48,7 @@ export function ListCard({
     </>
   )
   return (
-    <div className={cx('dr-listcard', selected && 'is-selected', progress && 'has-progress')}>
+    <div className={cx('dr-listcard', selected && 'is-selected', progress && 'has-progress', wrap && 'is-wrapping')}>
       {grip}
       {href ? (
         <a className="dr-listcard__body" href={href} aria-current={selected || undefined}>

@@ -15,8 +15,10 @@ import { HistoryPage } from '../features/history/HistoryPage.tsx'
 import { JobsPage } from '../features/jobs/JobsPage.tsx'
 import { MachinesPage } from '../features/machines/MachinesPage.tsx'
 import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
+import { BoardPage } from '../features/planning/BoardPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
 import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
+import { TaskPanel } from '../features/planning/TaskPanel.tsx'
 import { QueuesPage } from '../features/queues/QueuesPage.tsx'
 import { RunPage } from '../features/runs/RunPage.tsx'
 import { RunsPage } from '../features/runs/RunsPage.tsx'
@@ -42,6 +44,11 @@ const useHash = (): string => {
 const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNode> = {
   roadmap: (_, plan) => <RoadmapPage plan={plan} />,
   phase: ({ params }, plan) => <PhasePage phaseKey={params.key} plan={plan} />,
+  // The board is drawn as the master of an open task too, with no params; the hash names the selected card.
+  board: ({ query }, plan) => (
+    <BoardPage plan={plan} filters={query} selected={matchRoute(location.hash).params.task} />
+  ),
+  task: ({ params }, plan) => <TaskPanel taskKey={params.task} plan={plan} />,
   balance: () => <BalancePage />,
   history: () => <HistoryPage />,
   conventions: () => <ConventionsPage />,

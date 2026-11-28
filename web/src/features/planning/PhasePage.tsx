@@ -25,7 +25,7 @@ function Criteria({ items }: { items: CriterionView[] }) {
   )
 }
 
-function Links({ items }: { items: LinkView[] }) {
+export function Links({ items }: { items: LinkView[] }) {
   if (items.length === 0) return null
   return (
     <Stack as="ul" gap="xs">

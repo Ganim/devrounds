@@ -5,6 +5,8 @@
 export type RouteName =
   | 'roadmap'
   | 'phase'
+  | 'board'
+  | 'task'
   | 'balance'
   | 'history'
   | 'conventions'
@@ -39,6 +41,9 @@ type RouteSpec = {
 export const ROUTES: Record<RouteName, RouteSpec> = {
   roadmap: { pattern: '/', title: 'Roadmap', nav: { label: 'Roadmap', group: 'plan', phone: 'bar' } },
   phase: { pattern: '/phase/:key', title: 'Phase', master: 'roadmap' },
+  // The board's filters (`?phase=`) stay in the query, so a task open beside it keeps them.
+  board: { pattern: '/board', title: 'Board', nav: { label: 'Board', group: 'plan', phone: 'more' } },
+  task: { pattern: '/board/:task', title: 'Task', master: 'board' },
   balance: { pattern: '/balance', title: 'Balance', nav: { label: 'Balance', group: 'plan', phone: 'more' } },
   history: { pattern: '/history', title: 'History', nav: { label: 'History', group: 'plan', phone: 'more' } },
   conventions: {

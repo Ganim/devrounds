@@ -82,6 +82,11 @@ div.dr-listcard__body::after {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dr-listcard.is-wrapping .dr-listcard__title,
+.dr-listcard.is-wrapping .dr-listcard__meta {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .dr-listcard__trailing {
   display: flex;
   align-items: center;
