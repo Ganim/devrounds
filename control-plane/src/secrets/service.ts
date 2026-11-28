@@ -454,6 +454,9 @@ export function listUses(ctx: TenantCtx, name: string, scope: SecretScope, limit
   })
 }
 
+/** One variable a run gets: `name` the variable, `secret` the vault name its redaction marker shows. */
+export type SecretEnv = { name: string; secret: string; value: string }
+
 export type RunSecretsInput = {
   runId: string
   projectId: string
@@ -476,7 +479,7 @@ export async function resolveRunSecrets(
   vault: Vault,
   tenantId: string,
   input: RunSecretsInput,
-): Promise<{ env: { name: string; value: string }[]; resolved: Resolved[] }> {
+): Promise<{ env: SecretEnv[]; resolved: Resolved[] }> {
   const found: { want: JobTypeSecret; row: SecretRow }[] = []
   for (const want of input.wanted) {
     const row = await liveSecrets(trx)
@@ -493,12 +496,12 @@ export async function resolveRunSecrets(
     }
     found.push({ want, row })
   }
-  const env: { name: string; value: string }[] = []
+  const env: SecretEnv[] = []
   const resolved: Resolved[] = []
   // Every value first: a DR505 halfway leaves no use row for a run that got nothing.
   for (const { want, row } of found) {
     const value = (await decrypt(trx, vault, tenantId, row)).toString('utf8')
-    env.push({ name: want.as, value })
+    env.push({ name: want.as, secret: want.name, value })
     resolved.push({ name: want.name, value })
   }
   for (const { row } of found) {

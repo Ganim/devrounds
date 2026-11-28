@@ -279,10 +279,13 @@ pub struct Offer {
     pub secret_env: Vec<SecretEnv>,
 }
 
-/// One injected variable: `name` is the variable, `value` the secret.
+/// One injected variable: `name` is the variable, `secret` the vault name
+/// (what the redaction marker shows, as on the control plane), `value` the
+/// secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretEnv {
     pub name: String,
+    pub secret: String,
     pub value: SecretValue,
 }
 

@@ -37,7 +37,7 @@ impl Redactor {
         let mut pairs: Vec<(String, String)> = secrets
             .iter()
             .flat_map(|secret| {
-                let marker = format!("[secret:{}]", secret.name);
+                let marker = format!("[secret:{}]", secret.secret);
                 forms(secret.value.expose())
                     .into_iter()
                     .map(move |form| (form, marker.clone()))
@@ -148,12 +148,13 @@ mod tests {
     fn every_form_becomes_the_marker() {
         let redactor = Redactor::new(&[SecretEnv {
             name: "GH_TOKEN".to_owned(),
+            secret: "gh-token".to_owned(),
             value: SecretValue::new("ghp_AbCdEf0123456789".to_owned()),
         }]);
         assert!(!redactor.is_empty());
         for form in forms("ghp_AbCdEf0123456789") {
             let line = format!("x={form};");
-            assert_eq!(redactor.redact(&line), "x=[secret:GH_TOKEN];", "{form}");
+            assert_eq!(redactor.redact(&line), "x=[secret:gh-token];", "{form}");
         }
         assert_eq!(redactor.redact("nothing here"), "nothing here");
         assert!(Redactor::new(&[]).is_empty());

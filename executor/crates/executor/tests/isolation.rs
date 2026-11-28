@@ -214,6 +214,7 @@ fn secret_env_is_set_after_env_set_and_before_run_id() {
     );
     let secret = |name: &str, value: &str| SecretEnv {
         name: name.to_owned(),
+        secret: name.to_ascii_lowercase(),
         value: SecretValue::new(value.to_owned()),
     };
     let secrets = [

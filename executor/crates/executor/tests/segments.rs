@@ -358,6 +358,7 @@ async fn an_injected_secret_is_redacted_from_everything_the_run_reports() {
         };
         offer.secret_env = vec![SecretEnv {
             name: "GH_TOKEN".to_owned(),
+            secret: "gh-token".to_owned(),
             value: SecretValue::new(CANARY.to_owned()),
         }];
         h.runs.handle(ServerMessage::Offer(offer));
@@ -373,7 +374,7 @@ async fn an_injected_secret_is_redacted_from_everything_the_run_reports() {
         // The child got it: every encoded line it printed came back redacted.
         for label in ["raw", "base64", "url", "hex"] {
             assert!(
-                text.contains(&format!("{label} [secret:GH_TOKEN]")),
+                text.contains(&format!("{label} [secret:gh-token]")),
                 "{label}: {text}"
             );
         }
@@ -392,7 +393,7 @@ async fn an_injected_secret_is_redacted_from_everything_the_run_reports() {
             panic!("RunFinished")
         };
         assert!(
-            tail.iter().any(|line| line == "raw [secret:GH_TOKEN]"),
+            tail.iter().any(|line| line == "raw [secret:gh-token]"),
             "{tail:?}"
         );
 

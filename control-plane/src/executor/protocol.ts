@@ -169,8 +169,11 @@ export const CONTROL_PLANE_MESSAGES = {
     memory_need: U64,
     trace_parent: Nullable(Type.String()),
     // Feature secret-env: vault values the run gets as environment variables, sent only on a session that negotiated
-    // it and only to the run's executor; it applies them at spawn and never stores them (P4 design §2.A 6).
-    secret_env: Type.Optional(Type.Array(Type.Object({ name: Type.String(), value: Type.String() }))),
+    // it and only to the run's executor; it applies them at spawn and never stores them (P4 design §2.A 6). `name` is
+    // the variable, `secret` the vault name, which the executor's redaction marker shows, as the control plane's does.
+    secret_env: Type.Optional(
+      Type.Array(Type.Object({ name: Type.String(), secret: Type.String(), value: Type.String() })),
+    ),
   }),
   Stop: Type.Object({ type: Type.Literal('Stop'), run: Type.String(), reason: OneOf('cancel', 'orphan_policy') }),
   Ack: Type.Object({ type: Type.Literal('Ack'), seq: U64 }),

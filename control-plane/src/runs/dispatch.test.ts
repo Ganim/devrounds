@@ -388,7 +388,7 @@ test('an ungranted secret fails the run DR403 before any Offer; granted, the Off
   // The refused run never reached the machine: the first Offer is the granted one's.
   const offer = await exec.next()
   assert.equal(offer.run, granted.id)
-  assert.deepEqual(offer.secret_env, [{ name: 'GH_TOKEN', value: canary }])
+  assert.deepEqual(offer.secret_env, [{ name: 'GH_TOKEN', secret: 'gh-token', value: canary }])
   assert.ok(!JSON.stringify(offer.job).includes(canary))
 
   // An executor that printed the value anyway (an orphan's recovered output carries no redaction).

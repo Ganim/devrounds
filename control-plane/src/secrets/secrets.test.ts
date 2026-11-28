@@ -121,7 +121,7 @@ test('a use needs a grant, is recorded, and is redacted again after a control pl
 
   await grantSecret(human, 'gh-token', tenantWide, { jobType: { project: 'devrounds', key: 'ship' } })
   const { env } = await resolveFor(vault)
-  assert.deepEqual(env, [{ name: 'GH_TOKEN', value: VALUE }])
+  assert.deepEqual(env, [{ name: 'GH_TOKEN', secret: 'gh-token', value: VALUE }])
   const uses = await admin.selectFrom('secret_uses').select(['run_id', 'version']).where('run_id', '=', runId).execute()
   assert.deepEqual(uses, [{ run_id: runId, version: 1 }])
 

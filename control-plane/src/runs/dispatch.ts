@@ -8,7 +8,7 @@ import type { ControlPlaneMessage } from '../executor/protocol.ts'
 import { type JobTypeSecret, sameEnvName } from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
-import { resolveRunSecrets } from '../secrets/service.ts'
+import { resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { parseTraceParent, type Telemetry } from '../telemetry/otel.ts'
 import { learnedNeed } from './learned-need.ts'
@@ -76,7 +76,7 @@ async function offerOf(
   row: OfferRow,
   memoryNeed: bigint,
   traceParent: string | null,
-  secretEnv: { name: string; value: string }[],
+  secretEnv: SecretEnv[],
 ): Promise<Offer> {
   const agent = await agentCommand(trx, row)
   const env = envSet(row.env_set as Record<string, string>, row.job_env as Record<string, string>)
@@ -124,7 +124,7 @@ async function secretEnvOf(
   tenantId: string,
   row: OfferRow,
   dispatch: DispatchContext,
-): Promise<{ env: { name: string; value: string }[] } | Refusal> {
+): Promise<{ env: SecretEnv[] } | Refusal> {
   const wanted = row.secrets as JobTypeSecret[]
   if (wanted.length === 0) {
     // Remembered empty, so the gateway does not look up uses for each of its log segments.

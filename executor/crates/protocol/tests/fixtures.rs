@@ -169,6 +169,7 @@ fn offer_secret_env_reads_hides_its_value_and_defaults_to_empty() {
     match decode_server(&text) {
         Ok(ServerMessage::Offer(offer)) => {
             assert_eq!(offer.secret_env[0].name, "GH_TOKEN");
+            assert_eq!(offer.secret_env[0].secret, "gh-token");
             assert_eq!(
                 offer.secret_env[0].value.expose(),
                 "fixture-not-a-real-token"
