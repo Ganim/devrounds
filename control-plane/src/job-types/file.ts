@@ -25,6 +25,19 @@ const RUN_ID_VAR = 'DEVROUNDS_RUN_ID'
 // Windows compares variable names ignoring case, so every check on names does too (names are ASCII by EnvName).
 export const sameEnvName = (a: string, b: string) => a.toUpperCase() === b.toUpperCase()
 
+// Same pattern as secrets.name and secrets.environment in migrations/0029_secrets.ts.
+export const SecretName = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' })
+
+// A vault secret the job type's runs get as the environment variable `as` (default: the name upper-cased, `-` as
+// `_`). Delivered only with a grant to the job type (DR403 at dispatch); the value travels in the Offer, never here.
+const JobTypeSecretSchema = Type.Object(
+  { name: SecretName, as: Type.Optional(EnvName), environment: Type.Optional(SecretName) },
+  { additionalProperties: false },
+)
+export type JobTypeSecret = { name: string; as: string; environment: string }
+
+export const secretEnvName = (name: string) => name.toUpperCase().replaceAll('-', '_')
+
 const Rule = Type.Object(
   {
     class: OneOf(...RULE_CLASSES),
@@ -61,9 +74,10 @@ export const JobTypeFileSchema = Type.Object(
     // A job may append arguments to command.args (its `args`).
     args_from_job: Type.Optional(Type.Boolean()),
     // Names a job may give values (its `env`), and values every run gets. Both are stored and sent to the machine, so
-    // they carry names and flags, never secrets; a secret stays in the machine's environment behind `env`.
+    // they carry names and flags, never secrets; a secret comes from the vault (`secrets`).
     job_env: Type.Optional(Type.Array(EnvName, { maxItems: 50 })),
     env_set: Type.Optional(EnvValues),
+    secrets: Type.Optional(Type.Array(JobTypeSecretSchema, { maxItems: 20 })),
     // MiB the job type is assumed to need until its key has 3 samples; the learned need takes over after that.
     // null is a def without one (a JobTypeDef is accepted back as a file).
     need_mb: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 1048576 }), Type.Null()])),
@@ -101,6 +115,7 @@ export type JobTypeDef = {
   args_from_job: boolean
   job_env: string[]
   env_set: Record<string, string>
+  secrets: JobTypeSecret[]
   need_mb: number | null
   environment: JobTypeEnvironment | null
   agent: AgentDef | null
@@ -148,6 +163,15 @@ export function findJobTypeIssue(value: unknown): Issue | null {
     const known = Object.keys(ENVIRONMENT_PROVIDERS).join(', ')
     return { path: '/environment/provider', reason: `unknown provider; one of: ${known}` }
   }
+  // A secret's variable is the vault's alone: another value of the same name would read as one variable.
+  const taken = [RUN_ID_VAR, ...Object.keys(file.env_set ?? {}), ...(file.job_env ?? [])]
+  for (const [i, secret] of (file.secrets ?? []).entries()) {
+    const as = secret.as ?? secretEnvName(secret.name)
+    if (taken.some((name) => sameEnvName(name, as))) {
+      return { path: `/secrets/${i}`, reason: `${as} is also set by env_set, job_env, another secret or the executor` }
+    }
+    taken.push(as)
+  }
   const on = file.retry?.on ?? []
   const cancelled = on.indexOf('cancelled')
   if (cancelled !== -1) return { path: `/retry/on/${cancelled}`, reason: 'cancelled is never retried' }
@@ -174,6 +198,11 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
     args_from_job: file.args_from_job ?? false,
     job_env: file.job_env ?? [],
     env_set: file.env_set ?? {},
+    secrets: (file.secrets ?? []).map((secret) => ({
+      name: secret.name,
+      as: secret.as ?? secretEnvName(secret.name),
+      environment: secret.environment ?? 'default',
+    })),
     need_mb: file.need_mb ?? null,
     environment: file.environment ?? null,
     agent,

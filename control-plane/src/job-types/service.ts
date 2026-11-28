@@ -5,7 +5,7 @@ import type { JobTypeEnvironment } from '../environments/index.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import type { ClassifyRule } from '../runs/classify.ts'
-import { findJobTypeIssue, type JobTypeDef, type JobTypeFile, withDefaults } from './file.ts'
+import { findJobTypeIssue, type JobTypeDef, type JobTypeFile, type JobTypeSecret, withDefaults } from './file.ts'
 
 const COLUMNS = [
   'id',
@@ -22,6 +22,7 @@ const COLUMNS = [
   'args_from_job',
   'job_env',
   'env_set',
+  'secrets',
   'need_bytes',
   'environment',
   'agent',
@@ -43,6 +44,7 @@ type JobTypeRow = {
   args_from_job: boolean
   job_env: string[]
   env_set: unknown
+  secrets: unknown
   need_bytes: string | null
   environment: unknown
   agent: unknown
@@ -63,6 +65,7 @@ export function toDef(row: JobTypeRow): JobTypeDef {
     args_from_job: row.args_from_job,
     job_env: row.job_env,
     env_set: row.env_set as Record<string, string>,
+    secrets: row.secrets as JobTypeSecret[],
     need_mb: row.need_bytes === null ? null : Number(BigInt(row.need_bytes) / MIB),
     environment: row.environment as JobTypeEnvironment | null,
     agent: row.agent as AgentDef | null,
@@ -103,6 +106,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
       args_from_job: def.args_from_job,
       job_env: def.job_env,
       env_set: JSON.stringify(def.env_set),
+      secrets: JSON.stringify(def.secrets),
       need_bytes: def.need_mb === null ? null : (BigInt(def.need_mb) * MIB).toString(),
       environment: def.environment === null ? null : JSON.stringify(def.environment),
       agent: def.agent === null ? null : JSON.stringify(def.agent),

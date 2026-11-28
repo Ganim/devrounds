@@ -50,6 +50,7 @@ test('a job type file round-trips through the project', async () => {
     args_from_job: false,
     job_env: [],
     env_set: {},
+    secrets: [],
     need_mb: null,
     environment: null,
     agent: null,

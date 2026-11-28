@@ -1,0 +1,547 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { sql } from 'kysely'
+import type { GrantSubjectKind, SecretKind } from '../db/schema.ts'
+import { fail } from '../errors/error.ts'
+import type { JobTypeSecret } from '../job-types/file.ts'
+import { findJobType } from '../job-types/service.ts'
+import { type Ctx, findMember, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { type GrantSubject, isGranted, subjectColumns } from '../policy/grants.ts'
+import { requireRunId } from '../runs/view.ts'
+import { dataKeyAad, KEY_BYTES, open, seal, valueAad } from './crypto.ts'
+import { type Redactor, type Resolved, redactor } from './redact.ts'
+import type { Vault } from './vault.ts'
+
+// The vault's operations (P4 design §2.A). Values are write-only: nothing here returns one to a caller, and the only
+// reader of a plaintext is resolveRunSecrets, whose values go into an Offer and the run's redactor. Setting, rotating,
+// removing and granting are a human member's (DR453); reads of names, grants and uses are any member's.
+
+// Values under 12 characters are refused: redacting short strings from logs would mangle them (DR105).
+export const MIN_VALUE_LENGTH = 12
+// 64 KiB is far past any token or key file a program reads from an environment variable.
+export const MAX_VALUE_BYTES = 64 * 1024
+// A data key is retired after this many encryptions or this age; random 96-bit nonces stay far from a collision.
+export const DATA_KEY_MAX_ENCRYPTIONS = 2 ** 24
+const DATA_KEY_MAX_AGE_DAYS = 90
+// A secret unused this long is flagged in the list, a hint that its grant or the secret itself can go.
+const UNUSED_DAYS = 30
+
+/** Which secret a call means: a project's (`project` key) or the tenant-wide one (null), in one environment. */
+export type SecretScope = { project: string | null; environment: string }
+
+export type SecretView = {
+  name: string
+  project: string | null
+  environment: string
+  kind: SecretKind
+  version: number
+  createdBy: string
+  createdAt: string
+  rotatedBy: string | null
+  rotatedAt: string | null
+  lastUsedAt: string | null
+  // No use in the last 30 days (counted from its last change when it was never used).
+  unused: boolean
+  grants: GrantView[]
+}
+
+export type GrantView = { kind: GrantSubjectKind; subject: string; createdBy: string; createdAt: string }
+
+export type UseView = {
+  version: number
+  at: string
+  run: string | null
+  task: string | null
+  member: string | null
+  provider: string | null
+  tool: string | null
+}
+
+/** A grant's subject as a caller names it; a job type is a key in `project` (the CLI's project by default). */
+export type SubjectInput = { jobType: { project: string; key: string } } | { member: string } | { provider: string }
+
+function requireHuman(ctx: Ctx, action: string): void {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action })
+}
+
+function checkValue(value: string): Buffer {
+  if (value.length < MIN_VALUE_LENGTH) fail('DR105', { length: value.length })
+  const bytes = Buffer.from(value, 'utf8')
+  if (bytes.length > MAX_VALUE_BYTES) {
+    fail('DR101', { path: '/value', reason: `must be at most ${MAX_VALUE_BYTES} bytes` })
+  }
+  return bytes
+}
+
+async function projectIdOf(trx: Trx, project: string | null): Promise<string | null> {
+  return project === null ? null : (await findProject(trx, project)).id
+}
+
+const SECRET_COLUMNS = [
+  'id',
+  'project_id',
+  'name',
+  'environment',
+  'kind',
+  'version',
+  'ciphertext',
+  'nonce',
+  'data_key_id',
+] as const
+
+type SecretRow = {
+  id: string
+  project_id: string | null
+  name: string
+  environment: string
+  kind: SecretKind
+  version: number
+  ciphertext: Buffer
+  nonce: Buffer
+  data_key_id: string
+}
+
+function liveSecrets(trx: Trx) {
+  return trx.selectFrom('secrets').where('deleted_at', 'is', null)
+}
+
+async function findSecret(
+  trx: Trx,
+  name: string,
+  projectId: string | null,
+  environment: string,
+  opts: { lock?: boolean } = {},
+): Promise<SecretRow | undefined> {
+  let query = liveSecrets(trx)
+    .select(SECRET_COLUMNS)
+    .where('name', '=', name)
+    .where('environment', '=', environment)
+    .where((eb) => (projectId === null ? eb('project_id', 'is', null) : eb('project_id', '=', projectId)))
+  if (opts.lock) query = query.forNoKeyUpdate()
+  return query.executeTakeFirst()
+}
+
+async function requireSecret(trx: Trx, name: string, scope: SecretScope, opts: { lock?: boolean } = {}) {
+  const projectId = await projectIdOf(trx, scope.project)
+  const row = await findSecret(trx, name, projectId, scope.environment, opts)
+  return row ?? fail('DR201', { kind: 'secret', key: name })
+}
+
+/**
+ * The tenant's live data key, unwrapped, counted for one more encryption. A key past its encryptions or age is
+ * retired and a new one made under the vault's KEK. The tenant row is locked first, so two writers never make two
+ * live keys (kek_data_keys_live would refuse the second).
+ */
+async function liveDataKey(trx: Trx, vault: Vault, tenantId: string): Promise<{ id: string; key: Buffer }> {
+  const kek = vault.kek()
+  await trx.selectFrom('tenants').select('id').where('id', '=', tenantId).forNoKeyUpdate().executeTakeFirstOrThrow()
+  const live = await trx
+    .selectFrom('kek_data_keys')
+    .select(['id', 'wrapped_key', 'kek_ref', 'encryptions'])
+    .select(sql<boolean>`created_at < now() - make_interval(days => ${DATA_KEY_MAX_AGE_DAYS})`.as('old'))
+    .where('retired_at', 'is', null)
+    .executeTakeFirst()
+  if (live && !live.old && BigInt(live.encryptions) < BigInt(DATA_KEY_MAX_ENCRYPTIONS)) {
+    // Wrapped by another KEK: a new data key would leave the old values readable by nobody, so this stops here.
+    if (live.kek_ref !== kek.ref) fail('DR505')
+    await trx
+      .updateTable('kek_data_keys')
+      .set({ encryptions: sql`encryptions + 1` })
+      .where('id', '=', live.id)
+      .execute()
+    return { id: live.id, key: kek.unwrap(live.wrapped_key, dataKeyAad(tenantId, live.id)) }
+  }
+  if (live) {
+    await trx.updateTable('kek_data_keys').set({ retired_at: sql`now()` }).where('id', '=', live.id).execute()
+  }
+  const id = randomUUID()
+  const key = randomBytes(KEY_BYTES)
+  await trx
+    .insertInto('kek_data_keys')
+    .values({
+      id,
+      tenant_id: tenantId,
+      wrapped_key: kek.wrap(key, dataKeyAad(tenantId, id)),
+      kek_provider: kek.provider,
+      kek_ref: kek.ref,
+      encryptions: 1,
+    })
+    .execute()
+  return { id, key }
+}
+
+/** The plaintext of `row`; DR505 when its data key was wrapped by a KEK this vault does not hold. */
+async function decrypt(trx: Trx, vault: Vault, tenantId: string, row: SecretRow): Promise<Buffer> {
+  const kek = vault.kek()
+  const dataKey = await trx
+    .selectFrom('kek_data_keys')
+    .select(['wrapped_key', 'kek_ref'])
+    .where('id', '=', row.data_key_id)
+    .executeTakeFirstOrThrow()
+  if (dataKey.kek_ref !== kek.ref) fail('DR505')
+  const key = kek.unwrap(dataKey.wrapped_key, dataKeyAad(tenantId, row.data_key_id))
+  try {
+    const aad = valueAad({
+      tenantId,
+      projectId: row.project_id,
+      name: row.name,
+      environment: row.environment,
+      version: row.version,
+    })
+    return open(key, aad, { ciphertext: row.ciphertext, nonce: row.nonce })
+  } finally {
+    key.fill(0)
+  }
+}
+
+async function encrypt(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  address: { projectId: string | null; name: string; environment: string; version: number },
+  bytes: Buffer,
+) {
+  const dataKey = await liveDataKey(trx, vault, tenantId)
+  try {
+    const sealed = seal(dataKey.key, valueAad({ tenantId, ...address }), bytes)
+    return { ciphertext: sealed.ciphertext, nonce: sealed.nonce, data_key_id: dataKey.id }
+  } finally {
+    dataKey.key.fill(0)
+  }
+}
+
+/**
+ * Stores `value` as secret `name` of `scope`: a new secret at version 1, or, when one is live, its next version
+ * (`mustExist` makes a missing one DR201; that is `rotate`). Human members only (DR453).
+ */
+export function setSecret(
+  ctx: Ctx,
+  vault: Vault,
+  input: { name: string; scope: SecretScope; value: string; mustExist?: boolean },
+): Promise<SecretView> {
+  requireHuman(ctx, 'set a secret')
+  const bytes = checkValue(input.value)
+  const { name, scope } = input
+  return run(ctx, async (trx) => {
+    const projectId = await projectIdOf(trx, scope.project)
+    const existing = await findSecret(trx, name, projectId, scope.environment, { lock: true })
+    if (!existing && input.mustExist) fail('DR201', { kind: 'secret', key: name })
+    const version = (existing?.version ?? 0) + 1
+    const address = { projectId, name, environment: scope.environment, version }
+    const sealed = await encrypt(trx, vault, ctx.tenantId, address, bytes)
+    bytes.fill(0)
+    if (existing) {
+      await trx
+        .updateTable('secrets')
+        .set({ ...sealed, version, rotated_by: ctx.actor.id, rotated_at: sql`now()` })
+        .where('id', '=', existing.id)
+        .execute()
+    } else {
+      await trx
+        .insertInto('secrets')
+        .values({
+          tenant_id: ctx.tenantId,
+          project_id: projectId,
+          name,
+          environment: scope.environment,
+          version,
+          created_by: ctx.actor.id,
+          ...sealed,
+        })
+        .execute()
+    }
+    return (await secretViews(trx, { name, projectId, environment: scope.environment }))[0]
+  })
+}
+
+/** Soft-deletes secret `name` of `scope`, overwriting its ciphertext; grants and uses stay for history. Humans only. */
+export function removeSecret(ctx: Ctx, name: string, scope: SecretScope): Promise<{ name: string }> {
+  requireHuman(ctx, 'remove a secret')
+  return run(ctx, async (trx) => {
+    const row = await requireSecret(trx, name, scope, { lock: true })
+    await trx
+      .updateTable('secrets')
+      .set({ ciphertext: Buffer.alloc(0), nonce: Buffer.alloc(0), deleted_at: sql`now()` })
+      .where('id', '=', row.id)
+      .execute()
+    return { name }
+  })
+}
+
+async function subjectOf(trx: Trx, input: SubjectInput): Promise<{ subject: GrantSubject; label: string }> {
+  if ('jobType' in input) {
+    const project = await findProject(trx, input.jobType.project)
+    const jobType = await findJobType(trx, project.id, input.jobType.key)
+    return { subject: { kind: 'job_type', jobTypeId: jobType.id }, label: `job type ${jobType.key}` }
+  }
+  if ('member' in input) {
+    const member = await findMember(trx, input.member)
+    return { subject: { kind: 'member', memberId: member.id }, label: `member ${input.member}` }
+  }
+  return { subject: { kind: 'provider', provider: input.provider }, label: `provider ${input.provider}` }
+}
+
+/** Grants secret `name` of `scope` to `subject`; granting again is a no-op. Humans only (DR453). */
+export function grantSecret(
+  ctx: Ctx,
+  name: string,
+  scope: SecretScope,
+  input: SubjectInput,
+): Promise<{ name: string; subject: string }> {
+  requireHuman(ctx, 'grant a secret')
+  return run(ctx, async (trx) => {
+    const secret = await requireSecret(trx, name, scope)
+    const { subject, label } = await subjectOf(trx, input)
+    await trx
+      .insertInto('secret_grants')
+      .values({ tenant_id: ctx.tenantId, secret_id: secret.id, created_by: ctx.actor.id, ...subjectColumns(subject) })
+      .onConflict((oc) => oc.doNothing())
+      .execute()
+    return { name, subject: label }
+  })
+}
+
+/** Removes the grant of secret `name` to `subject`; DR201 kind grant when there is none. Humans only (DR453). */
+export function revokeGrant(
+  ctx: Ctx,
+  name: string,
+  scope: SecretScope,
+  input: SubjectInput,
+): Promise<{ name: string; subject: string }> {
+  requireHuman(ctx, 'revoke a secret grant')
+  return run(ctx, async (trx) => {
+    const secret = await requireSecret(trx, name, scope)
+    const { subject, label } = await subjectOf(trx, input)
+    const columns = subjectColumns(subject)
+    const removed = await trx
+      .deleteFrom('secret_grants')
+      .where('secret_id', '=', secret.id)
+      .where('subject_kind', '=', columns.subject_kind)
+      .where((eb) =>
+        eb.and([
+          columns.job_type_id === null ? eb('job_type_id', 'is', null) : eb('job_type_id', '=', columns.job_type_id),
+          columns.member_id === null ? eb('member_id', 'is', null) : eb('member_id', '=', columns.member_id),
+          columns.provider === null ? eb('provider', 'is', null) : eb('provider', '=', columns.provider),
+        ]),
+      )
+      .executeTakeFirst()
+    if (removed.numDeletedRows === 0n) fail('DR201', { kind: 'grant', key: `${name} to ${label}` })
+    return { name, subject: label }
+  })
+}
+
+// Every live secret matching `filter`, oldest first, with its grants and last use. Values are never selected.
+async function secretViews(
+  trx: Trx,
+  filter: { name?: string; projectId?: string | null; environment?: string } = {},
+): Promise<SecretView[]> {
+  const rows = await trx
+    .selectFrom('secrets as s')
+    .leftJoin('projects as p', 'p.id', 's.project_id')
+    .innerJoin('members as c', 'c.id', 's.created_by')
+    .leftJoin('members as r', 'r.id', 's.rotated_by')
+    .select([
+      's.id',
+      's.name',
+      's.environment',
+      's.kind',
+      's.version',
+      's.created_at',
+      's.rotated_at',
+      'p.key as project',
+      'c.name as created_by',
+      'r.name as rotated_by',
+    ])
+    .select((eb) =>
+      eb
+        .selectFrom('secret_uses as u')
+        .select((u) => u.fn.max('u.at').as('at'))
+        .whereRef('u.secret_id', '=', 's.id')
+        .as('last_used_at'),
+    )
+    .select(
+      sql<boolean>`coalesce((select max(u.at) from secret_uses u where u.secret_id = s.id), coalesce(s.rotated_at, s.created_at)) < now() - make_interval(days => ${UNUSED_DAYS})`.as(
+        'unused',
+      ),
+    )
+    .where('s.deleted_at', 'is', null)
+    .$if(filter.name !== undefined, (q) => q.where('s.name', '=', filter.name as string))
+    .$if(filter.environment !== undefined, (q) => q.where('s.environment', '=', filter.environment as string))
+    .$if(filter.projectId !== undefined, (q) =>
+      q.where((eb) =>
+        filter.projectId === null
+          ? eb('s.project_id', 'is', null)
+          : eb('s.project_id', '=', filter.projectId as string),
+      ),
+    )
+    .orderBy('s.created_at')
+    .orderBy('s.id')
+    .execute()
+  if (rows.length === 0) return []
+  const grants = await trx
+    .selectFrom('secret_grants as g')
+    .innerJoin('members as c', 'c.id', 'g.created_by')
+    .leftJoin('job_types as jt', 'jt.id', 'g.job_type_id')
+    .leftJoin('members as m', 'm.id', 'g.member_id')
+    .select(['g.secret_id', 'g.subject_kind', 'g.provider', 'g.created_at', 'jt.key as job_type', 'm.name as member'])
+    .select('c.name as created_by')
+    .where(
+      'g.secret_id',
+      'in',
+      rows.map((row) => row.id),
+    )
+    .orderBy('g.created_at')
+    .execute()
+  const iso = (at: Date | string | null) => (at === null ? null : new Date(at).toISOString())
+  return rows.map((row) => ({
+    name: row.name,
+    project: row.project,
+    environment: row.environment,
+    kind: row.kind,
+    version: row.version,
+    createdBy: row.created_by,
+    createdAt: new Date(row.created_at).toISOString(),
+    rotatedBy: row.rotated_by,
+    rotatedAt: iso(row.rotated_at),
+    lastUsedAt: iso(row.last_used_at as Date | string | null),
+    unused: row.unused,
+    grants: grants
+      .filter((g) => g.secret_id === row.id)
+      .map((g) => ({
+        kind: g.subject_kind,
+        subject:
+          g.subject_kind === 'job_type'
+            ? `${g.job_type}`
+            : g.subject_kind === 'member'
+              ? `${g.member}`
+              : `${g.provider}`,
+        createdBy: g.created_by,
+        createdAt: new Date(g.created_at).toISOString(),
+      })),
+  }))
+}
+
+/** Every live secret of the tenant, or of one project with `project` (null: tenant-wide only). No values. */
+export function listSecrets(ctx: TenantCtx, opts: { project?: string | null } = {}): Promise<SecretView[]> {
+  return run(ctx, async (trx) => {
+    const projectId = opts.project === undefined ? undefined : await projectIdOf(trx, opts.project)
+    return secretViews(trx, { projectId })
+  })
+}
+
+/** The uses of secret `name` of `scope`, newest first, at most `limit`. */
+export function listUses(ctx: TenantCtx, name: string, scope: SecretScope, limit = 100): Promise<UseView[]> {
+  return run(ctx, async (trx) => {
+    const secret = await requireSecret(trx, name, scope)
+    const rows = await trx
+      .selectFrom('secret_uses as u')
+      .leftJoin('tasks as t', 't.id', 'u.task_id')
+      .leftJoin('members as m', 'm.id', 'u.member_id')
+      .select(['u.version', 'u.at', 'u.run_id', 'u.provider', 'u.tool', 't.key as task', 'm.name as member'])
+      .where('u.secret_id', '=', secret.id)
+      .orderBy('u.at', 'desc')
+      .orderBy('u.id', 'desc')
+      .limit(limit)
+      .execute()
+    return rows.map((row) => ({
+      version: row.version,
+      at: new Date(row.at).toISOString(),
+      run: row.run_id,
+      task: row.task,
+      member: row.member,
+      provider: row.provider,
+      tool: row.tool,
+    }))
+  })
+}
+
+export type RunSecretsInput = {
+  runId: string
+  projectId: string
+  jobTypeId: string
+  jobTypeKey: string
+  taskId: string | null
+  // The member who made the job (jobs.created_by), recorded as the use's member.
+  memberId: string
+  wanted: readonly JobTypeSecret[]
+}
+
+/**
+ * The values run `runId` gets for the secrets its job type declares, as `{name: env var, value}`, plus the resolved
+ * pairs for its redactor; every resolution is a secret_uses row. A declared secret resolves to the project's of that
+ * name and environment, else the tenant-wide one (DR201 kind secret when neither exists); without a grant to the job
+ * type it is DR403, before any value is decrypted. DR505 when the KEK is missing or another.
+ */
+export async function resolveRunSecrets(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  input: RunSecretsInput,
+): Promise<{ env: { name: string; value: string }[]; resolved: Resolved[] }> {
+  const found: { want: JobTypeSecret; row: SecretRow }[] = []
+  for (const want of input.wanted) {
+    const row = await liveSecrets(trx)
+      .select(SECRET_COLUMNS)
+      .where('name', '=', want.name)
+      .where('environment', '=', want.environment)
+      .where((eb) => eb.or([eb('project_id', '=', input.projectId), eb('project_id', 'is', null)]))
+      // The project's own secret wins over the tenant-wide one.
+      .orderBy(sql`project_id is null`)
+      .executeTakeFirst()
+    if (!row) fail('DR201', { kind: 'secret', key: want.name })
+    if (!(await isGranted(trx, row.id, { kind: 'job_type', jobTypeId: input.jobTypeId }))) {
+      fail('DR403', { name: want.name, subject: `job type ${input.jobTypeKey}` })
+    }
+    found.push({ want, row })
+  }
+  const env: { name: string; value: string }[] = []
+  const resolved: Resolved[] = []
+  // Every value first: a DR505 halfway leaves no use row for a run that got nothing.
+  for (const { want, row } of found) {
+    const value = (await decrypt(trx, vault, tenantId, row)).toString('utf8')
+    env.push({ name: want.as, value })
+    resolved.push({ name: want.name, value })
+  }
+  for (const { row } of found) {
+    await trx
+      .insertInto('secret_uses')
+      .values({
+        tenant_id: tenantId,
+        secret_id: row.id,
+        version: row.version,
+        run_id: input.runId,
+        task_id: input.taskId,
+        member_id: input.memberId,
+      })
+      .execute()
+  }
+  vault.remember(input.runId, resolved)
+  return { env, resolved }
+}
+
+/**
+ * The redactor of run `runId`'s output: the values resolved for it in this process, else the current versions of the
+ * secrets its uses name (a restarted control plane). A secret rotated or removed since its use is no longer readable
+ * and is left to the executor's redaction. DR505 when the run used secrets and the KEK is missing: its output must
+ * not be stored unredacted, so the caller fails the event and the executor sends it again later.
+ */
+export function runRedactor(ctx: TenantCtx, vault: Vault, runId: string): Promise<Redactor> {
+  requireRunId(runId)
+  const known = vault.remembered(runId)
+  if (known) return Promise.resolve(known)
+  return run(ctx, async (trx) => {
+    const rows = await trx
+      .selectFrom('secret_uses as u')
+      .innerJoin('secrets as s', (join) => join.onRef('s.id', '=', 'u.secret_id').onRef('s.version', '=', 'u.version'))
+      .select(SECRET_COLUMNS.map((column) => `s.${column}` as const))
+      .where('u.run_id', '=', runId)
+      .where('s.deleted_at', 'is', null)
+      .distinct()
+      .execute()
+    const resolved: Resolved[] = []
+    for (const row of rows) {
+      resolved.push({ name: row.name, value: (await decrypt(trx, vault, ctx.tenantId, row)).toString('utf8') })
+    }
+    vault.remember(runId, resolved)
+    return redactor(resolved)
+  })
+}

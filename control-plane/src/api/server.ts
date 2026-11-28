@@ -14,6 +14,7 @@ import type { Database } from '../db/schema.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { executorRoutes, MAX_PAYLOAD, type SchedulerPoke, Sessions } from '../executor/gateway.ts'
 import { PairingLimiter } from '../machines/pairing.ts'
+import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { agentRoutes } from './agent-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
@@ -25,11 +26,12 @@ import { prefRoutes } from './pref-routes.ts'
 import { reportRoutes } from './report-routes.ts'
 import { projectRoutes } from './routes.ts'
 import { runRoutes } from './run-routes.ts'
+import { secretRoutes } from './secret-routes.ts'
 import { viewRoutes } from './view-routes.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
-    // Set by the member auth hook on every /api/projects and /api/machines route; null elsewhere.
+    // Set by the member auth hook on every /api/projects, /api/machines and /api/secrets route; null elsewhere.
     owner: TokenOwner | null
   }
   interface FastifyInstance {
@@ -58,6 +60,9 @@ export type ServerOptions = {
   // Session login (auth/session.ts); `serve` builds it only when authSecret is set. Without it /api/auth/* has no route
   // and the member routes take API tokens only.
   sessionAuth?: SessionAuth
+  // The vault (secrets/vault.ts), shared with the scheduler; `serve` passes the one holding the KEK it read. Without
+  // one there is no KEK, and every secret operation that encrypts or decrypts answers DR505.
+  vault?: Vault
 }
 
 const DEFAULT_WEB_DIR = fileURLToPath(new URL('../../../web/dist', import.meta.url))
@@ -135,6 +140,8 @@ export function buildServer(opts: ServerOptions) {
   app.register(reportRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(prefRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions })
+  const vault = opts.vault ?? new Vault(null)
+  app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
   app.register(executorRoutes, {
     prefix: '/api/executor',
     db: opts.db,
@@ -144,6 +151,7 @@ export function buildServer(opts: ServerOptions) {
     telemetry,
     scheduler: opts.scheduler,
     pingMs: opts.pingMs,
+    vault,
   })
 
   const webDir = opts.webDir ?? DEFAULT_WEB_DIR
