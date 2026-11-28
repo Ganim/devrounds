@@ -330,7 +330,10 @@ function serveSession(
       }
       if (message.adopted?.length) {
         // The runs stay as they are: the new session reports their events and ending as the old one would have.
-        log.info({ machineId: machine.machineId, adopted: message.adopted }, 'executor took over running runs on an upgrade')
+        log.info(
+          { machineId: machine.machineId, adopted: message.adopted },
+          'executor took over running runs on an upgrade',
+        )
       }
       if (closed) return
       tracker = new SeqTracker(lastSeq)
