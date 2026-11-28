@@ -21,6 +21,7 @@ export const FEATURES = [
   'secret-env',
   'adopt',
   'agent-session',
+  'memory-categories',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -75,6 +76,15 @@ const EnvironmentReading = Type.Object({
   error: Nullable(Type.String()),
 })
 export type EnvironmentReading = Static<typeof EnvironmentReading>
+
+// `category` is executor, runs, system, apps (set by the process tree) or a key of the executor's category rules
+// (executor/crates/executor/src/memory.rs).
+const Category = Type.String({ pattern: '^[a-z][a-z0-9-]{0,31}$' })
+const MemoryReading = Type.Object({
+  categories: Type.Array(Type.Object({ category: Category, bytes: U64, processes: U32 })),
+  top: Type.Array(Type.Object({ name: Type.String(), category: Category, bytes: U64, processes: U32 })),
+})
+export type MemoryReading = Static<typeof MemoryReading>
 
 export const RUN_EVENTS = {
   Admitted: Type.Object({ kind: Type.Literal('Admitted'), run: Type.String() }),
@@ -160,6 +170,9 @@ export const EXECUTOR_MESSAGES = {
     memory_pressure: OneOf('normal', 'warn', 'critical'),
     running: U32,
     executor_private_bytes: U64,
+    // Feature memory-categories: every process's private working set (Task Manager's Memory column) by category.
+    // Absent from older executors and when the executor could not read the process table.
+    memory: Type.Optional(MemoryReading),
   }),
   // Live output only: no seq, never acked; the durable copy arrives as LogSegment events.
   LogChunk: Type.Object({

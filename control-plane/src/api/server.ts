@@ -29,11 +29,13 @@ import { reportRoutes } from './report-routes.ts'
 import { projectRoutes } from './routes.ts'
 import { runRoutes } from './run-routes.ts'
 import { secretRoutes } from './secret-routes.ts'
+import { systemRoutes } from './system-routes.ts'
 import { viewRoutes } from './view-routes.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
-    // Set by the member auth hook on every /api/projects, /api/machines and /api/secrets route; null elsewhere.
+    // Set by the member auth hook on every /api/projects, /api/machines, /api/secrets and /api/system route; null
+    // elsewhere.
     owner: TokenOwner | null
   }
   interface FastifyInstance {
@@ -154,6 +156,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions })
   const vault = opts.vault ?? new Vault(null)
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
+  app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })
   app.register(executorRoutes, {
     prefix: '/api/executor',
     db: opts.db,
