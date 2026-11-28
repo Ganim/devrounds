@@ -103,6 +103,21 @@ New tests (each passes the `writing-tests` bar: silent and costly if broken):
 
 Fixtures `Hello.json` and `MachineReport.json` gained the feature and a `memory` object, and both sides' fixture tests cover them.
 
+### After the rebase onto main `830b9c3`
+
+The conflicts were resolved by keeping main's side and adding this task's lines. `FEATURES` is now 14 in Rust and TS: main's 13, then `memory-categories`. This also covers `Hello.json`, the `handover` import and the `HOME_WAIT` constant in `serve.rs`, and the secrets route next to the system route in `server.ts`. In `main.tsx` and `resources.ts`, the P5-T13 pages sit alongside the System page.
+
+After the rebase:
+
+- typecheck: pass
+- biome `--error-on-warnings`: pass (475 files)
+- `pnpm test` on the private DB: 629 pass
+- web tests: 25 pass
+- web build: exit 0
+- clippy `-D warnings`: clean
+- fmt: clean
+- `cargo test --workspace`: 289 pass, 0 fail
+
 ## Risks
 
 - **Tool names in the data file.** The rules file names agent, browser and container images. This is data, overridable per home, and not engine code, but it will need updates as tools change.
