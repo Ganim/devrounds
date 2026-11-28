@@ -42,6 +42,9 @@ export function MetricsPage() {
   const failRate = rate(failed, ran)
   const passRate = rate(gatesPassed, gatesPassed + gatesFailed)
   const hitRate = rate(cached, checks)
+  const rated = runRows.reduce((n, r) => n + r.rated, 0)
+  const ratedBad = runRows.reduce((n, r) => n + r.ratedBad, 0)
+  const badRate = rate(ratedBad, rated)
   const stats: Stat[] = [
     { key: 'runs', label: 'Runs ended', value: ran },
     {
@@ -66,6 +69,13 @@ export function MetricsPage() {
       of: `${cached} of ${checks}`,
       ring: hitRate === null ? undefined : { value: hitRate },
     },
+    {
+      key: 'rated-bad',
+      label: 'Rated bad',
+      value: percent(badRate),
+      of: `${ratedBad} of ${rated} rated`,
+      ring: badRate === null ? undefined : { value: badRate, tone: toneOf(badRate, 'high') },
+    },
   ]
 
   return (
@@ -76,6 +86,7 @@ export function MetricsPage() {
       <Loading data={runs.data && gates.data} error={runs.error ?? gates.error}>
         <StatStrip label="Window totals" stats={stats} />
         <RunTrend rows={runRows} period={period} />
+        <FeedbackTable rows={runRows} />
         <GateTable rows={gateRows} />
         <CheckTable rows={checkRows} />
       </Loading>
@@ -122,6 +133,54 @@ function RunTrend({ rows, period }: { rows: IndicatorRow[]; period: Period }) {
                 </td>
                 <td className="dr-num">{percent(rate(p.failed, p.runs))}</td>
                 <td className="dr-num">{p.retries}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Section>
+  )
+}
+
+// People's verdicts by job type (run page, P5-T26): of the runs someone rated, how many at least one member rated bad.
+// A job type whose runs pass their checks but get rated bad is where the checks miss what people care about.
+function FeedbackTable({ rows }: { rows: IndicatorRow[] }) {
+  const byType = sumBy(rows, (r) => r.jobType, ['runs', 'rated', 'ratedBad'])
+    .filter((t) => t.rated > 0)
+    .sort((a, b) => b.ratedBad / b.rated - a.ratedBad / a.rated || a.key.localeCompare(b.key))
+  return (
+    <Section title="Feedback" meta="Runs people rated on the run page; a run counts as bad when anyone rated it bad">
+      {byType.length === 0 ? (
+        <Text muted>No run was rated in this window.</Text>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <th>Job type</th>
+              <th className="dr-num">Runs</th>
+              <th className="dr-num">Rated</th>
+              <th className="dr-num">Rated bad</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {byType.map((t) => (
+              <tr key={t.key}>
+                <td>
+                  <a href={`#/runs?jobType=${encodeURIComponent(t.key)}`}>{t.key}</a>
+                </td>
+                <td className="dr-num">{t.runs}</td>
+                <td className="dr-num">{t.rated}</td>
+                <td className="dr-num">
+                  {t.ratedBad} ({percent(rate(t.ratedBad, t.rated))})
+                </td>
+                <td>
+                  <ProgressBar
+                    label={`${t.ratedBad} of ${t.rated} rated bad`}
+                    tone={toneOf(rate(t.ratedBad, t.rated), 'high')}
+                    value={rate(t.ratedBad, t.rated) ?? 0}
+                  />
+                </td>
               </tr>
             ))}
           </tbody>

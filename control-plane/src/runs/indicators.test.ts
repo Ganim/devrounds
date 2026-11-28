@@ -7,6 +7,7 @@ import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
+import { clearRunFeedback, runFeedback, setRunFeedback } from './feedback.ts'
 import { indicatorsNow, runIndicators } from './indicators.ts'
 import { runView } from './view.ts'
 
@@ -120,6 +121,8 @@ test('p50 and p90 of queue wait and run time per job type per local day', async 
       failureClasses: {},
       retries: 0,
       requeues: 0,
+      rated: 0,
+      ratedBad: 0,
       queueWaitP50Ms: 11000,
       queueWaitP90Ms: 18200,
       admissionDelayP50Ms: 1000,
@@ -139,6 +142,8 @@ test('p50 and p90 of queue wait and run time per job type per local day', async 
       failureClasses: {},
       retries: 0,
       requeues: 0,
+      rated: 0,
+      ratedBad: 0,
       queueWaitP50Ms: 1000,
       queueWaitP90Ms: 1000,
       admissionDelayP50Ms: 1000,
@@ -345,4 +350,65 @@ test('cached runs are not counted in runs, run time or failure classes', async (
     [row.runs, row.finished, row.failed, row.runTimeP50Ms, row.failureClasses],
     [2, 1, 1, 3000, { check_red: 1 }],
   )
+})
+
+// Why: the verdicts are the only signal of work that passed its checks but was still wrong; a run counted twice, an
+// agent's self-rating or another tenant's verdict would skew the share without any error.
+test('verdicts count per job type: a run is bad when any member rated it bad, one verdict per member', async () => {
+  const { t, tenant, ctx, ended } = await setup()
+  const other = await t.admin
+    .insertInto('members')
+    .values({ tenant_id: tenant.tenantId, kind: 'human', name: 'second' })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  const second: Ctx = { ...ctx, actor: { id: other.id, kind: 'human' } }
+  const a = await ended({ finishedAt: '2026-11-10T15:00:00Z' })
+  const b = await ended({ finishedAt: '2026-11-10T15:01:00Z' })
+  await ended({ finishedAt: '2026-11-10T15:02:00Z' })
+  const lint = await ended({ jobType: 'lint', finishedAt: '2026-11-10T15:03:00Z' })
+
+  // An edit replaces the member's verdict: run a ends good for this member, not good and bad.
+  await setRunFeedback(ctx, a, projectKey, { rating: 'bad' })
+  await setRunFeedback(ctx, a, projectKey, { rating: 'good', note: '  fine after all ' })
+  await setRunFeedback(second, b, projectKey, { rating: 'good' })
+  await setRunFeedback(ctx, b, projectKey, { rating: 'bad', note: 'wrong file' })
+  await setRunFeedback(ctx, lint, projectKey, { rating: 'good' })
+
+  const shown = await runFeedback(ctx, b, projectKey)
+  assert.deepEqual(
+    shown.entries.map((e) => [e.member, e.mine, e.rating, e.note]),
+    [
+      ['human', true, 'bad', 'wrong file'],
+      ['second', false, 'good', null],
+    ],
+  )
+  assert.equal((await runFeedback(ctx, a, projectKey)).entries[0].note, 'fine after all')
+
+  const rows = await runIndicators(ctx, projectKey, DAY_10)
+  assert.deepEqual(
+    rows.map((r) => [r.jobType, r.runs, r.rated, r.ratedBad]),
+    [
+      ['check', 3, 2, 1],
+      ['lint', 1, 1, 0],
+    ],
+  )
+
+  // Taking back the only bad verdict leaves b rated (the second member's good) and no longer bad.
+  await clearRunFeedback(ctx, b, projectKey)
+  const cleared = await runIndicators(ctx, projectKey, DAY_10)
+  assert.deepEqual([cleared[0].rated, cleared[0].ratedBad], [2, 0])
+
+  const agent: Ctx = { ...ctx, actor: { id: tenant.agent.id, kind: 'agent' } }
+  await assert.rejects(setRunFeedback(agent, a, projectKey, { rating: 'bad' }), { code: 'DR453' })
+  const queued = await t.admin
+    .selectFrom('runs')
+    .select('id')
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('state', '=', 'queued')
+    .executeTakeFirstOrThrow()
+  await assert.rejects(setRunFeedback(ctx, queued.id, projectKey, { rating: 'bad' }), { code: 'DR351' })
+  // Another tenant's run reads as missing, for a read and for a write.
+  const theirs = await setup()
+  await assert.rejects(runFeedback(theirs.ctx, a, projectKey), { code: 'DR201' })
+  await assert.rejects(setRunFeedback(theirs.ctx, a, projectKey, { rating: 'bad' }), { code: 'DR201' })
 })

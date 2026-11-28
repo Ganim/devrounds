@@ -6,6 +6,7 @@ import {
   type LogPageJson,
   type PrefJson,
   type QueueJson,
+  type RunFeedbackJson,
   type RunJson,
   type ScheduleJson,
   type ScheduleSettings,
@@ -159,6 +160,30 @@ export function useStartRun() {
     refresh: [projectKeyOf('environments'), projectKeyOf('runs'), projectKeyOf('jobs')],
   })
   return { start: action.write, pending: action.pending, error: action.error }
+}
+
+export const useRunFeedback = (id: string) => useEndpoint('runFeedback', { id })
+
+/**
+ * Rate an ended run good or bad with an optional note, or take the rating back (`rating: null`). One verdict per member
+ * and run: a new one replaces the member's previous verdict. The indicators count the runs rated bad.
+ */
+export function useRateRun() {
+  const action = useWrite<{ id: string; rating: 'good' | 'bad' | null; note?: string }, RunFeedbackJson, never>({
+    send: ({ id, rating, note }) =>
+      rating === null
+        ? write<RunFeedbackJson>(urlOf(endpoints.clearRunFeedback, { id }), {
+            method: 'DELETE',
+            action: 'run.feedback.clear',
+          })
+        : write<RunFeedbackJson>(urlOf(endpoints.setRunFeedback, { id }), {
+            method: 'PUT',
+            action: 'run.feedback.set',
+            body: { rating, note: note?.trim() ? note.trim() : null },
+          }),
+    refresh: [projectKeyOf('runFeedback'), projectKeyOf('indicators')],
+  })
+  return { rate: action.write, pending: action.pending, error: action.error }
 }
 
 const fetchRunLogs = (id: string, cursor: number | null) =>

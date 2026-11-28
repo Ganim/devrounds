@@ -9,6 +9,7 @@ import { EnvValues, JobArgs, parseJobTypeFile } from '../job-types/file.ts'
 import { getJobType, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
+import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
 import { readRunLog } from '../runs/log-store.ts'
 import { retryRun } from '../runs/record.ts'
 import { unplacedReasons } from '../scheduler/placeable.ts'
@@ -137,6 +138,36 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
   // A person's retry of an ended run (runs/record.ts retryRun): the scheduler is woken at the commit.
   app.post('/runs/:id/retry', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>
     mutateIdempotent(db, request, reply, (ctx) => retryRun(ctx, request.params.id, request.params.key)),
+  )
+
+  // People's verdicts on an ended run (runs/feedback.ts); the indicators count the runs rated bad per job type.
+  app.get('/runs/:id/feedback', { schema: { params: RunParams } }, (request) =>
+    runFeedback(memberCtx(db, request), request.params.id, request.params.key),
+  )
+
+  app.put(
+    '/runs/:id/feedback',
+    {
+      schema: {
+        params: RunParams,
+        headers: Headers,
+        body: Type.Object(
+          {
+            rating: Type.Union([Type.Literal('good'), Type.Literal('bad')]),
+            note: Type.Optional(Type.Union([Type.String({ maxLength: MAX_FEEDBACK_NOTE }), Type.Null()])),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        setRunFeedback(ctx, request.params.id, request.params.key, request.body),
+      ),
+  )
+
+  app.delete('/runs/:id/feedback', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) => clearRunFeedback(ctx, request.params.id, request.params.key)),
   )
 
   app.post('/runs/:id/stop', { schema: { params: RunParams, headers: Headers } }, async (request, reply) => {

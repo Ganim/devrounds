@@ -1459,6 +1459,7 @@ export const COMMANDS: Spec[] = [
         (r) =>
           fmt`${r.period} ${r.jobType}  runs ${r.runs} · finished ${r.finished} · failed ${r.failed} · ` +
           fmt`skipped ${r.skipped} · retries ${r.retries} · requeues ${r.requeues} · ` +
+          fmt`rated bad ${r.ratedBad}/${r.rated} · ` +
           `queue wait p50 ${ms(r.queueWaitP50Ms)} p90 ${ms(r.queueWaitP90Ms)} · ` +
           `admission p50 ${ms(r.admissionDelayP50Ms)} · run p50 ${ms(r.runTimeP50Ms)} p90 ${ms(r.runTimeP90Ms)} · ` +
           fmt`peak p50 ${mib(r.peakP50Bytes)} max ${mib(r.peakMaxBytes)} · cpu ${r.cpuSeconds} s`,

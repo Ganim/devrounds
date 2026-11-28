@@ -16,6 +16,7 @@ import {
   Text,
   useToast,
 } from '../../ui/index.ts'
+import { RunFeedback } from './RunFeedback.tsx'
 import { RunState } from './RunState.tsx'
 
 const ENDED = ['finished', 'failed', 'stopped', 'orphaned', 'skipped']
@@ -60,6 +61,9 @@ export function RunPage({ runId }: { runId: string }) {
               ) : null}
             </Stack>
           </Card>
+
+          {/* A live run has no outcome to judge yet; the server refuses a rating on one (DR351). */}
+          {ENDED.includes(r.state) ? <RunFeedback runId={r.id} /> : null}
 
           <Section title="Timeline and durations">
             <KeyValues

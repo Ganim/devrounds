@@ -15,10 +15,12 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   // A job's state feeds the job counts of the batch and gate lists.
   job: ['jobs', 'queues', 'batches', 'batch', 'gates'],
   // A check's run is listed in its gate and batch.
-  // A run's state and its environment reading feed the worktrees of the environments view.
+  // A run's state and its environment reading feed the worktrees of the environments view. A verdict on a run
+  // (run_feedback, 0037_run_feedback.ts) notifies as its run: the run page and the indicators show it.
   run: [
     'runs',
     'run',
+    'runFeedback',
     'jobs',
     'queues',
     'machines',

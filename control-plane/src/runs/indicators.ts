@@ -18,6 +18,10 @@ export type IndicatorRow = {
   // By cause: a requeue (an offer the machine let expire) is not an attempt, so it is not a retry.
   retries: number
   requeues: number
+  // People's verdicts (runs/feedback.ts): rated counts the runs at least one member rated, ratedBad those at least one
+  // member rated bad. One bad verdict marks the run, so a complaint is never outvoted; share = ratedBad / rated.
+  rated: number
+  ratedBad: number
   // Percentiles are interpolated (percentile_cont); null when no run of the row has both ends of the span.
   // Placeable → offered: from not_before when that is later than queued_at, so a retry's backoff (jobs/outcome.ts),
   // during which claim_run may not take it, is not counted as waiting for a machine.
@@ -48,6 +52,8 @@ type Row = {
   failure_classes: Partial<Record<FailureClass, number>> | null
   retries: string
   requeues: string
+  rated: string
+  rated_bad: string
   queue_wait_p50: number | null
   queue_wait_p90: number | null
   admission_p50: number | null
@@ -102,6 +108,11 @@ export function runIndicators(
           group by local_period, job_type, failure_class
         ) c
         group by local_period, job_type
+      ),
+      verdicts as (
+        select run_id, bool_or(rating = 'bad') as bad from run_feedback
+        where run_id in (select id from ended)
+        group by run_id
       )
       select
         to_char(e.local_period, 'YYYY-MM-DD') as period,
@@ -113,6 +124,8 @@ export function runIndicators(
         c.failure_classes,
         count(*) filter (where e.cause = 'retry') as retries,
         count(*) filter (where e.cause = 'requeue') as requeues,
+        count(v.run_id) as rated,
+        count(*) filter (where v.bad) as rated_bad,
         ${p(0.5, ms(placeable, sql.ref('e.offered_at')))} as queue_wait_p50,
         ${p(0.9, ms(placeable, sql.ref('e.offered_at')))} as queue_wait_p90,
         ${p(0.5, ms(sql.ref('e.offered_at'), sql.ref('e.admitted_at')))} as admission_p50,
@@ -121,7 +134,7 @@ export function runIndicators(
         ${p(0.5, sql`e.peak_private_bytes::float8`)} as peak_p50,
         max(e.peak_private_bytes) as peak_max,
         sum(e.cpu_seconds) as cpu_seconds
-      from ended e left join classes c using (local_period, job_type)
+      from ended e left join classes c using (local_period, job_type) left join verdicts v on v.run_id = e.id
       group by e.local_period, e.job_type, c.failure_classes
       order by e.local_period, e.job_type`.execute(trx)
     // Byte counts fit a JS number: the protocol refuses any past 2^53 (executor/protocol.ts).
@@ -135,6 +148,8 @@ export function runIndicators(
       failureClasses: r.failure_classes ?? {},
       retries: Number(r.retries),
       requeues: Number(r.requeues),
+      rated: Number(r.rated),
+      ratedBad: Number(r.rated_bad),
       queueWaitP50Ms: round(r.queue_wait_p50),
       queueWaitP90Ms: round(r.queue_wait_p90),
       admissionDelayP50Ms: round(r.admission_p50),

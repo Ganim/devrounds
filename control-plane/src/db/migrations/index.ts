@@ -35,6 +35,7 @@ import { claimRunAgents } from './0033_claim_run_agents.ts'
 import { secrets } from './0034_secrets.ts'
 import { liveNotify } from './0035_live_notify.ts'
 import { hub } from './0036_hub.ts'
+import { runFeedback } from './0037_run_feedback.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -78,5 +79,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0034_secrets': secrets,
     '0035_live_notify': liveNotify,
     '0036_hub': hub(options),
+    '0037_run_feedback': runFeedback,
   }
 }

@@ -22,6 +22,7 @@ import type {
 } from '../../../control-plane/src/planning/view.ts'
 import type { Pref } from '../../../control-plane/src/prefs/service.ts'
 import type { QueueView } from '../../../control-plane/src/queues/service.ts'
+import type { RunFeedback } from '../../../control-plane/src/runs/feedback.ts'
 import type { IndicatorRow, IndicatorsNow } from '../../../control-plane/src/runs/indicators.ts'
 import type { LogLine } from '../../../control-plane/src/runs/log-store.ts'
 import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
@@ -85,6 +86,8 @@ export type GateIndicatorsJson = { gates: GateIndicatorRow[]; checks: CheckIndic
 // GET /environments (environments/inventory.ts, P5-T20).
 export type EnvironmentsJson = Wire<EnvironmentsView>
 export type WorktreeJson = EnvironmentsJson['worktrees'][number]
+// GET/PUT/DELETE /runs/:id/feedback (runs/feedback.ts, P5-T26): the caller's own entry first.
+export type RunFeedbackJson = Wire<RunFeedback>
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -100,6 +103,7 @@ export type Endpoint<T> = {
 const get = <T>(path: `/${string}`, project = true): Endpoint<T> => ({ method: 'GET', path, project })
 const post = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, project: false })
 const put = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'PUT', path, project: true })
+const del = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'DELETE', path, project: true })
 // A POST under the selected project (post above is for /api/auth).
 const act = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, project: true })
 // Project writes of the planning API (api/routes.ts); each answers the event it recorded.
@@ -129,6 +133,9 @@ export const endpoints = {
   startRun: act<RunJson>('/runs'),
   stopRun: act<RunJson>('/runs/:id/stop'),
   retryRun: act<RunJson>('/runs/:id/retry'),
+  runFeedback: get<RunFeedbackJson>('/runs/:id/feedback'),
+  setRunFeedback: put<RunFeedbackJson>('/runs/:id/feedback'),
+  clearRunFeedback: del<RunFeedbackJson>('/runs/:id/feedback'),
   setQueue: put<QueueJson>('/queues/:queue'),
   gates: get<GateListJson>('/gates'),
   gate: get<GateJson>('/gates/:id'),

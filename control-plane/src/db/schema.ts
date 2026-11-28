@@ -530,6 +530,19 @@ export interface MemberPrefsTable {
   updated_at: Timestamp
 }
 
+export type RunRating = 'good' | 'bad'
+
+// A human member's verdict on one ended run (runs/feedback.ts); one per member and run.
+export interface RunFeedbackTable {
+  tenant_id: string
+  run_id: string
+  member_id: string
+  rating: RunRating
+  note: string | null
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+
 export type UsageSource = 'result' | 'transcript' | 'missing'
 
 export interface RunResultsTable {
@@ -706,6 +719,7 @@ export interface Database {
   convention_sets: ConventionSetsTable
   convention_checks: ConventionChecksTable
   member_prefs: MemberPrefsTable
+  run_feedback: RunFeedbackTable
   runs: RunsTable
   learned_needs: LearnedNeedsTable
   run_steps: RunStepsTable
