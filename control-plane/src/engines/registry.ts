@@ -9,11 +9,22 @@ import { checkManifest } from './manifest.ts'
 const AGENT_RUNTIMES: AgentRuntimeProvider[] = [claudeCode]
 
 const agentRuntimes = new Map<string, AgentRuntimeProvider>()
-for (const provider of AGENT_RUNTIMES) {
+
+/**
+ * Adds `provider` after checking its manifest (DR501): the shipped list at load, and the stand-ins tests run (a
+ * session runtime has no shipped provider until the Messages-API one, P4-T21).
+ */
+export function registerAgentRuntime(provider: AgentRuntimeProvider): void {
   const manifest = checkManifest(provider.manifest, AGENT_RUNTIME_ENGINE, AGENT_RUNTIME_CONTRACT)
   if (agentRuntimes.has(manifest.id)) fail('DR501', { reason: `agent runtime ${manifest.id} is registered twice` })
+  const credential = provider.mode === 'session' ? provider.credentialEnv : undefined
+  if (credential !== undefined && !manifest.secrets.some((secret) => secret.as === credential)) {
+    fail('DR501', { reason: `agent runtime ${manifest.id} reads ${credential}, which no manifest secret delivers` })
+  }
   agentRuntimes.set(manifest.id, provider)
 }
+
+for (const provider of AGENT_RUNTIMES) registerAgentRuntime(provider)
 
 /** The agent-runtime provider `id`, or undefined when none is registered. */
 export function findAgentRuntime(id: string): AgentRuntimeProvider | undefined {

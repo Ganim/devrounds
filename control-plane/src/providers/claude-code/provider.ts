@@ -5,7 +5,7 @@ import {
   type AgentDef,
   type AgentEvent,
   type AgentLaunch,
-  type AgentRuntimeProvider,
+  type CliRuntimeProvider,
   type Tokens,
 } from '../../engines/agent-runtime/contract.ts'
 import type { Issue } from '../../yaml-file.ts'
@@ -135,7 +135,8 @@ function parseLine(line: string): AgentEvent[] {
   }
 }
 
-export const claudeCode: AgentRuntimeProvider = {
+export const claudeCode: CliRuntimeProvider = {
+  mode: 'cli',
   manifest: {
     id: 'claude-code',
     engine: AGENT_RUNTIME_ENGINE,

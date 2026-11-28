@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { UsageSource } from '../../db/schema.ts'
+import type { AgentSessionSpec } from '../../executor/protocol.ts'
 import type { Trx } from '../../planning/resolve.ts'
 import type { Classification } from '../../runs/classify.ts'
 import { type SegmentInput, segmentLines } from '../../runs/log-store.ts'
 import { NO_REDACTION, type Redactor } from '../../secrets/redact.ts'
 import { findAgentRuntime } from '../registry.ts'
 import { usdPerRun } from './budgets.ts'
-import type { AgentCommand, AgentDef, AgentEvent, Tokens } from './contract.ts'
+import type { AgentCommand, AgentDef, AgentEvent, AgentLaunch, AgentRuntimeProvider, Tokens } from './contract.ts'
 import { renderPrompt } from './prompt.ts'
+import { parseSessionLine, sessionSpec } from './session.ts'
 
 // The agent-runtime engine's three moments in a run's life (P4 design §2.C 17-22): the command at dispatch, the
 // events as the output ships, and the outcome, usage and cost at RunFinished. Everything here reads AgentEvents, never
@@ -31,11 +33,17 @@ export type AgentOfferRow = {
 }
 
 /**
+ * What dispatch puts in an agent run's Offer: the args after the job type's own and the env over its env_set, and for
+ * a session runtime the `agent_session` the executor drives (args then empty: the executor runs itself).
+ */
+export type AgentDispatch = AgentCommand & { session?: AgentSessionSpec }
+
+/**
  * The provider's command for one agent run: the prompt rendered from the job, the session (the resumed run's, or a
  * new id stored on the run so a re-sent Offer carries the same one) and the lowest per-run budget. Null for a run of a
  * plain command job type.
  */
-export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentCommand | null> {
+export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentDispatch | null> {
   const agent = row.agent as AgentDef | null
   if (agent === null) return null
   const provider = findAgentRuntime(agent.runtime)
@@ -43,7 +51,7 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentC
   if (!provider) return null
   const values = { args: row.job_args as string[], input: row.input as Record<string, string> }
   const resumed =
-    row.resumed_from_run_id === null
+    row.resumed_from_run_id === null || !resumable(provider)
       ? undefined
       : await trx
           .selectFrom('runs')
@@ -57,7 +65,7 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentC
   }
   const cap = await usdPerRun(trx, row.project_id, row.job_type_id, row.created_by)
   const caps = [agent.max_budget_usd, cap].filter((value) => value !== undefined)
-  const command = provider.command({
+  const launch: AgentLaunch = {
     prompt: renderPrompt(agent.prompt, values),
     session: { id: sessionId, resume },
     ...(agent.model === undefined ? {} : { model: agent.model }),
@@ -67,15 +75,20 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentC
       ? {}
       : { systemPromptAppend: renderPrompt(agent.system_prompt_append, values) }),
     ...(agent.result.schema === undefined ? {} : { resultSchema: agent.result.schema }),
-  })
+  }
+  const command: AgentCommand = provider.mode === 'cli' ? provider.command(launch) : { args: [], env: {} }
   const project = await trx
     .selectFrom('projects')
     .select('key')
     .where('id', '=', row.project_id)
     .executeTakeFirstOrThrow()
   // The agent's own `devrounds` calls (run result) find their project and run without flags.
-  return { args: command.args, env: { ...command.env, DEVROUNDS_PROJECT: project.key } }
+  const dispatch = { args: command.args, env: { ...command.env, DEVROUNDS_PROJECT: project.key } }
+  return provider.mode === 'cli' ? dispatch : { ...dispatch, session: sessionSpec(provider, agent, launch) }
 }
+
+/** A provider that can continue a session it left: only its runs resume on a retry (resumeOf). */
+const resumable = (provider: AgentRuntimeProvider) => provider.manifest.capabilities.includes('resume')
 
 // What agent_events.data keeps of each event: never a tool's input or output, never message text (contract.ts).
 function eventData(event: AgentEvent, keepText: boolean): Record<string, unknown> {
@@ -129,7 +142,8 @@ export async function ingestAgentSegment(
     return
   }
   for (const line of lines) {
-    const events = provider.parseLine(redact(line.text))
+    const text = redact(line.text)
+    const events = provider.mode === 'cli' ? provider.parseLine(text) : parseSessionLine(text)
     for (const [position, event] of events.entries()) {
       let data = eventData(event, agent.result.kind !== 'reported')
       if (event.kind === 'tool_call') calls.set(event.call, { name: event.name, at: line.timestampMs })
@@ -291,8 +305,8 @@ export async function settleAgentRun(
 
 /**
  * What a retry of an agent job carries to resume the session its last run left: that run, and its machine, where the
- * session lives. Empty for a requeue (the run never started), a plain command job type, a run with no session or a job
- * that already resumed `resume.max` times.
+ * session lives. Empty for a requeue (the run never started), a plain command job type, a provider without `resume`,
+ * a run with no session or a job that already resumed `resume.max` times.
  */
 export async function resumeOf(
   trx: Trx,
@@ -310,6 +324,9 @@ export async function resumeOf(
     .executeTakeFirst()
   const agent = (last?.agent ?? null) as AgentDef | null
   if (!last || agent === null || last.agent_session_id === null || last.machine_id === null) return {}
+  // A session runtime keeps no transcript past its run yet, so its retry starts fresh on any machine.
+  const provider = findAgentRuntime(agent.runtime)
+  if (!provider || !resumable(provider)) return {}
   const { resumes } = await trx
     .selectFrom('runs')
     .select((eb) => eb.fn.countAll<string>().as('resumes'))

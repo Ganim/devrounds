@@ -20,6 +20,7 @@ export const FEATURES = [
   'stall',
   'secret-env',
   'adopt',
+  'agent-session',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -45,7 +46,24 @@ const JobSpec = Type.Object({
   environment_probe: Type.Optional(Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })),
   // Feature stall: seconds without output and CPU after which the executor stops the run (reason stalled).
   stall_s: Type.Optional(U32),
+  // Feature agent-session: the executor drives this agent session itself (engines/agent-runtime/session.ts) instead
+  // of `program`. `credential_env` names the run variable holding the model credential, never its value.
+  agent_session: Type.Optional(
+    Type.Object({
+      client: Type.String(),
+      model: Type.Optional(Type.String()),
+      credential_env: Type.Optional(Type.String()),
+      session_id: Type.String(),
+      prompt: Type.String(),
+      system: Type.Optional(Type.String()),
+      tools: Type.Array(Type.String()),
+      max_turns: U32,
+      tool_timeout_s: U32,
+    }),
+  ),
 })
+
+export type AgentSessionSpec = NonNullable<Static<typeof JobSpec>['agent_session']>
 
 // Feature environment: what the probe printed, as JSON, or why there is nothing (error). The exit code stands apart,
 // as a probe may describe a failed environment and still print it.

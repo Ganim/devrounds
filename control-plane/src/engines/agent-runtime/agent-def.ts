@@ -40,5 +40,13 @@ export function findAgentIssue(file: AgentFile): Issue | null {
     return { path: '/agent/result/schema', reason: 'only a json result has a schema' }
   const both = (done ?? []).find((label) => (park ?? []).includes(label))
   if (both !== undefined) return { path: '/agent/result/park', reason: `${both} is also a done label` }
+  const sessionOnly = (['tools', 'max_turns', 'tool_timeout_s'] as const).find((field) => file[field] !== undefined)
+  if (provider.mode === 'cli' && sessionOnly !== undefined) {
+    return { path: `/agent/${sessionOnly}`, reason: `only a session runtime takes it; ${file.runtime} brings its own` }
+  }
+  // The session loop counts cost per reply but does not stop on it yet; refusing beats a cap that is not kept.
+  if (provider.mode === 'session' && file.max_budget_usd !== undefined) {
+    return { path: '/agent/max_budget_usd', reason: 'a session runtime does not enforce a per-run budget yet' }
+  }
   return provider.checkAgent(agentWithDefaults(file))
 }

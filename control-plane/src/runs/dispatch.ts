@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { sql } from 'kysely'
-import type { AgentCommand, AgentDef } from '../engines/agent-runtime/contract.ts'
-import { agentCommand } from '../engines/agent-runtime/engine.ts'
+import type { AgentDef } from '../engines/agent-runtime/contract.ts'
+import { type AgentDispatch, agentCommand } from '../engines/agent-runtime/engine.ts'
 import type { ProviderManifest } from '../engines/manifest.ts'
 import { findAgentRuntime } from '../engines/registry.ts'
 import { environmentOffer, type JobTypeEnvironment } from '../environments/index.ts'
@@ -74,7 +74,7 @@ function envSet(jobType: Record<string, string>, job: Record<string, string>): R
 }
 
 /** The variables the Offer sets: the job type's, the job's over them, then an agent runtime's over both. */
-function explicitEnv(row: OfferRow, agent: AgentCommand | null): Record<string, string> {
+function explicitEnv(row: OfferRow, agent: AgentDispatch | null): Record<string, string> {
   const env = envSet(row.env_set as Record<string, string>, row.job_env as Record<string, string>)
   return agent ? envSet(env, agent.env) : env
 }
@@ -85,7 +85,7 @@ function offerOf(
   row: OfferRow,
   memoryNeed: bigint,
   traceParent: string | null,
-  agent: AgentCommand | null,
+  agent: AgentDispatch | null,
   secretEnv: SecretEnv[],
 ): Offer {
   // Wrapped after the job's (or the provider's) args are appended, so they reach the run's own command.
@@ -106,6 +106,7 @@ function offerOf(
       env_set: explicitEnv(row, agent),
       ...(probe ? { environment_probe: probe } : {}),
       ...(row.stall_s === null ? {} : { stall_s: row.stall_s }),
+      ...(agent?.session ? { agent_session: agent.session } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -163,7 +164,7 @@ async function secretEnvOf(
   trx: Trx,
   tenantId: string,
   row: OfferRow,
-  agent: AgentCommand | null,
+  agent: AgentDispatch | null,
   dispatch: DispatchContext,
 ): Promise<{ env: SecretEnv[] } | Refusal> {
   const runtime = agent === null ? undefined : findAgentRuntime((row.agent as AgentDef).runtime)
@@ -221,6 +222,43 @@ async function refuseRun(trx: Trx, tenantId: string, runId: string, refusal: Ref
   return [runId, ...settledRuns(await settleJob(trx, tenantId, runId))]
 }
 
+export const NO_AGENT_SESSION_SUMMARY =
+  "the machine's executor predates session-mode agent runs (protocol feature agent-session); update it"
+
+/**
+ * Why a session-mode agent run cannot go to this executor, checked before any secret is resolved. One without the
+ * feature would ignore `agent_session` and run the job's `program`; placement does not know a run's needs in
+ * features, so the dispatch is what finds out, and the job's retry policy may place it elsewhere.
+ */
+function sessionRefusal(agent: AgentDispatch | null, dispatch: DispatchContext): Refusal | null {
+  if (!agent?.session || dispatch.features.includes('agent-session')) return null
+  return { failureClass: 'environment', summary: NO_AGENT_SESSION_SUMMARY }
+}
+
+/**
+ * A session's model credential reaches it only as one of the run's secret_env variables (P4-T01), which the executor
+ * redacts from the run's output like any secret. registerAgentRuntime ties `credentialEnv` to a manifest secret and
+ * secretEnvOf asks for every manifest secret, so this only guards that invariant.
+ */
+function credentialRefusal(agent: AgentDispatch | null, env: readonly SecretEnv[]): Refusal | null {
+  const name = agent?.session?.credential_env
+  if (name === undefined || env.some((secret) => sameEnvName(secret.name, name))) return null
+  return { failureClass: 'environment', summary: `the model credential ${name} is not one of the run's secrets` }
+}
+
+/** The run's secrets, or why it cannot go to this executor (sessionRefusal, secretEnvOf, credentialRefusal). */
+async function dispatchSecrets(
+  trx: Trx,
+  tenantId: string,
+  row: OfferRow,
+  agent: AgentDispatch | null,
+  dispatch: DispatchContext,
+): Promise<{ env: SecretEnv[] } | Refusal> {
+  const secrets = sessionRefusal(agent, dispatch) ?? (await secretEnvOf(trx, tenantId, row, agent, dispatch))
+  if ('summary' in secrets) return secrets
+  return credentialRefusal(agent, secrets.env) ?? secrets
+}
+
 /**
  * The Offer of a run the scheduler just claimed (scheduler/claim.ts), inside the claim's transaction, with the
  * memory need the claim reserved. With telemetry on, the run.dispatch span is exported here and its trace and span
@@ -237,7 +275,7 @@ export async function claimedOffer(
 ): Promise<{ offer: Offer | null; changed: string[] }> {
   const row = await offerRows(trx).where('runs.id', '=', runId).executeTakeFirstOrThrow()
   const agent = await agentCommand(trx, row)
-  const secrets = await secretEnvOf(trx, tenantId, row, agent, dispatch)
+  const secrets = await dispatchSecrets(trx, tenantId, row, agent, dispatch)
   if ('summary' in secrets) return { offer: null, changed: await refuseRun(trx, tenantId, runId, secrets) }
   const traceParent = telemetry?.runDispatched({ id: runId, jobType: row.key }) ?? null
   const trace = parseTraceParent(traceParent)
@@ -277,7 +315,7 @@ export function pendingOffers(
     for (const row of rows) {
       // Resolved again, so a grant revoked since the claim ends the run instead of reaching the machine.
       const agent = await agentCommand(trx, row)
-      const secrets = await secretEnvOf(trx, ctx.tenantId, row, agent, dispatch)
+      const secrets = await dispatchSecrets(trx, ctx.tenantId, row, agent, dispatch)
       if ('summary' in secrets) {
         changed.push(...(await refuseRun(trx, ctx.tenantId, row.id, secrets)))
         continue

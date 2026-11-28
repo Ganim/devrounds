@@ -2,7 +2,7 @@ import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 import type { FailureClass } from '../db/schema.ts'
 import { agentWithDefaults, findAgentIssue } from '../engines/agent-runtime/agent-def.ts'
-import { type AgentDef, AgentSchema } from '../engines/agent-runtime/contract.ts'
+import { type AgentDef, AgentSchema, SESSION_PROGRAM } from '../engines/agent-runtime/contract.ts'
 import { findAgentRuntime } from '../engines/registry.ts'
 import { ENVIRONMENT_MODES, ENVIRONMENT_PROVIDERS, type JobTypeEnvironment } from '../environments/index.ts'
 import { FAILURE_CLASSES, RULE_CLASSES } from '../runs/classify.ts'
@@ -140,6 +140,13 @@ export function findJobTypeIssue(value: unknown): Issue | null {
   if (file.agent) {
     const issue = findAgentIssue(file.agent)
     if (issue) return issue
+    // The executor runs a session as itself, in the job's directory: there is no command to give or to wrap.
+    if (findAgentRuntime(file.agent.runtime)?.mode === 'session') {
+      if (file.command !== undefined) return { path: '/command', reason: 'a session runtime runs in the executor' }
+      if (file.environment != null) {
+        return { path: '/environment', reason: 'a session runtime cannot run inside an environment yet' }
+      }
+    }
   }
   for (const [i, rule] of ((value as JobTypeFile).classify ?? []).entries()) {
     if (rule.exit_codes === undefined && rule.log_pattern === undefined) {
@@ -182,7 +189,9 @@ export function findJobTypeIssue(value: unknown): Issue | null {
 // let_finish: a session outliving a restart of the executor goes on (spec §11.5).
 export function withDefaults(file: JobTypeFile): JobTypeDef {
   const agent = file.agent ? agentWithDefaults(file.agent) : null
-  const program = file.command?.program ?? (agent ? findAgentRuntime(agent.runtime)?.program : undefined) ?? ''
+  const provider = agent ? findAgentRuntime(agent.runtime) : undefined
+  const runtimeProgram = provider?.mode === 'session' ? SESSION_PROGRAM : provider?.program
+  const program = file.command?.program ?? runtimeProgram ?? ''
   return {
     key: file.key,
     command: { program, args: file.command?.args ?? [] },

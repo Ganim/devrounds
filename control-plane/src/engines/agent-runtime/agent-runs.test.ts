@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -16,12 +17,19 @@ import { enqueueRun } from '../../jobs/enqueue.ts'
 import { createPairingCode, PairingLimiter, redeemPairingCode } from '../../machines/pairing.ts'
 import type { Ctx } from '../../planning/resolve.ts'
 import { createProject } from '../../planning/service.ts'
-import { waitForRun } from '../../runs/dispatch.ts'
+import { NO_AGENT_SESSION_SUMMARY, waitForRun } from '../../runs/dispatch.ts'
+import { readRunLog } from '../../runs/log-store.ts'
 import { runView } from '../../runs/view.ts'
 import { unplacedReasons } from '../../scheduler/placeable.ts'
 import { Scheduler } from '../../scheduler/scheduler.ts'
+import { kekFromBytes } from '../../secrets/kek.ts'
+import { grantSecret, setSecret } from '../../secrets/service.ts'
+import { Vault } from '../../secrets/vault.ts'
 import { TEST_DATABASE_URL, type TestDb, testDb } from '../../test-support/db.ts'
+import { EXECUTOR } from '../../test-support/rust-files.ts'
+import { registerAgentRuntime } from '../registry.ts'
 import { setBudget } from './budgets.ts'
+import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type SessionRuntimeProvider } from './contract.ts'
 import { reportResult } from './results.ts'
 
 // Agent runs end to end through the gateway and the scheduler, with test-support/fake-agent.ts as the runtime: the
@@ -39,14 +47,32 @@ let scheduler: Scheduler
 let app: ReturnType<typeof buildServer>
 let host: string
 let scratch: string
+// One vault for the scheduler and the gateway, as main.ts shares it: the gateway redacts what the Offer injected.
+const vault = new Vault(kekFromBytes(randomBytes(32)))
 
 before(async () => {
   t = await testDb()
   sessions = new Sessions()
   await mkdir(join(REPO_ROOT, '.superpowers', 'tmp'), { recursive: true })
   scratch = await mkdtemp(join(REPO_ROOT, '.superpowers', 'tmp', 'agent-runs-'))
-  scheduler = new Scheduler({ db: t.db, sessions, offerTimeoutS: 120, pollMs: 600_000, telemetry: null, log: console })
-  app = buildServer({ db: t.db, logger: false, sessions, scheduler, logsRoot: join(scratch, 'logs'), telemetry: null })
+  scheduler = new Scheduler({
+    db: t.db,
+    sessions,
+    offerTimeoutS: 120,
+    pollMs: 600_000,
+    telemetry: null,
+    vault,
+    log: console,
+  })
+  app = buildServer({
+    db: t.db,
+    logger: false,
+    sessions,
+    scheduler,
+    logsRoot: join(scratch, 'logs'),
+    telemetry: null,
+    vault,
+  })
   await app.listen({ port: 0, host: '127.0.0.1' })
   const address = app.server.address()
   host = `127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`
@@ -103,9 +129,10 @@ type Message = { type: string; [field: string]: unknown }
 type Offer = {
   run: string
   job: { program: string; args: string[]; env_set: Record<string, string>; stall_s?: number }
+  secret_env?: { name: string; secret: string; value: string }[]
 }
 
-async function executor(token: string) {
+async function executor(token: string, features: readonly string[] = FEATURES) {
   const ws = new WebSocket(`ws://${host}/api/executor/connect`, {
     headers: { authorization: `Bearer ${token}` },
   } as unknown as string[])
@@ -120,7 +147,7 @@ async function executor(token: string) {
     while (inbox.length === 0) await new Promise<void>((resolve) => (wake = resolve))
     return inbox.shift() as Message
   }
-  ws.send(JSON.stringify({ type: 'Hello', protocol: 1, version: '0.1.0', features: [...FEATURES], boot_id: 'boot-1' }))
+  ws.send(JSON.stringify({ type: 'Hello', protocol: 1, version: '0.1.0', features: [...features], boot_id: 'boot-1' }))
   const ack = await next()
   assert.equal(ack.type, 'HelloAck')
   ws.send(
@@ -145,9 +172,23 @@ async function executor(token: string) {
     ws.send(JSON.stringify({ type: 'Event', seq, at: new Date().toISOString(), event: body }))
     assert.deepEqual(await next(), { type: 'Ack', seq })
   }
+  /** Starts run `runId` and ships `lines` as its output, one segment sent twice. */
+  const ship = async (runId: string, lines: string[]) => {
+    await event({ kind: 'Admitted', run: runId })
+    await event({ kind: 'RunStarted', run: runId, pid: 4321, start_time: '134077128011234567', boot_id: 'boot-1' })
+    if (lines.length === 0) return
+    const at = Date.now()
+    const json = lines.map((text, i) => JSON.stringify({ seq: i + 1, timestamp_ms: at + i * 250, text, level: null }))
+    const zstd_base64 = zstdCompressSync(Buffer.from(`${json.join('\n')}\n`)).toString('base64')
+    const segment = { first_seq: 1, last_seq: lines.length, records: lines.length, zstd_base64 }
+    await event({ kind: 'LogSegment', run: runId, ...segment })
+    // A resent segment adds no event twice.
+    await event({ kind: 'LogSegment', run: runId, ...segment })
+  }
   return {
     next,
     event,
+    ship,
     close: () => ws.close(),
     /** Runs the Offer's command and ships its output, as the executor would; returns the offer and its lines. */
     async start(): Promise<Offer & { lines: string[] }> {
@@ -156,25 +197,7 @@ async function executor(token: string) {
       assert.equal(offer.job.program, process.execPath)
       const { stdout } = await run(offer.job.program, offer.job.args)
       const lines = stdout.split('\n').filter((line) => line !== '')
-      await event({ kind: 'Admitted', run: offer.run })
-      await event({
-        kind: 'RunStarted',
-        run: offer.run,
-        pid: 4321,
-        start_time: '134077128011234567',
-        boot_id: 'boot-1',
-      })
-      if (lines.length > 0) {
-        const at = Date.now()
-        const json = lines.map((text, i) =>
-          JSON.stringify({ seq: i + 1, timestamp_ms: at + i * 250, text, level: null }),
-        )
-        const zstd_base64 = zstdCompressSync(Buffer.from(`${json.join('\n')}\n`)).toString('base64')
-        const segment = { first_seq: 1, last_seq: lines.length, records: lines.length, zstd_base64 }
-        await event({ kind: 'LogSegment', run: offer.run, ...segment })
-        // A resent segment adds no event twice.
-        await event({ kind: 'LogSegment', run: offer.run, ...segment })
-      }
+      await ship(offer.run, lines)
       return { ...offer, lines }
     },
     finish: (runId: string, reason = 'exited', summary: string | null = null) =>
@@ -375,5 +398,143 @@ test("a retry resumes the session its run left, on the run's machine, up to resu
   assert.notEqual(flag(third.job.args, '--session-id'), sessionId)
   await exec.finish(third.run)
   assert.equal((await waitForRun(ctx, third.run, 0)).outcome.failureClass, 'no_outcome')
+  exec.close()
+})
+
+// A session runtime: the executor drives the loop and writes AgentEvent lines (executor/crates/agent-session). The
+// shipped build has no session provider yet, so the test registers a stand-in whose model credential would come from
+// the vault as TEST_MODEL_KEY.
+const testSession: SessionRuntimeProvider = {
+  mode: 'session',
+  manifest: {
+    id: 'test-session',
+    engine: AGENT_RUNTIME_ENGINE,
+    version: '1.0.0',
+    contract: AGENT_RUNTIME_CONTRACT,
+    capabilities: [],
+    secrets: [{ name: 'test-model-key', as: 'TEST_MODEL_KEY' }],
+    tools: [],
+  },
+  credentialEnv: 'TEST_MODEL_KEY',
+  checkAgent: () => null,
+  model: (launch) => launch.model ?? 'test-model',
+}
+registerAgentRuntime(testSession)
+
+// The lines the executor's session test writes with a scripted model and the real host tool executor: a shell call
+// and a file read that ran in the checkout, a read outside it refused (DR155), then the final answer.
+const SESSION_LINES = join(EXECUTOR, 'crates', 'agent-session', 'fixtures', 'session.jsonl')
+
+function sessionType(key: string) {
+  return {
+    key,
+    env: ['PATH'],
+    timeout_s: 600,
+    stall_s: 900,
+    agent: {
+      runtime: 'test-session',
+      prompt: '{{input.prompt}}',
+      tools: ['shell' as const, 'read_file' as const],
+      max_turns: 5,
+      result: { kind: 'text' as const },
+    },
+  } satisfies JobTypeFile
+}
+
+test("a session-mode run: the Offer carries the session, and the executor's event lines give result, usage and tools", async () => {
+  const { ctx, agentCtx, machine } = await setup()
+  await putJobType(ctx, projectKey, sessionType('judge'))
+  // The model credential is a vault secret granted to the provider, as any runtime's (P4-T01).
+  const credential = 'dr-model-canary-7d1e4b9a2c'
+  const tenantWide = { project: null, environment: 'default' }
+  await setSecret(ctx, vault, { name: 'test-model-key', scope: tenantWide, value: credential })
+  await grantSecret(ctx, 'test-model-key', tenantWide, { provider: 'test-session' })
+  const exec = await executor(machine.token)
+  const queued = await enqueueRun(agentCtx, {
+    projectKey,
+    jobTypeKey: 'judge',
+    cwd: 'C:\\work',
+    input: { prompt: 'Build it and read the notes.' },
+  })
+  const offer = (await exec.next()) as unknown as Offer & { job: { agent_session?: Record<string, unknown> } }
+  assert.equal(offer.run, queued.id)
+  assert.deepEqual(
+    offer.secret_env?.map(({ name, value }) => ({ name, value })),
+    [{ name: 'TEST_MODEL_KEY', value: credential }],
+  )
+  assert.equal(offer.job.program, 'devrounds-executor')
+  assert.deepEqual(offer.job.args, [])
+  const dispatched = offer.job.agent_session?.session_id
+  assert.deepEqual(offer.job.agent_session, {
+    client: 'test-session',
+    model: 'test-model',
+    credential_env: 'TEST_MODEL_KEY',
+    session_id: dispatched,
+    prompt: 'Build it and read the notes.',
+    tools: ['shell', 'read_file'],
+    max_turns: 5,
+    tool_timeout_s: 300,
+  })
+
+  const lines = (await readFile(SESSION_LINES, 'utf8')).split('\n').filter((line) => line.trim() !== '')
+  // A session that printed its credential: the stored log gets the redaction marker, as for any run.
+  await exec.ship(queued.id, [`a stray print is no event: ${credential}`, ...lines])
+  await exec.finish(queued.id)
+
+  const view = await runView(ctx, queued.id)
+  assert.equal(view.state, 'finished')
+  assert.deepEqual(view.agent, {
+    // The session's own id, from its result event.
+    sessionId: '6a1f3c2e-0d4b-4f8a-9e7c-5b2d1a0f9e8d',
+    resumedFrom: null,
+    usage: { source: 'result', tokensIn: 250, tokensOut: 30, cacheRead: 0, cacheWrite: 0, costUsd: 0.75 },
+    result: { label: 'text', data: { text: 'Built; the notes say hello.' } },
+  })
+  const events = await t.admin
+    .selectFrom('agent_events')
+    .select(['kind', 'data'])
+    .where('run_id', '=', queued.id)
+    .orderBy('line_seq')
+    .orderBy('position')
+    .execute()
+  assert.deepEqual(
+    events.map((event) => event.kind),
+    [
+      'message',
+      'message',
+      'usage',
+      ...['tool_call', 'tool_result', 'tool_call', 'tool_result', 'tool_call', 'tool_result'],
+      'message',
+      'usage',
+      'result',
+    ],
+  )
+  const refused = events.filter((event) => event.kind === 'tool_result').at(-1)?.data
+  assert.deepEqual(refused, { call: 'call_3', status: 'error', name: 'read_file', duration_ms: 250 })
+  const log = JSON.stringify(
+    await readRunLog({ ...ctx, logsRoot: join(scratch, 'logs') }, queued.id, { maxBytes: 1 << 20 }),
+  )
+  assert.ok(!log.includes(credential), log)
+  assert.ok(log.includes('a stray print is no event: [secret:test-model-key]'), log)
+  exec.close()
+})
+
+test('an executor without agent-session never gets a session run: it fails at the claim, class environment', async () => {
+  const { ctx, agentCtx, machine } = await setup()
+  await putJobType(ctx, projectKey, sessionType('judge'))
+  const exec = await executor(
+    machine.token,
+    FEATURES.filter((feature) => feature !== 'agent-session'),
+  )
+  const queued = await enqueueRun(agentCtx, {
+    projectKey,
+    jobTypeKey: 'judge',
+    cwd: 'C:\\work',
+    input: { prompt: 'x' },
+  })
+  const view = await waitForRun(ctx, queued.id, 10)
+  assert.equal(view.state, 'failed')
+  assert.equal(view.outcome.failureClass, 'environment')
+  assert.equal(view.outcome.failureSummary, NO_AGENT_SESSION_SUMMARY)
   exec.close()
 })

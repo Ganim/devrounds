@@ -1,16 +1,24 @@
-import { type Static, Type } from '@sinclair/typebox'
+import { type Static, type TSchema, Type } from '@sinclair/typebox'
 import type { Issue } from '../../yaml-file.ts'
 import type { ProviderManifest } from '../manifest.ts'
 
 // The agent-runtime engine (P4 design §2.C): a job type with an `agent` block runs a headless agent session as one
 // process. The engine owns the job type block, the prompt template, the session id, results, usage, budgets and the
-// failure classes; a provider only turns a launch into argv and env, and its output lines into AgentEvents. Nothing
-// here names a runtime: a second one is a second provider.
+// failure classes. A provider has one of two modes: `cli`, a vendor CLI that runs the loop and its tools itself, where
+// the provider turns a launch into argv and env and its output lines into AgentEvents; or `session`, where the
+// executor drives the loop turn by turn with DevRounds' tools and writes AgentEvents itself, and the provider only
+// names the model. Nothing here names a runtime: a second one is a second provider.
 
 export const AGENT_RUNTIME_ENGINE = 'agent-runtime'
 export const AGENT_RUNTIME_CONTRACT = 1
 
 const Label = Type.String({ pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' })
+const OneOf = <T extends string[]>(...words: [...T]) => Type.Union(words.map((word) => Type.Literal(word)))
+
+// The tools the executor implements for a session (executor/crates/agent-session/src/tools.rs catalog).
+export const SESSION_TOOLS = ['shell', 'read_file', 'write_file', 'list_files'] as const
+export const DEFAULT_MAX_TURNS = 50
+export const DEFAULT_TOOL_TIMEOUT_S = 300
 // A rendered prompt travels in the command line, which Windows caps at 32767 characters with everything else.
 export const PROMPT_MAX = 16384
 
@@ -43,6 +51,11 @@ export const AgentSchema = Type.Object(
     resume: Type.Optional(
       Type.Object({ max: Type.Integer({ minimum: 0, maximum: 5 }) }, { additionalProperties: false }),
     ),
+    // A session runtime only (findAgentIssue): the DevRounds tools the session may call, its turn cap and the time one
+    // tool call may take. A CLI runtime brings its own tools and limits.
+    tools: Type.Optional(Type.Array(OneOf(...SESSION_TOOLS), { uniqueItems: true })),
+    max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+    tool_timeout_s: Type.Optional(Type.Integer({ minimum: 1, maximum: 3600 })),
   },
   { additionalProperties: false },
 )
@@ -79,39 +92,71 @@ export type AgentLaunch = {
 /** Arguments after the job type's own command args, and values the run gets over the job type's env_set. */
 export type AgentCommand = { args: string[]; env: Record<string, string> }
 
-export type Tokens = { tokensIn: number; tokensOut: number; cacheRead: number; cacheWrite: number }
+const Count = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
+const TokensSchema = Type.Object({ tokensIn: Count, tokensOut: Count, cacheRead: Count, cacheWrite: Count })
+export type Tokens = Static<typeof TokensSchema>
+const Id = Type.String({ minLength: 1, maxLength: 200 })
+const Nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()])
 
 /**
- * What a provider reads from one output line. Never a tool's input or output, never message text: an event says that
- * something happened, which tool, how it went and what it cost. `call` and `message` are the runtime's opaque ids,
- * used only to pair a tool result with its call and to count a message's usage once.
+ * What a provider reads from one output line, and what a session-mode run writes as one (parseSessionLine). Never a
+ * tool's input or output, never message text: an event says that something happened, which tool, how it went and
+ * what it cost. `call` and `message` are the runtime's opaque ids, used only to pair a tool result with its call and
+ * to count a message's usage once.
  */
-export type AgentEvent =
-  | { kind: 'message'; role: 'assistant' | 'user' | 'system'; chars: number }
-  | { kind: 'tool_call'; call: string; name: string }
-  | { kind: 'tool_result'; call: string; status: 'ok' | 'error' }
-  | { kind: 'permission_request'; tool: string; decision: 'denied' | 'asked' }
-  | ({ kind: 'usage'; message: string | null } & Tokens)
-  | {
-      kind: 'result'
-      // limit: the runtime stopped at its own budget or turn limit.
-      outcome: 'success' | 'error' | 'limit'
-      sessionId: string | null
-      costUsd: number | null
-      usage: Tokens | null
-      // The final answer, for result kinds text and json; cut by the engine.
-      text: string | null
-      // A runtime that enforced the json schema itself hands the value here.
-      structured: unknown
-    }
+export const AgentEventSchema = Type.Union([
+  Type.Object({ kind: Type.Literal('message'), role: OneOf('assistant', 'user', 'system'), chars: Count }),
+  Type.Object({ kind: Type.Literal('tool_call'), call: Id, name: Id }),
+  Type.Object({ kind: Type.Literal('tool_result'), call: Id, status: OneOf('ok', 'error') }),
+  Type.Object({ kind: Type.Literal('permission_request'), tool: Id, decision: OneOf('denied', 'asked') }),
+  Type.Object({ kind: Type.Literal('usage'), message: Nullable(Id), ...TokensSchema.properties }),
+  Type.Object({
+    kind: Type.Literal('result'),
+    // limit: the runtime stopped at its own budget or turn limit.
+    outcome: OneOf('success', 'error', 'limit'),
+    sessionId: Nullable(Id),
+    costUsd: Nullable(Type.Number({ minimum: 0 })),
+    usage: Nullable(TokensSchema),
+    // The final answer, for result kinds text and json; cut by the engine.
+    text: Nullable(Type.String()),
+    // A runtime that enforced the json schema itself hands the value here.
+    structured: Type.Unknown(),
+  }),
+])
+export type AgentEvent = Static<typeof AgentEventSchema>
 
-export interface AgentRuntimeProvider {
+type ProviderBase = {
   manifest: ProviderManifest
-  // The program a job type without its own `command` runs.
-  program: string
   // What only the runtime knows is wrong with a job type's agent block (a permission mode it lacks), at `/agent/...`.
   checkAgent(agent: AgentDef): Issue | null
+}
+
+/** A vendor CLI that runs the whole loop and its tools itself; the provider reads its output lines. */
+export type CliRuntimeProvider = ProviderBase & {
+  mode: 'cli'
+  // The program a job type without its own `command` runs.
+  program: string
   command(launch: AgentLaunch): AgentCommand
   // Every event one output line holds, in order; a line that is not the runtime's (a stray print) holds none.
   parseLine(text: string): AgentEvent[]
 }
+
+/**
+ * A runtime the executor drives turn by turn (`agent_session` in the Offer, protocol feature `agent-session`): the
+ * loop, the model calls and the transcript stay in the executor's session process, tools run through its tool
+ * executor, and the run's output is AgentEvent lines the engine reads itself. The provider's id is the executor's
+ * model client id.
+ */
+export type SessionRuntimeProvider = ProviderBase & {
+  mode: 'session'
+  // One of the manifest's `secrets[].as` (checked at registry load): the run variable the vault delivers the model
+  // credential in (P4-T01 secret_env). The executor's session reads it and keeps it from every tool process.
+  credentialEnv?: string
+  // The model the client calls for this launch, when the job type names none or the provider maps its name.
+  model(launch: AgentLaunch): string | undefined
+}
+
+export type AgentRuntimeProvider = CliRuntimeProvider | SessionRuntimeProvider
+
+/** What a session-mode run shows as its program: the executor runs the session as itself. */
+export const SESSION_PROGRAM = 'devrounds-executor'
