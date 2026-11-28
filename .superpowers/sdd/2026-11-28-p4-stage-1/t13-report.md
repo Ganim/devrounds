@@ -1,6 +1,6 @@
 # P4-T13 report: executor hand-over on upgrade
 
-Branch `lane-p4-t13` (worktree `devrounds-lanes/p4-t13`), from `main` at efc601f.
+Branch `lane-p4-t13` (worktree `devrounds-lanes/p4-t13`), rebased onto `main` at ece9ee8 (P4-T12, P4-T03).
 
 ## What it does
 
@@ -16,16 +16,24 @@ DR554 `Hand-over refused: {reason}.` is in codes.ts, words.ts, docs/errors.md an
 
 ## Commits
 
-85b6e7e handles, pipe, store schema 2 · 2894fa5 fmt · 3a68b13 runner adopt · 1ddf4e7 run-loop hand-over/adopt · 8505351 Hello.adopted · 309f7cb `upgrade` + DR554 · 061513e fmt · 77750b6 `upgrade` creates `<home>/bin` · c139d6b e2e upgrade scenario.
+a9cb30a handles, pipe, store schema 2 · 2cc62b1 fmt · c0d437b runner adopt · 3f291ff run-loop hand-over/adopt · 9301696 Hello.adopted · 8959b82 `upgrade` + DR554 · 135c11f fmt · 915b362 `upgrade` creates `<home>/bin` · 24cf9f8 e2e upgrade scenario.
 
 ## Tests
 
 - `cargo build --release --workspace`: OK.
 - `cargo test --workspace`: all pass, including `executor/tests/handover.rs` (one RunStarted, Exited 0, contiguous seq, lines 1..80 once each) and the store schema-2 test.
 - `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`: clean.
-- control-plane `pnpm typecheck`, `pnpm lint`: clean. `pnpm test` (private DB devrounds_test_p4_t13): 559/559.
-- `pnpm e2e`: PASS (276 s). The upgrade scenario ran a 300-line/15 s job, upgraded mid-run, and the run finished under the new pid with every line once; the machine stayed connected.
+- After the rebase: `pnpm typecheck` and `biome check --error-on-warnings .` clean; `pnpm test` (private DB devrounds_test_p4_t13) 605/605; `cargo test --workspace` passed twice.
+- `pnpm e2e`: PASS (243 s after the rebase). Two earlier post-rebase runs failed in the conventions scenario with DR312 (the check result reached the control plane before RunStarted) while another lane loaded the machine; offer→admitted and admitted→started took 1-3 s in those runs. That race is in the conventions scenario, not in T13 code, and it passed on rerun. The upgrade scenario ran a 300-line/15 s job, upgraded mid-run, and the run finished under the new pid with every line once; the machine stayed connected.
 - `devrounds gate run` was not run, as instructed. The live executor and scheduled tasks were not touched.
+
+## Rebase onto main ece9ee8
+
+- runs.rs: main's `Launch { output, environment }` is kept and `follow` takes it next to the new `Start`; `RunStarted` carries `environment` on a spawned run, and an adopted run passes `environment: None` (its `RunStarted` came from the old process). The stall watch and the hand-over arm sit side by side in the `select!`, and the `Ending` keeps `stall_summary`.
+- FEATURES (protocol lib.rs, protocol.ts, Hello.json): 11 entries, ending `environment`, `stall`, `adopt`.
+- executor lib.rs: `mod environment` and `pub mod handover` (both `#[cfg(windows)]`); e2e job-type list has `lane.yaml` and `upgrade.yaml`.
+- tests/handover.rs: JobSpec gains `environment_probe: None, stall_s: None`.
+- No store schema collision: main did not touch the executor store schema, so it stays at 2. No migration.
 
 ## Live-upgrade procedure (controller)
 
@@ -42,4 +50,3 @@ DR554 `Hand-over refused: {reason}.` is in codes.ts, words.ts, docs/errors.md an
 - Adopted runs are not counted by admission until they end. Footprint p50/p95 cover only the time after the hand-over.
 - A partial line at the moment of hand-over is split into two records.
 - Hand-over during the 5-minute trigger window can race a trigger. The last hand-over is not shown in GET /api/machines.
-- Merge with current main (f89f07b) conflicts in control-plane/src/executor/protocol.ts, executor/crates/executor/src/{lib.rs,runs.rs}, executor/crates/protocol/{src/lib.rs,fixtures/Hello.json} and scripts/e2e/executor.e2e.ts; codes.ts, words.ts and docs/errors.md auto-merge.
