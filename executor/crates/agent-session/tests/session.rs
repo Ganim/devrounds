@@ -13,7 +13,8 @@ use std::{
 
 use async_trait::async_trait;
 use devrounds_agent_session::{
-    Block, Message, ModelClient, ModelRequest, Reply, StopReason, Tokens, run_spec_file,
+    Block, Message, ModelClient, ModelRequest, Reply, SessionEnd, StopReason, Tokens, ToolCall,
+    ToolExecutor, ToolOutput, run_session, run_spec_file, tool_defs,
 };
 use devrounds_core::{AgentSession, DrError};
 use serde_json::json;
@@ -83,6 +84,7 @@ async fn a_session_runs_shell_and_file_tools_in_the_checkout_and_refuses_a_path_
         tools: vec!["shell".to_owned(), "read_file".to_owned()],
         max_turns: 5,
         tool_timeout_s: 60,
+        max_budget_usd: None,
     };
     let spec_file = dir.path().join("agent-session.json");
     std::fs::write(&spec_file, serde_json::to_vec(&spec).expect("spec")).expect("spec file");
@@ -200,6 +202,68 @@ async fn a_session_runs_shell_and_file_tools_in_the_checkout_and_refuses_a_path_
         lines.lines().collect::<Vec<_>>(),
         fixture().lines().map(str::trim_end).collect::<Vec<_>>()
     );
+}
+
+/// Counts the calls it gets; no tool really runs.
+struct Counting(Mutex<usize>);
+
+#[async_trait]
+impl ToolExecutor for Counting {
+    async fn execute(&self, _call: &ToolCall) -> ToolOutput {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        ToolOutput::ok("done")
+    }
+}
+
+#[tokio::test]
+/// A capped session (the run's usd_per_run) ends with outcome `limit` once
+/// the reported cost reaches the cap, before it runs the tool the reply asks
+/// for; a client that prices nothing cannot run capped at all.
+async fn a_capped_session_stops_at_its_budget() {
+    let spec = AgentSession {
+        client: "scripted".to_owned(),
+        model: None,
+        credential_env: None,
+        session_id: "s-budget".to_owned(),
+        prompt: "Spend.".to_owned(),
+        system: None,
+        tools: vec!["shell".to_owned()],
+        max_turns: 5,
+        tool_timeout_s: 60,
+        max_budget_usd: Some(0.5),
+    };
+    let defs = tool_defs(&spec.tools).expect("defs");
+    let reply = |cost_usd| Reply {
+        id: None,
+        content: vec![tool("call_1", "shell", json!({ "command": "echo more" }))],
+        stop: StopReason::EndTurn,
+        usage: usage(10, 10),
+        cost_usd,
+    };
+
+    for (cost, end, outcome) in [
+        (Some(0.6), SessionEnd::Limit, "limit"),
+        (None, SessionEnd::Error, "error"),
+    ] {
+        let mut script = Scripted {
+            replies: VecDeque::from([reply(cost), reply(Some(0.1))]),
+            seen: Arc::new(Mutex::new(Vec::new())),
+        };
+        let tools = Counting(Mutex::new(0));
+        let mut out = Vec::new();
+        let ended = run_session(&spec, &mut script, &tools, &defs, &mut out)
+            .await
+            .expect("session");
+        assert_eq!(ended, end);
+        assert_eq!(*tools.0.lock().unwrap_or_else(PoisonError::into_inner), 0);
+        assert_eq!(script.replies.len(), 1, "a second turn was asked");
+        let last = String::from_utf8(out).expect("utf-8");
+        let last = last.lines().last().expect("a result line");
+        assert!(
+            last.contains(&format!("\"outcome\":\"{outcome}\"")),
+            "{last}"
+        );
+    }
 }
 
 #[test]

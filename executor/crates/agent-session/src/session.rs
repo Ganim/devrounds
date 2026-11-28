@@ -7,7 +7,7 @@
 
 use std::io::Write;
 
-use devrounds_core::AgentSession;
+use devrounds_core::{AgentSession, DrError};
 
 use crate::{
     event::{AgentEvent, Outcome, Role, Tokens, ToolStatus, write_event},
@@ -94,6 +94,26 @@ pub async fn run_session(
         }
         if let Some(usd) = cost_usd {
             *cost.get_or_insert(0.0) += usd;
+        }
+        // The run's usd_per_run cap (agent max_budget_usd and budgets, the
+        // lowest): spent once the cost so far reaches it, whatever the reply
+        // asks next. A client that does not price its replies would run
+        // uncapped, so a capped session refuses it.
+        if let Some(max) = spec.max_budget_usd {
+            let Some(spent) = cost.filter(|_| cost_usd.is_some()) else {
+                let reason = format!(
+                    "model client {} reports no cost, so the run's budget of {max} USD cannot be enforced",
+                    spec.client
+                );
+                eprintln!(
+                    "{}\nsee docs/errors.md",
+                    DrError::new("DR555", serde_json::json!({ "reason": reason }))
+                );
+                return finish(spec, out, Outcome::Error, usage, cost, last_text);
+            };
+            if spent >= max {
+                return finish(spec, out, Outcome::Limit, usage, cost, last_text);
+            }
         }
         let calls: Vec<ToolCall> = content
             .iter()

@@ -146,7 +146,7 @@ mod live {
                 log_options: run_log_options(),
                 telemetry: Telemetry::from_config(Some(&endpoint)),
             });
-            runs.handle(ServerMessage::Offer(Offer {
+            runs.handle(ServerMessage::Offer(Box::new(Offer {
                 run: "run-traced".to_owned(),
                 job: JobSpec {
                     job_type: "check".to_owned(),
@@ -167,7 +167,7 @@ mod live {
                 memory_need: DEFAULT_MEMORY_NEED,
                 trace_parent: Some(format!("00-{TRACE_ID}-{DISPATCH_SPAN}-01")),
                 secret_env: Vec::new(),
-            }));
+            })));
 
             let mut exported = Vec::new();
             while !["run.admission", "run.execute"]

@@ -35,9 +35,8 @@ pub struct JobSpec {
     /// Feature `agent-session`: the run is an agent session the executor
     /// drives turn by turn (`devrounds-executor agent-session`) instead of
     /// `program`, which then only names the run. Absent: a plain command.
-    /// Boxed: it is most of an Offer's size and rare.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_session: Option<Box<AgentSession>>,
+    pub agent_session: Option<AgentSession>,
 }
 
 /// An agent session as the control plane's agent-runtime engine dispatches
@@ -45,7 +44,7 @@ pub struct JobSpec {
 /// use. Never a credential: `credential_env` only names the run variable the
 /// model client reads it from (delivered like any secret of the run), so the
 /// value is in the environment, not in this spec, the store or the run dir.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSession {
     /// The model client the session calls: an agent-runtime provider id of
     /// the control plane.
@@ -66,7 +65,14 @@ pub struct AgentSession {
     pub max_turns: u32,
     /// Seconds one tool call may take before it is stopped and fails.
     pub tool_timeout_s: u32,
+    /// The run's per-run cap in USD: the session ends with outcome `limit`
+    /// once the cost its model client reports reaches it. Absent: uncapped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_budget_usd: Option<f64>,
 }
+
+// JSON carries no NaN, so the budget is never one and equality is total.
+impl Eq for AgentSession {}
 
 /// A command run for its output; see [`JobSpec::environment_probe`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

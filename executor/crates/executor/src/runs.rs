@@ -371,7 +371,7 @@ impl RunLoop {
                 let (stop, stopped) = watch::channel(false);
                 active.insert(offer.run.clone(), stop);
                 drop(active);
-                tokio::spawn(run_task(Arc::clone(&self.shared), offer, stopped));
+                tokio::spawn(run_task(Arc::clone(&self.shared), *offer, stopped));
             }
             ServerMessage::Stop(stop) => match self.active().get(&stop.run) {
                 Some(flag) => {

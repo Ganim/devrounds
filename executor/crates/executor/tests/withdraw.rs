@@ -107,7 +107,7 @@ async fn harness() -> Harness {
 }
 
 fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
-    ServerMessage::Offer(Offer {
+    ServerMessage::Offer(Box::new(Offer {
         run: run.to_owned(),
         job: JobSpec {
             job_type: "check".to_owned(),
@@ -126,7 +126,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
         secret_env: Vec::new(),
-    })
+    }))
 }
 
 fn hello_ack(withdrawn: &[&str]) -> ServerMessage {

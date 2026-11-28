@@ -111,7 +111,7 @@ async fn executor(home: &Path) -> Executor {
 }
 
 fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
-    ServerMessage::Offer(Offer {
+    ServerMessage::Offer(Box::new(Offer {
         run: run.to_owned(),
         job: JobSpec {
             job_type: "check".to_owned(),
@@ -130,7 +130,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
         secret_env: Vec::new(),
-    })
+    }))
 }
 
 /// Every event in the outbox, in seq order.

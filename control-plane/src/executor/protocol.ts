@@ -59,6 +59,8 @@ const JobSpec = Type.Object({
       tools: Type.Array(Type.String()),
       max_turns: U32,
       tool_timeout_s: U32,
+      // The run's per-run cap in USD (agent max_budget_usd and budgets, the lowest); the session stops at it.
+      max_budget_usd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
     }),
   ),
 })

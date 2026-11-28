@@ -121,7 +121,7 @@ async fn executor(home: &Path) -> Executor {
 
 fn offer(run: &str, cwd: &Path) -> ServerMessage {
     let lines = LINES.to_string();
-    ServerMessage::Offer(Offer {
+    ServerMessage::Offer(Box::new(Offer {
         run: run.to_owned(),
         job: JobSpec {
             job_type: "check".to_owned(),
@@ -153,7 +153,7 @@ fn offer(run: &str, cwd: &Path) -> ServerMessage {
             secret: SECRET_NAME.to_owned(),
             value: SecretValue::new(SECRET.to_owned()),
         }],
-    })
+    }))
 }
 
 async fn outbox(store: &Store) -> Vec<(u64, RunEvent)> {

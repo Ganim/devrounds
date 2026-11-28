@@ -117,7 +117,7 @@ async fn harness(config: AdmissionConfig) -> Harness {
 
 /// An `Offer` of `tree-fixture` with `args`, run in `cwd`.
 fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) -> ServerMessage {
-    ServerMessage::Offer(Offer {
+    ServerMessage::Offer(Box::new(Offer {
         run: run.to_owned(),
         job: JobSpec {
             job_type: "check".to_owned(),
@@ -134,7 +134,7 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
         secret_env: Vec::new(),
-    })
+    }))
 }
 
 fn fixture() -> String {

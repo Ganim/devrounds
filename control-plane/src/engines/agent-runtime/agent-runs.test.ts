@@ -443,7 +443,11 @@ function sessionType(key: string) {
 
 test("a session-mode run: the Offer carries the session, and the executor's event lines give result, usage and tools", async () => {
   const { ctx, agentCtx, machine } = await setup()
-  await putJobType(ctx, projectKey, sessionType('judge'))
+  await putJobType(ctx, projectKey, {
+    ...sessionType('judge'),
+    agent: { ...sessionType('judge').agent, max_budget_usd: 3 },
+  })
+  await setBudget(ctx, { projectKey, jobType: 'judge', usdPerDay: null, tokensPerDay: null, usdPerRun: 2 })
   // The model credential is a vault secret granted to the provider, as any runtime's (P4-T01).
   const credential = 'dr-model-canary-7d1e4b9a2c'
   const tenantWide = { project: null, environment: 'default' }
@@ -474,6 +478,8 @@ test("a session-mode run: the Offer carries the session, and the executor's even
     tools: ['shell', 'read_file'],
     max_turns: 5,
     tool_timeout_s: 300,
+    // The lower of the agent's max_budget_usd and the job type's usd_per_run: the executor's loop stops at it.
+    max_budget_usd: 2,
   })
 
   const lines = (await readFile(SESSION_LINES, 'utf8')).split('\n').filter((line) => line.trim() !== '')

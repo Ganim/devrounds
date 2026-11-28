@@ -44,5 +44,7 @@ export function sessionSpec(provider: SessionRuntimeProvider, agent: AgentDef, l
     tools: agent.tools ?? [],
     max_turns: agent.max_turns ?? DEFAULT_MAX_TURNS,
     tool_timeout_s: agent.tool_timeout_s ?? DEFAULT_TOOL_TIMEOUT_S,
+    // A capped run stays capped in session mode: the executor's loop ends it with outcome limit at the cap.
+    ...(launch.maxBudgetUsd === undefined ? {} : { max_budget_usd: launch.maxBudgetUsd }),
   }
 }
