@@ -23,6 +23,8 @@ export type RouteName =
   | 'batch'
   | 'schedules'
   | 'metrics'
+  | 'environments'
+  | 'environment'
 
 /** Rail section on a wide screen; the rail draws a divider between groups. */
 export type NavGroup = 'plan' | 'operate'
@@ -56,6 +58,13 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   findings: { pattern: '/findings', title: 'Findings', nav: { label: 'Findings', group: 'plan', phone: 'more' } },
   machines: { pattern: '/machines', title: 'Machines', nav: { label: 'Machines', group: 'operate', phone: 'bar' } },
   system: { pattern: '/system', title: 'System', nav: { label: 'System', group: 'operate', phone: 'more' } },
+  // A worktree's id is `<machine id>:<cwd key>` (environments/inventory.ts); hrefOf encodes its backslashes.
+  environments: {
+    pattern: '/environments',
+    title: 'Environments',
+    nav: { label: 'Environments', group: 'operate', phone: 'more' },
+  },
+  environment: { pattern: '/environments/:id', title: 'Worktree', master: 'environments' },
   queues: { pattern: '/queues', title: 'Queues', nav: { label: 'Queues', group: 'operate', phone: 'more' } },
   jobs: { pattern: '/jobs', title: 'Jobs', nav: { label: 'Jobs', group: 'operate', phone: 'bar' } },
   runs: { pattern: '/runs', title: 'Runs', nav: { label: 'Runs', group: 'operate', phone: 'bar' } },

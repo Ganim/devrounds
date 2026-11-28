@@ -15,12 +15,25 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   // A job's state feeds the job counts of the batch and gate lists.
   job: ['jobs', 'queues', 'batches', 'batch', 'gates'],
   // A check's run is listed in its gate and batch.
-  run: ['runs', 'run', 'jobs', 'queues', 'machines', 'indicators', 'indicatorsNow', 'gate', 'batch', 'gateIndicators'],
+  // A run's state and its environment reading feed the worktrees of the environments view.
+  run: [
+    'runs',
+    'run',
+    'jobs',
+    'queues',
+    'machines',
+    'indicators',
+    'indicatorsNow',
+    'gate',
+    'batch',
+    'gateIndicators',
+    'environments',
+  ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
   queue: ['queues', 'jobs', 'schedules'],
   machine: ['machines', 'indicatorsNow'],
-  gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators'],
+  gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   flow: [],
 }

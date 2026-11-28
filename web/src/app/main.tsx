@@ -8,6 +8,8 @@ import { BalancePage } from '../features/balance/BalancePage.tsx'
 import { BatchesPage } from '../features/batches/BatchesPage.tsx'
 import { BatchPage } from '../features/batches/BatchPage.tsx'
 import { ConventionsPage } from '../features/conventions/ConventionsPage.tsx'
+import { EnvironmentsPage } from '../features/environments/EnvironmentsPage.tsx'
+import { WorktreePanel } from '../features/environments/WorktreePanel.tsx'
 import { FindingsPage } from '../features/findings/FindingsPage.tsx'
 import { GatePage } from '../features/gates/GatePage.tsx'
 import { GatesPage } from '../features/gates/GatesPage.tsx'
@@ -55,6 +57,8 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   conventions: () => <ConventionsPage />,
   machines: () => <MachinesPage />,
   system: () => <SystemPage />,
+  environments: () => <EnvironmentsPage selected={selectedId('environment')} />,
+  environment: ({ params }) => <WorktreePanel worktreeId={params.id} />,
   queues: () => <QueuesPage />,
   jobs: () => <JobsPage />,
   runs: ({ query }) => <RunsPage filters={query} />,

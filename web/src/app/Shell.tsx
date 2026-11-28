@@ -24,6 +24,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   conventions: 'book-check',
   machines: 'server',
   system: 'gauge',
+  environments: 'git-branch',
   queues: 'list-ordered',
   jobs: 'briefcase',
   runs: 'activity',

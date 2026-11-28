@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import { type Kysely, sql } from 'kysely'
 import type { Database, GateState, JobState, RunState } from '../db/schema.ts'
+import { environmentsView } from '../environments/inventory.ts'
 import { fail } from '../errors/error.ts'
 import { gateIndicators } from '../gates/indicators.ts'
 import type { JobSummary } from '../jobs/enqueue.ts'
@@ -457,5 +458,9 @@ export const viewRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = a
 
   app.get('/indicators/now', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
     indicatorsNow(memberCtx(db, request), request.params.key),
+  )
+
+  app.get('/environments', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
+    environmentsView(memberCtx(db, request), request.params.key),
   )
 }

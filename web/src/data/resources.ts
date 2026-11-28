@@ -78,6 +78,7 @@ export const useBatches = (query: URLSearchParams) => useEndpoint('batches', {},
 export const useBatch = (id: string) => useEndpoint('batch', { id })
 export const useSchedules = () => useEndpoint('schedules')
 export const useSystem = () => useEndpoint('system')
+export const useEnvironments = () => useEndpoint('environments')
 
 // Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
 // verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.
@@ -146,6 +147,18 @@ export function useScheduleToggle() {
     pending: action.pending,
     error: action.error,
   }
+}
+
+/**
+ * Start a run of `jobType` in a worktree, pinned to its machine (`devrounds run start <jobType> --cwd <cwd> --machine
+ * <machine>`). The environments panel's actions are these runs: a lane or worktree action is a tenant job type.
+ */
+export function useStartRun() {
+  const action = useWrite<{ jobType: string; cwd: string; machine: string }, RunJson, never>({
+    send: (body) => write<RunJson>(urlOf(endpoints.startRun), { method: 'POST', action: 'run.start', body }),
+    refresh: [projectKeyOf('environments'), projectKeyOf('runs'), projectKeyOf('jobs')],
+  })
+  return { start: action.write, pending: action.pending, error: action.error }
 }
 
 const fetchRunLogs = (id: string, cursor: number | null) =>

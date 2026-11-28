@@ -5,6 +5,7 @@
 import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
+import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
@@ -81,6 +82,9 @@ export type BatchJson = Wire<BatchView>
 export type ScheduleJson = Wire<ScheduleView>
 export type { ScheduleSettings }
 export type GateIndicatorsJson = { gates: GateIndicatorRow[]; checks: CheckIndicatorRow[] }
+// GET /environments (environments/inventory.ts, P5-T20).
+export type EnvironmentsJson = Wire<EnvironmentsView>
+export type WorktreeJson = EnvironmentsJson['worktrees'][number]
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -121,6 +125,8 @@ export const endpoints = {
   live: get<never>('/live'),
   pref: get<PrefJson>('/prefs/:name'),
   setPref: put<PrefJson>('/prefs/:name'),
+  // `devrounds run start`: the environments panel starts a job type pinned to a worktree's machine and cwd (P5-T20).
+  startRun: act<RunJson>('/runs'),
   stopRun: act<RunJson>('/runs/:id/stop'),
   retryRun: act<RunJson>('/runs/:id/retry'),
   setQueue: put<QueueJson>('/queues/:queue'),
@@ -130,6 +136,7 @@ export const endpoints = {
   batches: get<BatchListJson>('/batches'),
   batch: get<BatchJson>('/batches/:id'),
   schedules: get<ScheduleJson[]>('/schedules'),
+  environments: get<EnvironmentsJson>('/environments'),
   setSchedule: put<ScheduleJson>('/schedules/:schedule'),
   // The plan board (P5-T14): the same routes and rules as `devrounds task start|done|block|edit`, criterion check, link add.
   transitionTask: write<MutationJson>('POST', '/tasks/:task/transition'),
