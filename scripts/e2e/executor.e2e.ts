@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // pnpm e2e: the executor end to end on this machine, self-contained. Builds the release binaries, starts its own
-// control plane on the test database (port 4993; offers expire after 5 s, the scheduler polls every 2 s) and its own
-// executor under `supervise` with a home in .superpowers/tmp and a tree-fixture copy of its own on PATH, pairs it
-// into a fresh tenant, then runs, every run placed by the scheduler:
+// control plane on the test database (port 4993 or DEVROUNDS_E2E_PORT; offers expire after 5 s, the scheduler polls
+// every 2 s; a KEK of its own) and its own executor under `supervise` with a home in .superpowers/tmp and a
+// tree-fixture copy of its own on PATH, pairs it into a fresh tenant, then runs, every run placed by the scheduler:
 //   synthetic  tree-fixture with 3 lingering children: finished, stamped, swept, hidden, steps and 1000 log lines
+//   secret     a canary in the vault: refused DR403 before spawn until granted; then printed raw, base64, url and hex,
+//              and no form of it in run show, the logs, the APIs, the segment files or the executor's files
 //   lint       `pnpm lint` of this repo through pnpm.cmd: finished and hidden
 //   lane       job type `lane` (environment devlanes, mode with) in roadmap/fixtures/environments: prints the
 //              LANE_MARK of this worktree's devrounds-e2e lane, and the run shows that lane; the lane is cleaned after
@@ -30,9 +32,11 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { zstdDecompress as zstdDecompressCallback } from 'node:zlib'
 import { bootstrap } from '../../control-plane/src/admin.ts'
 import { runCli } from '../../control-plane/src/cli/commands.ts'
 import { createDb } from '../../control-plane/src/db/connection.ts'
@@ -40,6 +44,8 @@ import { migrateToLatest } from '../../control-plane/src/db/migrate.ts'
 import { parseGateFile } from '../../control-plane/src/gates/file.ts'
 import { parseJobTypeFile } from '../../control-plane/src/job-types/file.ts'
 import { parseBatchFile } from '../../control-plane/src/jobs/batch-file.ts'
+import { initDpapiKek } from '../../control-plane/src/secrets/kek.ts'
+import { forms } from '../../control-plane/src/secrets/redact.ts'
 import {
   TEST_ADMIN_URL,
   TEST_APP_PASSWORD,
@@ -50,6 +56,7 @@ import {
 import { footprint, IDLE_MS, measure } from '../footprint.ts'
 
 const run = promisify(execFile)
+const zstdDecompress = promisify(zstdDecompressCallback)
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const EXECUTOR_DIR = join(ROOT, 'executor')
@@ -62,7 +69,8 @@ const GATE_FILE = join(ROOT, 'roadmap', 'fixtures', 'gates', 'e2e.yaml')
 const CONVENTIONS = join(ROOT, 'roadmap', 'fixtures', 'conventions')
 const CONVENTIONS_GATE = join(ROOT, 'roadmap', 'fixtures', 'gates', 'conventions-e2e.yaml')
 const LANE_DIR = join(ROOT, 'roadmap', 'fixtures', 'environments')
-const PORT = 4993
+// DEVROUNDS_E2E_PORT lets two worktrees run the e2e side by side (each on its own test database too).
+const PORT = Number(process.env.DEVROUNDS_E2E_PORT ?? 4993)
 const BASE = `http://127.0.0.1:${PORT}`
 const PROJECT = 'devrounds'
 const TERMINAL = ['finished', 'failed', 'stopped', 'orphaned', 'skipped']
@@ -215,10 +223,15 @@ async function main(): Promise<void> {
       human: 'e2e',
     })
 
+    // A KEK of this run's own, DPAPI-protected for this user like the live one, never ~/.devrounds/kek.dpapi.
+    const kekFile = join(tmp, 'kek.dpapi')
+    await initDpapiKek(kekFile)
+
     log(`control plane on ${BASE}`)
     serve = spawn(process.execPath, [join(ROOT, 'control-plane', 'src', 'main.ts'), 'serve'], {
       env: {
         ...process.env,
+        DEVROUNDS_KEK_FILE: kekFile,
         DEVROUNDS_DATABASE_URL: TEST_DATABASE_URL,
         DEVROUNDS_PORT: String(PORT),
         DEVROUNDS_LOGS_ROOT: join(tmp, 'logs'),
@@ -262,8 +275,12 @@ async function main(): Promise<void> {
     })
 
     const cliEnv = { DEVROUNDS_URL: BASE, DEVROUNDS_TOKEN: token, DEVROUNDS_PROJECT: PROJECT }
-    const cli = async (...args: string[]): Promise<string> => {
-      const r = await runCli(args, { env: cliEnv, configPath: join(tmp, 'cli.json') })
+    // A first argument `{ stdin }` is what the command reads from stdin (`secret set --from-stdin`).
+    const cli = async (...given: [{ stdin: string } | string, ...string[]]): Promise<string> => {
+      const [first, ...rest] = given
+      const args = typeof first === 'string' ? [first, ...rest] : rest
+      const stdin = typeof first === 'string' ? undefined : Readable.from([Buffer.from(first.stdin)])
+      const r = await runCli(args, { env: cliEnv, configPath: join(tmp, 'cli.json'), stdin })
       if (r.exitCode !== 0) throw new Error(`devrounds ${args.join(' ')} exited ${r.exitCode}\n${r.stdout}${r.stderr}`)
       return r.stdout
     }
@@ -349,6 +366,55 @@ async function main(): Promise<void> {
       `synthetic finished: swept ${synthetic.resources.swept}, visible windows 0, peak ${synthetic.resources.peak} ` +
         `bytes, run ${synthetic.durations.runTimeMs} ms, 1000 log lines`,
     )
+
+    // secret (the canary test of P4 design §2.A 6): no form of an injected value may come back from the run
+    log('secret: an ungranted use fails DR403 before spawn; granted, the canary is redacted everywhere')
+    const canary = `dr-e2e-canary-${randomBytes(12).toString('hex')}`
+    await cli({ stdin: `${canary}\n` }, 'secret', 'set', 'e2e-canary', '--from-stdin')
+    await cli('jobtype', 'set', join(JOB_TYPES, 'secret.yaml'))
+    const ungranted = await ended(await start('secret', tmp), 30_000)
+    assert.equal(ungranted.state, 'failed', JSON.stringify(ungranted))
+    assert.match(ungranted.outcome.failureSummary ?? '', /^DR403 Secret e2e-canary is not granted to job type secret\./)
+    assert.equal(ungranted.timeline.startedAt, null, 'an ungranted run never spawns')
+    await cli('secret', 'grant', 'e2e-canary', '--job-type', 'secret')
+    const leaky = await ended(await start('secret', tmp), 60_000)
+    assert.equal(leaky.outcome.exitCode, 1, JSON.stringify(leaky))
+    let lastLogs = ''
+    const runLogs = await until('the secret run output', 30_000, async () => {
+      lastLogs = await cli('run', 'logs', leaky.id)
+      return lastLogs.includes('hex [secret:e2e-canary]') ? lastLogs : undefined
+    }).catch((err) => {
+      throw new Error(`${err.message}; last run logs:\n${lastLogs}\nrun: ${JSON.stringify(leaky)}`)
+    })
+    for (const label of ['raw', 'base64', 'url', 'hex']) assert.ok(runLogs.includes(`${label} [secret:e2e-canary]`))
+    assert.ok(leaky.outcome.failureSummary?.includes('[secret:e2e-canary]'), JSON.stringify(leaky))
+    // Everything a reader or a dump could get: run show, both APIs, the vault's own reads, the segment files on the
+    // control plane, and the executor's store and logs. hub_calls arrives with P4-T02, which extends this list.
+    const segmentDir = join(tmp, 'logs', 'runs')
+    const segmentTexts: string[] = []
+    for (const file of await readdir(segmentDir, { recursive: true })) {
+      if (!file.endsWith('.zst')) continue
+      segmentTexts.push((await zstdDecompress(await readFile(join(segmentDir, file)))).toString('utf8'))
+    }
+    const executorFiles = [
+      ...(await readdir(home)).filter((file) => file.startsWith('executor.db')).map((file) => join(home, file)),
+      ...(await readdir(join(home, 'logs'))).map((file) => join(home, 'logs', file)),
+    ]
+    const reported = [
+      runLogs,
+      await cli('run', 'show', leaky.id),
+      JSON.stringify(await view(leaky.id)),
+      JSON.stringify(await api(`/projects/${PROJECT}/runs/${leaky.id}/logs`)),
+      JSON.stringify(await api('/secrets')),
+      await cli('secret', 'list'),
+      await cli('secret', 'uses', 'e2e-canary'),
+      ...segmentTexts,
+      // SQLite's journal comes and goes with each write: one gone since the listing held nothing to read.
+      ...(await Promise.all(executorFiles.map((file) => readFile(file, 'latin1').catch(() => '')))),
+    ].join('\n')
+    const leaks = forms(canary).filter((form) => reported.includes(form))
+    assert.deepEqual(leaks, [], 'the canary came back')
+    log(`secret: DR403 before spawn; ${forms(canary).length} forms of the canary absent from every output`)
 
     // lint
     log('lint: pnpm lint in the repo root')
