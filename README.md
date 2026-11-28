@@ -50,7 +50,11 @@ member and project at `GET /prefs`, `GET|PUT /prefs/<name>` (body `{ "value": <j
 follows the member to every device. `devrounds-admin login remove`
 deletes a login and its sessions. Besides the roadmap, the view shows machines (free memory, the needs reserved by
 offers and the reserve), queues, jobs, runs and one run with its log, at `#/machines`, `#/queues`, `#/jobs`, `#/runs`
-and `#/runs/<id>`. Logs go to `~/.devrounds/logs/`. `devrounds-admin service uninstall` stops and
+and `#/runs/<id>`. The plan board at `#/board?phase=<key>` (`all`, `none` for unphased) has a column per task
+state: dragging a card, the arrow keys on its grip or "Move to" in its menu call the same transition as `devrounds task
+start|done|block`, so the same rules refuse a move and the card goes back. `#/board/<task>` opens the task beside it:
+criteria checked with evidence, links, rename, and the task's runs (`GET /runs?task=<key>`) and events
+(`GET /events?taskKey=<key>`). Logs go to `~/.devrounds/logs/`. `devrounds-admin service uninstall` stops and
 removes the task.
 
 The task runs `supervise.ts` under a hidden `conhost`, and `supervise` restarts `serve` when it exits. `supervise`
