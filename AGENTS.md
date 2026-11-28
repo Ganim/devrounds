@@ -10,7 +10,7 @@ Invariants derived from `MANIFESTO.md`. Change them only together with it, with 
 
 ## Invariants
 
-<!-- devrounds:conventions begin version=2 sha256=638b2a4fe6868b55 -->
+<!-- devrounds:conventions begin version=3 sha256=4b151a1a25d608f1 -->
 ### Never
 
 - Never call synchronous child-process or `*Sync` fs functions in `control-plane/src` outside tests. One blocked call stalls every tenant sharing the event loop. `no-sync.test.ts` checks every file; this rule points at the added line. (checked)
@@ -43,7 +43,7 @@ Invariants derived from `MANIFESTO.md`. Change them only together with it, with 
 - Balance uses the tenant `timezone` (default `America/Sao_Paulo`), weeks start Monday, calendar days. A day is the team's local day, not UTC, so the balance and the indicators match what people saw.
 - Write identifiers, errors, docs and commit messages in English. One language for every reader, human or agent, and for searching the code.
 - Control plane listens on `127.0.0.1:4992`; Postgres is `devrounds-postgres` on host port 15433. Fixed local ports, so the CLI, the executor and the tests find them without configuration.
-- Use the `x5x` block of each range for executor, protocol and run errors: DR150, DR151, DR152, DR153, DR350, DR351, DR352, DR450, DR451, DR452, DR453, DR550, DR551, DR552, DR553, DR554. The executor emits `DrError::new("DR###", data)` and prints `DR### <data json>` plus `see docs/errors.md`; text and hints stay in `errors/words.ts`.
+- Use the `x5x` block of each range (DR15x, DR35x, DR45x, DR55x) for executor, protocol and run errors. The executor emits `DrError::new("DR###", data)` and prints `DR### <data json>` plus `see docs/errors.md`; text and hints stay in `errors/words.ts`.
 <!-- devrounds:conventions end -->
 
 ## Accepted P0 exceptions
