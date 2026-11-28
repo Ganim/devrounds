@@ -14,7 +14,8 @@
 //!    Offers, drops the runs that have not spawned, hands each running run
 //!    ([`RunLoop::hand_over`]: output read so far, handles duplicated into
 //!    the new process, a hand-over record in the store), replies with the
-//!    handles and, once the new `run` confirms it read them, exits with
+//!    handles and each run's redaction forms (never written to the store)
+//!    and, once the new `run` confirms it read them, exits with
 //!    [`HANDOVER_EXIT`]; its supervisor exits on that code.
 //! 4. The new `run` takes the home lock, adopts each run whose record and
 //!    handles both arrived, finds the rest as orphans, and connects with
@@ -47,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::{runtime::Handle, sync::watch};
 
-use crate::runs::RunLoop;
+use crate::{redact::Redactor, runs::RunLoop};
 
 /// The exit code of a `run` that handed its runs over; its supervisor exits
 /// on it instead of restarting `run`. Not one of the CLI's error codes.
@@ -94,13 +95,34 @@ pub enum Reply {
     },
 }
 
-/// The handles of one handed run, as values in the successor process.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The handles of one handed run, as values in the successor process, and
+/// what its output is redacted with.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct HandedHandles {
     pub run: String,
     pub job: u64,
     pub leader: u64,
     pub msys: bool,
+    /// The run's redaction forms ([`Redactor::to_handover`]). The values of
+    /// `Offer.secret_env` are gone once the run spawned, and a successor that
+    /// lacked them would ship the secrets the run prints, so they cross here:
+    /// in memory over the current-user pipe, to the verified successor only.
+    /// The store's hand-over record never holds them.
+    #[serde(default)]
+    pub redaction: Vec<(String, String)>,
+}
+
+// The forms are as sensitive as the values: never printed.
+impl std::fmt::Debug for HandedHandles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HandedHandles")
+            .field("run", &self.run)
+            .field("job", &self.job)
+            .field("leader", &self.leader)
+            .field("msys", &self.msys)
+            .field("redaction", &format_args!("{} forms", self.redaction.len()))
+            .finish()
+    }
 }
 
 impl HandedHandles {
@@ -110,6 +132,10 @@ impl HandedHandles {
             leader: self.leader,
             msys: self.msys,
         }
+    }
+
+    pub fn redactor(&self) -> Redactor {
+        Redactor::from_handover(self.redaction.clone())
     }
 }
 
@@ -309,6 +335,7 @@ impl PipeServer {
                     job: handed.handles.job,
                     leader: handed.handles.leader,
                     msys: handed.handles.msys,
+                    redaction: handed.redactor.to_handover(),
                 })
                 .collect(),
         })

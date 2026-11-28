@@ -110,12 +110,14 @@ struct Shared {
     handed: Mutex<Vec<Handed>>,
 }
 
-/// One run handed to the successor executor: its store record and the job
-/// and leader handles duplicated into the successor process.
+/// One run handed to the successor executor: its store record, the job and
+/// leader handles duplicated into the successor process, and its redactor,
+/// which goes to the successor with the handles and never into the record.
 #[derive(Debug, Clone)]
 pub struct Handed {
     pub run: HandedRun,
     pub handles: UnitHandles,
+    pub redactor: Arc<Redactor>,
 }
 
 /// How a run task's run went.
@@ -258,15 +260,19 @@ impl RunLoop {
     /// `handed` and the handles it duplicated into this process, until it
     /// ends, then reports it as a run spawned here would be. Its timeout
     /// counts from the leader's start; its output is read on from the
-    /// hand-over cursor. Refused (the run stays for the orphan pass) when the
-    /// handles are not that run's job and leader. Call before the session
-    /// exists, like [`RunLoop::report_orphans`].
+    /// hand-over cursor, and `redactor` (the predecessor's, see
+    /// [`Handed::redactor`]) redacts it and its ending as before. Refused (the
+    /// run stays for the orphan pass) when the handles are not that run's job
+    /// and leader. Call before the session exists, like
+    /// [`RunLoop::report_orphans`].
     pub fn adopt(
         &self,
         stored: StoredRun,
         handed: &HandedRun,
         handles: UnitHandles,
+        redactor: Redactor,
     ) -> Result<(), devrounds_core::Error> {
+        let redactor = Arc::new(redactor);
         let identity = devrounds_core::RunIdentity {
             leader: devrounds_core::ProcessIdentity {
                 pid: handed.identity.pid,
@@ -303,14 +309,16 @@ impl RunLoop {
                 Launch {
                     output,
                     environment: None,
-                    redactor: Arc::default(),
+                    redactor: Arc::clone(&redactor),
                 },
                 stopped,
             )
             .await;
             shared.running.fetch_sub(1, Ordering::SeqCst);
             match followed {
-                Outcome::Ended(ending) => report_finished(&shared, &run, ending).await,
+                Outcome::Ended(ending) => {
+                    report_finished(&shared, &run, ending.redacted(&redactor)).await;
+                }
                 _ => finish_task(&shared, &run),
             }
         });
@@ -945,7 +953,7 @@ async fn follow(
                 }
             }
             successor = handover_asked(&mut handover) => {
-                hand(shared, run, &unit, sampler, tail, successor).await;
+                hand(shared, run, &unit, sampler, tail, Arc::clone(&redactor), successor).await;
                 return Outcome::HandedOver;
             }
             _ = windows.tick() => {
@@ -992,6 +1000,7 @@ async fn hand(
     unit: &WindowsUnit,
     sampler: Sampler,
     tail: OutputTail,
+    redactor: Arc<Redactor>,
     successor: u32,
 ) {
     let _ = sampler.finish().await;
@@ -1027,6 +1036,7 @@ async fn hand(
                 log_cursor,
             },
             handles,
+            redactor,
         });
     tracing::info!(%run, successor, "run handed to the successor executor");
 }

@@ -134,7 +134,7 @@ async fn adopt(
             continue;
         };
         let stored = in_flight.swap_remove(at);
-        match runs.adopt(stored, &record, handles.handles()) {
+        match runs.adopt(stored, &record, handles.handles(), handles.redactor()) {
             Ok(()) => adopted.push(record.run_id),
             Err(error) => {
                 eprintln!(

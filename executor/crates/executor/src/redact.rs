@@ -47,6 +47,19 @@ impl Redactor {
         Self { pairs }
     }
 
+    /// The `(form, marker)` pairs, for a run handed to a successor executor
+    /// (`handover.rs`): they go over the private pipe only, never into the
+    /// store, since the Offer's values are gone once the run spawned.
+    pub fn to_handover(&self) -> Vec<(String, String)> {
+        self.pairs.clone()
+    }
+
+    /// The redactor of a run handed over with [`Redactor::to_handover`].
+    pub fn from_handover(mut pairs: Vec<(String, String)>) -> Self {
+        pairs.sort_by_key(|(form, _)| std::cmp::Reverse(form.len()));
+        Self { pairs }
+    }
+
     /// Nothing to redact: callers skip the work.
     pub fn is_empty(&self) -> bool {
         self.pairs.is_empty()

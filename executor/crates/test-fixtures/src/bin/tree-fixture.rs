@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! tree-fixture [--children N] [--depth D] [--run-ms MS] [--linger-ms MS]
-//!              [--print N [--print-every-ms MS]] [--steps NAME,...] [--print-env] [--exit CODE]
+//!              [--print N [--print-every-ms MS] [--print-prefix-var NAME]] [--steps NAME,...]
+//!              [--print-env] [--exit CODE]
 //!              [--alloc-mb MB [--touch] [--alloc-hold-ms MS]]
 //!              [--ctrl-c ignore|bye] [--ready] [--breakaway] [--raw-hex HEX]
 //!              [--fail-once PATH] [--print-encoded NAME]
@@ -21,6 +22,8 @@
 //! - `--print N`: the leader prints `line 1` to `line N` on stdout.
 //!   `--print-every-ms MS` spaces them `MS` ms apart, each flushed as it is
 //!   printed, so the output goes on while the run does (hand-over tests).
+//!   `--print-prefix-var NAME` starts each of them with the value of variable
+//!   `NAME`, as a run printing an injected secret would (redaction tests).
 //! - `--steps a,b`: the leader prints `::devrounds::step-start name=a` then
 //!   `::devrounds::step-end name=a outcome=finished` per name.
 //! - `--print-env`: the leader prints its environment as sorted `NAME=value`
@@ -92,6 +95,7 @@ struct Args {
     linger_ms: u64,
     print: u64,
     print_every_ms: u64,
+    print_prefix_var: Option<String>,
     steps: Vec<String>,
     print_env: bool,
     exit: u8,
@@ -141,6 +145,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         linger_ms: 0,
         print: 0,
         print_every_ms: 0,
+        print_prefix_var: None,
         steps: Vec::new(),
         print_env: false,
         exit: 0,
@@ -165,6 +170,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--linger-ms" => parsed.linger_ms = number(&flag, &value()?)?,
             "--print" => parsed.print = number(&flag, &value()?)?,
             "--print-every-ms" => parsed.print_every_ms = number(&flag, &value()?)?,
+            "--print-prefix-var" => parsed.print_prefix_var = Some(value()?),
             "--steps" => {
                 parsed.steps = value()?
                     .split(',')
@@ -321,8 +327,13 @@ fn leader_output(args: &Args) -> io::Result<()> {
             writeln!(out, "{name}={value}")?;
         }
     }
+    let prefix = args
+        .print_prefix_var
+        .as_deref()
+        .map(|name| std::env::var(name).unwrap_or_default())
+        .unwrap_or_default();
     for line in 1..=args.print {
-        writeln!(out, "line {line}")?;
+        writeln!(out, "{prefix}line {line}")?;
         if args.print_every_ms > 0 {
             out.flush()?;
             std::thread::sleep(Duration::from_millis(args.print_every_ms));

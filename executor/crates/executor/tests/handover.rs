@@ -3,6 +3,8 @@
 //! of their own in this one test process, as `orphans.rs` does, so the
 //! handles A duplicates "into the successor" go into this process; the pipe
 //! and the process switch around them are the bin's (`handover.rs` there).
+//! Every line starts with an injected secret, so the successor must redact
+//! with the forms the pipe brings it, as the old process did.
 #![cfg(windows)]
 
 use std::{collections::BTreeMap, ffi::OsString, io::Read, path::Path, sync::Arc, time::Duration};
@@ -16,11 +18,13 @@ use devrounds_core::{
 };
 use devrounds_executor::{
     admission::{Admission, AdmissionConfig, DEFAULT_MEMORY_NEED},
+    redact::Redactor,
     runs::{RunLoop, RunLoopDeps, SegmentOptions, run_log_options},
 };
 use devrounds_logs::{LogLine, LogOptions};
 use devrounds_protocol::{
-    ClientMessage, FinishReason, Offer, RunEvent, ServerMessage, decode_client,
+    ClientMessage, FinishReason, Offer, RunEvent, SecretEnv, SecretValue, ServerMessage,
+    decode_client,
 };
 use devrounds_runner_windows::{ConsoleHelper, HELPER_ARG, WindowsRunner};
 use devrounds_store::Store;
@@ -33,6 +37,10 @@ const ENV_ALLOW: [&str; 5] = ["SystemRoot", "windir", "TEMP", "TMP", "PATH"];
 /// the hand-over in the middle.
 const LINES: u64 = 80;
 const EVERY_MS: &str = "50";
+/// The injected variable every line starts with, its vault name and value.
+const SECRET_VAR: &str = "DEVROUNDS_HANDOVER_SECRET";
+const SECRET_NAME: &str = "handover-key";
+const SECRET: &str = "s3cr3t-handover-0123";
 
 /// The test binary doubles as the runner's console helper (see `run_loop.rs`).
 #[test]
@@ -120,9 +128,16 @@ fn offer(run: &str, cwd: &Path) -> ServerMessage {
             program: devrounds_test_fixtures::tree_fixture_path()
                 .to_string_lossy()
                 .into_owned(),
-            args: ["--print", &lines, "--print-every-ms", EVERY_MS]
-                .map(str::to_owned)
-                .into(),
+            args: [
+                "--print",
+                &lines,
+                "--print-every-ms",
+                EVERY_MS,
+                "--print-prefix-var",
+                SECRET_VAR,
+            ]
+            .map(str::to_owned)
+            .into(),
             cwd: cwd.display().to_string(),
             env_allow: ENV_ALLOW.map(str::to_owned).into(),
             timeout_s: 600,
@@ -132,7 +147,11 @@ fn offer(run: &str, cwd: &Path) -> ServerMessage {
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
-        secret_env: Vec::new(),
+        secret_env: vec![SecretEnv {
+            name: SECRET_VAR.to_owned(),
+            secret: SECRET_NAME.to_owned(),
+            value: SecretValue::new(SECRET.to_owned()),
+        }],
     })
 }
 
@@ -215,6 +234,10 @@ fn a_handed_over_run_goes_on_with_no_gap_or_duplicate_in_its_log() {
         tokio::time::timeout(LIMIT, async {
             let b = executor(home.path()).await;
             let records = b.store.take_handover().await.expect("records");
+            assert!(
+                !format!("{records:?}").contains(SECRET),
+                "the hand-over record in the store holds no secret"
+            );
             assert_eq!(records.len(), 1, "{records:?}");
             assert!(
                 b.store.take_handover().await.expect("again").is_empty(),
@@ -229,7 +252,13 @@ fn a_handed_over_run_goes_on_with_no_gap_or_duplicate_in_its_log() {
                 .find(|stored| stored.run_id == run)
                 .expect("the handed run is still in the store");
             b.runs
-                .adopt(stored, &records[0], handed[0].handles)
+                .adopt(
+                    stored,
+                    &records[0],
+                    handed[0].handles,
+                    // What the pipe carries: the forms, not the Offer's values.
+                    Redactor::from_handover(handed[0].redactor.to_handover()),
+                )
                 .expect("adopted");
             loop {
                 let events = outbox(&b.store).await;
@@ -261,6 +290,10 @@ fn a_handed_over_run_goes_on_with_no_gap_or_duplicate_in_its_log() {
         })
         .collect();
     assert_eq!(finished, [(FinishReason::Exited, Some(0))]);
+    assert!(
+        !format!("{events:?}").contains(SECRET),
+        "no event of A or B carries the secret (the RunFinished tail included)"
+    );
 
     let segments = segments(&events);
     let mut next = 1;
@@ -270,8 +303,10 @@ fn a_handed_over_run_goes_on_with_no_gap_or_duplicate_in_its_log() {
         next = last_seq + 1;
         lines.extend(texts.iter().cloned());
     }
-    let expected: Vec<String> = (1..=LINES).map(|line| format!("line {line}")).collect();
-    assert_eq!(lines, expected, "every line once, in order");
+    let expected: Vec<String> = (1..=LINES)
+        .map(|line| format!("[secret:{SECRET_NAME}]line {line}"))
+        .collect();
+    assert_eq!(lines, expected, "every line once, in order, redacted");
 }
 
 fn seqs(segments: &[(u64, u64, Vec<String>)]) -> Vec<(u64, u64)> {
