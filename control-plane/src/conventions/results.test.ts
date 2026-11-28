@@ -139,6 +139,22 @@ test('a check for a run of another project is DR201; a finished run or a second 
   })
 })
 
+// The post can beat the executor's Admitted and RunStarted (CHECKABLE in results.ts).
+test('a check for an offered or admitted run is recorded; a queued run is DR312', async () => {
+  const { ctx, running, setRun } = await setup()
+  for (const state of ['offered', 'admitted'] as const) {
+    const runId = await running()
+    await setRun(runId, state)
+    assert.equal((await recordCheck(ctx, projectKey, input(runId))).runId, runId)
+  }
+  const queued = await running()
+  await setRun(queued, 'queued')
+  assert.deepEqual(await refusal(recordCheck(ctx, projectKey, input(queued))), {
+    code: 'DR312',
+    data: { run: queued, state: 'queued' },
+  })
+})
+
 test('600 violations keep 500, blocking first, and count 600', async () => {
   const { t, ctx, running } = await setup()
   const runId = await running()

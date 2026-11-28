@@ -1,5 +1,6 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { sql } from 'kysely'
+import type { RunState } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type TenantCtx } from '../planning/resolve.ts'
 import { isUuid } from '../runs/view.ts'
@@ -81,10 +82,15 @@ function countsOf(input: CheckInput): RuleCounts {
   return Object.fromEntries(Object.entries(counts).filter(([, c]) => c.warn + c.block > 0))
 }
 
+// A run's process posts its check straight to the API, while the executor reports Admitted and RunStarted through its
+// outbox, which nothing orders before that post; under load the post lands first (P2-T34). So a placed run the
+// control plane has not seen start yet takes the result. A queued or ended run has no process that could be checking.
+const CHECKABLE: ReadonlySet<RunState> = new Set(['offered', 'admitted', 'running'])
+
 /**
  * Records the result of the check `input.runId` ran, once per run: a run of another project (or tenant) is DR201, a
- * run that is not running is DR312 with its state, a second result for the run DR312 with state `checked`. Serialized
- * on the run row, so two concurrent posts never reach the unique index.
+ * run that is queued or has ended is DR312 with its state, a second result for the run DR312 with state `checked`.
+ * Serialized on the run row, so two concurrent posts never reach the unique index.
  */
 export async function recordCheck(ctx: Ctx, projectKey: string, input: CheckInput): Promise<CheckRecorded> {
   const counts = countsOf(input)
@@ -109,7 +115,7 @@ export async function recordCheck(ctx: Ctx, projectKey: string, input: CheckInpu
       .where('run_id', '=', input.runId)
       .executeTakeFirst()
     if (recorded) fail('DR312', { run: input.runId, state: 'checked' })
-    if (found.state !== 'running') fail('DR312', { run: input.runId, state: found.state })
+    if (!CHECKABLE.has(found.state)) fail('DR312', { run: input.runId, state: found.state })
     // Superseded covers an approval landing between the CLI's fetch and its post; a version never approved (or
     // withdrawn) would add hits under kinds nobody approved.
     const set = await trx

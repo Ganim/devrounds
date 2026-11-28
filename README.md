@@ -495,7 +495,8 @@ key without the change passes a later commit's blocking violation from an earlie
 
 Inside a run (the executor sets `DEVROUNDS_RUN_ID`), `check` records its result before printing: the version, the
 files checked, the exact blocking and warning counts, the exact hits per rule and up to 500 violations, blocking first.
-A run holds one result, and only while it is running (DR312 otherwise; DR201 for a run of another project, or for a
+A run holds one result, and only while it is running (DR312 otherwise; an offered or admitted run counts as running, since
+the check can reach the control plane before the executor reports the start; DR201 for a run of another project, or for a
 version that is neither active nor superseded). Any member of the tenant may record the result of a running run of
 the project: runs carry no member identity. A refused record prints `not recorded for run <id>: <error>` first and
 exits 6, so the gate never reads it as a pass. A cached check posts nothing.
