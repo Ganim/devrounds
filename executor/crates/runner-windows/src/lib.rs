@@ -71,7 +71,7 @@ pub use devrounds_core::{ProcessInfo, RunIdentity, RunOutput};
 pub use orphan::{OrphanStop, stop_orphan};
 pub use runtime::Runtimes;
 pub use spawn::SpawnError;
-pub use unit::{ExitReport, StopOutcome, WindowsUnit};
+pub use unit::{ExitReport, StopOutcome, UnitHandles, WindowsUnit};
 
 /// Prepares the executor process for running units; call it once at startup,
 /// before the first spawn, as `devrounds-executor`'s `main` does.
@@ -179,6 +179,18 @@ impl WindowsRunner {
     /// finishes even if this future is dropped, leaving an unsupervised unit.
     pub async fn spawn_unit(&self, spec: LaunchSpec) -> Result<Arc<WindowsUnit>, Error> {
         unit::spawn(self, spec).await
+    }
+
+    /// Supervises a unit another executor process of this machine spawned and
+    /// handed over ([`WindowsUnit::hand_to`]), as if this runner had spawned
+    /// it. Refused unless the handles are a job and the leader `identity`
+    /// names. Call inside a tokio runtime.
+    pub fn adopt_unit(
+        &self,
+        handles: UnitHandles,
+        identity: &RunIdentity,
+    ) -> Result<Arc<WindowsUnit>, Error> {
+        unit::adopt(self, handles, identity)
     }
 }
 

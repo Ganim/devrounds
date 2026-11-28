@@ -162,12 +162,63 @@ pub(crate) async fn spawn(
         Ok::<_, Error>((boot_id, launched))
     })
     .await??;
-    let identity = ProcessIdentity {
-        pid: launched.child.pid(),
-        sid: 0,
-        start_time: launched.child.start_time(),
+    supervised(
+        runner,
+        boot_id,
+        launched.child,
+        launched.job,
+        launched.leader_kind,
+    )
+}
+
+/// The job and leader handles of a unit another executor process started,
+/// duplicated into this one ([`WindowsUnit::hand_to`]), and whether its
+/// leader links the MSYS runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitHandles {
+    pub job: u64,
+    pub leader: u64,
+    pub msys: bool,
+}
+
+/// Takes over a running unit from the handles its previous executor
+/// duplicated into this process: the job must be one this process can
+/// query, and the leader handle must be `identity.leader`, so a stale or
+/// foreign value is refused instead of supervised. From then on the unit is
+/// supervised as if this process had spawned it.
+pub(crate) fn adopt(
+    runner: &WindowsRunner,
+    handles: UnitHandles,
+    identity: &RunIdentity,
+) -> Result<Arc<WindowsUnit>, Error> {
+    // Both are taken before either is checked, so a refused unit closes both.
+    let job = devrounds_sys_windows::handoff::take_handle(handles.job);
+    let leader = devrounds_sys_windows::handoff::take_handle(handles.leader);
+    let job = Job::from_handle(job?)?;
+    let leader = Child::from_handle(leader?, identity.leader.pid, identity.leader.start_time)?;
+    let kind = if handles.msys {
+        Leader::Msys
+    } else {
+        Leader::Native
     };
-    let leader = Arc::new(launched.child);
+    supervised(runner, identity.boot_id.clone(), leader, job, kind)
+}
+
+/// Starts the leader's waiter, then the supervisor of a unit whose leader
+/// runs in `job`.
+fn supervised(
+    runner: &WindowsRunner,
+    boot_id: String,
+    child: Child,
+    job: Job,
+    leader_kind: Leader,
+) -> Result<Arc<WindowsUnit>, Error> {
+    let identity = ProcessIdentity {
+        pid: child.pid(),
+        sid: 0,
+        start_time: child.start_time(),
+    };
+    let leader = Arc::new(child);
     let (exit_tx, exit_rx) = oneshot::channel();
     let waiting = Arc::clone(&leader);
     let started = std::thread::Builder::new()
@@ -177,7 +228,7 @@ pub(crate) async fn spawn(
         });
     if let Err(error) = started {
         // Nothing would see it exit.
-        let _ = launched.job.terminate(TERMINATED);
+        let _ = job.terminate(TERMINATED);
         return Err(error.into());
     }
 
@@ -185,10 +236,10 @@ pub(crate) async fn spawn(
     let inner = Arc::new(Inner {
         identity,
         boot_id,
-        leader_kind: launched.leader_kind,
+        leader_kind,
         terminated: AtomicBool::new(false),
         runtimes: runner.runtimes.clone(),
-        job: launched.job,
+        job,
         leader,
         members: Mutex::new(Vec::new()),
         held: Mutex::new(Vec::new()),
@@ -617,6 +668,20 @@ impl WindowsUnit {
             leader: self.inner.identity,
             boot_id: self.inner.boot_id.clone(),
         }
+    }
+
+    /// Duplicates the unit's job and leader handles into process `pid`, the
+    /// executor taking over, for [`WindowsRunner::adopt_unit`] there. The
+    /// unit stays supervised here too until this process exits; it must not
+    /// stop the unit after this. Blocking.
+    pub fn hand_to(&self, pid: u32) -> io::Result<UnitHandles> {
+        use std::os::windows::io::AsHandle;
+        use devrounds_sys_windows::handoff::duplicate_into;
+        Ok(UnitHandles {
+            job: duplicate_into(self.inner.job.as_handle(), pid)?,
+            leader: duplicate_into(self.inner.leader.as_handle(), pid)?,
+            msys: self.inner.leader_kind == Leader::Msys,
+        })
     }
 
     /// Reads the job and returns its live processes, the leader included while
