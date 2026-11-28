@@ -48,8 +48,8 @@ Branch `lane-p5-t02` (worktree `devrounds-lanes/p5-t02`), from `main` at `ece9ee
 
 ## Migration
 
-`0035_live_notify` (function + 28 triggers, no tables). Renumbered to 0035 at merge (after 0034_secrets); a lane DB that ran 0036 must
-merge before 0036 is applied to a database that keeps it (Kysely refuses a migration named below one already applied).
+`0035_live_notify` (function + 28 triggers, no tables). Written as 0036, renumbered to 0035 at merge (next free after
+0034_secrets); a lane DB that ran it as 0036 must be recreated (Kysely refuses the rename).
 
 ## Tests and checks (private DB `devrounds_test_p5_t02`)
 
