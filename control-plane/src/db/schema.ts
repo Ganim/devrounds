@@ -3,8 +3,8 @@ import type { ColumnType, Generated, Selectable } from 'kysely'
 // Mirrors migrations/0001_core.ts, 0004_machines.ts, 0005_runs.ts, 0006_log_segments.ts, 0008_runs_orphaned_at.ts,
 // 0009_runs_trace_span_id.ts, 0010_queues.ts, 0011_claim_run.ts, 0014_schedules.ts, 0018_job_env.ts, 0019_placement.ts,
 // 0020_result_cache.ts, 0021_gates.ts, 0022_task_source_key.ts, 0024_convention_sets.ts, 0025_convention_checks.ts,
-// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts and 0032_agent_runs.ts (0002, 0003, 0007, 0023,
-// 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
+// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts and 0034_secrets.ts (0002,
+// 0003, 0007, 0023, 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
 // Why string on write: pg turns a JS array parameter into a Postgres array, so callers JSON.stringify first.
@@ -222,6 +222,8 @@ export interface JobTypesTable {
   need_bytes: NullableInt8
   // JobTypeEnvironment (environments/index.ts); null: the run starts its command as is.
   environment: NullableJson
+  // JobTypeSecret[] (job-types/file.ts): the vault secrets its runs get as environment variables.
+  secrets: OptionalJson
   updated_at: Timestamp
   // The `agent` block of the job type file (job-types/file.ts AgentDef); null for a plain command (0032).
   agent: ColumnType<unknown, string | null | undefined, string | null>
@@ -566,6 +568,64 @@ export interface AgentBudgetsTable {
   updated_at: Generated<Date>
 }
 
+export interface KekDataKeysTable {
+  id: string
+  tenant_id: string
+  wrapped_key: Buffer
+  kek_provider: string
+  kek_ref: string
+  created_at: Timestamp
+  retired_at: NullableTimestamp
+  encryptions: ColumnType<string, string | number | bigint | undefined, string | number | bigint>
+}
+
+export type SecretKind = 'value' | 'browser_login' | 'oauth'
+
+export interface SecretsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string | null
+  name: string
+  environment: Generated<string>
+  kind: Generated<SecretKind>
+  version: Generated<number>
+  ciphertext: Buffer
+  nonce: Buffer
+  data_key_id: string
+  created_by: string
+  created_at: Timestamp
+  rotated_by: string | null
+  rotated_at: NullableTimestamp
+  deleted_at: NullableTimestamp
+}
+
+export type GrantSubjectKind = 'job_type' | 'provider' | 'member'
+
+export interface SecretGrantsTable {
+  id: Generated<string>
+  tenant_id: string
+  secret_id: string
+  subject_kind: GrantSubjectKind
+  job_type_id: string | null
+  member_id: string | null
+  provider: string | null
+  created_by: string
+  created_at: Timestamp
+}
+
+export interface SecretUsesTable {
+  id: Generated<string>
+  tenant_id: string
+  secret_id: string
+  version: number
+  run_id: string | null
+  task_id: string | null
+  member_id: string | null
+  provider: string | null
+  tool: string | null
+  at: Timestamp
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -603,6 +663,10 @@ export interface Database {
   run_results: RunResultsTable
   agent_events: AgentEventsTable
   agent_budgets: AgentBudgetsTable
+  kek_data_keys: KekDataKeysTable
+  secrets: SecretsTable
+  secret_grants: SecretGrantsTable
+  secret_uses: SecretUsesTable
 }
 
 export type Member = Selectable<MembersTable>

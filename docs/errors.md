@@ -26,6 +26,14 @@ A reason is required for this change.
 
 Send a non-empty reason with the request (the CLI takes --reason <text>) and try again.
 
+## DR105
+
+A secret value must be at least 12 characters; this one has {length}.
+
+### Fix
+
+Store the whole credential: shorter values are refused, as redacting short strings from run logs would mangle them.
+
 ## DR150
 
 Protocol message {type} is invalid at {path}: {reason}.
@@ -250,6 +258,14 @@ A session cookie writes only from the DevRounds web view; {method} {route} {reas
 
 Write from the DevRounds page itself (it sends `x-devrounds-action` from its own origin), or send {method} {route} with `Authorization: Bearer <token>` (a token from `devrounds-admin token create`).
 
+## DR403
+
+Secret {name} is not granted to {subject}.
+
+### Fix
+
+Ask a human member to grant it (`devrounds secret grant {name} --job-type <key>`), or remove the secret from what {subject} declares.
+
 ## DR450
 
 Pairing code is invalid, expired or already used.
@@ -313,6 +329,14 @@ Port {port} on 127.0.0.1 is already in use by {holder}.
 ### Fix
 
 If {holder} is an older control plane (a supervisor can outlive its scheduled task), stop it; otherwise set another port in ~/.devrounds/server.json or DEVROUNDS_PORT. Then start again.
+
+## DR505
+
+Key encryption key unavailable.
+
+### Fix
+
+On the control plane machine, as the account that runs it: `devrounds-admin kek init` creates the key of a new vault; after a lost Windows profile `devrounds-admin kek import --from <file>` restores it from its recovery export. Then restart the control plane.
 
 ## DR550
 

@@ -22,6 +22,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 400,
     keys: [],
   },
+  DR105: {
+    text: 'A secret value must be at least 12 characters; this one has {length}.',
+    hint: 'Store the whole credential: shorter values are refused, as redacting short strings from run logs would mangle them.',
+    httpStatus: 400,
+    keys: ['length'],
+  },
   DR150: {
     text: 'Protocol message {type} is invalid at {path}: {reason}.',
     hint: 'The executor and the control plane disagree on the message shape: update the older side so both run the same release.',
@@ -190,6 +196,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 403,
     keys: ['method', 'route', 'reason'],
   },
+  DR403: {
+    text: 'Secret {name} is not granted to {subject}.',
+    hint: 'Ask a human member to grant it (`devrounds secret grant {name} --job-type <key>`), or remove the secret from what {subject} declares.',
+    httpStatus: 403,
+    keys: ['name', 'subject'],
+  },
   DR450: {
     text: 'Pairing code is invalid, expired or already used.',
     hint: 'Ask a human member for a new code (`devrounds machine pair-code --name <machine>`) and pair within 10 minutes.',
@@ -237,6 +249,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'If {holder} is an older control plane (a supervisor can outlive its scheduled task), stop it; otherwise set another port in ~/.devrounds/server.json or DEVROUNDS_PORT. Then start again.',
     httpStatus: 500,
     keys: ['port', 'holder'],
+  },
+  DR505: {
+    text: 'Key encryption key unavailable.',
+    hint: 'On the control plane machine, as the account that runs it: `devrounds-admin kek init` creates the key of a new vault; after a lost Windows profile `devrounds-admin kek import --from <file>` restores it from its recovery export. Then restart the control plane.',
+    httpStatus: 500,
+    keys: [],
   },
   DR550: {
     text: 'Executor state at {path} is unusable: {reason}.',
