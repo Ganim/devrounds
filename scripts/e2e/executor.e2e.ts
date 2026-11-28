@@ -394,7 +394,7 @@ async function main(): Promise<void> {
     for (const label of ['raw', 'base64', 'url', 'hex']) assert.ok(runLogs.includes(`${label} [secret:e2e-canary]`))
     assert.ok(leaky.outcome.failureSummary?.includes('[secret:e2e-canary]'), JSON.stringify(leaky))
     // Everything a reader or a dump could get: run show, both APIs, the vault's own reads, the segment files on the
-    // control plane, and the executor's store and logs. hub_calls arrives with P4-T02, which extends this list.
+    // control plane, the hub call audit, and the executor's store and logs.
     const segmentDir = join(tmp, 'logs', 'runs')
     const segmentTexts: string[] = []
     for (const file of await readdir(segmentDir, { recursive: true })) {
@@ -413,6 +413,7 @@ async function main(): Promise<void> {
       JSON.stringify(await api('/secrets')),
       await cli('secret', 'list'),
       await cli('secret', 'uses', 'e2e-canary'),
+      await cli('hub', 'calls'),
       ...segmentTexts,
       // SQLite's journal comes and goes with each write: one gone since the listing held nothing to read.
       ...(await Promise.all(executorFiles.map((file) => readFile(file, 'latin1').catch(() => '')))),

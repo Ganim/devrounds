@@ -22,6 +22,8 @@ import { applyBlock, driftOf, readBlock, removeBlock, renderBlocks } from '../co
 import type { ConventionIndicators } from '../conventions/results.ts'
 import { parseUnifiedDiff } from '../conventions/unified-diff.ts'
 import type { BudgetView } from '../engines/agent-runtime/budgets.ts'
+import type { HubCallView } from '../engines/hub/calls.ts'
+import type { ProviderView } from '../engines/hub/settings.ts'
 import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
@@ -159,6 +161,9 @@ type Api = {
   machines(): Api
   // The same client on paths under `/api/secrets` (the tenant's vault).
   secrets(): Api
+  // Under `/api/providers` (the tenant's hub providers) and `/api/hub` (the audit of hub calls).
+  providers(): Api
+  hub(): Api
   // The configured project's key (--project overrides it).
   project: string
 }
@@ -236,6 +241,8 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
     url: config.url,
     machines: () => apiFor(config, timeoutMs, '/machines'),
     secrets: () => apiFor(config, timeoutMs, '/secrets'),
+    providers: () => apiFor(config, timeoutMs, '/providers'),
+    hub: () => apiFor(config, timeoutMs, '/hub'),
     project: config.project,
   }
 }
@@ -907,6 +914,101 @@ const secretCommands: Spec[] = [
           fmt`${use.at}  v${use.version} · run ${use.run} · task ${use.task}${use.provider ? ` · provider ${use.provider}` : ''}`,
       )
       return { failures: [], body: body.length > 0 ? body : ['never used'], next: 'devrounds secret list' }
+    },
+  },
+]
+
+// The integration hub (engines/hub): providers and their settings, and the audit of calls. Never a value: calls show
+// argument names with digests, providers the names of the secrets they still lack.
+const hubCommands: Spec[] = [
+  {
+    path: ['provider', 'list'],
+    usage: 'provider list [--project <key>]   hub providers: ready or what they lack, tools with risk, last call',
+    args: 0,
+    options: { project: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const { providers } = await api
+        .providers()
+        .get<{ providers: ProviderView[] }>('/', { project: text(inv, 'project') })
+      const body: string[] = []
+      for (const p of providers) {
+        const lacks = [
+          ...p.missingSecrets.map((name) => `secret ${name}`),
+          ...(p.notReady === null ? [] : [p.notReady]),
+        ]
+        const state = !p.enabled ? 'disabled' : lacks.length > 0 ? `not ready: ${lacks.join(', ')}` : 'ready'
+        const last =
+          p.lastCall === null
+            ? 'never called'
+            : fmt`last call ${p.lastCall.at} ${p.lastCall.tool} ${p.lastCall.outcome}`
+        body.push(
+          fmt`${p.engine}/${p.provider} v${p.version}  ${state} · ${last} · 24h ${p.calls24h} calls, ${p.errors24h} failed`,
+        )
+        for (const t of p.tools) body.push(fmt`  ${t.name} (${t.risk})`)
+      }
+      return { failures: [], body, next: 'devrounds provider set <engine>/<provider> --config KEY=value' }
+    },
+  },
+  {
+    path: ['provider', 'set'],
+    usage:
+      'provider set <engine>/<provider> [--enable|--disable] [--config KEY=value]...   change a provider (human ' +
+      'members only); --config replaces all its settings',
+    args: 1,
+    options: { enable: { type: 'boolean' }, disable: { type: 'boolean' }, config: many },
+    run: async (inv, connect) => {
+      const ref = arg(inv, 0, '<engine>/<provider>')
+      const [engine, provider, ...rest] = ref.split('/')
+      if (!engine || !provider || rest.length > 0)
+        fail('DR101', { path: '<engine>/<provider>', reason: `${ref} is not engine/provider` })
+      if (inv.values.enable === true && inv.values.disable === true) {
+        fail('DR101', { path: '--enable', reason: 'cannot go with --disable' })
+      }
+      const enabled = inv.values.enable === true ? true : inv.values.disable === true ? false : undefined
+      const config = pairs(inv, 'config')
+      if (enabled === undefined && config === undefined) {
+        fail('DR101', { path: '--config', reason: 'or --enable or --disable is required' })
+      }
+      const api = await connect()
+      const { provider: view } = await api
+        .providers()
+        .send<{ provider: ProviderView }>('PUT', path(engine, provider), { enabled, config })
+      return {
+        failures: [],
+        body: [
+          fmt`${view.engine}/${view.provider} ${view.enabled ? 'enabled' : 'disabled'} · config ${JSON.stringify(view.config)}`,
+        ],
+        next: 'devrounds provider list',
+      }
+    },
+  },
+  {
+    path: ['hub', 'calls'],
+    usage:
+      'hub calls [--run <id>] [--task <key>] [--tool <name>] [--limit <n>] [--cursor <n>]   hub tool calls, newest ' +
+      'first: outcome, error code and the provider requests, never values',
+    args: 0,
+    pages: true,
+    options: { run: str, task: str, tool: str, limit: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const limit = integer(inv, 'limit', 1)
+      const { calls } = await api.hub().get<{ calls: HubCallView[] }>('/calls', {
+        run: text(inv, 'run'),
+        task: text(inv, 'task'),
+        tool: text(inv, 'tool'),
+        limit: limit === undefined ? undefined : String(limit),
+      })
+      const body: string[] = []
+      for (const c of calls) {
+        const why = c.errorCode === null ? '' : ` ${c.errorCode}`
+        body.push(
+          fmt`${c.at}  ${c.tool} ${c.outcome}${why} · ${c.durationMs} ms · run ${c.run} · task ${c.task ?? '-'}`,
+        )
+        for (const r of c.requests) body.push(fmt`  ${r.method} ${r.url} ${r.status ?? 'no answer'} ${r.ms} ms`)
+      }
+      return { failures: [], body: body.length > 0 ? body : ['no hub calls'], next: 'devrounds provider list' }
     },
   },
 ]
@@ -2359,6 +2461,7 @@ export const COMMANDS: Spec[] = [
     },
   },
   ...secretCommands,
+  ...hubCommands,
 ]
 
 async function readStdin(): Promise<string> {

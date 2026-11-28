@@ -5,7 +5,8 @@
   "type": "module",
   "bin": {
     "devrounds": "src/cli/main.ts",
-    "devrounds-admin": "src/admin.ts"
+    "devrounds-admin": "src/admin.ts",
+    "devrounds-hub": "src/hub/main.ts"
   },
   "dependencies": {
     "@fastify/static": "^10.1.11",

@@ -1,0 +1,14 @@
+# The machine's integration hub (control-plane/src/hub): one long run per machine serving MCP on 127.0.0.1:4993. Its
+# token arrives as DEVROUNDS_HUB_TOKEN (secret_env) and is its only identity; it holds no integration credential.
+# Until job types have a `service` kind with a restart policy (P4 design §2.B 9), a human submits it again when it
+# ends, and the week-long timeout bounds how long one token lives.
+key: hub
+command:
+  program: devrounds-hub
+env: [PATH, PATHEXT, SystemRoot, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP]
+env_set:
+  DEVROUNDS_URL: http://127.0.0.1:4992
+timeout_s: 604800
+orphan_policy: let_finish
+hub:
+  serve: true

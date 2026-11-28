@@ -339,6 +339,33 @@ devrounds jobtype set roadmap/fixtures/job-types/improvement-report.yaml
 devrounds schedule set improvement-report --job-type improvement-report --cwd <repo> --daily 06:00
 ```
 
+## Integration hub
+
+Agent runs call tracker, code host and error monitoring tools over MCP through one hub per machine
+(`devrounds-hub`, `127.0.0.1:4993`). The hub holds no credential: it forwards each call to the control plane, which
+checks the run, applies the job type's policy, calls the service with the vault value and records the call in
+`hub_calls` (argument names with digests, never values). The contract and how to add a provider are in
+`control-plane/src/engines/hub/contract.ts`.
+
+A job type opts in with a `hub` block: the tool families its runs may call, the highest risk (`read` by default, or
+`write-internal`) and, set by a human only, the `publish-external` tools it may use:
+
+```yaml
+hub: { families: [linear, github], max_risk: write-internal, allow_publish: [github_create_comment] }
+```
+
+Each run gets its own token in `DEVROUNDS_HUB_TOKEN`; it stops working when the run ends (DR454). The hub itself is a
+run of `roadmap/fixtures/job-types/hub.yaml` (`hub: { serve: true }`) on each machine. Setup, as a human member:
+
+```
+devrounds secret set linear-api-key --from-stdin
+devrounds secret grant linear-api-key --provider linear
+devrounds provider set monitoring/sentry --config organization=<slug>
+devrounds provider list
+devrounds jobtype set roadmap/fixtures/job-types/hub.yaml
+devrounds hub calls --run <run>
+```
+
 ## Conventions
 
 A project's conventions are a versioned document of rules and facts (`control-plane/src/conventions/file.ts`). Any
