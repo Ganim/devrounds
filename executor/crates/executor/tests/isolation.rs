@@ -47,6 +47,7 @@ fn job(cwd: &str, env_allow: &[&str]) -> JobSpec {
         env_set: BTreeMap::new(),
         environment_probe: None,
         stall_s: None,
+        agent_session: None,
     }
 }
 

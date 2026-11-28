@@ -14,7 +14,8 @@
     "environment",
     "stall",
     "secret-env",
-    "adopt"
+    "adopt",
+    "agent-session"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41,

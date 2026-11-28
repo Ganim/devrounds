@@ -74,6 +74,14 @@ Run stopped: no output and no CPU for {stall_s} s.
 
 The agent or command waited on something that never came (a prompt, a lock, a hung tool). Read the end of its log with `devrounds run logs <run>`; raise stall_s in the job type if it legitimately works that long in silence.
 
+## DR155
+
+Tool call {tool} refused: {path} is outside the run checkout {checkout}.
+
+### Fix
+
+An agent session's file tools reach only the run's checkout, also through a junction or symlink. Use a path relative to the checkout root; a file the agent needs from elsewhere belongs in the checkout or in the job's input.
+
 ## DR201
 
 No {kind} {key} found.
@@ -377,3 +385,11 @@ Hand-over refused: {reason}.
 ### Fix
 
 Fix what {reason} names and run `devrounds-executor upgrade` again; until its runs are handed, the running executor keeps them. An executor older than hand-over cannot hand its runs over: replace it once with `service install` while no run is running.
+
+## DR555
+
+The agent session could not run: {reason}.
+
+### Fix
+
+Read the run's stderr with `devrounds run logs <run>`. A missing model client or tool means the executor is older than the control plane's agent runtime: update the executor on that machine.

@@ -58,6 +58,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 400,
     keys: ['stall_s'],
   },
+  DR155: {
+    text: 'Tool call {tool} refused: {path} is outside the run checkout {checkout}.',
+    hint: "An agent session's file tools reach only the run's checkout, also through a junction or symlink. Use a path relative to the checkout root; a file the agent needs from elsewhere belongs in the checkout or in the job's input.",
+    httpStatus: 400,
+    keys: ['tool', 'path', 'checkout'],
+  },
   DR201: {
     text: 'No {kind} {key} found.',
     hint: 'Check the {kind} key with the `devrounds` command that lists it (`plan show` for tasks); keys are case-sensitive.',
@@ -283,6 +289,12 @@ export const WORDS: Record<ErrorCode, Words> = {
   DR554: {
     text: 'Hand-over refused: {reason}.',
     hint: 'Fix what {reason} names and run `devrounds-executor upgrade` again; until its runs are handed, the running executor keeps them. An executor older than hand-over cannot hand its runs over: replace it once with `service install` while no run is running.',
+    httpStatus: 500,
+    keys: ['reason'],
+  },
+  DR555: {
+    text: 'The agent session could not run: {reason}.',
+    hint: "Read the run's stderr with `devrounds run logs <run>`. A missing model client or tool means the executor is older than the control plane's agent runtime: update the executor on that machine.",
     httpStatus: 500,
     keys: ['reason'],
   },

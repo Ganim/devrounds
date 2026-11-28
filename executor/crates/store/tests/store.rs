@@ -207,6 +207,7 @@ fn job(variable: &str) -> JobSpec {
         env_set: Default::default(),
         environment_probe: None,
         stall_s: None,
+        agent_session: None,
     }
 }
 

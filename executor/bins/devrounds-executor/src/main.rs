@@ -60,6 +60,17 @@ fn main() -> ExitCode {
             }
             _ => usage(),
         },
+        // The process of a session-mode agent run, started by the run loop.
+        #[cfg(windows)]
+        Some(devrounds_agent_session::SESSION_ARG) => match (args.next(), args.next()) {
+            (Some(spec), None) => match runtime() {
+                Ok(runtime) => ExitCode::from(
+                    runtime.block_on(devrounds_agent_session::session_main(spec.as_ref())),
+                ),
+                Err(error) => fail(&error),
+            },
+            _ => usage(),
+        },
         #[cfg(windows)]
         Some("upgrade") => match (args.next(), args.next(), args.next()) {
             (Some(binary), None, _) => upgrade(binary.into(), false),

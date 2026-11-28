@@ -15,6 +15,7 @@ path = "src/main.rs"
 devrounds-executor = { path = "../../crates/executor" }
 
 [target.'cfg(windows)'.dependencies]
+devrounds-agent-session = { path = "../../crates/agent-session" }
 devrounds-runner-windows = { path = "../../crates/runner-windows" }
 devrounds-core = { path = "../../crates/core" }
 devrounds-metrics-windows = { path = "../../crates/metrics-windows" }

@@ -121,6 +121,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
             env_set: Default::default(),
             environment_probe: None,
             stall_s: None,
+            agent_session: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

@@ -32,6 +32,40 @@ pub struct JobSpec {
     /// which the executor stops the run as stalled. Absent: never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stall_s: Option<u32>,
+    /// Feature `agent-session`: the run is an agent session the executor
+    /// drives turn by turn (`devrounds-executor agent-session`) instead of
+    /// `program`, which then only names the run. Absent: a plain command.
+    /// Boxed: it is most of an Offer's size and rare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<Box<AgentSession>>,
+}
+
+/// An agent session as the control plane's agent-runtime engine dispatches
+/// it: which model client to call, the prompt, and the tools the session may
+/// use. Never a credential: `credential_env` only names the run variable the
+/// model client reads it from (delivered like any secret of the run), so the
+/// value is in the environment, not in this spec, the store or the run dir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSession {
+    /// The model client the session calls: an agent-runtime provider id of
+    /// the control plane.
+    pub client: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_env: Option<String>,
+    /// Reported back on the session's `result` event.
+    pub session_id: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// The DevRounds tools the session may call (`shell`, `read_file`,
+    /// `write_file`, `list_files`).
+    pub tools: Vec<String>,
+    /// Model turns after which the session ends with outcome `limit`.
+    pub max_turns: u32,
+    /// Seconds one tool call may take before it is stopped and fails.
+    pub tool_timeout_s: u32,
 }
 
 /// A command run for its output; see [`JobSpec::environment_probe`].

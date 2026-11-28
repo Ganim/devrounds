@@ -1,0 +1,12 @@
+{"agent_event":{"kind":"message","role":"user","chars":28}}
+{"agent_event":{"kind":"message","role":"assistant","chars":15}}
+{"agent_event":{"kind":"usage","message":"msg_1","tokensIn":100,"tokensOut":20,"cacheRead":0,"cacheWrite":0}}
+{"agent_event":{"kind":"tool_call","call":"call_1","name":"shell"}}
+{"agent_event":{"kind":"tool_result","call":"call_1","status":"ok"}}
+{"agent_event":{"kind":"tool_call","call":"call_2","name":"read_file"}}
+{"agent_event":{"kind":"tool_result","call":"call_2","status":"ok"}}
+{"agent_event":{"kind":"tool_call","call":"call_3","name":"read_file"}}
+{"agent_event":{"kind":"tool_result","call":"call_3","status":"error"}}
+{"agent_event":{"kind":"message","role":"assistant","chars":27}}
+{"agent_event":{"kind":"usage","message":"msg_2","tokensIn":150,"tokensOut":10,"cacheRead":0,"cacheWrite":0}}
+{"agent_event":{"kind":"result","outcome":"success","sessionId":"6a1f3c2e-0d4b-4f8a-9e7c-5b2d1a0f9e8d","costUsd":0.75,"usage":{"tokensIn":250,"tokensOut":30,"cacheRead":0,"cacheWrite":0},"text":"Built; the notes say hello.","structured":null}}

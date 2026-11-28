@@ -771,11 +771,15 @@ async fn prepare(
             let summary = format!("run directory {} not created: {error}", run_dir.display());
             Ending::before_start(FinishReason::Infra, Some(summary))
         })?;
-        NoneIsolation
+        let mut spec = NoneIsolation
             .prepare(&run, &job, &secrets, &run_dir, &env)
             .map_err(|PrepareError::Environment { summary }| {
                 Ending::before_start(FinishReason::SpawnFailed, Some(summary))
-            })
+            })?;
+        if let Some(session) = &job.agent_session {
+            session_launch(&mut spec, session, &run_dir)?;
+        }
+        Ok(spec)
     })
     .await;
     prepared.unwrap_or_else(|error| {
@@ -784,6 +788,31 @@ async fn prepare(
             Some(format!("prepare failed: {error}")),
         ))
     })
+}
+
+/// Feature `agent-session`: the run's process is this executable driving the
+/// session (`devrounds_agent_session::session_main`), in the job's directory
+/// with the run's environment, so timeout, stop, stall and orphan handling
+/// are a plain run's. The spec goes in a file of the run directory: a prompt
+/// may not fit the command line, and it holds no secret.
+fn session_launch(
+    spec: &mut LaunchSpec,
+    session: &devrounds_core::AgentSession,
+    run_dir: &std::path::Path,
+) -> Result<(), Ending> {
+    let infra = |summary: String| Ending::before_start(FinishReason::Infra, Some(summary));
+    let file = run_dir.join(devrounds_agent_session::SPEC_FILE);
+    let text = serde_json::to_vec(session).map_err(|error| infra(error.to_string()))?;
+    std::fs::write(&file, text)
+        .map_err(|error| infra(format!("{} not written: {error}", file.display())))?;
+    let exe = std::env::current_exe()
+        .map_err(|error| infra(format!("this executable's path: {error}")))?;
+    spec.program = exe.display().to_string();
+    spec.args = vec![
+        devrounds_agent_session::SESSION_ARG.to_owned(),
+        file.display().to_string(),
+    ];
+    Ok(())
 }
 
 /// Waits for a start slot, reporting each `Delayed`. `None` when a stop came

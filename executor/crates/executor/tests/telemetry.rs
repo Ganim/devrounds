@@ -162,6 +162,7 @@ mod live {
                     env_set: Default::default(),
                     environment_probe: None,
                     stall_s: None,
+                    agent_session: None,
                 },
                 memory_need: DEFAULT_MEMORY_NEED,
                 trace_parent: Some(format!("00-{TRACE_ID}-{DISPATCH_SPAN}-01")),

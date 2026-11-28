@@ -151,6 +151,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "devrounds-agent-session"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "devrounds-core",
+ "devrounds-runner-windows",
+ "devrounds-shell-windows",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "devrounds-core"
 version = "0.1.0"
 dependencies = [
@@ -167,6 +181,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64",
+ "devrounds-agent-session",
  "devrounds-core",
  "devrounds-logs",
  "devrounds-metrics",
@@ -193,6 +208,7 @@ dependencies = [
 name = "devrounds-executor-bin"
 version = "0.1.0"
 dependencies = [
+ "devrounds-agent-session",
  "devrounds-core",
  "devrounds-executor",
  "devrounds-metrics-windows",
