@@ -24,7 +24,7 @@ import { grantSecret, setSecret } from '../secrets/service.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { TEST_DATABASE_URL, type TestDb, testDb } from '../test-support/db.ts'
-import { runEvents, stopRun, waitForRun } from './dispatch.ts'
+import { runEvents, runSecretWants, stopRun, waitForRun } from './dispatch.ts'
 import { readRunLog, segmentFile } from './log-store.ts'
 import { runView } from './view.ts'
 
@@ -362,6 +362,22 @@ test('executor events drive the run to finished with timeline and resources', as
     [{ id: offered.id, state: 'finished', traceParent }],
   )
   exec.close()
+})
+
+test("an agent run asks for its runtime's secrets under the provider, and a secret never replaces a set variable", () => {
+  const jobType = [{ name: 'gh-token', as: 'GH_TOKEN', environment: 'default' }]
+  const runtime = { id: 'claude-code', secrets: [{ name: 'anthropic-key' }] }
+  assert.deepEqual(runSecretWants(jobType, runtime, ['DEVROUNDS_PROJECT']), [
+    ...jobType,
+    { name: 'anthropic-key', as: 'ANTHROPIC_KEY', environment: 'default', provider: 'claude-code' },
+  ])
+  const refused = (wants: unknown) => 'summary' in (wants as object)
+  // The runtime's own variable, another secret's, and the executor's, each in another case.
+  assert.ok(
+    refused(runSecretWants([], { id: 'x', secrets: [{ name: 'p', as: 'devrounds_project' }] }, ['DEVROUNDS_PROJECT'])),
+  )
+  assert.ok(refused(runSecretWants(jobType, { id: 'x', secrets: [{ name: 'p', as: 'gh_token' }] }, [])))
+  assert.ok(refused(runSecretWants([{ ...jobType[0], as: 'devrounds_run_id' }], null, [])))
 })
 
 test('an ungranted secret fails the run DR403 before any Offer; granted, the Offer carries it and its output is redacted', async () => {

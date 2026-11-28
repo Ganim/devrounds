@@ -47,7 +47,7 @@ export type ValueAddress = {
 
 /**
  * The AAD of a secret value: `tenant_id | project_id | name | environment | version`, an empty project for a
- * tenant-wide secret. Names and environments cannot hold `|` (0029_secrets.ts), so no two addresses share an AAD.
+ * tenant-wide secret. Names and environments cannot hold `|` (0034_secrets.ts), so no two addresses share an AAD.
  */
 export function valueAad(a: ValueAddress): Buffer {
   return Buffer.from(['v1', a.tenantId, a.projectId ?? '', a.name, a.environment, String(a.version)].join('|'))

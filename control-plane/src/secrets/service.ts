@@ -465,14 +465,21 @@ export type RunSecretsInput = {
   taskId: string | null
   // The member who made the job (jobs.created_by), recorded as the use's member.
   memberId: string
-  wanted: readonly JobTypeSecret[]
+  wanted: readonly RunSecretWant[]
 }
 
 /**
- * The values run `runId` gets for the secrets its job type declares, as `{name: env var, value}`, plus the resolved
- * pairs for its redactor; every resolution is a secret_uses row. A declared secret resolves to the project's of that
- * name and environment, else the tenant-wide one (DR201 kind secret when neither exists); without a grant to the job
- * type it is DR403, before any value is decrypted. DR505 when the KEK is missing or another.
+ * One secret a run asks for: the job type's own, or with `provider` one its agent runtime's manifest names, which is
+ * checked against a grant to that provider instead of the job type (P4 design §2.A 4).
+ */
+export type RunSecretWant = JobTypeSecret & { provider?: string }
+
+/**
+ * The values run `runId` gets for the secrets it asks for (its job type's, and its agent runtime's), as
+ * `{name: env var, secret, value}`, plus the resolved pairs for its redactor; every resolution is a secret_uses row,
+ * naming the provider for a provider's. A secret resolves to the project's of that name and environment, else the
+ * tenant-wide one (DR201 kind secret when neither exists); without a grant to the job type (or to the provider, for a
+ * provider's) it is DR403, before any value is decrypted. DR505 when the KEK is missing or another.
  */
 export async function resolveRunSecrets(
   trx: Trx,
@@ -480,7 +487,7 @@ export async function resolveRunSecrets(
   tenantId: string,
   input: RunSecretsInput,
 ): Promise<{ env: SecretEnv[]; resolved: Resolved[] }> {
-  const found: { want: JobTypeSecret; row: SecretRow }[] = []
+  const found: { want: RunSecretWant; row: SecretRow }[] = []
   for (const want of input.wanted) {
     const row = await liveSecrets(trx)
       .select(SECRET_COLUMNS)
@@ -491,8 +498,13 @@ export async function resolveRunSecrets(
       .orderBy(sql`project_id is null`)
       .executeTakeFirst()
     if (!row) fail('DR201', { kind: 'secret', key: want.name })
-    if (!(await isGranted(trx, row.id, { kind: 'job_type', jobTypeId: input.jobTypeId }))) {
-      fail('DR403', { name: want.name, subject: `job type ${input.jobTypeKey}` })
+    const subject: GrantSubject =
+      want.provider === undefined
+        ? { kind: 'job_type', jobTypeId: input.jobTypeId }
+        : { kind: 'provider', provider: want.provider }
+    if (!(await isGranted(trx, row.id, subject))) {
+      const named = want.provider === undefined ? `job type ${input.jobTypeKey}` : `provider ${want.provider}`
+      fail('DR403', { name: want.name, subject: named })
     }
     found.push({ want, row })
   }
@@ -504,7 +516,7 @@ export async function resolveRunSecrets(
     env.push({ name: want.as, secret: want.name, value })
     resolved.push({ name: want.name, value })
   }
-  for (const { row } of found) {
+  for (const { want, row } of found) {
     await trx
       .insertInto('secret_uses')
       .values({
@@ -514,6 +526,7 @@ export async function resolveRunSecrets(
         run_id: input.runId,
         task_id: input.taskId,
         member_id: input.memberId,
+        provider: want.provider ?? null,
       })
       .execute()
   }

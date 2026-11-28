@@ -20,12 +20,12 @@ export const EnvValues = Type.Record(EnvName, Type.String({ maxLength: 4096 }), 
 })
 export const JobArgs = Type.Array(Type.String({ maxLength: 4096 }), { maxItems: 200 })
 // The executor sets it to the run's id (executor/crates/executor/src/isolation.rs); nothing else may.
-const RUN_ID_VAR = 'DEVROUNDS_RUN_ID'
+export const RUN_ID_VAR = 'DEVROUNDS_RUN_ID'
 
 // Windows compares variable names ignoring case, so every check on names does too (names are ASCII by EnvName).
 export const sameEnvName = (a: string, b: string) => a.toUpperCase() === b.toUpperCase()
 
-// Same pattern as secrets.name and secrets.environment in migrations/0029_secrets.ts.
+// Same pattern as secrets.name and secrets.environment in migrations/0034_secrets.ts.
 export const SecretName = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' })
 
 // A vault secret the job type's runs get as the environment variable `as` (default: the name upper-cased, `-` as

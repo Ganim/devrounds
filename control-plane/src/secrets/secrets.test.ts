@@ -12,7 +12,7 @@ import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import { kekFromBytes } from './kek.ts'
 import { forms, redactor } from './redact.ts'
-import { grantSecret, listSecrets, resolveRunSecrets, runRedactor, setSecret } from './service.ts'
+import { grantSecret, listSecrets, type RunSecretWant, resolveRunSecrets, runRedactor, setSecret } from './service.ts'
 import { Vault } from './vault.ts'
 
 const VALUE = 'dr-canary-0b9e4f7a1c35d628'
@@ -30,7 +30,7 @@ async function setup() {
   const def = parseJobTypeFile('key: ship\ncommand: { program: gh }\nsecrets: [{ name: gh-token, as: GH_TOKEN }]\n')
   await putJobType(human, 'devrounds', def)
   const runView = await enqueueRun(human, { projectKey: 'devrounds', jobTypeKey: 'ship', cwd: 'C:\\work' })
-  const resolveFor = (vault: Vault) =>
+  const resolveFor = (vault: Vault, wanted: readonly RunSecretWant[] = def.secrets) =>
     withTenant(db, tenant.tenantId, async (trx) => {
       const jobType = await trx
         .selectFrom('job_types')
@@ -44,7 +44,7 @@ async function setup() {
         jobTypeKey: 'ship',
         taskId: null,
         memberId: tenant.human.id,
-        wanted: def.secrets,
+        wanted,
       })
     })
   return { db, admin, tenant, human, agent, runId: runView.id, resolveFor }
@@ -129,4 +129,21 @@ test('a use needs a grant, is recorded, and is redacted again after a control pl
   const restarted = new Vault(kek)
   const redact = await runRedactor({ db, tenantId: tenant.tenantId }, restarted, runId)
   assert.equal(redact(`GH_TOKEN=${VALUE}`), 'GH_TOKEN=[secret:gh-token]')
+})
+
+test("an agent runtime's secret needs a grant to its provider, not to the job type, and its use names it", async () => {
+  const { admin, human, runId, resolveFor } = await setup()
+  const vault = new Vault(kekFromBytes(randomBytes(32)))
+  await setSecret(human, vault, { name: 'anthropic-key', scope: tenantWide, value: OTHER })
+  const wanted = [{ name: 'anthropic-key', as: 'ANTHROPIC_API_KEY', environment: 'default', provider: 'claude-code' }]
+  // The job type's grant is not the provider's.
+  await grantSecret(human, 'anthropic-key', tenantWide, { jobType: { project: 'devrounds', key: 'ship' } })
+  await assert.rejects(resolveFor(vault, wanted), (err: unknown) => {
+    return code('DR403')(err) && (err as DevRoundsError).data.subject === 'provider claude-code'
+  })
+  await grantSecret(human, 'anthropic-key', tenantWide, { provider: 'claude-code' })
+  const { env } = await resolveFor(vault, wanted)
+  assert.deepEqual(env, [{ name: 'ANTHROPIC_API_KEY', secret: 'anthropic-key', value: OTHER }])
+  const uses = await admin.selectFrom('secret_uses').select('provider').where('run_id', '=', runId).execute()
+  assert.deepEqual(uses, [{ provider: 'claude-code' }])
 })

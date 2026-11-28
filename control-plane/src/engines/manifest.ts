@@ -4,8 +4,8 @@ import { fail } from '../errors/error.ts'
 
 // What every provider declares about itself (P4 design §2.B 14), checked when the registry loads (registry.ts) so a
 // provider with a bad manifest never serves a run. Engines read it; they never look at a provider's code to learn
-// what it needs. `tools` and `secrets` are filled by the providers that have them (the hub, P4-T02; the vault,
-// P4-T01); an agent runtime has neither today.
+// what it needs. `tools` are filled by the providers that have them (the hub, P4-T02). An agent runtime's `secrets`
+// reach its runs as env, granted to the provider (runSecretWants in runs/dispatch.ts); claude-code names none today.
 const Id = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' })
 const Risk = Type.Union([Type.Literal('read'), Type.Literal('write-internal'), Type.Literal('publish-external')])
 

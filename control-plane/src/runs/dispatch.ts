@@ -1,14 +1,17 @@
 import { EventEmitter } from 'node:events'
 import { sql } from 'kysely'
+import type { AgentCommand, AgentDef } from '../engines/agent-runtime/contract.ts'
 import { agentCommand } from '../engines/agent-runtime/engine.ts'
+import type { ProviderManifest } from '../engines/manifest.ts'
+import { findAgentRuntime } from '../engines/registry.ts'
 import { environmentOffer, type JobTypeEnvironment } from '../environments/index.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { ControlPlaneMessage } from '../executor/protocol.ts'
-import { type JobTypeSecret, sameEnvName } from '../job-types/file.ts'
+import { type JobTypeSecret, RUN_ID_VAR, sameEnvName, secretEnvName } from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
-import { resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
+import { type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { parseTraceParent, type Telemetry } from '../telemetry/otel.ts'
 import { learnedNeed } from './learned-need.ts'
@@ -70,16 +73,21 @@ function envSet(jobType: Record<string, string>, job: Record<string, string>): R
   return merged
 }
 
+/** The variables the Offer sets: the job type's, the job's over them, then an agent runtime's over both. */
+function explicitEnv(row: OfferRow, agent: AgentCommand | null): Record<string, string> {
+  const env = envSet(row.env_set as Record<string, string>, row.job_env as Record<string, string>)
+  return agent ? envSet(env, agent.env) : env
+}
+
 // An agent run's args are the job type's then the provider's: the job's args feed the prompt (agentCommand), not argv.
-async function offerOf(
-  trx: Trx,
+// `agent` is agentCommand's for this row, computed once, since the secrets checked its variables first.
+function offerOf(
   row: OfferRow,
   memoryNeed: bigint,
   traceParent: string | null,
+  agent: AgentCommand | null,
   secretEnv: SecretEnv[],
-): Promise<Offer> {
-  const agent = await agentCommand(trx, row)
-  const env = envSet(row.env_set as Record<string, string>, row.job_env as Record<string, string>)
+): Offer {
   // Wrapped after the job's (or the provider's) args are appended, so they reach the run's own command.
   const { command, probe } = environmentOffer(row.environment as JobTypeEnvironment | null, {
     program: row.program,
@@ -95,7 +103,7 @@ async function offerOf(
       cwd: row.cwd,
       env_allow: row.env_allow,
       timeout_s: row.timeout_s,
-      env_set: agent ? envSet(env, agent.env) : env,
+      env_set: explicitEnv(row, agent),
       ...(probe ? { environment_probe: probe } : {}),
       ...(row.stall_s === null ? {} : { stall_s: row.stall_s }),
     },
@@ -116,6 +124,38 @@ type Refusal = { failureClass: 'environment' | 'infra'; summary: string }
 const NO_SECRET_ENV = 'its executor does not speak secret-env; update the executor on this machine'
 
 /**
+ * The secrets a run asks for: its job type's, then (for an agent run) those its runtime's manifest names, each with
+ * the provider, so its grant is the provider's. Precedence: the executor sets secret variables last, over the machine
+ * allowlist only (P4 design §2.A 6). A secret never replaces a variable the Offer sets itself (`explicit`: job type,
+ * job, agent runtime, the executor's DEVROUNDS_RUN_ID), and two secrets never share one: either is a refusal, so a
+ * run never gets a value in place of the one its configuration names. putJobType already refuses the job type's own
+ * clashes; the runtime's variables are only known here.
+ */
+export function runSecretWants(
+  jobType: readonly JobTypeSecret[],
+  provider: { id: string; secrets: ProviderManifest['secrets'] } | null,
+  explicit: readonly string[],
+): RunSecretWant[] | Refusal {
+  const wants: RunSecretWant[] = [
+    ...jobType,
+    ...(provider?.secrets ?? []).map((secret) => ({
+      name: secret.name,
+      as: secret.as ?? secretEnvName(secret.name),
+      environment: 'default',
+      provider: provider?.id,
+    })),
+  ]
+  const taken = [RUN_ID_VAR, ...explicit]
+  for (const want of wants) {
+    if (taken.some((name) => sameEnvName(name, want.as))) {
+      return { failureClass: 'environment', summary: `secret variable ${want.as} is already set for this run` }
+    }
+    taken.push(want.as)
+  }
+  return wants
+}
+
+/**
  * The secret values the run gets, or why it cannot get them. Resolution writes the secret_uses rows, in the claim's
  * transaction, so a refused or rolled back dispatch records no use.
  */
@@ -123,9 +163,13 @@ async function secretEnvOf(
   trx: Trx,
   tenantId: string,
   row: OfferRow,
+  agent: AgentCommand | null,
   dispatch: DispatchContext,
 ): Promise<{ env: SecretEnv[] } | Refusal> {
-  const wanted = row.secrets as JobTypeSecret[]
+  const runtime = agent === null ? undefined : findAgentRuntime((row.agent as AgentDef).runtime)
+  const provider = runtime ? { id: runtime.manifest.id, secrets: runtime.manifest.secrets } : null
+  const wanted = runSecretWants(row.secrets as JobTypeSecret[], provider, Object.keys(explicitEnv(row, agent)))
+  if ('summary' in wanted) return wanted
   if (wanted.length === 0) {
     // Remembered empty, so the gateway does not look up uses for each of its log segments.
     dispatch.vault.remember(row.id, [])
@@ -192,7 +236,8 @@ export async function claimedOffer(
   dispatch: DispatchContext,
 ): Promise<{ offer: Offer | null; changed: string[] }> {
   const row = await offerRows(trx).where('runs.id', '=', runId).executeTakeFirstOrThrow()
-  const secrets = await secretEnvOf(trx, tenantId, row, dispatch)
+  const agent = await agentCommand(trx, row)
+  const secrets = await secretEnvOf(trx, tenantId, row, agent, dispatch)
   if ('summary' in secrets) return { offer: null, changed: await refuseRun(trx, tenantId, runId, secrets) }
   const traceParent = telemetry?.runDispatched({ id: runId, jobType: row.key }) ?? null
   const trace = parseTraceParent(traceParent)
@@ -203,7 +248,7 @@ export async function claimedOffer(
       .where('id', '=', runId)
       .execute()
   }
-  return { offer: await offerOf(trx, row, memoryNeed, traceParent, secrets.env), changed: [] }
+  return { offer: offerOf(row, memoryNeed, traceParent, agent, secrets.env), changed: [] }
 }
 
 /**
@@ -231,7 +276,8 @@ export function pendingOffers(
     const changed: string[] = []
     for (const row of rows) {
       // Resolved again, so a grant revoked since the claim ends the run instead of reaching the machine.
-      const secrets = await secretEnvOf(trx, ctx.tenantId, row, dispatch)
+      const agent = await agentCommand(trx, row)
+      const secrets = await secretEnvOf(trx, ctx.tenantId, row, agent, dispatch)
       if ('summary' in secrets) {
         changed.push(...(await refuseRun(trx, ctx.tenantId, row.id, secrets)))
         continue
@@ -241,7 +287,7 @@ export function pendingOffers(
         row.memory_need === null
           ? await learnedNeed(trx, row.project_id, row.job_type_id, machineId)
           : BigInt(row.memory_need)
-      offers.push(await offerOf(trx, row, need, runTraceParent(row), secrets.env))
+      offers.push(offerOf(row, need, runTraceParent(row), agent, secrets.env))
     }
     return { offers, changed }
   })

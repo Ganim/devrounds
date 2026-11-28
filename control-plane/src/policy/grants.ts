@@ -1,7 +1,7 @@
 import type { Trx } from '../planning/resolve.ts'
 
 // The one place that decides whether a subject may use a secret: default deny, allow only on a grant row
-// (secret_grants, migrations/0029_secrets.ts). The start of the policy engine of the parent spec's §14; a later policy
+// (secret_grants, migrations/0034_secrets.ts). The start of the policy engine of the parent spec's §14; a later policy
 // language replaces this evaluation, not its callers.
 
 export type GrantSubject =
