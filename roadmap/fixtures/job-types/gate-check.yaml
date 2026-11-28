@@ -8,4 +8,6 @@ command:
 args_from_job: true
 job_env: [DR_E2E_MARK]
 env: [PATH, PATHEXT, SystemRoot]
-timeout_s: 120
+# A check runs at most 4 s, yet at 100% CPU one was cut at 120 s with its leader's exit code 0 (P4-T25). 600 s holds at
+# full load; a check that really hangs still fails its gate as `timeout`, later.
+timeout_s: 600

@@ -1,8 +1,8 @@
 import type { Issue } from '../yaml-file.ts'
 import type { RuleFile } from './file.ts'
 
-// Kept out of file.ts and free of run-time imports so examples-worker.ts starts in milliseconds: the worker's
-// budget runs from the moment it is online, and loading TypeBox and the YAML parser there would eat into it.
+// Kept out of file.ts and free of run-time imports so examples-worker.ts starts in milliseconds: every proposal starts
+// a worker, and loading TypeBox and the YAML parser there would slow each one.
 
 /**
  * A pattern rule tests itself (design call 11): every bad example is a violation and no good one is. Runs the
