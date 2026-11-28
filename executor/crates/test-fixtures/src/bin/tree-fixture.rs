@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! tree-fixture [--children N] [--depth D] [--run-ms MS] [--linger-ms MS]
-//!              [--print N] [--steps NAME,...] [--print-env] [--exit CODE]
+//!              [--print N [--print-every-ms MS]] [--steps NAME,...] [--print-env] [--exit CODE]
 //!              [--alloc-mb MB [--touch] [--alloc-hold-ms MS]]
 //!              [--ctrl-c ignore|bye] [--ready] [--breakaway] [--raw-hex HEX]
 //!              [--fail-once PATH] [--print-encoded NAME]
@@ -19,6 +19,8 @@
 //! - `--linger-ms MS`: children outlive the leader by `MS` ms (they run
 //!   `--run-ms + MS`); under a leader that runs until Ctrl-C they do too.
 //! - `--print N`: the leader prints `line 1` to `line N` on stdout.
+//!   `--print-every-ms MS` spaces them `MS` ms apart, each flushed as it is
+//!   printed, so the output goes on while the run does (hand-over tests).
 //! - `--steps a,b`: the leader prints `::devrounds::step-start name=a` then
 //!   `::devrounds::step-end name=a outcome=finished` per name.
 //! - `--print-env`: the leader prints its environment as sorted `NAME=value`
@@ -89,6 +91,7 @@ struct Args {
     run_ms: Option<u64>,
     linger_ms: u64,
     print: u64,
+    print_every_ms: u64,
     steps: Vec<String>,
     print_env: bool,
     exit: u8,
@@ -137,6 +140,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         run_ms: None,
         linger_ms: 0,
         print: 0,
+        print_every_ms: 0,
         steps: Vec::new(),
         print_env: false,
         exit: 0,
@@ -160,6 +164,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--run-ms" => parsed.run_ms = Some(number(&flag, &value()?)?),
             "--linger-ms" => parsed.linger_ms = number(&flag, &value()?)?,
             "--print" => parsed.print = number(&flag, &value()?)?,
+            "--print-every-ms" => parsed.print_every_ms = number(&flag, &value()?)?,
             "--steps" => {
                 parsed.steps = value()?
                     .split(',')
@@ -318,6 +323,10 @@ fn leader_output(args: &Args) -> io::Result<()> {
     }
     for line in 1..=args.print {
         writeln!(out, "line {line}")?;
+        if args.print_every_ms > 0 {
+            out.flush()?;
+            std::thread::sleep(Duration::from_millis(args.print_every_ms));
+        }
     }
     for step in &args.steps {
         writeln!(out, "::devrounds::step-start name={step}")?;

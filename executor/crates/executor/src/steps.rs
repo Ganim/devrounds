@@ -3,6 +3,7 @@
 //! `::devrounds::step-end name=<name> outcome=finished|failed`.
 
 use devrounds_protocol::StepOutcome;
+use serde::{Deserialize, Serialize};
 
 const START: &str = "::devrounds::step-start ";
 const END: &str = "::devrounds::step-end ";
@@ -40,8 +41,9 @@ fn valid(name: &str) -> bool {
     !name.is_empty() && !name.contains(char::is_whitespace)
 }
 
-/// Numbers steps from 0 in the order they start.
-#[derive(Debug, Default)]
+/// Numbers steps from 0 in the order they start. Serialized into a hand-over
+/// cursor, so a successor executor numbers on and can close the open steps.
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Steps {
     next: u32,
     /// Started and not ended yet, oldest first.

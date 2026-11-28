@@ -21,8 +21,8 @@ use devrounds_logs::LogOptions;
 use devrounds_protocol::{
     EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, SecretEnv, ServerMessage,
 };
-use devrounds_runner_windows::{ExitReport, WindowsRunner, WindowsUnit};
-use devrounds_store::{RunIdentity, Store, StoredRun};
+use devrounds_runner_windows::{ExitReport, UnitHandles, WindowsRunner, WindowsUnit};
+use devrounds_store::{HandedRun, RunIdentity, Store, StoredRun};
 use tokio::sync::{mpsc, watch};
 
 use crate::{
@@ -32,7 +32,7 @@ use crate::{
     environment,
     isolation::{Isolation, NoneIsolation, PrepareError},
     orphans::{OrphanDeps, follow_orphan},
-    output::OutputTail,
+    output::{LogCursor, OutputTail},
     redact::Redactor,
     stall::{STALL_EVERY, StallWatch},
     telemetry::{RunTimes, RunTrace, Telemetry},
@@ -100,6 +100,57 @@ struct Shared {
     /// store's ack, it never moves through `HelloAck.last_seq`, which also
     /// covers an event whose answer went out on a session that dropped.
     live_ack: watch::Sender<u64>,
+    /// The pid of the successor executor once a hand-over to it was asked
+    /// ([`RunLoop::hand_over`]): no Offer is taken any more, a run that has
+    /// not spawned is dropped as if withdrawn and a running one is handed.
+    handover: watch::Sender<Option<u32>>,
+    /// Run tasks (offered or adopted, not orphans) not ended yet.
+    tasks: watch::Sender<u32>,
+    /// What each handed run left for the successor.
+    handed: Mutex<Vec<Handed>>,
+}
+
+/// One run handed to the successor executor: its store record and the job
+/// and leader handles duplicated into the successor process.
+#[derive(Debug, Clone)]
+pub struct Handed {
+    pub run: HandedRun,
+    pub handles: UnitHandles,
+}
+
+/// How a run task's run went.
+enum Outcome {
+    Ended(Ending),
+    /// Withdrawn, or dropped for a hand-over, before it spawned: no event.
+    Dropped,
+    /// Handed to the successor executor, which reports its ending.
+    HandedOver,
+}
+
+/// How [`follow`] took the unit: spawned here with its start slot, or
+/// adopted from a predecessor executor, which already reported `RunStarted`.
+enum Start {
+    Spawned(StartSlot),
+    Adopted {
+        cursor: Option<LogCursor>,
+        started: SystemTime,
+    },
+}
+
+/// Counts a run task while it lives.
+struct TaskGuard<'a>(&'a watch::Sender<u32>);
+
+impl<'a> TaskGuard<'a> {
+    fn new(tasks: &'a watch::Sender<u32>) -> Self {
+        tasks.send_modify(|count| *count += 1);
+        Self(tasks)
+    }
+}
+
+impl Drop for TaskGuard<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count = count.saturating_sub(1));
+    }
 }
 
 /// How a run ended, before it becomes `RunFinished`.
@@ -161,8 +212,109 @@ impl RunLoop {
                 withdrawn: Mutex::new(HashSet::new()),
                 running: AtomicU32::new(0),
                 live_ack: watch::channel(0).0,
+                handover: watch::channel(None).0,
+                tasks: watch::channel(0).0,
+                handed: Mutex::new(Vec::new()),
             }),
         }
+    }
+
+    /// Hands every run to the executor process `successor`: takes no more
+    /// Offers, drops the runs that have not spawned (the control plane offers
+    /// them again to the successor's session), and for each running run
+    /// reads its output so far, duplicates its job and leader handles into
+    /// `successor` and writes its hand-over record, all in one store
+    /// transaction. Waits at most `wait` for the run tasks; one still busy
+    /// then is not handed and the successor finds it as an orphan. Orphans
+    /// this process follows are not handed either: they stay in the store.
+    /// Nothing here can be undone: once called, this process only exits.
+    pub async fn hand_over(&self, successor: u32, wait: Duration) -> Result<Vec<Handed>, DrError> {
+        self.shared.handover.send_replace(Some(successor));
+        let mut tasks = self.shared.tasks.subscribe();
+        if tokio::time::timeout(wait, tasks.wait_for(|count| *count == 0))
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                left = *tasks.borrow(),
+                "run tasks still busy at the hand-over; they stay for the successor as orphans"
+            );
+        }
+        let handed = std::mem::take(
+            &mut *self
+                .shared
+                .handed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        self.shared
+            .store
+            .write_handover(handed.iter().map(|handed| handed.run.clone()).collect())
+            .await?;
+        Ok(handed)
+    }
+
+    /// Follows run `stored`, which a predecessor executor handed over with
+    /// `handed` and the handles it duplicated into this process, until it
+    /// ends, then reports it as a run spawned here would be. Its timeout
+    /// counts from the leader's start; its output is read on from the
+    /// hand-over cursor. Refused (the run stays for the orphan pass) when the
+    /// handles are not that run's job and leader. Call before the session
+    /// exists, like [`RunLoop::report_orphans`].
+    pub fn adopt(
+        &self,
+        stored: StoredRun,
+        handed: &HandedRun,
+        handles: UnitHandles,
+    ) -> Result<(), devrounds_core::Error> {
+        let identity = devrounds_core::RunIdentity {
+            leader: devrounds_core::ProcessIdentity {
+                pid: handed.identity.pid,
+                sid: 0,
+                start_time: handed.identity.start_time,
+            },
+            boot_id: handed.identity.boot_id.clone(),
+        };
+        let unit = self.shared.runner.adopt_unit(handles, &identity)?;
+        let cursor = serde_json::from_str::<LogCursor>(&handed.log_cursor)
+            .inspect_err(|error| {
+                tracing::warn!(run = %stored.run_id, %error, "hand-over cursor unreadable; the run's output does not ship");
+            })
+            .ok();
+        let started = filetime_to_system(handed.identity.start_time);
+        let (stop, stopped) = watch::channel(false);
+        self.active().insert(stored.run_id.clone(), stop);
+        let shared = Arc::clone(&self.shared);
+        tokio::spawn(async move {
+            let _task = TaskGuard::new(&shared.tasks);
+            let run = stored.run_id.clone();
+            tracing::info!(%run, "run adopted from the previous executor process");
+            let output = devrounds_core::RunOutput {
+                stdout: stored.run_dir.join("stdout.raw"),
+                stderr: stored.run_dir.join("stderr.raw"),
+            };
+            shared.running.fetch_add(1, Ordering::SeqCst);
+            let followed = follow(
+                &shared,
+                &run,
+                &stored.job,
+                unit,
+                Start::Adopted { cursor, started },
+                Launch {
+                    output,
+                    environment: None,
+                    redactor: Arc::default(),
+                },
+                stopped,
+            )
+            .await;
+            shared.running.fetch_sub(1, Ordering::SeqCst);
+            match followed {
+                Outcome::Ended(ending) => report_finished(&shared, &run, ending).await,
+                _ => finish_task(&shared, &run),
+            }
+        });
+        Ok(())
     }
 
     /// Runs with a live process, for `MachineReport.running`.
@@ -199,6 +351,10 @@ impl RunLoop {
                 }
             }
             ServerMessage::Offer(offer) => {
+                if self.shared.handover.borrow().is_some() {
+                    tracing::info!(run = %offer.run, "offer during a hand-over ignored; the successor gets it again");
+                    return;
+                }
                 let mut active = self.active();
                 if active.contains_key(&offer.run) {
                     tracing::warn!(run = %offer.run, "offer of a run already active ignored");
@@ -281,6 +437,7 @@ impl RunLoop {
 }
 
 async fn run_task(shared: Arc<Shared>, offer: Offer, stopped: watch::Receiver<bool>) {
+    let _task = TaskGuard::new(&shared.tasks);
     let run = offer.run.clone();
     // The control plane re-sends the Offer of every run it still sees
     // offered after each Hello, so the Offer of a run this store knows (in
@@ -311,9 +468,17 @@ async fn run_task(shared: Arc<Shared>, offer: Offer, stopped: watch::Receiver<bo
         admitted: None,
         started: None,
     };
-    let Some(ending) = run_once(&shared, offer, stopped, &mut times).await else {
-        drop_withdrawn(&shared, &run).await;
-        return;
+    let ending = match run_once(&shared, offer, stopped, &mut times).await {
+        Outcome::Ended(ending) => ending,
+        Outcome::Dropped => {
+            drop_withdrawn(&shared, &run).await;
+            return;
+        }
+        // Its store row stays: the successor adopts the run from it.
+        Outcome::HandedOver => {
+            finish_task(&shared, &run);
+            return;
+        }
     };
     if let (Some(telemetry), Some((trace_parent, job_type))) = (&shared.telemetry, &traced) {
         telemetry.export_run(&RunTrace {
@@ -326,10 +491,15 @@ async fn run_task(shared: Arc<Shared>, offer: Offer, stopped: watch::Receiver<bo
             exit_code: ending.exit_code,
         });
     }
+    report_finished(&shared, &run, ending).await;
+}
+
+/// Appends `RunFinished`, then forgets the run and ends its task.
+async fn report_finished(shared: &Shared, run: &str, ending: Ending) {
     let stored = emit(
         &shared.store,
         RunEvent::RunFinished {
-            run: run.clone(),
+            run: run.to_owned(),
             reason: ending.reason,
             exit_code: ending.exit_code,
             peak: ending.peak,
@@ -348,10 +518,10 @@ async fn run_task(shared: Arc<Shared>, offer: Offer, stopped: watch::Receiver<bo
     // the same reason a RunFinished that was not stored keeps the run.
     if !stored {
         tracing::error!(%run, "RunFinished not stored; the run stays in the store");
-    } else if let Err(error) = shared.store.forget_run(&run).await {
+    } else if let Err(error) = shared.store.forget_run(run).await {
         tracing::warn!(%run, %error, "finished run not removed from the store");
     }
-    finish_task(&shared, &run);
+    finish_task(shared, run);
 }
 
 /// Takes a run that ended off the active and withdrawn sets.
@@ -389,13 +559,29 @@ async fn drop_withdrawn(shared: &Shared, run: &str) {
 
 /// The ending of a run stopped before it spawned; `None` when it was
 /// withdrawn, which ends it without a `RunFinished`.
-fn stopped_before_spawn(shared: &Shared, run: &str) -> Option<Ending> {
+fn stopped_before_spawn(shared: &Shared, run: &str) -> Outcome {
     let withdrawn = shared
         .withdrawn
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .contains(run);
-    (!withdrawn).then(|| Ending::before_start(FinishReason::Stopped, None))
+    if withdrawn {
+        Outcome::Dropped
+    } else {
+        Outcome::Ended(Ending::before_start(FinishReason::Stopped, None))
+    }
+}
+
+/// Resolves with the successor's pid once a hand-over was asked for.
+async fn handover_asked(handover: &mut watch::Receiver<Option<u32>>) -> u32 {
+    let asked = handover
+        .wait_for(Option::is_some)
+        .await
+        .map(|pid| pid.unwrap_or_default());
+    match asked {
+        Ok(pid) => pid,
+        Err(_) => std::future::pending().await,
+    }
 }
 
 /// Resolves once a stop was asked for; never if the flag's sender is gone.
@@ -425,20 +611,22 @@ fn usable_run_id(run: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Fills `times` as the run reaches admission and its spawn. `None` for a
-/// withdrawn run stopped before it spawned (see [`RunLoop::handle`]). The
-/// Offer's secrets go into the launch spec and are dropped (zeroed) once it is
-/// built; what they leave is the redactor, applied to the run's output as it
-/// ships and to its ending.
+/// Fills `times` as the run reaches admission and its spawn. `Dropped` for a
+/// withdrawn run stopped before it spawned (see [`RunLoop::handle`]) and for
+/// one a hand-over caught before it spawned. The Offer's secrets go into the
+/// launch spec and are dropped (zeroed) once it is built; what they leave is
+/// the redactor, applied to the run's output as it ships and to its ending.
 async fn run_once(
     shared: &Shared,
     offer: Offer,
     stopped: watch::Receiver<bool>,
     times: &mut RunTimes,
-) -> Option<Ending> {
+) -> Outcome {
     let redactor = Arc::new(Redactor::new(&offer.secret_env));
-    let ending = run_offer(shared, offer, stopped, times, Arc::clone(&redactor)).await;
-    ending.map(|ending| ending.redacted(&redactor))
+    match run_offer(shared, offer, stopped, times, Arc::clone(&redactor)).await {
+        Outcome::Ended(ending) => Outcome::Ended(ending.redacted(&redactor)),
+        other => other,
+    }
 }
 
 async fn run_offer(
@@ -447,7 +635,7 @@ async fn run_offer(
     mut stopped: watch::Receiver<bool>,
     times: &mut RunTimes,
     redactor: Arc<Redactor>,
-) -> Option<Ending> {
+) -> Outcome {
     let Offer {
         run,
         job,
@@ -457,7 +645,7 @@ async fn run_offer(
     } = offer;
     if !usable_run_id(&run) {
         let summary = format!("run id {run:?} is not a usable directory name");
-        return Some(Ending::before_start(
+        return Outcome::Ended(Ending::before_start(
             FinishReason::SpawnFailed,
             Some(summary),
         ));
@@ -472,17 +660,23 @@ async fn run_offer(
         members: Vec::new(),
     };
     if let Err(error) = shared.store.put_run(stored).await {
-        return Some(Ending::before_start(
+        return Outcome::Ended(Ending::before_start(
             FinishReason::Infra,
             Some(error.to_string()),
         ));
     }
     let spec = match prepare(shared, &run, &job, secret_env, run_dir).await {
         Ok(spec) => spec,
-        Err(ending) => return Some(ending),
+        Err(ending) => return Outcome::Ended(ending),
     };
 
-    let Some(slot) = admit(shared, &run, &job, memory_need, &mut stopped).await else {
+    let mut handover = shared.handover.subscribe();
+    let admitted = tokio::select! {
+        biased;
+        _ = handover_asked(&mut handover) => return Outcome::Dropped,
+        slot = admit(shared, &run, &job, memory_need, &mut stopped) => slot,
+    };
+    let Some(slot) = admitted else {
         return stopped_before_spawn(shared, &run);
     };
 
@@ -496,10 +690,14 @@ async fn run_offer(
             slot.release(Release::Failed);
             return stopped_before_spawn(shared, &run);
         }
+        _ = handover_asked(&mut handover) => {
+            slot.release(Release::Failed);
+            return Outcome::Dropped;
+        }
         ready = connected.wait_for(|connected| *connected) => {
             if ready.is_err() {
                 slot.release(Release::Failed);
-                return Some(Ending::before_start(FinishReason::Infra, Some("the connection ended".to_owned())));
+                return Outcome::Ended(Ending::before_start(FinishReason::Infra, Some("the connection ended".to_owned())));
             }
         }
     }
@@ -526,7 +724,7 @@ async fn run_offer(
         Err(error) => {
             slot.release(Release::Failed);
             let summary = format!("{} could not start: {error}", job.program);
-            return Some(Ending::before_start(
+            return Outcome::Ended(Ending::before_start(
                 FinishReason::SpawnFailed,
                 Some(summary),
             ));
@@ -534,9 +732,18 @@ async fn run_offer(
     };
     times.started = Some(SystemTime::now());
     shared.running.fetch_add(1, Ordering::SeqCst);
-    let ending = follow(shared, &run, &job, unit, slot, launch, stopped).await;
+    let outcome = follow(
+        shared,
+        &run,
+        &job,
+        unit,
+        Start::Spawned(slot),
+        launch,
+        stopped,
+    )
+    .await;
     shared.running.fetch_sub(1, Ordering::SeqCst);
-    Some(ending)
+    outcome
 }
 
 /// The run directory and the launch spec, off the async threads.
@@ -628,59 +835,68 @@ fn redacted_reading(mut reading: EnvironmentReading, redactor: &Redactor) -> Env
     reading
 }
 
-/// What a spawned run carries into [`follow`] from before its spawn.
+/// What a run carries into [`follow`] from before its spawn.
 struct Launch {
     output: devrounds_core::RunOutput,
-    /// The job's environment probe reading, for `RunStarted`.
+    /// The job's environment probe reading, for `RunStarted`; `None` for an
+    /// adopted run, whose `RunStarted` the previous process sent.
     environment: Option<EnvironmentReading>,
     /// What is redacted from everything the run reports.
     redactor: Arc<Redactor>,
 }
 
-/// From the spawned unit to its ending: identity, sampling and output, then
-/// its exit, its timeout or a stop.
+/// From the unit to its ending: identity, sampling and output, then its
+/// exit, its timeout, a stop, a stall or a hand-over to a successor executor.
 async fn follow(
     shared: &Shared,
     run: &str,
     job: &JobSpec,
     unit: Arc<WindowsUnit>,
-    slot: StartSlot,
+    start: Start,
     Launch {
         output,
         environment,
         redactor,
     }: Launch,
     mut stopped: watch::Receiver<bool>,
-) -> Ending {
-    let identity = unit.run_identity();
-    let stored = RunIdentity {
-        pid: identity.leader.pid,
-        start_time: identity.leader.start_time,
-        boot_id: identity.boot_id.clone(),
+) -> Outcome {
+    let timeout_s = Duration::from_secs(job.timeout_s.into());
+    let (slot, resume, timeout) = match start {
+        Start::Spawned(slot) => {
+            let identity = unit.run_identity();
+            let stored = RunIdentity {
+                pid: identity.leader.pid,
+                start_time: identity.leader.start_time,
+                boot_id: identity.boot_id.clone(),
+            };
+            if let Err(error) = shared.store.set_identity(run, stored).await {
+                tracing::warn!(%run, %error, "run identity not stored");
+            }
+            emit(
+                &shared.store,
+                RunEvent::RunStarted {
+                    run: run.to_owned(),
+                    pid: identity.leader.pid,
+                    start_time: identity.leader.start_time,
+                    boot_id: identity.boot_id,
+                    environment: environment.map(|reading| redacted_reading(reading, &redactor)),
+                },
+            )
+            .await;
+            (Some(slot), None, timeout_s)
+        }
+        // The timeout counts from the leader's start, not from the adoption.
+        Start::Adopted { cursor, started } => {
+            let elapsed = SystemTime::now()
+                .duration_since(started)
+                .unwrap_or_default();
+            (None, cursor, timeout_s.saturating_sub(elapsed))
+        }
     };
-    if let Err(error) = shared.store.set_identity(run, stored).await {
-        tracing::warn!(%run, %error, "run identity not stored");
-    }
-    emit(
-        &shared.store,
-        RunEvent::RunStarted {
-            run: run.to_owned(),
-            pid: identity.leader.pid,
-            start_time: identity.leader.start_time,
-            boot_id: identity.boot_id,
-            environment: environment.map(|reading| redacted_reading(reading, &redactor)),
-        },
-    )
-    .await;
     // Nothing reads the samples yet; the sampler ignores a closed channel.
     let (samples, _) = mpsc::unbounded_channel();
-    let sampler = Sampler::spawn_recording(
-        run,
-        Arc::clone(&unit),
-        Some(slot),
-        samples,
-        shared.store.clone(),
-    );
+    let sampler =
+        Sampler::spawn_recording(run, Arc::clone(&unit), slot, samples, shared.store.clone());
     let output_files = [output.stdout.clone(), output.stderr.clone()];
     let tail = OutputTail::spawn(
         run.to_owned(),
@@ -688,10 +904,11 @@ async fn follow(
         shared.store.clone(),
         shared.runs_dir.join(run).join("segments"),
         shared.log_options.clone(),
-        redactor,
+        Arc::clone(&redactor),
+        resume,
     );
 
-    let timeout = tokio::time::sleep(Duration::from_secs(job.timeout_s.into()));
+    let timeout = tokio::time::sleep(timeout);
     tokio::pin!(timeout);
     let mut windows = tokio::time::interval(WINDOWS_EVERY);
     let mut visible_windows = 0;
@@ -703,6 +920,7 @@ async fn follow(
         stall_limit.map(|limit| StallWatch::new(limit, tokio::time::Instant::now().into_std()));
     let mut stall_looks = tokio::time::interval(STALL_EVERY);
     let mut stall_summary = None;
+    let mut handover = shared.handover.subscribe();
     let (reason, report) = loop {
         tokio::select! {
             biased;
@@ -725,6 +943,10 @@ async fn follow(
                     stall_summary = Some(error.to_string());
                     break (FinishReason::Stalled, report);
                 }
+            }
+            successor = handover_asked(&mut handover) => {
+                hand(shared, run, &unit, sampler, tail, successor).await;
+                return Outcome::HandedOver;
             }
             _ = windows.tick() => {
                 if let Ok(count) = unit.visible_windows().await {
@@ -757,7 +979,63 @@ async fn follow(
             ending.summary = Some(format!("the run's exit could not be read: {error}"));
         }
     }
-    ending
+    Outcome::Ended(ending)
+}
+
+/// Hands running `run` to `successor`: stops sampling (the successor's
+/// footprint figures start over), reads the output so far and duplicates
+/// the unit's handles. A run whose handles cannot be duplicated gets no
+/// hand-over record, so the successor finds it as an orphan.
+async fn hand(
+    shared: &Shared,
+    run: &str,
+    unit: &WindowsUnit,
+    sampler: Sampler,
+    tail: OutputTail,
+    successor: u32,
+) {
+    let _ = sampler.finish().await;
+    let cursor = tail.hand_over().await.unwrap_or_else(LogCursor::off);
+    let handles = match unit.hand_to(successor) {
+        Ok(handles) => handles,
+        Err(error) => {
+            tracing::error!(%run, %error, "run handles not duplicated; the successor finds it as an orphan");
+            return;
+        }
+    };
+    let log_cursor = match serde_json::to_string(&cursor) {
+        Ok(json) => json,
+        Err(error) => {
+            tracing::error!(%run, %error, "hand-over cursor not serialized; the successor finds the run as an orphan");
+            return;
+        }
+    };
+    let identity = unit.run_identity();
+    shared
+        .handed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(Handed {
+            run: HandedRun {
+                run_id: run.to_owned(),
+                identity: RunIdentity {
+                    pid: identity.leader.pid,
+                    start_time: identity.leader.start_time,
+                    boot_id: identity.boot_id,
+                },
+                run_dir: shared.runs_dir.join(run),
+                log_cursor,
+            },
+            handles,
+        });
+    tracing::info!(%run, successor, "run handed to the successor executor");
+}
+
+/// A process creation `FILETIME` (100 ns ticks since 1601 UTC) as a time.
+fn filetime_to_system(filetime: u64) -> SystemTime {
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    let since_unix = filetime.saturating_sub(UNIX_EPOCH_TICKS);
+    SystemTime::UNIX_EPOCH + Duration::from_nanos(since_unix.saturating_mul(100))
 }
 
 /// The bytes written so far to the run's output files (one file when stdout

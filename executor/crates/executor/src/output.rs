@@ -21,6 +21,7 @@ use devrounds_core::RunOutput;
 use devrounds_logs::{Framer, LogOptions, SegmentMetadata, UnitLog, read_segment};
 use devrounds_protocol::RunEvent;
 use devrounds_store::Store;
+use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
@@ -49,10 +50,50 @@ pub struct SegmentOptions {
 }
 
 /// The task following one run's output. [`OutputTail::finish`] reads what is
-/// left and returns the tail.
+/// left and returns the tail; [`OutputTail::hand_over`] stops following a run
+/// that goes on, for a successor executor to resume from the returned cursor.
 pub struct OutputTail {
-    stop: oneshot::Sender<()>,
-    task: JoinHandle<Vec<String>>,
+    stop: oneshot::Sender<Drain>,
+    task: JoinHandle<Followed>,
+}
+
+/// Where a successor executor reads a handed-over run's output on from: what
+/// the old one read, shipped, kept as the tail and numbered as steps. Stored as
+/// JSON in the store's hand-over record.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct LogCursor {
+    /// Bytes of each raw stream already in the run's log.
+    offsets: Vec<(String, u64)>,
+    /// `last_seq` of the last segment the old executor put in the outbox.
+    shipped_through: u64,
+    /// The log still ships; false once it failed or a segment was lost, so
+    /// the successor keeps the raw files as the old one would have.
+    shipping: bool,
+    tail: Vec<String>,
+    steps: Steps,
+}
+
+impl LogCursor {
+    /// For a run whose output task failed: the successor ships nothing more
+    /// and keeps the raw files.
+    pub fn off() -> Self {
+        Self::default()
+    }
+}
+
+/// How far a read goes. Both final drains read to the end of the files and
+/// close the log, releasing its writer lock; only `Exited` flushes
+/// unterminated lines into the tail and seals the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drain {
+    Live,
+    Exited,
+    HandOver,
+}
+
+struct Followed {
+    tail: Vec<String>,
+    cursor: Option<LogCursor>,
 }
 
 impl OutputTail {
@@ -67,6 +108,7 @@ impl OutputTail {
         segments: PathBuf,
         options: SegmentOptions,
         redactor: Arc<Redactor>,
+        resume: Option<LogCursor>,
     ) -> Self {
         let (stop, stopped) = oneshot::channel();
         let offsets = offsets_file(&segments);
@@ -77,15 +119,43 @@ impl OutputTail {
             streams.push(Stream::new("stderr", output.stderr));
         }
         let (reap, reaps) = mpsc::unbounded_channel();
-        tokio::spawn(reaper(store.acked(), reaps, segments.clone(), raw));
+        let mut tail = Tail::default();
+        let mut steps = Steps::default();
+        let mut shipping = true;
+        let mut shipped_through = 0;
+        if let Some(cursor) = resume {
+            for stream in &mut streams {
+                stream.offset = start_offset(Some(&cursor.offsets), stream.name);
+            }
+            for line in cursor.tail {
+                tail.push(line);
+            }
+            steps = cursor.steps;
+            shipping = cursor.shipping;
+            shipped_through = cursor.shipped_through;
+            // The old executor's segments still in the outbox: the run is not
+            // sealed (and its files kept) before everything appended so far
+            // is acked, as under the old reaper.
+            let _ = reap.send(Reap::Shipped {
+                seq: *store.appended().borrow(),
+                files: Vec::new(),
+            });
+        }
+        let log = if shipping {
+            RunLog::Pending {
+                dir: segments.clone(),
+                options,
+                shipped_through,
+            }
+        } else {
+            RunLog::Off
+        };
+        tokio::spawn(reaper(store.acked(), reaps, segments, raw));
         let state = State {
             streams,
-            tail: Tail::default(),
-            steps: Steps::default(),
-            log: RunLog::Pending {
-                dir: segments,
-                options,
-            },
+            tail,
+            steps,
+            log,
             offsets,
             offsets_written: None,
             redactor,
@@ -99,11 +169,30 @@ impl OutputTail {
     /// Call once the run has exited: reads to the end of both files, reports
     /// the last step changes, ships the last segment and returns the tail.
     pub async fn finish(self) -> Vec<String> {
-        let _ = self.stop.send(());
-        self.task.await.unwrap_or_else(|error| {
-            tracing::warn!(%error, "output task failed; the run reports no tail");
-            Vec::new()
-        })
+        let _ = self.stop.send(Drain::Exited);
+        match self.task.await {
+            Ok(followed) => followed.tail,
+            Err(error) => {
+                tracing::warn!(%error, "output task failed; the run reports no tail");
+                Vec::new()
+            }
+        }
+    }
+
+    /// For a run that goes on under a successor executor: reads what is there
+    /// now, ships the segments that closes and returns where to read on from.
+    /// Neither the run nor its files are sealed. An unterminated line is cut
+    /// into the log at the hand-over and its rest becomes a line of its own.
+    /// `None` when the output task failed: the successor then ships no log.
+    pub async fn hand_over(self) -> Option<LogCursor> {
+        let _ = self.stop.send(Drain::HandOver);
+        match self.task.await {
+            Ok(followed) => followed.cursor,
+            Err(error) => {
+                tracing::warn!(%error, "output task failed; the run is handed over without its log");
+                None
+            }
+        }
     }
 }
 
@@ -112,27 +201,27 @@ async fn follow(
     mut state: State,
     store: Store,
     reap: mpsc::UnboundedSender<Reap>,
-    mut stopped: oneshot::Receiver<()>,
-) -> Vec<String> {
+    mut stopped: oneshot::Receiver<Drain>,
+) -> Followed {
     let mut poll = tokio::time::interval(POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut last = false;
+    let mut drain = Drain::Live;
     // A segment event the store refused: as with a segment that could not be
     // made into one, the run's files are then the only copy of its output.
     let mut unstored = false;
     loop {
         // A dropped sender also means the run is over. Once it is, the final
         // drain goes on without waiting, a few segments per round.
-        if !last {
-            last = tokio::select! {
+        if drain == Drain::Live {
+            drain = tokio::select! {
                 biased;
-                _ = &mut stopped => true,
-                _ = poll.tick() => false,
+                stop = &mut stopped => stop.unwrap_or(Drain::Exited),
+                _ = poll.tick() => Drain::Live,
             };
         }
         let name = run.clone();
         let read = tokio::task::spawn_blocking(move || {
-            let polled = state.poll(&name, last);
+            let polled = state.poll(&name, drain);
             (state, polled)
         })
         .await;
@@ -141,7 +230,10 @@ async fn follow(
             Ok(read) => read,
             Err(error) => {
                 tracing::warn!(%run, %error, "output read failed; the run reports no tail");
-                return Vec::new();
+                return Followed {
+                    tail: Vec::new(),
+                    cursor: None,
+                };
             }
         };
         for change in polled.changes {
@@ -178,7 +270,11 @@ async fn follow(
             if polled.sealed && !unstored {
                 let _ = reap.send(Reap::Sealed);
             }
-            return state.tail.lines.into();
+            let cursor = (drain == Drain::HandOver).then(|| state.cursor(!unstored));
+            return Followed {
+                tail: state.tail.lines.into(),
+                cursor,
+            };
         }
     }
 }
@@ -311,6 +407,8 @@ enum RunLog {
     Pending {
         dir: PathBuf,
         options: SegmentOptions,
+        /// What a predecessor executor shipped of this run already.
+        shipped_through: u64,
     },
     Open {
         log: UnitLog,
@@ -326,13 +424,18 @@ enum RunLog {
 
 impl RunLog {
     fn open(&mut self, run: &str) {
-        let Self::Pending { dir, options } = self else {
+        let Self::Pending {
+            dir,
+            options,
+            shipped_through,
+        } = self
+        else {
             return;
         };
         *self = match UnitLog::open(&*dir, run, options.log.clone()) {
             Ok(log) => Self::Open {
                 log,
-                shipped_through: 0,
+                shipped_through: *shipped_through,
                 max_event_bytes: options.max_event_bytes,
                 lost: false,
             },
@@ -617,7 +720,8 @@ impl State {
     /// Each chunk's lines go straight to the step parser, the tail and the
     /// log, so a backlog left by a fast writer costs one chunk, the tail and
     /// the segments of that chunk at any time, never the whole backlog.
-    fn poll(&mut self, run: &str, last: bool) -> Polled {
+    fn poll(&mut self, run: &str, drain: Drain) -> Polled {
+        let last = drain != Drain::Live;
         let Self {
             streams,
             tail,
@@ -679,7 +783,8 @@ impl State {
                     };
                 }
             }
-            if let Some(frame) = stream.framer.flush_partial(now, last) {
+            // At a hand-over the successor's framer gets the rest of the line.
+            if let Some(frame) = stream.framer.flush_partial(now, drain == Drain::Exited) {
                 take(frame.text);
             }
         }
@@ -712,7 +817,29 @@ impl State {
             changes,
             segments,
             done: last,
-            sealed: last && log.intact(),
+            sealed: drain == Drain::Exited && log.intact(),
+        }
+    }
+
+    /// The hand-over cursor once the final read is done. `stored` is false
+    /// when a segment event did not reach the outbox.
+    fn cursor(&mut self, stored: bool) -> LogCursor {
+        let shipped_through = match &self.log {
+            RunLog::Open {
+                shipped_through, ..
+            } => *shipped_through,
+            _ => 0,
+        };
+        LogCursor {
+            offsets: self
+                .streams
+                .iter()
+                .map(|stream| (stream.name.to_owned(), stream.offset))
+                .collect(),
+            shipped_through,
+            shipping: stored && self.log.intact(),
+            tail: std::mem::take(&mut self.tail.lines).into(),
+            steps: std::mem::take(&mut self.steps),
         }
     }
 }
@@ -756,7 +883,8 @@ mod tests {
     use std::io::Write;
 
     use super::{
-        POLL_BYTES, RunLog, State, Stream, TAIL_BYTES, TAIL_LINES, Tail, read_offsets, start_offset,
+        Drain, POLL_BYTES, RunLog, State, Stream, TAIL_BYTES, TAIL_LINES, Tail, read_offsets,
+        start_offset,
     };
     use crate::steps::{StepChange, Steps};
 
@@ -793,7 +921,7 @@ mod tests {
             redactor: std::sync::Arc::default(),
             largest_read: 0,
         };
-        let polled = state.poll("run", true);
+        let polled = state.poll("run", Drain::Exited);
         assert!(polled.done);
         let changes = polled.changes;
 
