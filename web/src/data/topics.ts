@@ -38,7 +38,7 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   flow: [],
-  // The vault and the hub (0041_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
+  // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
   vault: ['secrets', 'secretUses', 'providers'],
   hub: ['hubCalls', 'secrets', 'secretUses', 'providers'],
