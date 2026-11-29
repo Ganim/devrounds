@@ -683,10 +683,11 @@ export interface HubTokensTable {
 export interface HubCallsTable {
   id: Generated<string>
   tenant_id: string
-  run_id: string
+  // Both null for a member's read from the web (0039_hub_member_reads.ts).
+  run_id: string | null
   task_id: string | null
   member_id: string
-  machine_id: string
+  machine_id: string | null
   provider: string | null
   tool: string
   risk: ToolRisk | null

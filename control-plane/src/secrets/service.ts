@@ -566,8 +566,9 @@ export type ProviderSecretInput = {
   name: string
   provider: string
   tool: string
-  runId: string
-  projectId: string
+  // Null for a member's read from the web (engines/hub/calls.ts memberReadCaller): no run, and maybe no project.
+  runId: string | null
+  projectId: string | null
   taskId: string | null
   memberId: string
 }
@@ -588,7 +589,11 @@ export async function resolveProviderSecret(
     .select(SECRET_COLUMNS)
     .where('name', '=', input.name)
     .where('environment', '=', 'default')
-    .where((eb) => eb.or([eb('project_id', '=', input.projectId), eb('project_id', 'is', null)]))
+    .where((eb) =>
+      input.projectId === null
+        ? eb('project_id', 'is', null)
+        : eb.or([eb('project_id', '=', input.projectId), eb('project_id', 'is', null)]),
+    )
     .orderBy(sql`project_id is null`)
     .executeTakeFirst()
   if (!row) fail('DR201', { kind: 'secret', key: input.name })

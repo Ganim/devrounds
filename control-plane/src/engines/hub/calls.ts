@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value'
 import type { Kysely } from 'kysely'
 import type { Database, HubCallOutcome } from '../../db/schema.ts'
 import { DevRoundsError, fail } from '../../errors/error.ts'
-import { run, type TenantCtx } from '../../planning/resolve.ts'
+import { type Ctx, findProject, run, type TenantCtx } from '../../planning/resolve.ts'
 import { toolRefusal } from '../../policy/hub.ts'
 import { requireRunId } from '../../runs/view.ts'
 import { NO_REDACTION, type Redactor, type Resolved, redactor } from '../../secrets/redact.ts'
@@ -42,6 +42,26 @@ export function listToolsFor(caller: HubCaller): ListedTool[] {
   return listed
 }
 
+/**
+ * The caller of a human member's read from the web (POST /api/hub/reads): the issue-tracker page. Human only (DR453):
+ * an agent's tool calls go through its run's hub token and job type policy, never around them. The scope names every
+ * family at max risk read, and callTool refuses any non-read tool to a caller without a run (DR404), so the page can
+ * read what the tenant's providers reach but never write through them. `project` picks the project's secret over the
+ * tenant-wide one, as a run of that project would; without it only tenant-wide secrets resolve.
+ */
+export async function memberReadCaller(ctx: Ctx, project: string | undefined): Promise<HubCaller> {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: 'read a provider from the web' })
+  return run(ctx, async (trx) => ({
+    tenantId: ctx.tenantId,
+    runId: null,
+    projectId: project === undefined ? null : (await findProject(trx, project)).id,
+    taskId: null,
+    memberId: ctx.actor.id,
+    machineId: null,
+    scope: { families: listHubProviders().map((p) => p.manifest.id), maxRisk: 'read', allowPublish: [] },
+  }))
+}
+
 function redactJson<T>(value: T, redact: Redactor): T {
   if (redact === NO_REDACTION) return value
   return JSON.parse(redact(JSON.stringify(value) ?? 'null')) as T
@@ -71,6 +91,8 @@ export async function callTool(
     if (!found) fail('DR201', { kind: 'hub tool', key: toolName })
     const { provider, tool } = found
     const id = provider.manifest.id
+    // A member's read from the web (no run): read tools only, whatever the scope says.
+    if (caller.runId === null && tool.risk !== 'read') fail('DR404', { tool: toolName, risk: tool.risk })
     const refusal = toolRefusal(caller.scope, tool)
     if (refusal !== null) fail('DR455', { tool: toolName, reason: refusal })
     const wrong = Value.Errors(tool.input, args).First()
@@ -174,10 +196,11 @@ async function audit(db: Kysely<Database>, caller: HubCaller, row: AuditRow): Pr
 export type HubCallView = {
   id: string
   at: string
-  run: string
+  // Null with machine for a member's read from the web (memberReadCaller).
+  run: string | null
   task: string | null
   member: string
-  machine: string
+  machine: string | null
   provider: string | null
   tool: string
   risk: string | null
@@ -189,16 +212,16 @@ export type HubCallView = {
   errorData: Record<string, unknown> | null
 }
 
-export type HubCallFilter = { run?: string; task?: string; tool?: string; limit: number }
+export type HubCallFilter = { run?: string; task?: string; tool?: string; outcome?: HubCallOutcome; limit: number }
 
-/** The tenant's hub calls, newest first, by run, task key or tool; for `devrounds hub calls` and the run page. */
+/** The tenant's hub calls, newest first, by run, task key, tool or outcome; for `devrounds hub calls` and the audit page. */
 export function listHubCalls(ctx: TenantCtx, filter: HubCallFilter): Promise<HubCallView[]> {
   if (filter.run !== undefined) requireRunId(filter.run)
   return run(ctx, async (trx) => {
     const rows = await trx
       .selectFrom('hub_calls as c')
       .innerJoin('members as m', 'm.id', 'c.member_id')
-      .innerJoin('machines as h', 'h.id', 'c.machine_id')
+      .leftJoin('machines as h', 'h.id', 'c.machine_id')
       .leftJoin('tasks as t', 't.id', 'c.task_id')
       .select([
         'c.id',
@@ -220,6 +243,7 @@ export function listHubCalls(ctx: TenantCtx, filter: HubCallFilter): Promise<Hub
       .$if(filter.run !== undefined, (q) => q.where('c.run_id', '=', filter.run as string))
       .$if(filter.task !== undefined, (q) => q.where('t.key', '=', filter.task as string))
       .$if(filter.tool !== undefined, (q) => q.where('c.tool', '=', filter.tool as string))
+      .$if(filter.outcome !== undefined, (q) => q.where('c.outcome', '=', filter.outcome as HubCallOutcome))
       .orderBy('c.at', 'desc')
       .orderBy('c.id', 'desc')
       .limit(filter.limit)

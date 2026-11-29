@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import { bearer } from '../auth/tokens.ts'
 import type { Database } from '../db/schema.ts'
-import { callTool, listHubCalls, listToolsFor } from '../engines/hub/calls.ts'
+import { callTool, listHubCalls, listToolsFor, memberReadCaller } from '../engines/hub/calls.ts'
 import { type HubCaller, resolveHubCaller } from '../engines/hub/tokens.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -13,10 +13,12 @@ import { authenticateMembers, memberCtx } from './members.ts'
 // - the machine's hub process (hub/server.ts): `Authorization: Bearer <its own run's hub token>` plus
 //   RUN_TOKEN_HEADER with the calling run's token; both must be live on one machine (DR454). No member token works
 //   here and no hub token works on a member route.
-// - members: the audit of calls, read-only.
+// - members: the audit of calls, and a human member's read of a provider from the web (POST /reads, the issue-tracker
+//   page): read tools only, audited like a run's call with no run and no machine (calls.ts memberReadCaller).
 //
 // POST /calls takes no Idempotency-Key: the caller is a run, not a member, MCP has no such key, and a stored replay
-// would keep a tool's answer for 24 h. A retried tool call is the agent's decision, and each one is audited.
+// would keep a tool's answer for 24 h. A retried tool call is the agent's decision, and each one is audited. POST /reads
+// takes none for the same reasons: it changes nothing, and a stored replay would serve a stale answer.
 
 export const RUN_TOKEN_HEADER = 'x-devrounds-run-token'
 
@@ -59,7 +61,7 @@ const hubSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }>
   )
 }
 
-const memberSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (app, { db }) => {
+const memberSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (app, { db, vault }) => {
   authenticateMembers(app, db)
 
   app.get(
@@ -71,6 +73,7 @@ const memberSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (a
             run: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
             task: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
             tool: Type.Optional(ToolName),
+            outcome: Type.Optional(Type.Union([Type.Literal('ok'), Type.Literal('error'), Type.Literal('refused')])),
             limit: Type.Integer({ minimum: 1, maximum: 500, default: 100 }),
           },
           { additionalProperties: false },
@@ -79,11 +82,31 @@ const memberSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (a
     },
     async (request) => ({ calls: await listHubCalls(memberCtx(db, request), request.query) }),
   )
+
+  app.post(
+    '/reads',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            tool: ToolName,
+            args: Type.Optional(Type.Object({}, { additionalProperties: true })),
+            project: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    async (request) => {
+      const caller = await memberReadCaller(memberCtx(db, request), request.body.project)
+      return { result: await callTool(db, vault, caller, request.body.tool, request.body.args ?? {}) }
+    },
+  )
 }
 
 export const hubRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (app, opts) => {
-  // GET /calls is the members'; GET /tools and POST /calls are the hub's.
-  await app.register(memberSide, { db: opts.db })
+  // GET /calls and POST /reads are the members'; GET /tools and POST /calls are the hub's.
+  await app.register(memberSide, { db: opts.db, vault: opts.vault })
   // Not `opts` itself: it carries this plugin's prefix, which the child would add a second time.
   await app.register(hubSide, { db: opts.db, vault: opts.vault })
 }

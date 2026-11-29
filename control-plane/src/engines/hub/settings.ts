@@ -34,6 +34,12 @@ export type ProviderView = {
   capabilities: string[]
   enabled: boolean
   config: Record<string, unknown>
+  // The settings a tenant may give (the configSchema's properties) and the values used when none is stored, so the
+  // integrations page draws one field per setting and sends back only what differs from the default.
+  configFields: string[]
+  defaults: Record<string, unknown>
+  // The vault secret names the manifest declares; a human sets each and grants it to the provider.
+  secrets: string[]
   // What a call would still lack: the manifest secrets with no live value or no grant to the provider, and the
   // provider's own notReady reason.
   missingSecrets: string[]
@@ -74,6 +80,9 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
         capabilities: manifest.capabilities,
         enabled: settings.enabled,
         config: settings.config,
+        configFields: Object.keys(provider.configSchema.properties),
+        defaults: provider.defaults,
+        secrets,
         missingSecrets: await missingProviderSecrets(trx, manifest.id, secrets, projectId),
         notReady: provider.notReady?.(settings.config) ?? null,
         tools: provider.tools.map(({ name, risk, description }) => ({ name, risk, description })),

@@ -1003,9 +1003,9 @@ const hubCommands: Spec[] = [
       const body: string[] = []
       for (const c of calls) {
         const why = c.errorCode === null ? '' : ` ${c.errorCode}`
-        body.push(
-          fmt`${c.at}  ${c.tool} ${c.outcome}${why} · ${c.durationMs} ms · run ${c.run} · task ${c.task ?? '-'}`,
-        )
+        // No run: a member's read from the web (POST /api/hub/reads).
+        const by = c.run === null ? `member ${c.member} (web)` : `run ${c.run}`
+        body.push(fmt`${c.at}  ${c.tool} ${c.outcome}${why} · ${c.durationMs} ms · ${by} · task ${c.task ?? '-'}`)
         for (const r of c.requests) body.push(fmt`  ${r.method} ${r.url} ${r.status ?? 'no answer'} ${r.ms} ms`)
       }
       return { failures: [], body: body.length > 0 ? body : ['no hub calls'], next: 'devrounds provider list' }

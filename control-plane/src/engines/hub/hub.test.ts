@@ -17,12 +17,14 @@ import { grantSecret, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
+import { callTool, listHubCalls, memberReadCaller } from './calls.ts'
 import { setProvider } from './settings.ts'
 import { mintHubToken } from './tokens.ts'
 
 // The hub end to end: a run's agent calls the machine's hub over MCP, the hub forwards to the control plane, the
 // control plane calls a fake tracker API with the vault value. The machine side (hub process, run env) never holds
-// the credential, and the audit never holds a value.
+// the credential, and the audit never holds a value. A human's read from the web (the issues page) takes the same path
+// from callTool on, with no run.
 
 const CANARY = 'dr-canary-hub-5c1e9a0b7d3f'
 const tenantWide = { project: null, environment: 'default' }
@@ -191,4 +193,47 @@ test('publish-external needs a human-set allow_publish; an agent cannot raise it
   await assert.rejects(putJobType(agent, 'alpha', raised), (err: unknown) => {
     return err instanceof DevRoundsError && err.code === 'DR453' && String(err.data.action).includes('allow_publish')
   })
+})
+
+test('a human reads the tracker from the web with read tools only; an agent cannot, and the audit has no run', async () => {
+  const { tenant, human, calls } = await setup()
+  const caller = await memberReadCaller(human, 'alpha')
+  assert.deepEqual(await callTool(t.db, vault, caller, 'linear_get_issue', { id: 'ENG-9' }), {
+    id: 'i-1',
+    identifier: 'ENG-9',
+    title: 'Fix it',
+    labels: ['bug'],
+  })
+  await assert.rejects(
+    callTool(t.db, vault, caller, 'linear_save_issue', { id: 'ENG-9', title: 'x' }),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR404',
+  )
+  const agent: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.agent.id, kind: 'agent' } }
+  await assert.rejects(
+    memberReadCaller(agent, 'alpha'),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR453',
+  )
+
+  const rows = await calls()
+  assert.deepEqual(
+    rows.map((row) => [row.tool, row.outcome, row.error_code, row.run_id, row.machine_id, row.member_id]),
+    [
+      ['linear_get_issue', 'ok', null, null, null, tenant.human.id],
+      // Refused before any secret is read or any request leaves.
+      ['linear_save_issue', 'refused', 'DR404', null, null, tenant.human.id],
+    ],
+  )
+  assert.ok(!JSON.stringify(rows).includes(CANARY))
+  const listed = await listHubCalls(human, { limit: 10 })
+  assert.deepEqual(
+    listed.map((c) => [c.tool, c.run, c.machine, c.member]),
+    [
+      ['linear_save_issue', null, null, 'human'],
+      ['linear_get_issue', null, null, 'human'],
+    ],
+  )
+  assert.deepEqual(
+    (await listHubCalls(human, { outcome: 'refused', limit: 10 })).map((c) => c.tool),
+    ['linear_save_issue'],
+  )
 })

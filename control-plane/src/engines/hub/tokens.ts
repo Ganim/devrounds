@@ -48,14 +48,18 @@ export async function mintHubToken(
   return token
 }
 
-/** Who is calling: the client run, its task and member, the machine both runs are on, and what its token allows. */
+/**
+ * Who is calling: the client run, its task and member, the machine both runs are on, and what its token allows. A
+ * human member reading from the web (calls.ts memberReadCaller) has no run and no machine: `runId` and `machineId`
+ * are null, and its project is the page's, or none for the tenant-wide secrets only.
+ */
 export type HubCaller = {
   tenantId: string
-  runId: string
-  projectId: string
+  runId: string | null
+  projectId: string | null
   taskId: string | null
   memberId: string
-  machineId: string
+  machineId: string | null
   scope: HubScope
 }
 

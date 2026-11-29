@@ -16,8 +16,9 @@ type Subscriber = { tenantId: string; projectId: string; send(message: LiveMessa
 
 // Machine rows move with every report and Hello (machines/service.ts), every few seconds per machine; the machines
 // page needs no more than one refetch per machine per 5 s (P5 design call 5). Trailing, so the last change is never
-// dropped.
-const THROTTLE_MS: Record<string, number> = { machine: 5000 }
+// dropped. `hub` (hub calls and secret uses, 0039_hub_member_reads.ts) comes once per tool call of a busy agent run;
+// the audit page needs no more than one refetch per 5 s either.
+const THROTTLE_MS: Record<string, number> = { machine: 5000, hub: 5000 }
 
 /**
  * Fans the `devrounds_live` NOTIFYs out to the SSE streams of this process (api/live-routes.ts). The channel is

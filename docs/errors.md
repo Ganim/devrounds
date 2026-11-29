@@ -282,6 +282,14 @@ Secret {name} is not granted to {subject}.
 
 Ask a human member to grant it (`devrounds secret grant {name} --job-type <key>`), or remove the secret from what {subject} declares.
 
+## DR404
+
+Tool {tool} has risk {risk}; a member reads providers from the web with read tools only.
+
+### Fix
+
+Writes to a provider go through a run whose job type `hub` block allows them; start one with `devrounds run start <jobType>`.
+
 ## DR450
 
 Pairing code is invalid, expired or already used.
