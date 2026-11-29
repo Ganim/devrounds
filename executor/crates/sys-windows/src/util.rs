@@ -6,6 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::core::HRESULT;
 
 /// A NUL-terminated UTF-16 copy for Win32 string parameters. A NUL inside
 /// `text` is refused: Win32 would silently stop reading there.
@@ -43,6 +44,18 @@ pub(crate) fn until_nul(field: &[u16]) -> &[u16] {
         .position(|&unit| unit == 0)
         .unwrap_or(field.len());
     &field[..len]
+}
+
+/// An error for a failed `HRESULT`. One that wraps a Win32 code
+/// (`HRESULT_FROM_WIN32`, facility 7: `0x8007xxxx`) becomes that code, so
+/// callers can still tell `NotFound` or `PermissionDenied`; any other HRESULT
+/// is not a Win32 code and never goes through `io::Error::from_raw_os_error`.
+pub(crate) fn hresult_error(result: HRESULT) -> io::Error {
+    let code = result.cast_unsigned();
+    if code & 0xFFFF_0000 == 0x8007_0000 {
+        return win32_error(code & 0xFFFF);
+    }
+    io::Error::other(format!("HRESULT {result:#x}"))
 }
 
 /// The error `code` (a Win32 error) as an `io::Error`.

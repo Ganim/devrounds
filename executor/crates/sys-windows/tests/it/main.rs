@@ -2,6 +2,7 @@
 //! directories and registry keys, and short-lived children.
 #![cfg(windows)]
 
+mod conpty;
 mod console;
 mod file;
 mod job;

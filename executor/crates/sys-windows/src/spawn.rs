@@ -1,6 +1,6 @@
 //! Process creation: one `CreateProcessW` primitive that passes exactly the
-//! handles a child should inherit, can start it inside a job from its first
-//! instruction, and keeps its handle so the PID cannot
+//! handles a child should inherit, can start it inside a job or a pseudo
+//! console from its first instruction, and keeps its handle so the PID cannot
 //! be reused while the caller tracks it.
 
 use std::cmp::Ordering;
@@ -16,16 +16,19 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
 };
+use windows_sys::Win32::System::Console::HPCON;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetProcessId,
     InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
 };
 
+use crate::conpty::PseudoConsole;
 use crate::job::Job;
 use crate::proc::{creation_time, exit_code_of, has_exited, wait_handle};
 use crate::util::{owned, raw, wide};
@@ -86,6 +89,9 @@ pub enum Stdio<'a> {
         /// Standard error.
         stderr: Stream<'a>,
     },
+    /// The pseudo console's input and output; the child gets no standard
+    /// handles of its own, so it uses the console's.
+    PseudoConsole(&'a PseudoConsole),
 }
 
 /// Creation flags beyond the ones every spawn sets
@@ -160,6 +166,10 @@ pub struct Spawn<'a> {
 /// every spawn in the process. Handles are never inherited without a handle
 /// list.
 ///
+/// With a pseudo console the standard handle fields are set to null with
+/// `STARTF_USESTDHANDLES`; otherwise the child would write to this process's
+/// redirected output instead of the console.
+///
 /// If the child's creation time cannot be read, the child is terminated,
 /// since it could not be tracked or stopped safely.
 pub fn spawn(spec: &Spawn<'_>) -> io::Result<Child> {
@@ -180,18 +190,32 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<Child> {
             "INVALID_HANDLE_VALUE cannot be inherited",
         ));
     }
-    let Stdio::Handles {
-        stdin,
-        stdout,
-        stderr,
-    } = spec.stdio;
-    let streams = [stdin.or_null(), stdout.or_null(), stderr.or_null()];
+    let stdio = match spec.stdio {
+        Stdio::Handles {
+            stdin,
+            stdout,
+            stderr,
+        } => Stdio::Handles {
+            stdin: stdin.or_null(),
+            stdout: stdout.or_null(),
+            stderr: stderr.or_null(),
+        },
+        console @ Stdio::PseudoConsole(_) => console,
+    };
 
     // Sources of inherited handles, in the order std slots then extras.
-    let null = if streams.iter().any(|stream| matches!(stream, Stream::Null)) {
-        Some(File::options().read(true).write(true).open("NUL")?)
-    } else {
-        None
+    let null = match stdio {
+        Stdio::Handles {
+            stdin,
+            stdout,
+            stderr,
+        } if [stdin, stdout, stderr]
+            .iter()
+            .any(|stream| matches!(stream, Stream::Null)) =>
+        {
+            Some(File::options().read(true).write(true).open("NUL")?)
+        }
+        _ => None,
     };
     let source = |stream: Stream<'_>| -> HANDLE {
         match (stream, &null) {
@@ -201,8 +225,15 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<Child> {
             (Stream::Null, None) => ptr::null_mut(),
         }
     };
-    let std_sources = streams.map(source);
-    let mut sources: Vec<HANDLE> = std_sources.to_vec();
+    let std_sources = match stdio {
+        Stdio::Handles {
+            stdin,
+            stdout,
+            stderr,
+        } => Some([source(stdin), source(stdout), source(stderr)]),
+        Stdio::PseudoConsole(_) => None,
+    };
+    let mut sources: Vec<HANDLE> = std_sources.into_iter().flatten().collect();
     sources.extend(spec.inherit.iter().map(|handle| handle.as_raw_handle()));
 
     // One duplicate per distinct source, so a pipe passed as both stdout and
@@ -225,15 +256,29 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<Child> {
             .map_or(ptr::null_mut(), |index| list[index])
     };
 
+    let pseudo_console = match stdio {
+        Stdio::PseudoConsole(console) => Some(console.raw()),
+        Stdio::Handles { .. } => None,
+    };
     let job = spec.job.map(Job::raw);
-    let count = u32::from(!list.is_empty()) + u32::from(job.is_some());
+    let count = u32::from(!list.is_empty())
+        + u32::from(pseudo_console.is_some())
+        + u32::from(job.is_some());
     let mut attributes = AttributeList::new(count)?;
-    // `list` and `job` outlive the list's use below.
+    // `list`, `pseudo_console` and `job` outlive the list's use below.
     if !list.is_empty() {
         attributes.update(
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
             list.as_ptr().cast(),
             size_of_val(list.as_slice()),
+        )?;
+    }
+    if let Some(console) = pseudo_console {
+        // The attribute's value is the HPCON itself, not a pointer to it.
+        attributes.update(
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+            console as *const c_void,
+            size_of::<HPCON>(),
         )?;
     }
     if let Some(job) = &job {
@@ -247,10 +292,11 @@ pub fn spawn(spec: &Spawn<'_>) -> io::Result<Child> {
     let mut info = STARTUPINFOEXW::default();
     info.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    let [stdin, stdout, stderr] = std_sources;
-    info.StartupInfo.hStdInput = duplicate_of(stdin);
-    info.StartupInfo.hStdOutput = duplicate_of(stdout);
-    info.StartupInfo.hStdError = duplicate_of(stderr);
+    if let Some([stdin, stdout, stderr]) = std_sources {
+        info.StartupInfo.hStdInput = duplicate_of(stdin);
+        info.StartupInfo.hStdOutput = duplicate_of(stdout);
+        info.StartupInfo.hStdError = duplicate_of(stderr);
+    }
     info.lpAttributeList = attributes.as_mut_ptr();
     let flags = CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | spec.flags.bits();
     let mut process = PROCESS_INFORMATION::default();

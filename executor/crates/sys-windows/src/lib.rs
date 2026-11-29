@@ -1,7 +1,7 @@
 //! Safe wrappers over the Win32 calls the DevRounds executor needs on Windows:
-//! security identifiers and descriptors, private directories, the process
-//! table, job objects, process creation, consoles, windows, file identity and
-//! the computer name.
+//! security identifiers and descriptors, private directories, named pipes, the
+//! process table, job objects, process creation, consoles and pseudo consoles,
+//! windows, file identity and the computer name.
 //!
 //! The wrappers hold no policy and produce no user-facing text; the crates that
 //! call them decide what a result means. Every call blocks, so async callers use
@@ -24,6 +24,8 @@
 #![deny(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+#[allow(unsafe_code)]
+pub mod conpty;
 #[allow(unsafe_code)]
 pub mod console;
 #[allow(unsafe_code)]

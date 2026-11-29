@@ -374,6 +374,21 @@ pub fn mode(handle: impl AsHandle) -> io::Result<u32> {
     Ok(mode)
 }
 
+/// The visible window of the console screen buffer `handle`, as columns and
+/// rows. Fails for handles that are not a console screen buffer.
+pub fn window_size(handle: impl AsHandle) -> io::Result<(u16, u16)> {
+    let mut info = win::CONSOLE_SCREEN_BUFFER_INFO::default();
+    // SAFETY: the handle is borrowed for the call and `info` is writable.
+    if unsafe { win::GetConsoleScreenBufferInfo(handle.as_handle().as_raw_handle(), &raw mut info) }
+        == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let window = info.srWindow;
+    let span = |from: i16, to: i16| u16::try_from(i32::from(to) - i32::from(from) + 1).unwrap_or(1);
+    Ok((span(window.Left, window.Right), span(window.Top, window.Bottom)))
+}
+
 /// Sets the console mode of `handle`. Fails for handles that are not a
 /// console buffer and for flags the console host does not know.
 pub fn set_mode(handle: impl AsHandle, mode: u32) -> io::Result<()> {

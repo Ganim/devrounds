@@ -13,6 +13,8 @@ use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHand
 use std::ptr;
 use std::time::{Duration, Instant};
 
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY,
     ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetHandleInformation, HANDLE,
@@ -209,7 +211,32 @@ pub fn connect(name: &str, timeout: Duration) -> io::Result<PipeStream> {
     }
 }
 
-fn pipe_path(name: &str) -> String {
+/// One instance of `\\.\pipe\<name>` for tokio. Its handle is overlapped, so one
+/// task can read while another writes; a synchronous pipe handle runs one
+/// operation at a time. Same access as [`PipeListener`]: only the current
+/// user, no remote clients. `first` fails when the name exists already
+/// (another process holds it); a server creates the next instance before it
+/// hands out a connected one, so the name stays held. Must be called inside a
+/// tokio runtime; it does not block.
+pub fn private_async_server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    let user = token::current_user()?;
+    let attributes = SecurityAttributes::new(SecurityDescriptor::from_sddl(&format!(
+        "D:P(A;;GA;;;{user})"
+    ))?);
+    let mut options = ServerOptions::new();
+    options.first_pipe_instance(first).reject_remote_clients(true);
+    // SAFETY: `attributes` is a valid SECURITY_ATTRIBUTES that outlives the
+    // call, which only reads it.
+    unsafe {
+        options.create_with_security_attributes_raw(
+            pipe_path(name),
+            attributes.as_ptr().cast_mut().cast(),
+        )
+    }
+}
+
+/// The path of pipe `name`, for clients that open it themselves.
+pub fn pipe_path(name: &str) -> String {
     format!(r"\\.\pipe\{name}")
 }
 
