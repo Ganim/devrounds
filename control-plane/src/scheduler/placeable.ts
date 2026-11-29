@@ -107,6 +107,7 @@ export async function unplacedReasons(
         sql<string | null>`coalesce(j.machine_id, r.pinned_machine_id)`.as('pin'),
         'm.name as pin_name',
         sql<boolean>`jt.agent is not null and public.run_over_budget(r.id)`.as('over_budget'),
+        sql<boolean>`coalesce(jt.agent ->> 'model_batch', 'false') = 'true'`.as('batched'),
       ])
       .where('r.id', 'in', runIds)
       .where('r.state', '=', 'queued')
@@ -134,6 +135,8 @@ export async function unplacedReasons(
         reasons.set(row.id, { reason: 'budget' })
         continue
       }
+      // No machine ever takes it: the next model batch tick sends it (engines/agent-runtime/batches.ts).
+      if (row.batched) continue
       const candidates = row.pin === null ? machines : machines.filter((m) => m.machineId === row.pin)
       if (candidates.length === 0) {
         reasons.set(

@@ -1,6 +1,6 @@
 import type { RunState } from '../../db/schema.ts'
 import { fail } from '../../errors/error.ts'
-import { findProject, run, type TenantCtx } from '../../planning/resolve.ts'
+import { findProject, run, type TenantCtx, type Trx } from '../../planning/resolve.ts'
 import { requireRunId } from '../../runs/view.ts'
 import type { Redactor } from '../../secrets/redact.ts'
 import { runRedactor } from '../../secrets/service.ts'
@@ -61,20 +61,36 @@ export function reportResult(
       fail('DR101', { path: '/label', reason: "the run's job type does not take a reported result" })
     }
     if (!REPORTABLE.has(row.state)) fail('DR351', { run: runId, state: row.state })
-    const redact = await runRedactor({ ...ctx, trx }, vault, runId)
-    // A redacted label matches no done or park label, so a run that reports a secret as its label does not finish.
-    const result = { label: redact(reported.label), data: redactData(reported.data, redact) as Record<string, unknown> }
-    const data = JSON.stringify(result.data)
-    if (Buffer.byteLength(data) > RESULT_DATA_MAX) {
-      fail('DR101', { path: '/data', reason: `is over ${RESULT_DATA_MAX} bytes as JSON` })
-    }
-    const inserted = await trx
-      .insertInto('run_results')
-      .values({ tenant_id: ctx.tenantId, run_id: runId, label: result.label, data, reported_by: ctx.actor.id })
-      .onConflict((oc) => oc.column('run_id').doNothing())
-      .returning(['at'])
-      .executeTakeFirst()
-    if (!inserted) fail('DR353', { run: runId })
-    return { ...result, reportedBy: ctx.actor.id, at: inserted.at }
+    return storeRunResult(trx, ctx.tenantId, vault, runId, reported, ctx.actor.id)
   })
+}
+
+/**
+ * Writes run `runId`'s result inside `trx`, with the run's secret values redacted from the label and every string of
+ * the data (runRedactor): a reported one (reportResult, `reportedBy` its member) and a model batch's answer
+ * (batches.ts, `reportedBy` null). DR101 for data past 64 KiB, DR353 when the run already has a result.
+ */
+export async function storeRunResult(
+  trx: Trx,
+  tenantId: string,
+  vault: Vault,
+  runId: string,
+  reported: RunResult,
+  reportedBy: string | null,
+): Promise<RunResultView> {
+  const redact = await runRedactor({ db: trx, tenantId, trx }, vault, runId)
+  // A redacted label matches no done or park label, so a run that reports a secret as its label does not finish.
+  const result = { label: redact(reported.label), data: redactData(reported.data, redact) as Record<string, unknown> }
+  const data = JSON.stringify(result.data)
+  if (Buffer.byteLength(data) > RESULT_DATA_MAX) {
+    fail('DR101', { path: '/data', reason: `is over ${RESULT_DATA_MAX} bytes as JSON` })
+  }
+  const inserted = await trx
+    .insertInto('run_results')
+    .values({ tenant_id: tenantId, run_id: runId, label: result.label, data, reported_by: reportedBy })
+    .onConflict((oc) => oc.column('run_id').doNothing())
+    .returning(['at'])
+    .executeTakeFirst()
+  if (!inserted) fail('DR353', { run: runId })
+  return { ...result, reportedBy, at: inserted.at }
 }

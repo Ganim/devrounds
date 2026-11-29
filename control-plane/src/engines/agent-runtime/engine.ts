@@ -110,8 +110,8 @@ function eventData(event: AgentEvent, keepText: boolean): Record<string, unknown
 
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? 'null')
 
-// `text` cut until it serializes within `max` bytes: escapes can make JSON several times longer than the text.
-function fitText(text: string, max: number): string {
+/** `text` cut until it serializes within `max` bytes: escapes can make JSON several times longer than the text. */
+export function fitText(text: string, max: number): string {
   let fitted = text
   while (jsonBytes(fitted) > max) fitted = fitted.slice(0, Math.floor(fitted.length * (max / jsonBytes(fitted)) * 0.9))
   return fitted

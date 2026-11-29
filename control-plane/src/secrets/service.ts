@@ -639,3 +639,28 @@ export async function missingProviderSecrets(
   }
   return missing
 }
+
+/**
+ * The current value of vault secret `name` among those run `runId` used, or null when it used none of that name or
+ * the secret is gone. For the control plane's own use of a run's secret after its dispatch: a model batch polls its
+ * provider with the credential its runs resolved (engines/agent-runtime/batches.ts). A rotation since the use gives
+ * the new value, as the old one may no longer be valid; no new use row is written, the resolution already made one.
+ */
+export async function runSecretValue(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  runId: string,
+  name: string,
+): Promise<string | null> {
+  const row = await trx
+    .selectFrom('secret_uses as u')
+    .innerJoin('secrets as s', 's.id', 'u.secret_id')
+    .select(SECRET_COLUMNS.map((column) => `s.${column}` as const))
+    .where('u.run_id', '=', runId)
+    .where('s.name', '=', name)
+    .where('s.deleted_at', 'is', null)
+    .limit(1)
+    .executeTakeFirst()
+  return row ? (await decrypt(trx, vault, tenantId, row)).toString('utf8') : null
+}

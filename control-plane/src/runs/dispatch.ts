@@ -9,7 +9,7 @@ import { findAgentRuntime } from '../engines/registry.ts'
 import { environmentOffer, type JobTypeEnvironment } from '../environments/index.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
-import type { ControlPlaneMessage } from '../executor/protocol.ts'
+import type { AgentSessionSpec, ControlPlaneMessage } from '../executor/protocol.ts'
 import { type JobTypeHub, type JobTypeSecret, RESERVED_VARS, sameEnvName, secretEnvName } from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
@@ -123,7 +123,7 @@ function offerOf(
 export type DispatchContext = { vault: Vault; features: readonly string[] }
 
 // Why the run cannot be offered, as the failure it ends with; never a value.
-type Refusal = { failureClass: 'environment' | 'infra'; summary: string }
+export type Refusal = { failureClass: 'environment' | 'infra'; summary: string }
 
 const NO_SECRET_ENV = 'its executor does not speak secret-env; update the executor on this machine'
 
@@ -291,6 +291,38 @@ async function dispatchSecrets(
   return 'summary' in hub ? hub : { env: [...secrets.env, ...hub] }
 }
 
+/** What a model batch sends for one run: its session as an Offer would carry it, and the model credential's value. */
+export type BatchLaunch = { provider: string; spec: AgentSessionSpec; credential: string }
+
+/**
+ * The launch of queued run `runId` of a `model_batch` job type (engines/agent-runtime/batches.ts), inside the
+ * transaction that puts it in a batch, or why it cannot go. The control plane holds the credential itself, so the
+ * secrets resolve as for an executor that speaks secret-env: the same grants, the same secret_uses rows, which also
+ * make the run's redactor (runRedactor) for its answer.
+ */
+export async function batchLaunch(
+  trx: Trx,
+  tenantId: string,
+  runId: string,
+  vault: Vault,
+): Promise<BatchLaunch | Refusal> {
+  const row = await offerRows(trx).where('runs.id', '=', runId).executeTakeFirstOrThrow()
+  const agent = await agentCommand(trx, row)
+  const session = agent?.session
+  if (!session?.credential_env) {
+    return {
+      failureClass: 'environment',
+      summary: "the job type's agent runtime has no model credential to batch with",
+    }
+  }
+  const secrets = await secretEnvOf(trx, tenantId, row, agent, { vault, features: ['secret-env'] })
+  if ('summary' in secrets) return secrets
+  const name = session.credential_env
+  const credential = secrets.env.find((secret) => sameEnvName(secret.name, name))
+  if (!credential) return credentialRefusal(agent, secrets.env) as Refusal
+  return { provider: session.client, spec: session, credential: credential.value }
+}
+
 /**
  * The Offer of a run the scheduler just claimed (scheduler/claim.ts), inside the claim's transaction, with the
  * memory need the claim reserved. With telemetry on, the run.dispatch span is exported here and its trace and span
@@ -385,6 +417,7 @@ export const QUEUED_STOP_SUMMARY = 'stopped while queued; no machine ran it'
 export const OFFLINE_OFFER_STOP_SUMMARY = 'stopped while offered to an offline machine; withdrawn before it ran'
 export const REVOKED_OFFER_STOP_SUMMARY = 'stopped before it started on a revoked machine; withdrawn'
 export const UNANSWERED_OFFER_STOP_SUMMARY = 'stopped while offered, before its executor answered; withdrawn'
+export const MODEL_BATCH_STOP_SUMMARY = 'stopped while in a model batch; its answer, if one comes, is not used'
 
 /**
  * `changed`: every run the stop changed, the stopped one first, for the caller to wake their waiters. `sendTo`: the
@@ -404,7 +437,8 @@ export type PreparedStop =
  * offer the expiry (scheduler/expiry.ts) would requeue, so a lost Offer or a wedged executor cannot undo the stop. On a
  * revoked machine, whose executor never reports again, an offered or admitted run stops the same way, and a running
  * one fails with class infra here instead (failRevokedRuns; `ended`). An admitted or running run on an offline
- * machine answers DR350: its process may be alive, only its executor can stop it. An ended run has no Stop to send.
+ * machine answers DR350: its process may be alive, only its executor can stop it. An ended run has no Stop to send. A
+ * run in a model batch has no machine and stops at once too.
  */
 export async function prepareStop(
   ctx: TenantCtx,
@@ -417,9 +451,9 @@ export async function prepareStop(
     await loadRunView(trx, runId, projectKey)
     // Locked before the state is read, so a claim (which skips locked rows) or an executor event cannot move the run
     // while it is being stopped.
-    const { state, offer_accepted_at } = await trx
+    const { state, offer_accepted_at, model_batch_id } = await trx
       .selectFrom('runs')
-      .select(['state', 'offer_accepted_at'])
+      .select(['state', 'offer_accepted_at', 'model_batch_id'])
       .where('id', '=', runId)
       .forNoKeyUpdate()
       .executeTakeFirstOrThrow()
@@ -441,6 +475,8 @@ export async function prepareStop(
       return { view: await loadRunView(trx, runId), ended: true as const, changed }
     }
     if (state === 'queued') return cancel(QUEUED_STOP_SUMMARY, false)
+    // No process to stop: the request stays in the provider's batch, and its answer only records what it cost.
+    if (model_batch_id !== null) return cancel(MODEL_BATCH_STOP_SUMMARY, false)
     // Past queued, a claim has placed the run on a machine.
     const row = await trx
       .selectFrom('runs')

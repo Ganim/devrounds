@@ -472,6 +472,8 @@ export interface RunsTable {
   resumed_from_run_id: string | null
   pinned_machine_id: string | null
   parent_run_id: string | null
+  // The model batch the run went in (0038): running with no machine until its answer lands.
+  model_batch_id: string | null
 }
 
 export interface LearnedNeedsTable {
@@ -567,6 +569,24 @@ export interface AgentEventsTable {
   at: Timestamp
   kind: AgentEventKind
   data: Json
+}
+
+export type ModelBatchState = 'submitting' | 'in_progress' | 'ended' | 'failed'
+
+export interface ModelBatchesTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  provider: string
+  state: Generated<ModelBatchState>
+  external_id: string | null
+  requests: number
+  created_at: Timestamp
+  submitted_at: NullableTimestamp
+  expires_at: NullableTimestamp
+  next_poll_at: NullableTimestamp
+  ended_at: NullableTimestamp
+  error: string | null
 }
 
 export interface AgentBudgetsTable {
@@ -728,6 +748,7 @@ export interface Database {
   run_results: RunResultsTable
   agent_events: AgentEventsTable
   agent_budgets: AgentBudgetsTable
+  model_batches: ModelBatchesTable
   kek_data_keys: KekDataKeysTable
   secrets: SecretsTable
   secret_grants: SecretGrantsTable

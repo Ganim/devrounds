@@ -1,4 +1,5 @@
 import { type Static, type TSchema, Type } from '@sinclair/typebox'
+import type { AgentSessionSpec } from '../../executor/protocol.ts'
 import type { Issue } from '../../yaml-file.ts'
 import type { ProviderManifest } from '../manifest.ts'
 
@@ -56,6 +57,10 @@ export const AgentSchema = Type.Object(
     tools: Type.Optional(Type.Array(OneOf(...SESSION_TOOLS), { uniqueItems: true })),
     max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
     tool_timeout_s: Type.Optional(Type.Integer({ minimum: 1, maximum: 3600 })),
+    // A runtime with capability `model-batch` only: the runs go to the provider's asynchronous batch API, many runs
+    // in one request, from the control plane (batches.ts), never to an executor. One model reply per run, so no
+    // tools, and the answer is the result (text or json). Cheaper and slower: an answer can take up to a day.
+    model_batch: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 )
@@ -157,6 +162,48 @@ export type SessionRuntimeProvider = ProviderBase & {
   credentialEnv?: string
   // The model the client calls for this launch, when the job type names none or the provider maps its name.
   model(launch: AgentLaunch): string | undefined
+  // With capability `model-batch`: the client of the provider's batch API, holding the model credential. `baseUrl`
+  // replaces the provider's endpoint (tests).
+  batches?(o: { credential: string; baseUrl?: string }): ModelBatchClient
+}
+
+/** One request of a model batch: the run it answers and what a session of it would get. */
+export type BatchRequest = { runId: string; spec: AgentSessionSpec }
+
+/** How the model's one reply ended: its answer, its own cap (max tokens, context), a refusal or anything else. */
+export type BatchStop = 'end' | 'limit' | 'refused' | 'other'
+
+/** What a model batch gave one of its runs. `runId` is the request's; the batch's own order means nothing. */
+export type BatchAnswer = { runId: string } & (
+  | {
+      kind: 'answer'
+      stop: BatchStop
+      // The reply's text blocks, joined.
+      text: string
+      // The refusal category, or the provider's stop word for `other`.
+      detail: string | null
+      tokens: Tokens
+      // Null for a model the provider has no price for.
+      costUsd: number | null
+    }
+  // The provider could not answer it; `retryable` for an overload or a server error, not for a refused request.
+  | { kind: 'error'; retryable: boolean; reason: string; requestId: string | null }
+  // Never sent to the model: the batch expired or was canceled first. Nothing is billed.
+  | { kind: 'expired' }
+  | { kind: 'canceled' }
+)
+
+/**
+ * A provider's batch API. Calls that fail throw DR556 with `status` (the HTTP status, null without a response) in
+ * its data; the provider already retried what it retries.
+ */
+export type ModelBatchClient = {
+  // Why the request cannot go in a batch (a per-run cap the provider cannot bound for its model), or null.
+  refusal(request: BatchRequest): string | null
+  submit(requests: BatchRequest[]): Promise<{ id: string; expiresAt: Date | null }>
+  // Whether every request of the batch has its answer.
+  ended(id: string): Promise<boolean>
+  answers(id: string): AsyncIterable<BatchAnswer>
 }
 
 export type AgentRuntimeProvider = CliRuntimeProvider | SessionRuntimeProvider

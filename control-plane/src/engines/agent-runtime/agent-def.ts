@@ -44,5 +44,15 @@ export function findAgentIssue(file: AgentFile): Issue | null {
   if (provider.mode === 'cli' && sessionOnly !== undefined) {
     return { path: `/agent/${sessionOnly}`, reason: `only a session runtime takes it; ${file.runtime} brings its own` }
   }
+  if (file.model_batch === true) {
+    if (provider.mode !== 'session' || !provider.batches || !provider.manifest.capabilities.includes('model-batch')) {
+      return { path: '/agent/model_batch', reason: `${file.runtime} has no batch API` }
+    }
+    // A batch request is one model reply: no turn comes back for a tool result or a `devrounds run result` call.
+    if ((file.tools ?? []).length > 0) return { path: '/agent/tools', reason: 'a model batch run calls no tools' }
+    if (kind === 'reported') {
+      return { path: '/agent/result/kind', reason: "a model batch run's answer is its result: text or json" }
+    }
+  }
   return provider.checkAgent(agentWithDefaults(file))
 }
