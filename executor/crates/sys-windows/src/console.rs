@@ -386,7 +386,10 @@ pub fn window_size(handle: impl AsHandle) -> io::Result<(u16, u16)> {
     }
     let window = info.srWindow;
     let span = |from: i16, to: i16| u16::try_from(i32::from(to) - i32::from(from) + 1).unwrap_or(1);
-    Ok((span(window.Left, window.Right), span(window.Top, window.Bottom)))
+    Ok((
+        span(window.Left, window.Right),
+        span(window.Top, window.Bottom),
+    ))
 }
 
 /// Sets the console mode of `handle`. Fails for handles that are not a

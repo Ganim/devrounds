@@ -37,6 +37,19 @@ pub struct JobSpec {
     /// `program`, which then only names the run. Absent: a plain command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session: Option<AgentSession>,
+    /// Feature `pty`: the run is a terminal session. `program` runs in a
+    /// pseudo console that `devrounds-executor pty-host` holds as the run's
+    /// leader, and a viewer attaches to it through the control plane. Absent:
+    /// the run gets plain output files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pty: Option<PtySpec>,
+}
+
+/// A terminal session's pseudo console size at start, in character cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtySpec {
+    pub cols: u16,
+    pub rows: u16,
 }
 
 /// An agent session as the control plane's agent-runtime engine dispatches

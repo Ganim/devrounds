@@ -73,6 +73,23 @@ pub use runtime::Runtimes;
 pub use spawn::SpawnError;
 pub use unit::{ExitReport, StopOutcome, UnitHandles, WindowsUnit};
 
+/// The executable and command line that start `program` with `args` for a
+/// process with environment `env` in `cwd`, resolved and quoted as a unit's
+/// leader is. For `devrounds-executor pty-host`, which starts a terminal
+/// session's program itself, inside the run it leads. Reads the filesystem,
+/// so call it off async executor threads.
+pub fn resolve_command(
+    program: &str,
+    args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &std::path::Path,
+) -> std::io::Result<(PathBuf, std::ffi::OsString)> {
+    let system = devrounds_sys_windows::file::system_directory()?;
+    let command = command::build(program, args, env, cwd, &system, &Runtimes::default())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::NotFound, error.to_string()))?;
+    Ok((command.application, command.command_line))
+}
+
 /// Prepares the executor process for running units; call it once at startup,
 /// before the first spawn, as `devrounds-executor`'s `main` does.
 ///

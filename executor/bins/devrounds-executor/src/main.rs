@@ -7,7 +7,7 @@ use std::process::ExitCode;
 #[cfg(windows)]
 mod serve;
 
-const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run | supervise \
+const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run | supervise | attach <run> \
                      | service install [--unsigned]|uninstall | upgrade <binary> [--unsigned] | version";
 
 fn main() -> ExitCode {
@@ -69,6 +69,28 @@ fn main() -> ExitCode {
                 ),
                 Err(error) => fail(&error),
             },
+            _ => usage(),
+        },
+        // The leader of a terminal run, started by the run loop; it exits
+        // with the code of the program it hosts.
+        #[cfg(windows)]
+        Some(devrounds_pty::HOST_ARG) => match (args.next(), args.next()) {
+            (Some(spec), None) => match runtime() {
+                Ok(runtime) => {
+                    let code = runtime.block_on(devrounds_pty::host_main(spec.as_ref()));
+                    drop(runtime);
+                    std::process::exit(i32::from_ne_bytes(code.to_ne_bytes()))
+                }
+                Err(error) => fail(&error),
+            },
+            _ => usage(),
+        },
+        #[cfg(windows)]
+        Some("attach") => match (
+            args.next().and_then(|run| run.into_string().ok()),
+            args.next(),
+        ) {
+            (Some(run), None) => attach(&run),
             _ => usage(),
         },
         #[cfg(windows)]
@@ -340,6 +362,21 @@ fn runtime() -> Result<tokio::runtime::Runtime, devrounds_core::DrError> {
                 serde_json::json!({ "reason": format!("tokio runtime: {error}") }),
             )
         })
+}
+
+/// `attach <run>`: this console becomes the terminal of run `run` of this
+/// machine's executor until Ctrl-] detaches it.
+#[cfg(windows)]
+fn attach(run: &str) -> ExitCode {
+    let home = match devrounds_executor::config::executor_home() {
+        Ok(home) => home,
+        Err(error) => return fail(&error),
+    };
+    let pipe = devrounds_pty::pipe_name(&home.join("runs").join(run));
+    match runtime() {
+        Ok(runtime) => ExitCode::from(runtime.block_on(devrounds_pty::attach_main(&pipe))),
+        Err(error) => fail(&error),
+    }
 }
 
 #[cfg(windows)]

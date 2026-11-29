@@ -16,6 +16,7 @@ devrounds-executor = { path = "../../crates/executor" }
 
 [target.'cfg(windows)'.dependencies]
 devrounds-agent-session = { path = "../../crates/agent-session" }
+devrounds-pty = { path = "../../crates/pty" }
 devrounds-runner-windows = { path = "../../crates/runner-windows" }
 devrounds-core = { path = "../../crates/core" }
 devrounds-metrics-windows = { path = "../../crates/metrics-windows" }
@@ -27,3 +28,6 @@ tokio.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true

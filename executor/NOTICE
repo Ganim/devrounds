@@ -32,17 +32,18 @@ devrounds-core, from crates/core at e2e4f1cafda94805d6e447331980b83fcbab2e72
   RunIdentity (leader identity plus boot id).
 
 devrounds-sys-windows, from crates/sys-windows at e2e4f1cafda94805d6e447331980b83fcbab2e72
-  Removed cert, conpty, net, pipe, power, registry and shell_execute with their
+  Removed cert, net, pipe, power, registry and shell_execute with their
   tests and windows-sys features, the test-support feature and rcgen.
-  Removed Job::adopt_suspended (needed power), the Stdio::PseudoConsole spawn
-  path (needed conpty), security::kernel_object_owner and util::hresult_error,
+  Removed Job::adopt_suspended (needed power) and security::kernel_object_owner,
   which only the removed modules used, and the proc TCP table wrappers
   (listening_tcp, tcp_listeners, established_tcp) with the IpHelper and
   WinSock windows-sys features; only listening_ports used them. Window class
   and title are devrounds names. ProcessUsage has private_bytes
   (PrivateUsage); added usage::self_private_bytes and Job::peak_memory
   (PeakJobMemoryUsed) and Job::cpu_time (accounting TotalUserTime plus
-  TotalKernelTime).
+  TotalKernelTime). conpty, the Stdio::PseudoConsole spawn path and
+  util::hresult_error came back for terminal runs (P4-T08); added
+  handoff::private_async_server, console::window_size.
 
 devrounds-shell-windows, from crates/shell-windows at e2e4f1cafda94805d6e447331980b83fcbab2e72
   Removed exec_path_root, which started `git --exec-path` through
@@ -110,6 +111,10 @@ Partial copies and derived files (tracked by devlanes-sync.toml)
 
 devrounds-core/process-info, from crates/sys/src/lib.rs at e2e4f1cafda94805d6e447331980b83fcbab2e72
   ProcessInfo only.
+
+devrounds-pty/toggles, from crates/runner-windows/src/terminal.rs at e2e4f1cafda94805d6e447331980b83fcbab2e72
+  Toggles only, without the repaint marking (Sizing, the held ESC[?25l), which
+  only the daemon's screen model needs.
 
 devrounds-logs/log-line, from crates/proto/src/lib.rs at e2e4f1cafda94805d6e447331980b83fcbab2e72
   LogLine only, with its unit field renamed to run.

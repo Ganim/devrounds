@@ -10,7 +10,13 @@ use devrounds_protocol::{
 use serde_json::Value;
 
 /// Executor → control plane types; `Event` fixtures are named `Event.<kind>`.
-const CLIENT_TYPES: [&str; 3] = ["Hello", "MachineReport", "LogChunk"];
+const CLIENT_TYPES: [&str; 5] = [
+    "Hello",
+    "MachineReport",
+    "LogChunk",
+    "PtyOutput",
+    "PtyClosed",
+];
 const RUN_EVENT_KINDS: [&str; 8] = [
     "Admitted",
     "Delayed",
@@ -22,7 +28,17 @@ const RUN_EVENT_KINDS: [&str; 8] = [
     "Orphans",
 ];
 /// Control plane → executor types.
-const SERVER_TYPES: [&str; 5] = ["HelloAck", "Offer", "Stop", "Ack", "Resync"];
+const SERVER_TYPES: [&str; 9] = [
+    "HelloAck",
+    "Offer",
+    "Stop",
+    "Ack",
+    "Resync",
+    "PtyOpen",
+    "PtyInput",
+    "PtyResize",
+    "PtyClose",
+];
 
 fn fixtures() -> Vec<(String, String)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");

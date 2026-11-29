@@ -14,6 +14,7 @@ devrounds-core = { path = "../core" }
 devrounds-logs = { path = "../logs" }
 devrounds-metrics = { path = "../metrics" }
 devrounds-protocol = { path = "../protocol" }
+devrounds-pty = { path = "../pty" }
 devrounds-start-gate = { path = "../start-gate" }
 devrounds-store = { path = "../store" }
 futures-util.workspace = true

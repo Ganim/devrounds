@@ -47,6 +47,11 @@ upstream_path = "crates/sys/src/lib.rs"
 synced_commit = "e2e4f1cafda94805d6e447331980b83fcbab2e72"
 
 [[crate]]
+name = "devrounds-pty/toggles"
+upstream_path = "crates/runner-windows/src/terminal.rs"
+synced_commit = "e2e4f1cafda94805d6e447331980b83fcbab2e72"
+
+[[crate]]
 name = "devrounds-logs/log-line"
 upstream_path = "crates/proto/src/lib.rs"
 synced_commit = "e2e4f1cafda94805d6e447331980b83fcbab2e72"

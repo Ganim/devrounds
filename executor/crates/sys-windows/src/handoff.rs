@@ -224,7 +224,9 @@ pub fn private_async_server(name: &str, first: bool) -> io::Result<NamedPipeServ
         "D:P(A;;GA;;;{user})"
     ))?);
     let mut options = ServerOptions::new();
-    options.first_pipe_instance(first).reject_remote_clients(true);
+    options
+        .first_pipe_instance(first)
+        .reject_remote_clients(true);
     // SAFETY: `attributes` is a valid SECURITY_ATTRIBUTES that outlives the
     // call, which only reads it.
     unsafe {

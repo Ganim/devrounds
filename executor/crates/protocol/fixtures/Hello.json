@@ -16,7 +16,8 @@
     "secret-env",
     "adopt",
     "agent-session",
-    "memory-categories"
+    "memory-categories",
+    "pty"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41,

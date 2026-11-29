@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 14] = [
+pub const FEATURES: [&str; 15] = [
     "seq",
     "steps",
     "log-segments",
@@ -30,6 +30,7 @@ pub const FEATURES: [&str; 14] = [
     "adopt",
     "agent-session",
     "memory-categories",
+    "pty",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -49,6 +50,8 @@ pub enum ClientMessage {
     MachineReport(MachineReport),
     LogChunk(LogChunk),
     Event(Event),
+    PtyOutput(PtyOutput),
+    PtyClosed(PtyClosed),
     /// A type this build does not know, sent by a newer executor; the
     /// control plane ignores it.
     #[serde(other)]
@@ -65,6 +68,10 @@ pub enum ServerMessage {
     Stop(Stop),
     Ack(Ack),
     Resync(Resync),
+    PtyOpen(PtyOpen),
+    PtyInput(PtyInput),
+    PtyResize(PtyResize),
+    PtyClose(PtyClose),
     /// A type this build does not know, sent by a newer control plane; the
     /// executor ignores it.
     #[serde(other)]
@@ -382,6 +389,67 @@ pub struct Ack {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resync {
     pub from_seq: u64,
+}
+
+/// Feature `pty`: relay the terminal of run `run` (a run with
+/// [`JobSpec::pty`]) to this session, resized to `cols` x `rows`. The
+/// executor answers with a `PtyOutput` snapshot, then live output. Sent
+/// again after a reconnect or a hand-over, as the executor drops every relay
+/// at a `HelloAck`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyOpen {
+    pub run: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// Feature `pty`: bytes typed into the terminal of run `run`, base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyInput {
+    pub run: String,
+    pub data: String,
+}
+
+/// Feature `pty`: a new size for the terminal of run `run`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyResize {
+    pub run: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// Feature `pty`: stop relaying run `run`'s terminal; the terminal itself
+/// lives on with its run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyClose {
+    pub run: String,
+}
+
+/// Feature `pty`: terminal output of run `run`, redacted, base64. The
+/// first one after each `PtyOpen` has `snapshot`: the output the host still
+/// holds, from the oldest byte, so a viewer resets its screen and draws it;
+/// the others follow it live. `offset` is where `data` starts in that stream
+/// (the snapshot's offset is the host's count of bytes it dropped), so a
+/// gap shows a chunk was lost and the control plane opens the terminal again.
+/// Not sequenced and never acked, like `LogChunk`: the durable copy is the
+/// run's log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyOutput {
+    pub run: String,
+    pub offset: u64,
+    pub data: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snapshot: bool,
+}
+
+/// Feature `pty`: the executor relays run `run`'s terminal no more: the
+/// run ended, or it has no terminal (`DR354` in `error`), or its host
+/// failed (`DR559`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyClosed {
+    pub run: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Decodes a control plane frame. An unknown `type` decodes to

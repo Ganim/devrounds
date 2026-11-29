@@ -189,6 +189,7 @@ dependencies = [
  "devrounds-metrics",
  "devrounds-metrics-windows",
  "devrounds-protocol",
+ "devrounds-pty",
  "devrounds-runner-windows",
  "devrounds-start-gate",
  "devrounds-store",
@@ -215,10 +216,12 @@ dependencies = [
  "devrounds-executor",
  "devrounds-metrics-windows",
  "devrounds-protocol",
+ "devrounds-pty",
  "devrounds-runner-windows",
  "devrounds-store",
  "devrounds-sys-windows",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -271,6 +274,18 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "devrounds-pty"
+version = "0.1.0"
+dependencies = [
+ "devrounds-runner-windows",
+ "devrounds-sys-windows",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

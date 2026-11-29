@@ -208,6 +208,7 @@ fn job(variable: &str) -> JobSpec {
         environment_probe: None,
         stall_s: None,
         agent_session: None,
+        pty: None,
     }
 }
 

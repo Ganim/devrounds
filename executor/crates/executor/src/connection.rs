@@ -24,7 +24,7 @@ use devrounds_protocol::{
 use devrounds_store::Store;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde_json::json;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, mpsc, watch};
 use tokio_tungstenite::tungstenite::{
     Message,
     client::IntoClientRequest,
@@ -51,6 +51,9 @@ const RESEND_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// for `Ack`s, still reading frames, so a slow control plane neither queues a
 /// whole backlog in its socket nor delays a `Stop` behind it.
 pub const SEND_WINDOW_BYTES: usize = 8 * 1024 * 1024;
+/// Live frames ([`Connection::live`]) queued for the socket; a sender past it
+/// waits.
+const LIVE_QUEUE: usize = 256;
 
 /// Close codes the control plane sends (see `control-plane/src/executor/gateway.ts`).
 const CLOSE_TOKEN: u16 = 4401;
@@ -85,13 +88,18 @@ enum Ended {
 pub struct Connection {
     store: Store,
     connected: watch::Sender<bool>,
+    live: mpsc::Sender<ClientMessage>,
+    live_queue: Mutex<mpsc::Receiver<ClientMessage>>,
 }
 
 impl Connection {
     pub fn new(store: Store) -> Self {
+        let (live, live_queue) = mpsc::channel(LIVE_QUEUE);
         Self {
             store,
             connected: watch::Sender::new(false),
+            live,
+            live_queue: Mutex::new(live_queue),
         }
     }
 
@@ -99,6 +107,12 @@ impl Connection {
     /// run loop waits for it before spawning a granted run.
     pub fn connected(&self) -> watch::Receiver<bool> {
         self.connected.subscribe()
+    }
+
+    /// Where live frames go (feature `pty`): not durable, sent only on a
+    /// session past `HelloAck`; what is queued when a session ends is dropped.
+    pub fn live(&self) -> mpsc::Sender<ClientMessage> {
+        self.live.clone()
     }
 
     /// Keeps a session to the control plane at `config.url` until the token
@@ -116,8 +130,17 @@ impl Connection {
     ) -> Result<(), DrError> {
         let url = ControlPlaneUrl::parse(&config.url)?.ws("/api/executor/connect");
         let mut backoff = FIRST_BACKOFF;
+        let mut live = self.live_queue.lock().await;
         loop {
-            let ended = session(&url, token, handler, &self.store, &self.connected).await;
+            let ended = session(
+                &url,
+                token,
+                handler,
+                &self.store,
+                &self.connected,
+                &mut live,
+            )
+            .await;
             self.connected.send_replace(false);
             match ended? {
                 Ended::Revoked => {
@@ -158,7 +181,10 @@ async fn session<H: Handler>(
     handler: &mut H,
     store: &Store,
     connected: &watch::Sender<bool>,
+    live: &mut mpsc::Receiver<ClientMessage>,
 ) -> Result<Ended, DrError> {
+    // Frames of the session before: the relays they belong to are gone.
+    while live.try_recv().is_ok() {}
     let invalid = |reason: String| DrError::new("DR551", json!({ "reason": reason }));
     let mut request = url
         .into_client_request()
@@ -216,6 +242,11 @@ async fn session<H: Handler>(
                     return Ok(Ended::Dropped { acked });
                 }
             }
+            Some(message) = live.recv(), if acked => {
+                if sink.send(Message::text(encode_client(&message)?)).await.is_err() {
+                    return Ok(Ended::Dropped { acked });
+                }
+            }
             changed = appended.changed(), if acked => {
                 // The store this session holds owns the sender, so `changed` cannot fail; if it ever
                 // did, dropping the session beats spinning on it.
@@ -252,6 +283,8 @@ async fn session<H: Handler>(
                                 }
                                 // Before `connected`: a run waiting for it must see its withdrawal
                                 // (`HelloAck.withdrawn`) first, or it would spawn on this session.
+                                // Live frames queued before this ack belong to relays the ack ends.
+                                while live.try_recv().is_ok() {}
                                 handler.on_message(message);
                                 connected.send_replace(true);
                                 continue;

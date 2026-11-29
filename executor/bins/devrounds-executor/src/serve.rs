@@ -16,6 +16,7 @@ use devrounds_executor::{
     handover::{self, HandedHandles, PipeServer},
     memory::{self, Classifier, ProcessReading},
     orphans,
+    pty::PtyRelay,
     runs::{RunLoop, RunLoopDeps, run_log_options},
     telemetry::Telemetry,
 };
@@ -99,10 +100,12 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         .map_err(|error| internal(&error))?
         .map_err(|error| internal(&error))?;
     let classifier = memory_classifier(&home).await;
+    let pty = PtyRelay::new(runs.clone(), home.join("runs"), connection.live());
     let mut machine = Machine {
         boot_id,
         adopted,
         runs,
+        pty,
         figures: figures(classifier),
     };
     connection.run(&config, &token, &mut machine).await
@@ -160,6 +163,7 @@ struct Machine {
     boot_id: String,
     adopted: Vec<String>,
     runs: RunLoop,
+    pty: PtyRelay,
     figures: watch::Receiver<Figures>,
 }
 
@@ -188,6 +192,7 @@ impl Handler for Machine {
     }
 
     fn on_message(&mut self, message: ServerMessage) {
+        self.pty.handle(&message);
         self.runs.handle(message);
     }
 }

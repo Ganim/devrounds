@@ -108,6 +108,8 @@ struct Shared {
     tasks: watch::Sender<u32>,
     /// What each handed run left for the successor.
     handed: Mutex<Vec<Handed>>,
+    /// The redactor of each run with a live process, for its terminal relay.
+    redactors: Mutex<HashMap<String, Arc<Redactor>>>,
 }
 
 /// One run handed to the successor executor: its store record, the job and
@@ -217,6 +219,7 @@ impl RunLoop {
                 handover: watch::channel(None).0,
                 tasks: watch::channel(0).0,
                 handed: Mutex::new(Vec::new()),
+                redactors: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -323,6 +326,17 @@ impl RunLoop {
             }
         });
         Ok(())
+    }
+
+    /// The redactor of run `run` while its process lives: what its terminal
+    /// relay redacts. `None` for a run with no live process here.
+    pub fn redactor(&self, run: &str) -> Option<Arc<Redactor>> {
+        self.shared
+            .redactors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(run)
+            .cloned()
     }
 
     /// Runs with a live process, for `MachineReport.running`.
@@ -779,6 +793,9 @@ async fn prepare(
         if let Some(session) = &job.agent_session {
             session_launch(&mut spec, session, &secrets, &run_dir)?;
         }
+        if let Some(pty) = job.pty {
+            pty_launch(&mut spec, pty, &run_dir)?;
+        }
         Ok(spec)
     })
     .await;
@@ -825,6 +842,38 @@ fn session_launch(
     spec.program = exe.display().to_string();
     spec.args = vec![
         devrounds_agent_session::SESSION_ARG.to_owned(),
+        file.display().to_string(),
+    ];
+    Ok(())
+}
+
+/// Feature `pty`: the run's leader is this executable hosting a pseudo
+/// console (`devrounds_pty::host_main`) that starts the job's program in it.
+/// The host is the run as far as timeout, stop, stall, orphans and the
+/// hand-over go; the program is in the run's job like any child. The spec
+/// file holds the program, its arguments and the host's pipe, no secret.
+fn pty_launch(
+    spec: &mut LaunchSpec,
+    pty: devrounds_core::PtySpec,
+    run_dir: &std::path::Path,
+) -> Result<(), Ending> {
+    let infra = |summary: String| Ending::before_start(FinishReason::Infra, Some(summary));
+    let host = devrounds_pty::HostSpec {
+        program: std::mem::take(&mut spec.program),
+        args: std::mem::take(&mut spec.args),
+        cols: pty.cols,
+        rows: pty.rows,
+        pipe: devrounds_pty::pipe_name(run_dir),
+    };
+    let file = run_dir.join(devrounds_pty::SPEC_FILE);
+    let text = serde_json::to_vec(&host).map_err(|error| infra(error.to_string()))?;
+    std::fs::write(&file, text)
+        .map_err(|error| infra(format!("{} not written: {error}", file.display())))?;
+    let exe = std::env::current_exe()
+        .map_err(|error| infra(format!("this executable's path: {error}")))?;
+    spec.program = exe.display().to_string();
+    spec.args = vec![
+        devrounds_pty::HOST_ARG.to_owned(),
         file.display().to_string(),
     ];
     Ok(())
@@ -912,6 +961,7 @@ async fn follow(
     }: Launch,
     mut stopped: watch::Receiver<bool>,
 ) -> Outcome {
+    let _redactor = RedactorEntry::new(shared, run, &redactor);
     let timeout_s = Duration::from_secs(job.timeout_s.into());
     let (slot, resume, timeout) = match start {
         Start::Spawned(slot) => {
@@ -1032,6 +1082,33 @@ async fn follow(
         }
     }
     Outcome::Ended(ending)
+}
+
+/// Lists a run's redactor in [`Shared::redactors`] while [`follow`] runs.
+struct RedactorEntry<'a> {
+    shared: &'a Shared,
+    run: &'a str,
+}
+
+impl<'a> RedactorEntry<'a> {
+    fn new(shared: &'a Shared, run: &'a str, redactor: &Arc<Redactor>) -> Self {
+        shared
+            .redactors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(run.to_owned(), Arc::clone(redactor));
+        Self { shared, run }
+    }
+}
+
+impl Drop for RedactorEntry<'_> {
+    fn drop(&mut self) {
+        self.shared
+            .redactors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(self.run);
+    }
 }
 
 /// Hands running `run` to `successor`: stops sampling (the successor's

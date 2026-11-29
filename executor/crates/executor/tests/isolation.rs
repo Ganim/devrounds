@@ -48,6 +48,7 @@ fn job(cwd: &str, env_allow: &[&str]) -> JobSpec {
         environment_probe: None,
         stall_s: None,
         agent_session: None,
+        pty: None,
     }
 }
 

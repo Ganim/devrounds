@@ -65,6 +65,12 @@ impl Redactor {
         self.pairs.is_empty()
     }
 
+    /// The length of the longest form: a stream holds back one byte less, so
+    /// no form is cut between two chunks.
+    pub fn longest(&self) -> usize {
+        self.pairs.first().map_or(0, |(form, _)| form.len())
+    }
+
     pub fn redact(&self, text: &str) -> String {
         let mut out = text.to_owned();
         for (form, marker) in &self.pairs {
