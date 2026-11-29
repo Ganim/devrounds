@@ -25,9 +25,16 @@ export type RouteName =
   | 'metrics'
   | 'environments'
   | 'environment'
+  | 'integrations'
+  | 'integration'
+  | 'vault'
+  | 'secret'
+  | 'hubCalls'
+  | 'issues'
+  | 'issue'
 
 /** Rail section on a wide screen; the rail draws a divider between groups. */
-export type NavGroup = 'plan' | 'operate'
+export type NavGroup = 'plan' | 'operate' | 'connect'
 /** On a phone, `bar` entries sit in the bottom bar and `more` entries in its "More" sheet (cx-env `TOOL_SCREENS`). */
 export type PhonePlacement = 'bar' | 'more'
 
@@ -80,6 +87,19 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
     nav: { label: 'Schedules', group: 'operate', phone: 'more' },
   },
   metrics: { pattern: '/metrics', title: 'Metrics', nav: { label: 'Metrics', group: 'operate', phone: 'more' } },
+  // The hub and the vault (P5-T21). A provider's id is its manifest id; a secret's is `<environment>:<name>:<project>`
+  // and an issue's `<provider>:<identifier>` (features/integrations/integrations.ts).
+  integrations: {
+    pattern: '/integrations',
+    title: 'Integrations',
+    nav: { label: 'Integrations', group: 'connect', phone: 'more' },
+  },
+  integration: { pattern: '/integrations/:id', title: 'Provider', master: 'integrations' },
+  vault: { pattern: '/vault', title: 'Vault', nav: { label: 'Vault', group: 'connect', phone: 'more' } },
+  secret: { pattern: '/vault/:id', title: 'Secret', master: 'vault' },
+  hubCalls: { pattern: '/hub-calls', title: 'Hub calls', nav: { label: 'Hub calls', group: 'connect', phone: 'more' } },
+  issues: { pattern: '/issues', title: 'Issues', nav: { label: 'Issues', group: 'connect', phone: 'more' } },
+  issue: { pattern: '/issues/:id', title: 'Issue', master: 'issues' },
 }
 
 // Paths older links still use: bookmarks and P1-era notes say #/run/<id>; pages link #/runs/<id> since P5-T12.

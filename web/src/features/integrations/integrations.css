@@ -1,0 +1,19 @@
+/* Layout of the integrations, vault, hub calls and issues pages only; colors and surfaces come from the primitives. */
+.int-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.int-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.int-badges {
+  display: inline-flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+.int-wrap {
+  overflow-wrap: anywhere;
+}

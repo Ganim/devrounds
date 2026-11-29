@@ -5,6 +5,8 @@
 import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
+import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
+import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
@@ -28,6 +30,7 @@ import type { LogLine } from '../../../control-plane/src/runs/log-store.ts'
 import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
 import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts'
 import type { ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
+import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
 
 export type {
   BalanceRow,
@@ -88,6 +91,16 @@ export type EnvironmentsJson = Wire<EnvironmentsView>
 export type WorktreeJson = EnvironmentsJson['worktrees'][number]
 // GET/PUT/DELETE /runs/:id/feedback (runs/feedback.ts, P5-T26): the caller's own entry first.
 export type RunFeedbackJson = Wire<RunFeedback>
+// The integrations, vault, hub audit and issues pages (P5-T21): GET /api/providers (engines/hub/settings.ts), GET
+// /api/secrets and /api/secrets/:name/uses (secrets/service.ts: names, grants and uses, never a value), GET
+// /api/hub/calls (engines/hub/calls.ts) and POST /api/hub/reads, a human member's read tool call.
+export type ProviderJson = Wire<ProviderView>
+export type ProviderListJson = { providers: ProviderJson[] }
+export type SecretJson = Wire<SecretView>
+export type SecretUseJson = Wire<UseView>
+export type HubCallJson = Wire<HubCallView>
+export type HubCallListJson = { calls: HubCallJson[] }
+export type HubReadJson = { result: unknown }
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -106,6 +119,8 @@ const put = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'PUT', path, proj
 const del = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'DELETE', path, project: true })
 // A POST under the selected project (post above is for /api/auth).
 const act = <T>(path: `/${string}`): Endpoint<T> => ({ method: 'POST', path, project: true })
+// A tenant route (/api/secrets, /api/providers, /api/hub), outside the selected project.
+const tenant = <T>(method: Endpoint<T>['method'], path: `/${string}`): Endpoint<T> => ({ method, path, project: false })
 // Project writes of the planning API (api/routes.ts); each answers the event it recorded.
 const write = <T>(method: 'POST' | 'PATCH', path: `/${string}`): Endpoint<T> => ({ method, path, project: true })
 
@@ -151,6 +166,18 @@ export const endpoints = {
   checkCriterion: write<MutationJson>('POST', '/criteria/check'),
   addLink: write<MutationJson>('POST', '/links'),
   machines: get<MachineJson[]>('/api/machines', false),
+  // The integrations, vault, hub audit and issues pages (P5-T21): the routes of `devrounds provider|secret|hub`.
+  providers: tenant<ProviderListJson>('GET', '/api/providers'),
+  setProvider: tenant<{ provider: ProviderJson }>('PUT', '/api/providers/:engine/:provider'),
+  secrets: tenant<SecretJson[]>('GET', '/api/secrets'),
+  setSecret: tenant<SecretJson>('PUT', '/api/secrets/:name'),
+  rotateSecret: tenant<SecretJson>('POST', '/api/secrets/:name/rotate'),
+  removeSecret: tenant<{ name: string }>('DELETE', '/api/secrets/:name'),
+  grantSecret: tenant<{ name: string; subject: string }>('POST', '/api/secrets/:name/grants'),
+  revokeGrant: tenant<{ name: string; subject: string }>('DELETE', '/api/secrets/:name/grants'),
+  secretUses: tenant<SecretUseJson[]>('GET', '/api/secrets/:name/uses'),
+  hubCalls: tenant<HubCallListJson>('GET', '/api/hub/calls'),
+  hubRead: tenant<HubReadJson>('POST', '/api/hub/reads'),
   system: get<SystemJson>('/api/system', false),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),

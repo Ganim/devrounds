@@ -33,6 +33,10 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   batches: 'layers',
   schedules: 'clock',
   metrics: 'chart-column',
+  integrations: 'plug',
+  vault: 'key-round',
+  hubCalls: 'scroll-text',
+  issues: 'circle-dot',
 }
 
 function NavIcon({ name }: { name: RouteName }) {

@@ -14,6 +14,13 @@ import { FindingsPage } from '../features/findings/FindingsPage.tsx'
 import { GatePage } from '../features/gates/GatePage.tsx'
 import { GatesPage } from '../features/gates/GatesPage.tsx'
 import { HistoryPage } from '../features/history/HistoryPage.tsx'
+import { HubCallsPage } from '../features/integrations/HubCallsPage.tsx'
+import { IntegrationsPage } from '../features/integrations/IntegrationsPage.tsx'
+import { IssuePanel } from '../features/integrations/IssuePanel.tsx'
+import { IssuesPage } from '../features/integrations/IssuesPage.tsx'
+import { ProviderPanel } from '../features/integrations/ProviderPanel.tsx'
+import { SecretPanel } from '../features/integrations/SecretPanel.tsx'
+import { VaultPage } from '../features/integrations/VaultPage.tsx'
 import { JobsPage } from '../features/jobs/JobsPage.tsx'
 import { MachinesPage } from '../features/machines/MachinesPage.tsx'
 import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
@@ -71,6 +78,13 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   batch: ({ params }) => <BatchPage batchId={params.id} />,
   schedules: () => <SchedulesPage />,
   metrics: () => <MetricsPage />,
+  integrations: () => <IntegrationsPage selected={selectedId('integration')} />,
+  integration: ({ params }) => <ProviderPanel providerId={params.id} />,
+  vault: () => <VaultPage selected={selectedId('secret')} />,
+  secret: ({ params }) => <SecretPanel secretId={params.id} />,
+  hubCalls: ({ query }) => <HubCallsPage filters={query} />,
+  issues: ({ query }) => <IssuesPage filters={query} selected={selectedId('issue')} />,
+  issue: ({ params }) => <IssuePanel issueId={params.id} />,
 }
 
 function selectedId(detail: RouteName): string | undefined {

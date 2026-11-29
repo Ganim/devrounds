@@ -3,17 +3,21 @@ import { useEffect, useRef, useState } from 'react'
 import {
   type Endpoint,
   endpoints,
+  type HubReadJson,
   type LogPageJson,
   type PrefJson,
+  type ProviderJson,
   type QueueJson,
   type RunFeedbackJson,
   type RunJson,
   type ScheduleJson,
   type ScheduleSettings,
+  type SecretJson,
   type SignedIn,
 } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
 import { onRunLog, useLiveConnected } from './live.ts'
+import { getProject } from './prefs.ts'
 import { queryClient, queryKeyOf } from './query.tsx'
 
 // Features read and write the API only through the hooks below; they never import the query library (checked by
@@ -184,6 +188,128 @@ export function useRateRun() {
     refresh: [projectKeyOf('runFeedback'), projectKeyOf('indicators')],
   })
   return { rate: action.write, pending: action.pending, error: action.error }
+}
+
+// The integrations, vault, hub audit and issues pages (P5-T21). Tenant routes; the selected project only picks which
+// secret a provider would resolve (a project's own over the tenant-wide one).
+export const useProviders = () => useEndpoint('providers', {}, new URLSearchParams({ project: getProject() }))
+export const useSecrets = () => useEndpoint('secrets')
+export const useHubCalls = (query: URLSearchParams) => useEndpoint('hubCalls', {}, query)
+
+/** Where a secret lives: a project's (its key) or the tenant-wide one (null), in one environment. */
+export type SecretScope = { project: string | null; environment: string }
+const scopeFields = (scope: SecretScope) => ({
+  ...(scope.project === null ? {} : { project: scope.project }),
+  environment: scope.environment,
+})
+
+export const useSecretUses = (name: string, scope: SecretScope) =>
+  useEndpoint('secretUses', { name }, new URLSearchParams({ ...scopeFields(scope), limit: '50' }))
+
+const vaultKeys = () => [projectKeyOf('secrets'), projectKeyOf('secretUses'), projectKeyOf('providers')]
+
+/** Enable or disable a provider, or replace its settings (`devrounds provider set`); human members only (DR453). */
+export function useProviderSettings() {
+  const action = useWrite<
+    { engine: string; provider: string; enabled?: boolean; config?: Record<string, unknown> },
+    { provider: ProviderJson },
+    never
+  >({
+    send: ({ engine, provider, ...body }) =>
+      write(urlOf(endpoints.setProvider, { engine, provider }), { method: 'PUT', action: 'provider.set', body }),
+    refresh: [projectKeyOf('providers')],
+  })
+  return { save: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * Store a secret's value: a new secret, or the next version of a live one (`rotate`, DR201 when there is none). Not
+ * through useWrite: a mutation keeps its variables in the query cache after it settles, and the value must live
+ * nowhere but the form that typed it and this one request. The answer is the secret's metadata, never the value.
+ * No Idempotency-Key: the route takes none for a value (api/secret-routes.ts).
+ */
+export function useSecretValue() {
+  const [pending, setPending] = useState(false)
+  const send = async (input: { name: string; scope: SecretScope; value: string; rotate: boolean }) => {
+    setPending(true)
+    try {
+      const endpoint = input.rotate ? endpoints.rotateSecret : endpoints.setSecret
+      return await request<SecretJson>(urlOf(endpoint, { name: input.name }), {
+        method: input.rotate ? 'POST' : 'PUT',
+        body: { ...scopeFields(input.scope), value: input.value },
+        headers: { 'x-devrounds-action': input.rotate ? 'secret.rotate' : 'secret.set' },
+      })
+    } finally {
+      setPending(false)
+      await Promise.all(vaultKeys().map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+    }
+  }
+  return { send, pending }
+}
+
+/** A grant's subject as the vault routes take it: exactly one of a provider, a job type of a project, or a member. */
+export type GrantSubject = { provider: string } | { jobType: { project: string; key: string } } | { member: string }
+
+/** Grant or revoke a secret to a subject, or remove the secret (`devrounds secret grant|revoke|rm`). */
+export function useVaultAction() {
+  const action = useWrite<
+    | { verb: 'grant' | 'revoke'; name: string; scope: SecretScope; subject: GrantSubject }
+    | { verb: 'remove'; name: string; scope: SecretScope },
+    unknown,
+    never
+  >({
+    send: (input) => {
+      if (input.verb === 'remove') {
+        return write(
+          urlOf(endpoints.removeSecret, { name: input.name }, new URLSearchParams(scopeFields(input.scope))),
+          {
+            method: 'DELETE',
+            action: 'secret.remove',
+          },
+        )
+      }
+      const endpoint = input.verb === 'grant' ? endpoints.grantSecret : endpoints.revokeGrant
+      return write(urlOf(endpoint, { name: input.name }), {
+        method: input.verb === 'grant' ? 'POST' : 'DELETE',
+        action: `secret.${input.verb}`,
+        body: { ...scopeFields(input.scope), ...input.subject },
+      })
+    },
+    refresh: vaultKeys(),
+  })
+  return { run: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * One read tool call of a provider by the signed-in member (POST /api/hub/reads), for the issues page. Each call
+ * reaches the provider's service and leaves a hub_calls row, so it is never polled and the live stream never refetches
+ * it: its key sits outside the project's (live.ts invalidates `[project, ...]`), it stays fresh for a minute, and
+ * `refresh` asks again on demand. `args` null holds the call (nothing to read yet).
+ */
+export function useHubRead<T>(tool: string, args: Record<string, unknown> | null) {
+  const project = getProject()
+  const result = useQuery({
+    queryKey: ['hubRead', project, tool, args],
+    queryFn: async () =>
+      (
+        await request<HubReadJson>(urlOf(endpoints.hubRead), {
+          method: 'POST',
+          body: { tool, args: args ?? {}, project },
+          headers: { 'x-devrounds-action': 'hub.read' },
+        })
+      ).result as T,
+    enabled: args !== null && tool !== '',
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+    retry: false,
+  })
+  return {
+    data: result.data ?? null,
+    error: result.error as ApiError | null,
+    loading: result.isFetching,
+    refresh: () => void result.refetch(),
+  }
 }
 
 const fetchRunLogs = (id: string, cursor: number | null) =>
