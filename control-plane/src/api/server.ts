@@ -33,6 +33,7 @@ import { runRoutes } from './run-routes.ts'
 import { secretRoutes } from './secret-routes.ts'
 import { systemRoutes } from './system-routes.ts'
 import { viewRoutes } from './view-routes.ts'
+import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -160,6 +161,8 @@ export function buildServer(opts: ServerOptions) {
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
   app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault })
   app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
+  app.register(webhookRoutes, { prefix: '/api', db: opts.db, vault })
+  app.register(projectWebhookRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })
   app.register(executorRoutes, {
     prefix: '/api/executor',

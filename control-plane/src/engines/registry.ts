@@ -2,8 +2,10 @@ import { fail } from '../errors/error.ts'
 import { anthropicApi } from '../providers/anthropic-api/provider.ts'
 import { claudeCode } from '../providers/claude-code/provider.ts'
 import { github } from '../providers/github/provider.ts'
+import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { linear } from '../providers/linear/provider.ts'
 import { sentry } from '../providers/sentry/provider.ts'
+import { webhookRelay } from '../providers/webhook-relay/provider.ts'
 import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider } from './agent-runtime/contract.ts'
 import {
   familyOf,
@@ -14,6 +16,7 @@ import {
   MACHINE_FAMILIES,
 } from './hub/contract.ts'
 import { checkManifest } from './manifest.ts'
+import { WEBHOOKS_CONTRACT, WEBHOOKS_ENGINE, type WebhookRelay, type WebhookSource } from './webhooks/contract.ts'
 
 // Every provider this build ships, registered here and nowhere else (P4 design §2.B 14): an engine asks the registry
 // for a provider by id, so the engine's code never imports one. Manifests are checked at load, so a bad one fails the
@@ -104,4 +107,55 @@ export function findHubTool(name: string): { provider: HubProvider; tool: HubToo
 /** Every family a job type's hub block may name: the providers' and the reserved machine ones. */
 export function hubFamilies(): string[] {
   return [...hubProviders.keys(), ...MACHINE_FAMILIES].sort()
+}
+
+// Webhook intake (engines/webhooks): the relays the control plane pulls from and the code hosts whose deliveries it
+// reads. A source's id is a hub provider's (its settings and secrets are that provider's), checked here.
+const WEBHOOK_RELAYS: WebhookRelay[] = [webhookRelay]
+const WEBHOOK_SOURCES: WebhookSource[] = [githubWebhooks]
+
+const webhookRelays = new Map<string, WebhookRelay>()
+const webhookSources = new Map<string, WebhookSource>()
+
+for (const relay of WEBHOOK_RELAYS) {
+  const manifest = checkManifest(relay.manifest, WEBHOOKS_ENGINE, WEBHOOKS_CONTRACT)
+  if (webhookRelays.has(manifest.id) || hubProviders.has(manifest.id)) {
+    fail('DR501', { reason: `provider ${manifest.id} is registered twice` })
+  }
+  webhookRelays.set(manifest.id, relay)
+}
+
+for (const source of WEBHOOK_SOURCES) {
+  const provider = hubProviders.get(source.id)
+  if (!provider) fail('DR501', { reason: `webhook source ${source.id} names no hub provider` })
+  if (!provider.manifest.secrets.some((secret) => secret.name === source.secret)) {
+    fail('DR501', {
+      reason: `webhook source ${source.id} reads ${source.secret}, which its provider's manifest does not name`,
+    })
+  }
+  webhookSources.set(source.id, source)
+}
+
+export function listWebhookRelays(): WebhookRelay[] {
+  return [...webhookRelays.values()]
+}
+
+export function findWebhookRelay(id: string): WebhookRelay | undefined {
+  return webhookRelays.get(id)
+}
+
+export function listWebhookSources(): WebhookSource[] {
+  return [...webhookSources.values()]
+}
+
+export function findWebhookSource(id: string): WebhookSource | undefined {
+  return webhookSources.get(id)
+}
+
+/** What the providers table holds settings for: a hub provider or a webhook relay. */
+export type ConfigurableProvider = HubProvider | WebhookRelay
+
+export function findConfigurable(engine: string, id: string): ConfigurableProvider | undefined {
+  const found = hubProviders.get(id) ?? webhookRelays.get(id)
+  return found?.manifest.engine === engine ? found : undefined
 }

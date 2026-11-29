@@ -9,6 +9,7 @@ import { loadServerConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
 import { ModelBatches } from './engines/agent-runtime/batches.ts'
+import { WebhookLoop } from './engines/webhooks/loop.ts'
 import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
 import { LiveHub } from './live/hub.ts'
@@ -79,6 +80,15 @@ async function serve(): Promise<void> {
     },
   })
   const live = new LiveHub({ warn: (data, message) => app.log.warn(data, message) })
+  // Pulls the relays and reconciles the linked repositories; outbound only, so serve still listens on loopback alone.
+  const webhooks = new WebhookLoop({
+    db,
+    vault,
+    log: {
+      warn: (data, message) => app.log.warn(data, message),
+      error: (data, message) => app.log.error(data, message),
+    },
+  })
   const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault, live })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
@@ -98,6 +108,7 @@ async function serve(): Promise<void> {
     // First, so no tick claims against a closing pool or offers to a closing gateway.
     await scheduler.stop()
     await modelBatches.stop()
+    await webhooks.stop()
     await live.stop()
     // The 'disconnect' listener below keeps the IPC channel, and so this process, alive until it is closed.
     process.off('disconnect', stop)
@@ -127,6 +138,7 @@ async function serve(): Promise<void> {
   await scheduler.start(config.databaseUrl)
   modelBatches.start()
   await live.start(config.databaseUrl)
+  webhooks.start()
   await prune()
 }
 

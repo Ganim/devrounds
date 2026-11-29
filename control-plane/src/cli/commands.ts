@@ -24,6 +24,14 @@ import { parseUnifiedDiff } from '../conventions/unified-diff.ts'
 import type { BudgetView } from '../engines/agent-runtime/budgets.ts'
 import type { HubCallView } from '../engines/hub/calls.ts'
 import type { ProviderView } from '../engines/hub/settings.ts'
+import type {
+  AppView,
+  DeliveryView,
+  PullRequestView,
+  RepoView,
+  WebhookStatusView,
+} from '../engines/webhooks/service.ts'
+import { parseTriggerFile, type TriggerView } from '../engines/webhooks/triggers.ts'
 import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
@@ -164,6 +172,8 @@ type Api = {
   // Under `/api/providers` (the tenant's hub providers) and `/api/hub` (the audit of hub calls).
   providers(): Api
   hub(): Api
+  // Under `/api` itself: the tenant's webhook intake (`/webhooks`) and code host state (`/vcs`).
+  tenant(): Api
   // The configured project's key (--project overrides it).
   project: string
 }
@@ -243,6 +253,7 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
     secrets: () => apiFor(config, timeoutMs, '/secrets'),
     providers: () => apiFor(config, timeoutMs, '/providers'),
     hub: () => apiFor(config, timeoutMs, '/hub'),
+    tenant: () => apiFor(config, timeoutMs, ''),
     project: config.project,
   }
 }
@@ -1012,6 +1023,209 @@ const hubCommands: Spec[] = [
     },
   },
 ]
+
+// The webhook intake (engines/webhooks): triggers of the project, what the intake pulled, and the code host's state.
+const webhookCommands: Spec[] = [
+  {
+    path: ['trigger', 'set'],
+    usage:
+      'trigger set <file.yaml>   set the trigger the document describes, replacing one with its key (human members ' +
+      'only): which code host events start which flow, for which task',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const file = arg(inv, 0, '<file.yaml>')
+      const yaml = await readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) =>
+        fail('DR101', { path: file, reason: `cannot be read (${err.code ?? err.message})` }),
+      )
+      // Parsed here so a problem points at its line in the file; the server checks the document again.
+      const t = await api.send<TriggerView>('POST', '/triggers', parseTriggerFile(yaml))
+      return {
+        failures: [],
+        body: [fmt`trigger ${t.key} ${t.enabled ? 'enabled' : 'disabled'} · ${triggerLine(t)}`],
+        next: 'devrounds trigger list',
+      }
+    },
+  },
+  {
+    path: ['trigger', 'list'],
+    usage: 'trigger list   the project triggers with what they matched in the last day',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const { triggers } = await api.get<{ triggers: TriggerView[] }>('/triggers')
+      const body: string[] = []
+      for (const t of triggers) {
+        const last =
+          t.lastFire === null
+            ? 'never fired'
+            : fmt`last ${t.lastFire.at} ${t.lastFire.subject} ${t.lastFire.outcome}${t.lastFire.errorCode ? ` ${t.lastFire.errorCode}` : ''}`
+        body.push(fmt`${t.key}${t.enabled ? '' : ' (disabled)'} · ${triggerLine(t)} · 24h ${t.fires24h} · ${last}`)
+      }
+      return { failures: [], body: body.length > 0 ? body : ['no triggers'], next: 'devrounds webhook deliveries' }
+    },
+  },
+  {
+    path: ['webhook', 'deliveries'],
+    usage:
+      'webhook deliveries [--event <name>] [--repo <owner/name>] [--limit <n>]   stored deliveries, newest first: ' +
+      'whether the signature held and what each fired',
+    args: 0,
+    options: { event: str, repo: str, limit: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const limit = integer(inv, 'limit', 1)
+      const { deliveries } = await api.tenant().get<{ deliveries: DeliveryView[] }>('/webhooks/deliveries', {
+        event: text(inv, 'event'),
+        repo: text(inv, 'repo'),
+        limit: limit === undefined ? undefined : String(limit),
+      })
+      const body: string[] = []
+      for (const d of deliveries) {
+        const what = d.action === null ? d.event : `${d.event}.${d.action}`
+        const sig = d.signatureOk ? '' : ' UNVERIFIED'
+        body.push(
+          fmt`${d.pulledAt}  ${d.provider} ${what}${sig} · ${d.origin} · ${d.repo ?? '-'} · ${d.project ?? 'no project'} · ${d.note ?? ''}`,
+        )
+        for (const f of d.fires) {
+          body.push(
+            fmt`  ${f.trigger} ${f.subject} ${f.outcome}${f.flowRun ? ` run ${f.flowRun}` : ''}${f.errorCode ? ` ${f.errorCode}` : ''}`,
+          )
+        }
+      }
+      return { failures: [], body: body.length > 0 ? body : ['no deliveries'], next: 'devrounds webhook status' }
+    },
+  },
+  {
+    path: ['webhook', 'status'],
+    usage: 'webhook status   whether the intake works: relays, the last pull and reconciliation, the last day',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const s = await api.tenant().get<WebhookStatusView>('/webhooks/status')
+      const failures: string[] = []
+      const body: string[] = []
+      for (const r of s.relays) {
+        body.push(fmt`relay ${r.provider} ${r.enabled ? 'enabled' : 'disabled'}${r.configured ? '' : ' · no url'}`)
+      }
+      for (const [name, p] of [
+        ['pull', s.pull],
+        ['reconcile', s.reconcile],
+      ] as const) {
+        body.push(
+          fmt`${name} last ${p.at ?? 'never'} · ok ${p.okAt ?? 'never'}${p.error ? ` · failing ${p.error.code}` : ''}`,
+        )
+        if (p.error) failures.push(fmt`${name} failing with ${p.error.code}`)
+      }
+      body.push(fmt`24h ${s.deliveries24h} deliveries, ${s.unverified24h} unverified`)
+      return { failures, body, next: 'devrounds webhook deliveries' }
+    },
+  },
+  {
+    path: ['vcs', 'repo', 'link'],
+    usage:
+      'vcs repo link <owner/name> --project <key> [--provider <id>]   route the repository events to the project ' +
+      '(human members only); replaces an earlier link',
+    args: 1,
+    options: { provider: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const { repo } = await api.tenant().send<{ repo: RepoView }>('PUT', '/vcs/repos', {
+        provider: text(inv, 'provider') ?? 'github',
+        repo: arg(inv, 0, '<owner/name>'),
+        project: api.project,
+      })
+      return { failures: [], body: [repoLine(repo)], next: 'devrounds vcs repos' }
+    },
+  },
+  {
+    path: ['vcs', 'repos'],
+    usage: 'vcs repos   linked repositories: project, installation, permission drift, open pull requests',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const { repos } = await api.tenant().get<{ repos: RepoView[] }>('/vcs/repos')
+      const failures = repos
+        .filter((r) => r.installation && (r.installation.extra.length > 0 || r.installation.missing.length > 0))
+        .map((r) => fmt`${r.repo} installation permissions drift from the manifest`)
+      return {
+        failures,
+        body: repos.length > 0 ? repos.map(repoLine) : ['no linked repositories'],
+        next: 'devrounds vcs repo link <owner/name> --project <key>',
+      }
+    },
+  },
+  {
+    path: ['vcs', 'prs'],
+    usage:
+      'vcs prs [--state open|closed|merged] [--limit <n>]   the project pull requests, most recently changed first',
+    args: 0,
+    options: { state: str, limit: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const limit = integer(inv, 'limit', 1)
+      const { pullRequests } = await api.get<{ pullRequests: PullRequestView[] }>('/pull-requests', {
+        state: text(inv, 'state'),
+        limit: limit === undefined ? undefined : String(limit),
+      })
+      const body = pullRequests.map(
+        (p) =>
+          fmt`${p.repo}#${p.number} ${p.state}${p.draft ? ' draft' : ''} · ci ${p.ci ?? '-'} · review ${p.review ?? '-'} · task ${p.task ?? '-'} · ${p.title ?? ''}`,
+      )
+      return { failures: [], body: body.length > 0 ? body : ['no pull requests'], next: 'devrounds webhook deliveries' }
+    },
+  },
+  {
+    path: ['vcs', 'app'],
+    usage:
+      'vcs app --webhook-url <https://relay/hooks/...> [--name <app name>] [--url <homepage>] [--provider <id>] ' +
+      '[--check]   the app manifest to register; --check compares it with the registered app',
+    args: 0,
+    options: { 'webhook-url': str, name: str, url: str, provider: str, check: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const view = await api.tenant().get<AppView>('/vcs/app', {
+        provider: text(inv, 'provider'),
+        webhook_url: text(inv, 'webhook-url') ?? fail('DR101', { path: '--webhook-url', reason: 'is required' }),
+        name: text(inv, 'name'),
+        url: text(inv, 'url'),
+        check: inv.values.check === true ? 'true' : undefined,
+      })
+      const body = JSON.stringify(view.manifest, null, 2).split('\n')
+      const failures: string[] = []
+      if (view.registered) {
+        const r = view.registered
+        body.push(fmt`registered ${r.slug}`)
+        for (const [what, names] of [
+          ['permissions beyond the manifest', r.extra],
+          ['permissions missing', r.missing],
+          ['events beyond the manifest', r.events.extra],
+          ['events missing', r.events.missing],
+        ] as const) {
+          if (names.length > 0) failures.push(fmt`${what}: ${names.join(', ')}`)
+        }
+      }
+      return { failures, body, next: 'devrounds provider set vcs/<provider> --config app_id=<id>' }
+    },
+  },
+]
+
+function triggerLine(t: TriggerView): string {
+  const actions = t.on.actions && t.on.actions.length > 0 ? `.${t.on.actions.join('|')}` : ''
+  return fmt`${t.on.provider} ${t.on.event}${actions} -> flow ${t.flow} · task ${t.task} · ${t.throttlePerH}/h`
+}
+
+function repoLine(r: RepoView): string {
+  const inst =
+    r.installation === null
+      ? 'no installation'
+      : fmt`installation ${r.installation.id}${r.installation.suspended ? ' suspended' : ''}`
+  return fmt`${r.provider} ${r.repo} -> ${r.project} · ${inst} · ${r.openPulls} open · linked by ${r.linkedBy}`
+}
 
 export const COMMANDS: Spec[] = [
   {
@@ -2463,6 +2677,7 @@ export const COMMANDS: Spec[] = [
   },
   ...secretCommands,
   ...hubCommands,
+  ...webhookCommands,
 ]
 
 async function readStdin(): Promise<string> {

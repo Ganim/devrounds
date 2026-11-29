@@ -3,18 +3,21 @@ import { sql } from 'kysely'
 import { fail } from '../../errors/error.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../../planning/resolve.ts'
 import { missingProviderSecrets } from '../../secrets/service.ts'
-import { findHubProvider, listHubProviders } from '../registry.ts'
+import { type ConfigurableProvider, findConfigurable, listHubProviders, listWebhookRelays } from '../registry.ts'
 import type { HubProvider, ToolView } from './contract.ts'
 import { checkBaseUrl } from './http.ts'
 
-// A tenant's settings per hub provider (providers table, migrations/0036_hub.ts): enabled, and a config of names and
+// A tenant's settings per hub provider and webhook relay (providers table, migrations/0036_hub.ts): enabled, and a config of names and
 // addresses checked against the provider's configSchema. No row is the provider enabled with its defaults. Only a
 // human changes them (DR453): `url` decides where the provider sends the tenant's credential.
 
 export type ProviderSettings = { enabled: boolean; config: Record<string, unknown> }
 
 /** The tenant's settings for `provider`, defaults filled in. */
-export async function providerSettings(trx: Trx, provider: HubProvider): Promise<ProviderSettings> {
+export async function providerSettings(
+  trx: Trx,
+  provider: Pick<ConfigurableProvider, 'manifest' | 'defaults'>,
+): Promise<ProviderSettings> {
   const row = await trx
     .selectFrom('providers')
     .select(['enabled', 'config'])
@@ -55,7 +58,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
   return run(ctx, async (trx) => {
     const projectId = opts.project === undefined ? null : (await findProject(trx, opts.project)).id
     const views: ProviderView[] = []
-    for (const provider of listHubProviders()) {
+    for (const provider of [...listHubProviders(), ...listWebhookRelays()]) {
       const { manifest } = provider
       const settings = await providerSettings(trx, provider)
       const secrets = manifest.secrets.map((secret) => secret.name)
@@ -76,7 +79,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
         engine: manifest.engine,
         provider: manifest.id,
         version: manifest.version,
-        where: provider.where,
+        where: 'control-plane',
         capabilities: manifest.capabilities,
         enabled: settings.enabled,
         config: settings.config,
@@ -85,7 +88,11 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
         secrets,
         missingSecrets: await missingProviderSecrets(trx, manifest.id, secrets, projectId),
         notReady: provider.notReady?.(settings.config) ?? null,
-        tools: provider.tools.map(({ name, risk, description }) => ({ name, risk, description })),
+        tools: ('tools' in provider ? provider.tools : []).map(({ name, risk, description }) => ({
+          name,
+          risk,
+          description,
+        })),
         lastCall: last
           ? { at: new Date(last.at).toISOString(), tool: last.tool, outcome: last.outcome, errorCode: last.error_code }
           : null,
@@ -109,8 +116,8 @@ export function setProvider(
   input: { enabled?: boolean; config?: Record<string, unknown> },
 ): Promise<ProviderView> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: 'change a provider' })
-  const provider = findHubProvider(id)
-  if (!provider || provider.manifest.engine !== engine) fail('DR201', { kind: 'provider', key: `${engine}/${id}` })
+  const provider = findConfigurable(engine, id)
+  if (!provider) fail('DR201', { kind: 'provider', key: `${engine}/${id}` })
   if (input.config !== undefined) {
     const wrong = Value.Errors(provider.configSchema, input.config).First()
     if (wrong) fail('DR101', { path: `/config${wrong.path}`, reason: wrong.message })

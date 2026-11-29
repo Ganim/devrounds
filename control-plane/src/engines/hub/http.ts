@@ -58,9 +58,13 @@ async function readCapped(response: Response): Promise<string> {
  * A request function for one call, recording into `log`. `failure` is the call's DR506; a network error, a timeout
  * or an oversized answer end the call with it, naming only what kind of failure it was.
  */
-export function httpFor(log: ProviderRequest[], failure: (reason: string) => never) {
+export function httpFor(
+  log: ProviderRequest[],
+  failure: (reason: string) => never,
+  maxRequests = MAX_REQUESTS_PER_CALL,
+) {
   return async (request: HttpRequest): Promise<HttpAnswer> => {
-    if (log.length >= MAX_REQUESTS_PER_CALL) failure(`more than ${MAX_REQUESTS_PER_CALL} requests in one call`)
+    if (log.length >= maxRequests) failure(`more than ${maxRequests} requests in one call`)
     const entry: ProviderRequest = { method: request.method, url: auditUrl(request.url), status: null, ms: 0 }
     log.push(entry)
     const started = performance.now()

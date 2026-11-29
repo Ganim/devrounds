@@ -565,16 +565,19 @@ export function runRedactor(ctx: TenantCtx, vault: Vault, runId: string): Promis
 export type ProviderSecretInput = {
   name: string
   provider: string
+  // A hub tool, or what read it outside a run (the webhook intake: `webhook-pull`, `reconcile`).
   tool: string
-  // Null for a member's read from the web (engines/hub/calls.ts memberReadCaller): no run, and maybe no project.
+  // Null outside a run: a member's read from the web (engines/hub/calls.ts memberReadCaller) or the webhook intake
+  // (engines/webhooks/io.ts). Null projectId: the tenant-wide secret only.
   runId: string | null
   projectId: string | null
   taskId: string | null
-  memberId: string
+  memberId: string | null
 }
 
 /**
- * The value of secret `name` for a hub provider's call (engines/hub/calls.ts): the project's secret of that name in
+ * The value of secret `name` for a hub provider's call (engines/hub/calls.ts) or the webhook intake
+ * (engines/webhooks/io.ts): the project's secret of that name in
  * environment `default`, else the tenant-wide one (DR201 kind secret), granted to the provider (DR403 otherwise),
  * recorded as a secret_uses row naming the run, the provider and the tool. The value stays in the control plane: it
  * goes into the provider's request and nowhere else.

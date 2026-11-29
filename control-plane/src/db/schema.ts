@@ -711,6 +711,122 @@ export interface ProvidersTable {
   updated_at: Timestamp
 }
 
+export type DeliveryOrigin = 'relay' | 'reconcile'
+
+export interface WebhookDeliveriesTable {
+  id: Generated<string>
+  tenant_id: string
+  provider: string
+  delivery_id: string
+  origin: DeliveryOrigin
+  event: string
+  action: string | null
+  repo: string | null
+  project_id: string | null
+  signature_ok: boolean
+  body: NullableJson
+  received_at: Timestamp
+  pulled_at: Timestamp
+  processed_at: NullableTimestamp
+  note: string | null
+}
+
+export interface WebhookStatusTable {
+  tenant_id: string
+  last_pull_at: NullableTimestamp
+  last_pull_ok_at: NullableTimestamp
+  last_pull_error: NullableJson
+  last_reconcile_at: NullableTimestamp
+  last_reconcile_ok_at: NullableTimestamp
+  last_reconcile_error: NullableJson
+}
+
+export interface VcsInstallationsTable {
+  id: Generated<string>
+  tenant_id: string
+  provider: string
+  // bigint: pg returns it as a string.
+  installation_id: ColumnType<string, string | number, string | number>
+  account: string | null
+  permissions: OptionalJson
+  events: ColumnType<string[], string[] | undefined, string[]>
+  repos: ColumnType<string[], string[] | undefined, string[]>
+  suspended: Generated<boolean>
+  removed: Generated<boolean>
+  updated_at: Timestamp
+}
+
+export interface VcsReposTable {
+  id: Generated<string>
+  tenant_id: string
+  provider: string
+  repo: string
+  project_id: string
+  created_by: string
+  created_at: Timestamp
+}
+
+export type PullRequestState = 'open' | 'closed' | 'merged'
+export type PullRequestCi = 'pending' | 'success' | 'failure'
+export type PullRequestReview = 'approved' | 'changes_requested'
+
+export interface PullRequestsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  provider: string
+  repo: string
+  number: number
+  task_id: string | null
+  title: string | null
+  state: Generated<PullRequestState>
+  draft: boolean | null
+  head_ref: string | null
+  head_sha: string | null
+  base_ref: string | null
+  mergeable: boolean | null
+  review: PullRequestReview | null
+  ci: PullRequestCi | null
+  ci_suites: OptionalJson
+  source_updated_at: NullableTimestamp
+  last_event_at: Timestamp
+  last_delivery_id: string | null
+}
+
+export interface TriggersTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  key: string
+  source: Generated<'webhook'>
+  provider: string
+  event: string
+  actions: ColumnType<string[], string[] | undefined, string[]>
+  filter: OptionalJson
+  flow_key: string
+  task: string
+  throttle_per_h: number
+  enabled: Generated<boolean>
+  updated_by: string
+  updated_at: Timestamp
+}
+
+export type TriggerFireOutcome = 'started' | 'running' | 'throttled' | 'no_task' | 'failed'
+
+export interface TriggerFiresTable {
+  id: Generated<string>
+  tenant_id: string
+  trigger_id: string
+  delivery_id: string
+  subject: string
+  outcome: TriggerFireOutcome
+  flow_run_id: string | null
+  task_id: string | null
+  error_code: string | null
+  error_data: NullableJson
+  at: Timestamp
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -757,6 +873,13 @@ export interface Database {
   hub_tokens: HubTokensTable
   hub_calls: HubCallsTable
   providers: ProvidersTable
+  webhook_deliveries: WebhookDeliveriesTable
+  webhook_status: WebhookStatusTable
+  vcs_installations: VcsInstallationsTable
+  vcs_repos: VcsReposTable
+  pull_requests: PullRequestsTable
+  triggers: TriggersTable
+  trigger_fires: TriggerFiresTable
 }
 
 export type Member = Selectable<MembersTable>

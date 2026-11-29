@@ -38,6 +38,7 @@ import { hub } from './0036_hub.ts'
 import { runFeedback } from './0037_run_feedback.ts'
 import { modelBatches } from './0038_model_batches.ts'
 import { hubMemberReads } from './0039_hub_member_reads.ts'
+import { webhooks } from './0040_webhooks.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -84,5 +85,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0037_run_feedback': runFeedback,
     '0038_model_batches': modelBatches(options),
     '0039_hub_member_reads': hubMemberReads,
+    '0040_webhooks': webhooks(options),
   }
 }

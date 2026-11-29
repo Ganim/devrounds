@@ -1,0 +1,124 @@
+import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
+import { Type } from '@sinclair/typebox'
+import type { Kysely } from 'kysely'
+import type { Database, PullRequestState } from '../db/schema.ts'
+import {
+  appView,
+  linkRepo,
+  listDeliveries,
+  listPullRequests,
+  RepoLinkInput,
+  repoViews,
+  webhookStatus,
+} from '../engines/webhooks/service.ts'
+import { listTriggers, putTrigger } from '../engines/webhooks/triggers.ts'
+import type { Vault } from '../secrets/vault.ts'
+import { mutateIdempotent } from './idempotency.ts'
+import { authenticateMembers, memberCtx } from './members.ts'
+
+const Key = Type.String({ minLength: 1, maxLength: 200 })
+const Id = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' })
+const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
+const Limit = Type.Optional(Type.Integer({ minimum: 1, maximum: 200 }))
+
+// What the webhook intake stored and the code host's state it keeps (engines/webhooks/service.ts). There is no route a
+// code host delivers to: deliveries reach the control plane only by its own pull from the relay (engines/webhooks/
+// loop.ts), so nothing here is reachable without a member's session or key.
+export const webhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (
+  app,
+  { db, vault },
+) => {
+  authenticateMembers(app, db)
+
+  app.get(
+    '/webhooks/deliveries',
+    {
+      schema: {
+        querystring: Type.Object(
+          { event: Type.Optional(Key), repo: Type.Optional(Key), limit: Limit },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    async (r) => ({
+      deliveries: await listDeliveries(memberCtx(db, r), {
+        event: r.query.event,
+        repo: r.query.repo,
+        limit: r.query.limit ?? 50,
+      }),
+    }),
+  )
+
+  app.get('/webhooks/status', async (r) => webhookStatus(memberCtx(db, r)))
+
+  app.get('/vcs/repos', async (r) => ({ repos: await repoViews(memberCtx(db, r)) }))
+
+  app.put('/vcs/repos', { schema: { headers: Headers, body: RepoLinkInput } }, (r, reply) =>
+    mutateIdempotent(db, r, reply, async (ctx) => ({ repo: await linkRepo(ctx, r.body) })),
+  )
+
+  // `check` reads the registered app from the host with the provider's credentials; without it nothing leaves.
+  app.get(
+    '/vcs/app',
+    {
+      schema: {
+        querystring: Type.Object(
+          {
+            provider: Type.Optional(Id),
+            webhook_url: Type.String({ pattern: '^https://', maxLength: 2000 }),
+            name: Type.Optional(Type.String({ minLength: 1, maxLength: 34 })),
+            url: Type.Optional(Type.String({ pattern: '^https://', maxLength: 2000 })),
+            check: Type.Optional(Type.Boolean()),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    async (r) =>
+      appView(db, vault, memberCtx(db, r).tenantId, {
+        provider: r.query.provider ?? 'github',
+        webhookUrl: r.query.webhook_url,
+        name: r.query.name ?? 'DevRounds',
+        url: r.query.url ?? r.query.webhook_url,
+        check: r.query.check ?? false,
+      }),
+  )
+}
+
+// One project's triggers and pull requests (P4 design §3.G). A trigger document is checked by putTrigger, so a problem
+// is DR101 with its path in the document rather than a schema error of the route.
+export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (app, { db }) => {
+  authenticateMembers(app, db)
+
+  app.post(
+    '/triggers',
+    { schema: { params: Type.Object({ key: Key }), headers: Headers, body: Type.Unknown() } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => putTrigger(ctx, r.params.key, r.body)),
+  )
+
+  app.get('/triggers', { schema: { params: Type.Object({ key: Key }) } }, async (r) => ({
+    triggers: await listTriggers(memberCtx(db, r), r.params.key),
+  }))
+
+  app.get(
+    '/pull-requests',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object(
+          {
+            state: Type.Optional(Type.Union(['open', 'closed', 'merged'].map((s) => Type.Literal(s)))),
+            limit: Limit,
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    async (r) => ({
+      pullRequests: await listPullRequests(memberCtx(db, r), r.params.key, {
+        state: r.query.state as PullRequestState | undefined,
+        limit: r.query.limit ?? 50,
+      }),
+    }),
+  )
+}

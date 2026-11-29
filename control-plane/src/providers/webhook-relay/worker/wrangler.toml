@@ -1,0 +1,13 @@
+# The DevRounds webhook relay (index.ts). Deploy: `wrangler deploy` here, after
+# `wrangler secret put WEBHOOK_SECRET` and `wrangler secret put RELAY_TOKEN`.
+name = "devrounds-webhook-relay"
+main = "index.ts"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "RelayQueue"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayQueue"]

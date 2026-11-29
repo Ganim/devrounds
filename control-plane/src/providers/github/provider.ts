@@ -1,37 +1,20 @@
 import { type Static, Type } from '@sinclair/typebox'
-import { type HttpRequest, HUB_CONTRACT, type HubIo, type HubProvider, tool } from '../../engines/hub/contract.ts'
-import { statusReason } from '../http-errors.ts'
+import { HUB_CONTRACT, type HubProvider, tool } from '../../engines/hub/contract.ts'
+import { DEFAULT_API_URL, PRIVATE_KEY_SECRET } from './app.ts'
+import { rest, TOKEN_SECRET } from './rest.ts'
+import { WEBHOOK_SECRET } from './webhooks.ts'
 
 // GitHub's REST API as hub tools: reading pull requests and their checks, and the label swap of a PR round. The
-// token is vault secret `github-token` granted to provider `github`, sent as Bearer: a fine-grained personal token
-// today, a GitHub App installation token once P4-T11 mints them (the tools do not change). Commenting on a PR is
-// publish-external: other people read it, so a job type needs a human to list it in hub.allow_publish.
-
-const SECRET = 'github-token'
-const DEFAULT_URL = 'https://api.github.com'
+// credential is the tenant's GitHub App (config `app_id`, its key in vault secret `github-app-private-key`): each call
+// gets an installation token for its repository with the App's permissions only (app.ts). Without an App it is vault
+// secret `github-token`, a fine-grained personal token. Both are granted to provider `github` and stay in the control
+// plane (rest.ts). Commenting on a PR is publish-external: other people read it, so a job type needs a human to list it
+// in hub.allow_publish. The same provider id is the webhook source (webhooks.ts), so its webhook secret is listed here.
 
 // owner/name, the characters GitHub allows, so a value can never add a path segment.
 const Repo = Type.String({ pattern: '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$', description: 'owner/name' })
 const IssueNumber = Type.Integer({ minimum: 1, maximum: 2147483647 })
 const Label = Type.String({ minLength: 1, maxLength: 100 })
-
-async function rest(io: HubIo, request: Omit<HttpRequest, 'url'> & { path: string }): Promise<unknown> {
-  const token = await io.secret(SECRET)
-  const base = String(io.config.url ?? DEFAULT_URL).replace(/\/+$/, '')
-  const answer = await io.http({
-    method: request.method,
-    url: `${base}${request.path}`,
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept: 'application/vnd.github+json',
-      'x-github-api-version': '2022-11-28',
-      'user-agent': 'devrounds-hub',
-    },
-    ...(request.body === undefined ? {} : { body: request.body }),
-  })
-  if (answer.status >= 400) io.failure(statusReason(answer.status, answer.body))
-  return answer.body
-}
 
 type Json = Record<string, unknown>
 const login = (user: unknown) => (user as { login?: string } | null)?.login ?? null
@@ -67,7 +50,10 @@ const getPull = tool({
   description: 'One pull request: title, body, state, draft, mergeable state, head and base, labels, author, URL.',
   input: PullArgs,
   call: async (args, io) =>
-    pullOut((await rest(io, { method: 'GET', path: `/repos/${args.repo}/pulls/${args.number}` })) as Json, true),
+    pullOut(
+      (await rest(io, args.repo, { method: 'GET', path: `/repos/${args.repo}/pulls/${args.number}` })) as Json,
+      true,
+    ),
 })
 
 const listPulls = tool({
@@ -87,7 +73,7 @@ const listPulls = tool({
     const query = new URLSearchParams({ state: args.state ?? 'open', sort: 'updated', direction: 'desc' })
     query.set('per_page', String(args.limit ?? 20))
     if (args.head !== undefined) query.set('head', args.head)
-    const pulls = (await rest(io, { method: 'GET', path: `/repos/${args.repo}/pulls?${query}` })) as Json[]
+    const pulls = (await rest(io, args.repo, { method: 'GET', path: `/repos/${args.repo}/pulls?${query}` })) as Json[]
     return { pull_requests: pulls.map((pull) => pullOut(pull, false)) }
   },
 })
@@ -102,7 +88,7 @@ const listChecks = tool({
   ),
   call: async (args, io) => {
     const path = `/repos/${args.repo}/commits/${encodeURIComponent(args.ref)}/check-runs?per_page=100`
-    const body = (await rest(io, { method: 'GET', path })) as { total_count?: number; check_runs?: Json[] }
+    const body = (await rest(io, args.repo, { method: 'GET', path })) as { total_count?: number; check_runs?: Json[] }
     return {
       total: body.total_count ?? 0,
       check_runs: (body.check_runs ?? []).map((check) => ({
@@ -125,7 +111,7 @@ const addLabels = tool({
   ),
   call: async (args, io) => ({
     labels: labelNames(
-      await rest(io, { method: 'POST', path: `${issuePath(args)}/labels`, body: { labels: args.labels } }),
+      await rest(io, args.repo, { method: 'POST', path: `${issuePath(args)}/labels`, body: { labels: args.labels } }),
     ),
   }),
 })
@@ -137,7 +123,10 @@ const removeLabel = tool({
   input: Type.Object({ repo: Repo, number: IssueNumber, label: Label }, { additionalProperties: false }),
   call: async (args, io) => ({
     labels: labelNames(
-      await rest(io, { method: 'DELETE', path: `${issuePath(args)}/labels/${encodeURIComponent(args.label)}` }),
+      await rest(io, args.repo, {
+        method: 'DELETE',
+        path: `${issuePath(args)}/labels/${encodeURIComponent(args.label)}`,
+      }),
     ),
   }),
 })
@@ -151,7 +140,7 @@ const comment = tool({
     { additionalProperties: false },
   ),
   call: async (args, io) => {
-    const created = (await rest(io, {
+    const created = (await rest(io, args.repo, {
       method: 'POST',
       path: `${issuePath(args)}/comments`,
       body: { body: args.body },
@@ -169,14 +158,18 @@ export const github: HubProvider = {
     version: '1.0.0',
     contract: HUB_CONTRACT,
     capabilities: ['pull-requests', 'checks', 'labels', 'comments'],
-    secrets: [{ name: SECRET }],
+    secrets: [{ name: TOKEN_SECRET }, { name: PRIVATE_KEY_SECRET }, { name: WEBHOOK_SECRET }],
     tools: TOOLS.map(({ name, risk }) => ({ name, risk })),
   },
   where: 'control-plane',
   configSchema: Type.Object(
-    { url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })) },
+    {
+      url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+      // The App's id (GitHub's App settings page); set, every call uses an installation token instead of github-token.
+      app_id: Type.Optional(Type.String({ pattern: '^[0-9]{1,20}$' })),
+    },
     { additionalProperties: false },
   ),
-  defaults: { url: DEFAULT_URL },
+  defaults: { url: DEFAULT_API_URL },
   tools: TOOLS,
 }
