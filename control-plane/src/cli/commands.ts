@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -23,6 +24,7 @@ import type { ConventionIndicators } from '../conventions/results.ts'
 import { parseUnifiedDiff } from '../conventions/unified-diff.ts'
 import type { BudgetView } from '../engines/agent-runtime/budgets.ts'
 import type { HubCallView } from '../engines/hub/calls.ts'
+import { HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
 import type { ProviderView } from '../engines/hub/settings.ts'
 import type {
   AppView,
@@ -940,6 +942,214 @@ const secretCommands: Spec[] = [
           fmt`${use.at}  v${use.version} · run ${use.run} · task ${use.task}${use.provider ? ` · provider ${use.provider}` : ''}`,
       )
       return { failures: [], body: body.length > 0 ? body : ['never used'], next: 'devrounds secret list' }
+    },
+  },
+]
+
+type SessionJson = {
+  id: string
+  mode: string
+  state: string
+  jobType: string
+  run: { id: string; state: string; machine: string | null }
+  parent: string | null
+  pending: number
+  lastReport: { event?: string; message?: string } | null
+}
+
+const sessionLine = (s: SessionJson) =>
+  fmt`session ${s.id} ${s.state} · ${s.jobType} · run ${s.run.id} ${s.run.state}` +
+  (s.run.machine === null ? '' : fmt` on ${s.run.machine}`) +
+  (s.pending > 0 ? ` · ${s.pending} waiting` : '')
+
+// Inside a run the session commands call as that run, with its DEVROUNDS_HUB_TOKEN: the hooks report for it, and a
+// parent session opens and steers its children, which the member token of an agent may not (DR456).
+function sessionConnect(inv: Invocation, connect: () => Promise<Api>, deps: Deps): () => Promise<Api> {
+  const token = deps.env[HUB_TOKEN_VAR]
+  if (!token) return connect
+  return () =>
+    loadCliConfig({ ...deps.env, [ENV.token]: token }, deps.configPath, text(inv, 'project')).then((config) =>
+      apiFor(config, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    )
+}
+
+const HOOK_EVENTS = ['prompt', 'notification', 'stop']
+
+// Terminal sessions (sessions/service.ts): an agent CLI running interactively in a run's terminal, which members
+// watch and type into from the web view.
+const sessionCommands: Spec[] = [
+  {
+    path: ['session', 'list'],
+    usage: 'session list [--parent <id>]   terminal sessions of the project, newest first; --parent: its children',
+    args: 0,
+    options: { parent: str },
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const { sessions } = await api.get<{ sessions: SessionJson[] }>('/sessions', { parent: text(inv, 'parent') })
+      return {
+        failures: [],
+        body: sessions.length > 0 ? sessions.map(sessionLine) : ['no sessions'],
+        next: 'devrounds session open <jobType> --cwd <path>',
+      }
+    },
+  },
+  {
+    path: ['session', 'show'],
+    usage: 'session show <id>   state, last report, waiting instructions and run of one session',
+    args: 1,
+    options: {},
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const id = arg(inv, 0, '<id>')
+      const s = await api.get<SessionJson>(path('sessions', id))
+      const report = s.lastReport?.message
+        ? [fmt`last report: ${s.lastReport.event ?? ''} ${s.lastReport.message}`]
+        : []
+      return { failures: [], body: [sessionLine(s), ...report], next: `devrounds run logs ${shellArg(s.run.id)}` }
+    },
+  },
+  {
+    path: ['session', 'open'],
+    usage:
+      'session open <jobType> --cwd <path> [--machine <name>] [--task <key>] [--visible] [--input key=value]...   ' +
+      'start a terminal session of a job type with a terminal block; inside a session it opens a child of it',
+    args: 1,
+    options: { cwd: str, machine: str, task: str, visible: { type: 'boolean' }, input: many },
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const body = {
+        jobType: arg(inv, 0, '<jobType>'),
+        cwd: text(inv, 'cwd') ?? fail('DR101', { path: '--cwd', reason: 'is required' }),
+        mode: inv.values.visible === true ? 'visible' : 'hidden',
+        machine: text(inv, 'machine'),
+        task: text(inv, 'task'),
+        input: pairs(inv, 'input'),
+      }
+      const s = await api.send<SessionJson>('POST', '/sessions', body)
+      // Visible: the opt-in tab, opened on the run's machine once the run is running.
+      const next =
+        body.mode === 'visible'
+          ? `devrounds session attach ${shellArg(s.id)} --tab`
+          : `devrounds session show ${shellArg(s.id)}`
+      return { failures: [], body: [sessionLine(s)], next }
+    },
+  },
+  {
+    path: ['session', 'send'],
+    usage:
+      'session send <id> --text <instruction> [--answer]   queue an instruction (--answer: an answer to its ' +
+      'question); an agent waiting for input gets it at once, a working one when its turn ends',
+    args: 1,
+    options: { text: str, answer: { type: 'boolean' } },
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const id = arg(inv, 0, '<id>')
+      const body = text(inv, 'text') ?? fail('DR101', { path: '--text', reason: 'is required' })
+      const kind = inv.values.answer === true ? 'answer' : 'prompt'
+      const s = await api.send<SessionJson>('POST', path('sessions', id, 'instructions'), { kind, body })
+      return { failures: [], body: [sessionLine(s)], next: `devrounds session show ${shellArg(id)}` }
+    },
+  },
+  {
+    path: ['session', 'close'],
+    usage: 'session close <id>   end a session; its run is stopped',
+    args: 1,
+    options: {},
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const id = arg(inv, 0, '<id>')
+      const s = await api.send<SessionJson>('POST', path('sessions', id, 'close'))
+      return { failures: [], body: [sessionLine(s)], next: 'devrounds session list' }
+    },
+  },
+  {
+    path: ['session', 'resume'],
+    usage: 'session resume <id>   bring a parked session back in a new run, where its agent stopped',
+    args: 1,
+    options: {},
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const id = arg(inv, 0, '<id>')
+      const s = await api.send<SessionJson>('POST', path('sessions', id, 'resume'))
+      return { failures: [], body: [sessionLine(s)], next: `devrounds session show ${shellArg(id)}` }
+    },
+  },
+  {
+    path: ['session', 'attach'],
+    usage:
+      'session attach <id> [--tab]   on the machine of the session, this console (--tab: a new Windows Terminal tab) ' +
+      'becomes its terminal until Ctrl-] detaches it',
+    args: 1,
+    options: { tab: { type: 'boolean' } },
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const id = arg(inv, 0, '<id>')
+      const s = await api.get<SessionJson>(path('sessions', id))
+      if (s.run.state !== 'running') fail('DR355', { run: s.run.id })
+      // The local executor's own pipe, ACL'd to this user: no token goes over it, so only someone logged in on the
+      // run's machine as the executor's user can attach this way (the web view attaches through the control plane).
+      const home = deps.env.DEVROUNDS_EXECUTOR_HOME || join(homedir(), '.devrounds', 'executor')
+      const exe = join(home, 'bin', 'devrounds-executor.exe')
+      const attachArgs = [exe, 'attach', s.run.id]
+      if (inv.values.tab === true) {
+        const tab = spawn('wt.exe', ['-w', '0', 'new-tab', '--title', `session ${id}`, ...attachArgs], {
+          detached: true,
+          stdio: 'ignore',
+        })
+        tab.unref()
+        return { failures: [], body: [sessionLine(s)], next: `devrounds session show ${shellArg(id)}` }
+      }
+      const code = await new Promise<number>((done, failed) => {
+        const child = spawn(attachArgs[0], attachArgs.slice(1), { stdio: 'inherit' })
+        child.once('error', failed)
+        child.once('exit', (exit) => done(exit ?? 1))
+      }).catch((err: NodeJS.ErrnoException) =>
+        fail('DR101', { path: exe, reason: `cannot start (${err.code ?? err.message}); set DEVROUNDS_EXECUTOR_HOME` }),
+      )
+      return { failures: [], body: [], next: `devrounds session show ${shellArg(id)}`, exitCode: code === 0 ? 0 : 6 }
+    },
+  },
+  {
+    path: ['session', 'hook'],
+    usage:
+      'session hook <prompt|notification|stop>   run by a terminal session agent on its hooks (reads the hook JSON ' +
+      'on stdin); at stop it prints the next waiting instruction as the block decision',
+    args: 1,
+    options: {},
+    run: async (inv, connect, deps) => {
+      const event = arg(inv, 0, '<event>')
+      if (!HOOK_EVENTS.includes(event)) {
+        fail('DR101', { path: '<event>', reason: `must be one of ${HOOK_EVENTS.join(', ')}` })
+      }
+      // A hook that fails must never stop the agent: it goes on without the report, and nothing is printed.
+      try {
+        const input = JSON.parse((await readStdin()) || '{}') as { message?: unknown; notification_type?: unknown }
+        const api = await sessionConnect(inv, connect, deps)()
+        const answer = await api.send<{ instruction: string | null }>(
+          'POST',
+          '/sessions/report',
+          {
+            event,
+            ...(typeof input.message === 'string' ? { message: input.message.slice(0, 20000) } : {}),
+            ...(typeof input.notification_type === 'string'
+              ? { notificationType: input.notification_type.slice(0, 100) }
+              : {}),
+          },
+          'application/json',
+          { retry: false },
+        )
+        if (event === 'stop' && answer.instruction !== null) {
+          return {
+            failures: [],
+            body: [],
+            next: '',
+            raw: JSON.stringify({ decision: 'block', reason: answer.instruction }),
+          }
+        }
+      } catch {
+        // Nothing to print: see above.
+      }
+      return { failures: [], body: [], next: '', raw: '' }
     },
   },
 ]
@@ -2746,6 +2956,7 @@ export const COMMANDS: Spec[] = [
   ...secretCommands,
   ...hubCommands,
   ...webhookCommands,
+  ...sessionCommands,
 ]
 
 async function readStdin(): Promise<string> {

@@ -124,3 +124,22 @@ export async function resolveHubCaller(
     }
   })
 }
+
+/** A run calling the control plane with its own hub token (sessions/service.ts): the run, its project and member. */
+export type RunCaller = { tenantId: string; runId: string; projectId: string; memberId: string }
+
+/**
+ * The live run behind hub token `token`, of either role: a terminal session reports and opens child sessions with
+ * it (api/session-routes.ts). DR454 for anything else, as for a hub call.
+ */
+export async function resolveRunToken(db: Kysely<Database>, token: string | undefined): Promise<RunCaller> {
+  const found = await tenantOf(db, token)
+  return withTenant(db, found.tenant, async (trx) => {
+    const row = await liveToken(trx, found.id)
+    if (!row || !LIVE_RUN_STATES.includes(row.state)) return fail('DR454')
+    return { tenantId: found.tenant, runId: row.run_id, projectId: row.project_id, memberId: row.created_by }
+  })
+}
+
+/** Whether `token` has the shape of a hub token, which a member route must never take as a member token. */
+export const isHubToken = (token: string | undefined): boolean => token?.startsWith(PREFIX) === true

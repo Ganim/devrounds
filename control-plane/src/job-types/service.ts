@@ -11,6 +11,7 @@ import {
   type JobTypeFile,
   type JobTypeHub,
   type JobTypeSecret,
+  type JobTypeTerminal,
   withDefaults,
 } from './file.ts'
 
@@ -35,6 +36,7 @@ const COLUMNS = [
   'agent',
   'stall_s',
   'hub',
+  'terminal',
 ] as const
 
 type JobTypeRow = {
@@ -58,6 +60,7 @@ type JobTypeRow = {
   agent: unknown
   stall_s: number | null
   hub: unknown
+  terminal: unknown
 }
 
 const MIB = 1048576n
@@ -80,6 +83,7 @@ export function toDef(row: JobTypeRow): JobTypeDef {
     agent: row.agent as AgentDef | null,
     stall_s: row.stall_s,
     hub: row.hub as JobTypeHub | null,
+    terminal: row.terminal as JobTypeTerminal | null,
   }
 }
 
@@ -142,6 +146,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
       agent: def.agent === null ? null : JSON.stringify(def.agent),
       stall_s: def.stall_s,
       hub: def.hub === null ? null : JSON.stringify(def.hub),
+      terminal: def.terminal === null ? null : JSON.stringify(def.terminal),
     }
     await trx
       .insertInto('job_types')

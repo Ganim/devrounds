@@ -31,6 +31,7 @@ import { reportRoutes } from './report-routes.ts'
 import { projectRoutes } from './routes.ts'
 import { runRoutes } from './run-routes.ts'
 import { secretRoutes } from './secret-routes.ts'
+import { sessionRoutes } from './session-routes.ts'
 import { systemRoutes } from './system-routes.ts'
 import { viewRoutes } from './view-routes.ts'
 import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
@@ -38,6 +39,7 @@ import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
 declare module 'fastify' {
   interface FastifyRequest {
     // Set by the member auth hook on every /api/projects, /api/machines, /api/secrets, /api/providers, /api/system and
+    // the session routes (a run's hub token there acts as an agent member, api/session-routes.ts), and every
     // member /api/hub route; null elsewhere.
     owner: TokenOwner | null
   }
@@ -143,6 +145,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(runRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, logsRoot })
   const vault = opts.vault ?? new Vault(null)
   app.register(agentRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
+  app.register(sessionRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, vault })
   app.register(jobRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(gateRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
   app.register(flowRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })

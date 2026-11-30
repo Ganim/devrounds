@@ -4,6 +4,7 @@ import type { Sessions } from '../executor/gateway.ts'
 import { wakeDueFlowWaits } from '../flows/engine.ts'
 import { claimedOffer, runEvents } from '../runs/dispatch.ts'
 import { Vault } from '../secrets/vault.ts'
+import { parkIdleSessions } from '../sessions/park.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { claimRun } from './claim.ts'
@@ -143,6 +144,12 @@ export class Scheduler {
         await wakeDueFlowWaits(this.#o.db, new Date(this.#now()), this.#o.log)
       } catch (err) {
         this.#o.log.error({ err }, 'flow wait wake failed')
+      }
+      // A parked session's run stops, which frees memory this pass may place a run in.
+      try {
+        await parkIdleSessions(this.#o.db, this.#o.sessions, this.#o.log)
+      } catch (err) {
+        this.#o.log.error({ err }, 'session parking failed')
       }
       for (const tenantId of tenants) {
         try {

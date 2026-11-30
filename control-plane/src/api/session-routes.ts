@@ -1,0 +1,316 @@
+import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
+import { Type } from '@sinclair/typebox'
+import type { FastifyRequest } from 'fastify'
+import { type Kysely, sql } from 'kysely'
+import type { WebSocket } from 'ws'
+import { bearer } from '../auth/tokens.ts'
+import type { Database } from '../db/schema.ts'
+import { JobInput } from '../engines/agent-runtime/contract.ts'
+import { isHubToken, type RunCaller, resolveRunToken } from '../engines/hub/tokens.ts'
+import { fail } from '../errors/error.ts'
+import type { Sessions } from '../executor/gateway.ts'
+import type { TerminalViewer } from '../executor/terminals.ts'
+import { JobArgs } from '../job-types/file.ts'
+import { type Ctx, run } from '../planning/resolve.ts'
+import { TERMINAL } from '../runs/states.ts'
+import { runRedactor } from '../secrets/service.ts'
+import type { Vault } from '../secrets/vault.ts'
+import {
+  canSteer,
+  closeSession,
+  getSession,
+  instruct,
+  listSessions,
+  openSession,
+  report,
+  resumeSession,
+  runCtx,
+  type SessionCaller,
+} from '../sessions/service.ts'
+import { mutateIdempotent } from './idempotency.ts'
+import { memberCtx, memberOf } from './members.ts'
+
+const Key = Type.String({ minLength: 1, maxLength: 200 })
+const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
+const SessionParams = Type.Object({ key: Key, id: Key })
+// The largest input frame a viewer sends: a paste, never a file.
+const MAX_INPUT_BYTES = 64 * 1024
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    // Set on the session routes when the caller is a run with its own hub token; null for a member.
+    runCaller: RunCaller | null
+  }
+}
+
+// Terminal sessions (sessions/service.ts) under /api/projects/:key/sessions. Two kinds of callers share the routes:
+// members (Bearer API token or the web view's cookie) and runs calling with their own hub token (drh_, the
+// DEVROUNDS_HUB_TOKEN of a terminal run: its hooks report, and it opens and steers its child sessions). A run's
+// request acts as an agent member (sessions/service.ts runCtx), so no human-only check passes for it.
+//
+// GET /sessions/:id/pty is the terminal: a WebSocket that streams the run's output (binary frames, after a
+// `{"type":"reset"}` text frame for a snapshot) and takes input (binary frames) and `{"type":"resize"}` text frames.
+// Any member may watch; input needs a human or the parent run (DR456, sent once as a text frame, input dropped).
+// Every attach is a session_attaches row with how much it typed. The browser sends the cookie on a WebSocket from any
+// page, so a cookie attach must come from the web view's own origin (DR402), as a cookie write must.
+export const sessionRoutes: FastifyPluginAsyncTypebox<{
+  db: Kysely<Database>
+  sessions: Sessions
+  vault: Vault
+}> = async (app, { db, sessions: gateway, vault }) => {
+  app.decorateRequest('runCaller', null)
+  app.addHook('onRequest', async (request) => {
+    const token = bearer(request.headers.authorization)
+    if (isHubToken(token)) {
+      const caller = await resolveRunToken(db, token)
+      request.runCaller = caller
+      request.owner = { tenantId: caller.tenantId, member: runCtx(db, caller).actor }
+      return
+    }
+    request.owner = await memberOf(app, db, request)
+  })
+
+  const callerOf = (request: FastifyRequest, ctx: Ctx): SessionCaller => ({ ctx, run: request.runCaller })
+
+  app.get(
+    '/sessions',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({ parent: Type.Optional(Key) }, { additionalProperties: false }),
+      },
+    },
+    (request) => listSessions(memberCtx(db, request), request.params.key, request.query),
+  )
+
+  app.post(
+    '/sessions',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        headers: Headers,
+        body: Type.Object(
+          {
+            jobType: Key,
+            cwd: Type.String({ minLength: 1, maxLength: 1000 }),
+            mode: Type.Union([Type.Literal('hidden'), Type.Literal('visible')], { default: 'hidden' }),
+            machine: Type.Optional(Key),
+            queue: Type.Optional(Key),
+            task: Type.Optional(Key),
+            args: Type.Optional(JobArgs),
+            input: Type.Optional(JobInput),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) => {
+      const { jobType, machine, queue, task, ...rest } = request.body
+      return mutateIdempotent(db, request, reply, (ctx) =>
+        openSession(callerOf(request, ctx), request.params.key, {
+          ...rest,
+          jobTypeKey: jobType,
+          machineName: machine,
+          queueKey: queue,
+          taskKey: task,
+        }),
+      )
+    },
+  )
+
+  // The agent's hooks (`devrounds session hook <event>`): only the session's own run reports. No Idempotency-Key:
+  // a Stop that hands out an instruction must not hand the same one to a retried hook from a stored answer.
+  app.post(
+    '/sessions/report',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        body: Type.Object(
+          {
+            event: Type.Union([Type.Literal('prompt'), Type.Literal('notification'), Type.Literal('stop')]),
+            message: Type.Optional(Type.String({ maxLength: 20000 })),
+            notificationType: Type.Optional(Type.String({ maxLength: 100 })),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) => {
+      const caller = request.runCaller ?? fail('DR454')
+      const { event, ...input } = request.body
+      return report(db, caller, event, input)
+    },
+  )
+
+  app.get('/sessions/:id', { schema: { params: SessionParams } }, (request) =>
+    getSession(memberCtx(db, request), request.params.key, request.params.id),
+  )
+
+  app.post(
+    '/sessions/:id/instructions',
+    {
+      schema: {
+        params: SessionParams,
+        headers: Headers,
+        body: Type.Object(
+          {
+            kind: Type.Union([Type.Literal('prompt'), Type.Literal('answer')], { default: 'prompt' }),
+            body: Type.String({ minLength: 1, maxLength: 20000 }),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        instruct(callerOf(request, ctx), gateway, vault, request.params.key, request.params.id, request.body),
+      ),
+  )
+
+  app.post('/sessions/:id/close', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      closeSession(callerOf(request, ctx), gateway, request.params.key, request.params.id),
+    ),
+  )
+
+  app.post('/sessions/:id/resume', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      resumeSession(callerOf(request, ctx), request.params.key, request.params.id),
+    ),
+  )
+
+  app.get(
+    '/sessions/:id/pty',
+    {
+      websocket: true,
+      schema: {
+        params: SessionParams,
+        querystring: Type.Object(
+          {
+            cols: Type.Integer({ minimum: 20, maximum: 1000, default: 120 }),
+            rows: Type.Integer({ minimum: 5, maximum: 500, default: 32 }),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (socket, request) => {
+      attach(socket, request).catch((err) => {
+        const code = (err as { code?: string }).code ?? 'DR501'
+        if (code === 'DR501') request.log.error({ err }, 'terminal attach failed')
+        closeWith(socket, code)
+      })
+    },
+  )
+
+  async function attach(socket: WebSocket, request: FastifyRequest) {
+    const { key, id } = request.params as { key: string; id: string }
+    const size = request.query as { cols: number; rows: number }
+    if (request.headers.authorization === undefined) {
+      const origin = request.headers.origin
+      if (origin === undefined || !(app.sessionAuth?.origins ?? []).includes(origin)) {
+        fail('DR402', { method: 'GET', route: request.url, reason: 'comes from another origin' })
+      }
+    }
+    const ctx = memberCtx(db, request)
+    const caller = callerOf(request, ctx)
+    const steer = await canSteer(caller, key, id)
+    const { session, allowed, machineId } = steer
+    if (session.state === 'ended' || session.state === 'parked' || TERMINAL.includes(session.run.state)) {
+      fail('DR355', { run: session.run.id })
+    }
+    if (machineId === null || session.run.state !== 'running') fail('DR355', { run: session.run.id })
+    const runId = session.run.id
+    const redact = await runRedactor(ctx, vault, runId)
+    const { id: attachId } = await run(ctx, (trx) =>
+      trx
+        .insertInto('session_attaches')
+        .values({
+          tenant_id: ctx.tenantId,
+          session_id: id,
+          run_id: runId,
+          member_id: ctx.actor.id,
+          by_run_id: caller.run?.runId ?? null,
+          can_write: allowed,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow(),
+    )
+    const counts = { bytes: 0, frames: 0, resizes: 0 }
+    let refused = false
+    const viewer: TerminalViewer = {
+      output(data, snapshot) {
+        if (snapshot) socket.send(JSON.stringify({ type: 'reset' }))
+        socket.send(data)
+      },
+      closed(error) {
+        closeWith(socket, error)
+      },
+    }
+    socket.send(JSON.stringify({ type: 'attached', session: id, run: runId, canWrite: allowed }))
+    if (!gateway.terminals.attach(machineId, runId, size, redact, viewer)) {
+      await endAttach(ctx, attachId, counts)
+      fail('DR355', { run: runId })
+    }
+    socket.on('message', (data, binary) => {
+      if (!allowed) {
+        if (!refused) socket.send(JSON.stringify({ type: 'error', code: 'DR456' }))
+        refused = true
+        return
+      }
+      const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer)
+      if (binary) {
+        if (bytes.length === 0 || bytes.length > MAX_INPUT_BYTES) return
+        counts.bytes += bytes.length
+        counts.frames += 1
+        gateway.terminals.input(runId, bytes)
+        return
+      }
+      const control = parseControl(bytes.toString('utf8'))
+      if (control) {
+        counts.resizes += 1
+        gateway.terminals.resize(runId, control)
+      }
+    })
+    socket.on('close', () => {
+      gateway.terminals.detach(runId, viewer)
+      endAttach(ctx, attachId, counts).catch((err) => request.log.error({ err }, 'terminal attach audit failed'))
+    })
+  }
+
+  function endAttach(ctx: Ctx, attachId: string, counts: { bytes: number; frames: number; resizes: number }) {
+    return run({ db, tenantId: ctx.tenantId }, (trx) =>
+      trx
+        .updateTable('session_attaches')
+        .set({
+          ended_at: sql<Date>`now()`,
+          input_bytes: counts.bytes,
+          input_frames: counts.frames,
+          resizes: counts.resizes,
+        })
+        .where('id', '=', attachId)
+        .execute(),
+    )
+  }
+}
+
+// A resize, the only text frame a viewer sends; anything else is ignored.
+function parseControl(text: string): { cols: number; rows: number } | null {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const { type, cols, rows } = (value ?? {}) as { type?: unknown; cols?: unknown; rows?: unknown }
+  const fits = (n: unknown, min: number, max: number): n is number =>
+    Number.isInteger(n) && (n as number) >= min && (n as number) <= max
+  return type === 'resize' && fits(cols, 20, 1000) && fits(rows, 5, 500) ? { cols, rows } : null
+}
+
+// WebSocket close 4xxx with the error code as the reason (`DR355`), or a normal close when the run ended.
+function closeWith(socket: WebSocket, code: string | null) {
+  if (socket.readyState === socket.CLOSED || socket.readyState === socket.CLOSING) return
+  if (code === null) socket.close(1000, 'ended')
+  else socket.close(4000 + Number(code.slice(2)), code)
+}

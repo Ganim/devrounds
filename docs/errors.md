@@ -226,6 +226,22 @@ Provider {provider} is not ready: {reason}.
 
 A human member fixes it with `devrounds provider set {provider}`; `devrounds provider list` shows each provider with its settings and missing secrets.
 
+## DR316
+
+Session {session} is {state}, which does not allow this change.
+
+### Fix
+
+Read the session again with `devrounds session show {session}`: an ended session takes nothing, and a parked one takes an instruction (which resumes it) or a resume.
+
+## DR317
+
+Session {session} cannot open another child session: {reason}.
+
+### Fix
+
+The parent's job type limits its children (`terminal.children`). Close a child with `devrounds session close <id>`, or ask a human member to change the job type.
+
 ## DR320
 
 Secret {name} expired at {at}.
@@ -281,6 +297,14 @@ Machine {machine} has no running hub, which job type {jobType} calls.
 ### Fix
 
 Start the hub on {machine} with `devrounds run start hub --cwd <dir> --machine {machine}` and check it stays running with `devrounds run show <id>`; if it fails to spawn, the `devrounds-hub` bin is missing there (`npm link` in control-plane links every bin). Then start this job again.
+
+## DR355
+
+Run {run} has no live terminal.
+
+### Fix
+
+Only a running run of a job type with a `terminal` block has one. Read the run with `devrounds run show {run}`; a parked session comes back with `devrounds session resume <id>`.
 
 ## DR401
 
@@ -361,6 +385,14 @@ Tool {tool} is not allowed for this run: {reason}.
 ### Fix
 
 The job type's `hub` block names the tool families and the highest risk its runs may use, and a publish-external tool only when a human lists it in `hub.allow_publish`. Use a tool the run lists (MCP tools/list), or ask a human member to change the job type.
+
+## DR456
+
+Only a human member or the parent run can {action} this session.
+
+### Fix
+
+Send it with a human member token, or from the session's parent run (its DEVROUNDS_HUB_TOKEN). Any member may watch the session.
 
 ## DR501
 
@@ -481,3 +513,11 @@ The hub cannot reach the control plane at {url}: {reason}.
 ### Fix
 
 Check that the control plane is running and that DEVROUNDS_URL in the hub's job type points at it. A tool call that timed out may have run: read `devrounds hub calls --run <run>` before calling it again.
+
+## DR559
+
+The terminal host failed: {reason}.
+
+### Fix
+
+The run's terminal host (`devrounds-executor pty-host`) could not start or serve the session's console. Read the run's log with `devrounds run logs <run>`, then retry the run.

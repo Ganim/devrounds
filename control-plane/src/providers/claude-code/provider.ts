@@ -17,14 +17,35 @@ import type { Issue } from '../../yaml-file.ts'
 
 const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default', 'dontAsk', 'plan']
 
+// The Claude Code hooks a terminal session reports through (`devrounds session hook <event>`, sessions/service.ts):
+// a prompt starts a turn, a notification is a permission question or an idle prompt, Stop ends the turn and may
+// get the next queued instruction back as its `block` reason.
+const TERMINAL_HOOKS = { UserPromptSubmit: 'prompt', Notification: 'notification', Stop: 'stop' }
+
+function terminalSettings(hook: string): string {
+  const hooks = Object.fromEntries(
+    Object.entries(TERMINAL_HOOKS).map(([event, name]) => [
+      event,
+      [{ hooks: [{ type: 'command', command: `${hook} ${name}` }] }],
+    ]),
+  )
+  return JSON.stringify({ hooks })
+}
+
 function command(launch: AgentLaunch): AgentCommand {
-  const args = ['-p', launch.prompt, '--output-format', 'stream-json', '--verbose']
+  // Interactive in the run's pseudo console: the prompt is the first message, and the print-mode flags (output
+  // format, budget, result schema) do not exist there; the session's report comes from the hooks instead.
+  const args = launch.terminal
+    ? [...(launch.prompt === '' ? [] : [launch.prompt]), '--settings', terminalSettings(launch.terminal.hook)]
+    : ['-p', launch.prompt, '--output-format', 'stream-json', '--verbose']
   args.push(launch.session.resume ? '--resume' : '--session-id', launch.session.id)
   if (launch.model !== undefined) args.push('--model', launch.model)
   if (launch.permissionMode !== undefined) args.push('--permission-mode', launch.permissionMode)
-  if (launch.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(launch.maxBudgetUsd))
   if (launch.systemPromptAppend !== undefined) args.push('--append-system-prompt', launch.systemPromptAppend)
-  if (launch.resultSchema !== undefined) args.push('--json-schema', JSON.stringify(launch.resultSchema))
+  if (!launch.terminal) {
+    if (launch.maxBudgetUsd !== undefined) args.push('--max-budget-usd', String(launch.maxBudgetUsd))
+    if (launch.resultSchema !== undefined) args.push('--json-schema', JSON.stringify(launch.resultSchema))
+  }
   if (launch.hub !== undefined) {
     const server = {
       type: 'http',
@@ -151,7 +172,7 @@ export const claudeCode: CliRuntimeProvider = {
     engine: AGENT_RUNTIME_ENGINE,
     version: '1.0.0',
     contract: AGENT_RUNTIME_CONTRACT,
-    capabilities: ['resume', 'json-schema', 'max-budget'],
+    capabilities: ['resume', 'json-schema', 'max-budget', 'terminal'],
     secrets: [],
     tools: [],
   },

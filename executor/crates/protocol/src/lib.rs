@@ -443,7 +443,7 @@ pub struct PtyOutput {
 }
 
 /// Feature `pty`: the executor relays run `run`'s terminal no more: the
-/// run ended, or it has no terminal (`DR354` in `error`), or its host
+/// run ended, or it has no terminal (`DR355` in `error`), or its host
 /// failed (`DR559`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PtyClosed {

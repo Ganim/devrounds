@@ -26,6 +26,7 @@ import {
   parseExecutorMessage,
   SeqTracker,
 } from './protocol.ts'
+import { Terminals } from './terminals.ts'
 
 // WebSocket close codes the executor acts on: 4400 protocol (no or bad Hello), 4401 token (pair again, see
 // CLOSE_REVOKED), 4409 replaced by a newer session of the same machine (do not reconnect and steal it back). 4408
@@ -74,6 +75,8 @@ const REASONS: Record<number, string> = {
 export class Sessions {
   #live = new Map<string, Session>()
   #watchers = new Set<(tenantId: string, machineId: string) => void>()
+  // The terminal relays over these sessions (feature pty); they outlive a session, as the terminals do on the machine.
+  readonly terminals = new Terminals((machineId, message) => this.send(machineId, message))
 
   get(machineId: string): Session | undefined {
     return this.#live.get(machineId)
@@ -357,6 +360,8 @@ function serveSession(
       for (const run of pending.changed) runEvents.emit('changed', run)
       // Orphan Stops lost the same way; they must precede this session's first Ack (see pendingOrphanStops).
       for (const stop of await pendingOrphanStops(ctx, machine.machineId)) reply(stop)
+      // Relays still watched; the executor dropped every relay with its old session.
+      if (features.includes('pty')) sessions.terminals.reopen(machine.machineId)
       opts.scheduler?.poke(machine.tenantId)
       return
     }
@@ -377,6 +382,10 @@ function serveSession(
       const { machineId } = machine
       await sequenced(event.seq, () => applyEvent(ctx, machineId, event, log, reply, opts.telemetry ?? null, vault))
     }
+    // Terminal output for the viewers of a run of this machine (executor/terminals.ts); not sequenced, a relay that
+    // breaks starts again with a snapshot.
+    if (message.type === 'PtyOutput') sessions.terminals.output(machine.machineId, message)
+    if (message.type === 'PtyClosed') sessions.terminals.closed(machine.machineId, message)
     // LogChunk is live output for watchers, and stage 1 has none, so it is dropped; the durable copy arrives as
     // LogSegment events. Unknown types are ignored by design.
   }

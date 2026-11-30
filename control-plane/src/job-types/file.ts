@@ -70,6 +70,35 @@ const HubSchema = Type.Object(
 )
 export type JobTypeHub = { serve: boolean; families: string[]; max_risk: MaxRisk; allow_publish: string[] }
 
+// A terminal session job type (P4-T08, sessions/service.ts): its runs start the agent's CLI interactively in a pseudo
+// console of cols x rows (protocol feature pty) instead of headless, so members can watch and type into it and the
+// agent reports through its hooks. A session waiting for input longer than park_after_s is parked: its run stops and a
+// later instruction resumes the agent's session in a new run. `children`: how many child sessions a session may keep
+// open at once, and of which job types (none by default).
+const TerminalSchema = Type.Object(
+  {
+    cols: Type.Optional(Type.Integer({ minimum: 20, maximum: 1000 })),
+    rows: Type.Optional(Type.Integer({ minimum: 5, maximum: 500 })),
+    park_after_s: Type.Optional(Type.Integer({ minimum: 60, maximum: 604800 })),
+    children: Type.Optional(
+      Type.Object(
+        {
+          max: Type.Optional(Type.Integer({ minimum: 0, maximum: 20 })),
+          job_types: Type.Optional(Type.Array(Key, { maxItems: 20, uniqueItems: true })),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false },
+)
+export type JobTypeTerminal = {
+  cols: number
+  rows: number
+  park_after_s: number
+  children: { max: number; job_types: string[] }
+}
+
 const Environment = Type.Object(
   { provider: Type.String({ minLength: 1, maxLength: 100 }), mode: OneOf(...ENVIRONMENT_MODES) },
   { additionalProperties: false },
@@ -101,6 +130,7 @@ export const JobTypeFileSchema = Type.Object(
     env_set: Type.Optional(EnvValues),
     secrets: Type.Optional(Type.Array(JobTypeSecretSchema, { maxItems: 20 })),
     hub: Type.Optional(Type.Union([HubSchema, Type.Null()])),
+    terminal: Type.Optional(Type.Union([TerminalSchema, Type.Null()])),
     // MiB the job type is assumed to need until its key has 3 samples; the learned need takes over after that.
     // null is a def without one (a JobTypeDef is accepted back as a file).
     need_mb: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 1048576 }), Type.Null()])),
@@ -144,6 +174,7 @@ export type JobTypeDef = {
   agent: AgentDef | null
   stall_s: number | null
   hub: JobTypeHub | null
+  terminal: JobTypeTerminal | null
 }
 
 // What a schema cannot say about a hub block: client or server, families that exist, and allow_publish naming
@@ -190,6 +221,11 @@ export function findJobTypeIssue(value: unknown): Issue | null {
     const wrong = Value.Errors(HubSchema, hub).First()
     if (wrong) return { path: `/hub${wrong.path}`, reason: wrong.message }
   }
+  const terminal = (value as { terminal?: unknown } | null)?.terminal
+  if (typeof terminal === 'object' && terminal !== null) {
+    const wrong = Value.Errors(TerminalSchema, terminal).First()
+    if (wrong) return { path: `/terminal${wrong.path}`, reason: wrong.message }
+  }
   const first = Value.Errors(JobTypeFileSchema, value).First()
   if (first) return { path: first.path || '/', reason: first.message }
   const file = value as JobTypeFile
@@ -228,6 +264,16 @@ export function findJobTypeIssue(value: unknown): Issue | null {
     const issue = findHubIssue(file.hub)
     if (issue) return issue
   }
+  if (file.terminal) {
+    // The terminal runs the agent's CLI: a plain command or a session runtime has no interactive mode to start.
+    const runtime = file.agent ? findAgentRuntime(file.agent.runtime) : undefined
+    if (runtime?.mode !== 'cli' || !runtime.manifest.capabilities.includes('terminal')) {
+      return { path: '/terminal', reason: 'needs an agent block whose runtime has a terminal mode (claude-code)' }
+    }
+    if (file.environment != null) {
+      return { path: '/environment', reason: 'a terminal session cannot run inside an environment yet' }
+    }
+  }
   const provider = file.environment?.provider
   if (provider !== undefined && !Object.hasOwn(ENVIRONMENT_PROVIDERS, provider)) {
     const known = Object.keys(ENVIRONMENT_PROVIDERS).join(', ')
@@ -248,6 +294,9 @@ export function findJobTypeIssue(value: unknown): Issue | null {
   return null
 }
 
+/** The default timeout of a terminal session job type: 7 days. */
+const TERMINAL_TIMEOUT_S = 604800
+
 // A def without a command is an agent job type (findJobTypeIssue): its program is the runtime's. Agent runs default to
 // let_finish: a session outliving a restart of the executor goes on (spec §11.5).
 export function withDefaults(file: JobTypeFile): JobTypeDef {
@@ -259,7 +308,9 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
     key: file.key,
     command: { program, args: file.command?.args ?? [] },
     env: file.env ?? [],
-    timeout_s: file.timeout_s ?? 3600,
+    // A terminal session has no turn to time out: it lives until closed, parked or its agent exits, so its default is a
+    // week instead of an hour (its hub token lives as long). A job type may still set its own.
+    timeout_s: file.timeout_s ?? (file.terminal ? TERMINAL_TIMEOUT_S : 3600),
     orphan_policy: file.orphan_policy ?? (agent ? 'let_finish' : 'kill'),
     classify: file.classify ?? [],
     retry: {
@@ -285,6 +336,14 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
           families: file.hub.families ?? [],
           max_risk: file.hub.max_risk ?? 'read',
           allow_publish: file.hub.allow_publish ?? [],
+        }
+      : null,
+    terminal: file.terminal
+      ? {
+          cols: file.terminal.cols ?? 120,
+          rows: file.terminal.rows ?? 32,
+          park_after_s: file.terminal.park_after_s ?? 7200,
+          children: { max: file.terminal.children?.max ?? 0, job_types: file.terminal.children?.job_types ?? [] },
         }
       : null,
   }

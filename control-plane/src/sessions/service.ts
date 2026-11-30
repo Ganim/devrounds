@@ -1,0 +1,483 @@
+import { sql } from 'kysely'
+import type { RunState, SessionMode, SessionState } from '../db/schema.ts'
+import type { RunCaller } from '../engines/hub/tokens.ts'
+import { fail } from '../errors/error.ts'
+import type { Sessions } from '../executor/gateway.ts'
+import type { JobTypeTerminal } from '../job-types/file.ts'
+import { type EnqueueInput, enqueueRun } from '../jobs/enqueue.ts'
+import { queueRetry } from '../jobs/outcome.ts'
+import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { runEvents, stopRun } from '../runs/dispatch.ts'
+import { TERMINAL } from '../runs/states.ts'
+import { isUuid } from '../runs/view.ts'
+import { notifyScheduler } from '../scheduler/notify.ts'
+import { runRedactor } from '../secrets/service.ts'
+import type { Vault } from '../secrets/vault.ts'
+
+// Terminal sessions (P4-T08, the cx-env model): an agent CLI running interactively in a run's pseudo console. A
+// session is one job of a job type with a `terminal` block (job-types/file.ts); migrations/0042_sessions.ts has the
+// tables. The agent reports through its hooks (`devrounds session hook`, report() here) with its run's hub token;
+// members watch and type through the terminal relay (executor/terminals.ts, api/session-routes.ts).
+//
+// Who may do what: any member of the tenant opens, lists and watches sessions. Instructions, answers, terminal input
+// and closing need a human member or the parent session's live run (DR456): an agent member's token, or a session
+// steering itself or a sibling, is refused, so an agent cannot widen its own instructions. A session's own run only
+// reports, and opens child sessions within its job type's `terminal.children`.
+
+/**
+ * Who calls: `run` is set for a run calling with its own hub token (engines/hub/tokens.ts resolveRunToken), whose
+ * `ctx` then acts as an agent whoever created the run (runCtx), so no human-only check passes; null for a member.
+ */
+export type SessionCaller = { ctx: Ctx; run: RunCaller | null }
+
+export type SessionView = {
+  id: string
+  mode: SessionMode
+  // working, waiting_input or question as the agent last reported; parked; ended (closed, or its run ended).
+  state: SessionState
+  stateAt: Date
+  lastReport: unknown
+  jobType: string
+  run: { id: string; state: RunState; machine: string | null }
+  parent: string | null
+  // Instructions not delivered yet.
+  pending: number
+  createdAt: Date
+  endedAt: Date | null
+}
+
+export type OpenInput = Omit<EnqueueInput, 'projectKey' | 'cacheKey' | 'env'> & { mode: SessionMode }
+
+const PASTE_START = '\x1b[200~'
+const PASTE_END = '\x1b[201~'
+
+/** The tenant context run `caller` acts in: as an agent, whoever created it. */
+export function runCtx(db: Ctx['db'], caller: RunCaller): Ctx {
+  return { db, tenantId: caller.tenantId, actor: { id: caller.memberId, kind: 'agent' } }
+}
+
+function sessionRows(trx: Trx) {
+  return trx
+    .selectFrom('sessions as s')
+    .innerJoin('runs as r', 'r.id', 's.run_id')
+    .innerJoin('job_types as t', 't.id', 'r.job_type_id')
+    .leftJoin('machines as m', 'm.id', 'r.machine_id')
+    .select((eb) => [
+      's.id',
+      's.mode',
+      's.state',
+      's.state_at',
+      's.last_report',
+      's.parent_session_id',
+      's.created_at',
+      's.ended_at',
+      's.project_id',
+      's.job_id',
+      's.run_id',
+      'r.state as run_state',
+      'r.machine_id',
+      'm.name as machine',
+      't.key as job_type',
+      't.terminal',
+      eb
+        .selectFrom('session_instructions as i')
+        .select(eb.fn.countAll<string>().as('n'))
+        .whereRef('i.session_id', '=', 's.id')
+        .where('i.delivered_at', 'is', null)
+        .as('pending'),
+    ])
+}
+
+type SessionRow = Awaited<ReturnType<ReturnType<typeof sessionRows>['executeTakeFirstOrThrow']>>
+
+// A session whose run ended without a park or a close (the agent exited, the run failed or was stopped) has ended.
+function effectiveState(row: SessionRow): SessionState {
+  if (row.state === 'parked' || row.state === 'ended') return row.state
+  return TERMINAL.includes(row.run_state) ? 'ended' : row.state
+}
+
+function viewOf(row: SessionRow): SessionView {
+  return {
+    id: row.id,
+    mode: row.mode,
+    state: effectiveState(row),
+    stateAt: row.state_at,
+    lastReport: row.last_report,
+    jobType: row.job_type,
+    run: { id: row.run_id, state: row.run_state, machine: row.machine },
+    parent: row.parent_session_id,
+    pending: Number(row.pending ?? 0),
+    createdAt: row.created_at,
+    endedAt: row.ended_at,
+  }
+}
+
+async function findSession(trx: Trx, projectId: string, id: string, lock = false): Promise<SessionRow> {
+  if (!isUuid(id)) fail('DR201', { kind: 'session', key: id })
+  if (lock) await trx.selectFrom('sessions').select('id').where('id', '=', id).forNoKeyUpdate().execute()
+  const row = await sessionRows(trx).where('s.id', '=', id).where('s.project_id', '=', projectId).executeTakeFirst()
+  return row ?? fail('DR201', { kind: 'session', key: id })
+}
+
+/** The session run `runId` is the current run of; DR201 for a run that is none. */
+async function sessionOfRun(trx: Trx, runId: string): Promise<SessionRow> {
+  const row = await sessionRows(trx).where('s.run_id', '=', runId).executeTakeFirst()
+  return row ?? fail('DR201', { kind: 'session', key: runId })
+}
+
+/**
+ * DR456 unless `caller` may steer session `row`: a human member, or the live current run of its parent session.
+ * `action` names what was refused.
+ */
+async function requireSteer(trx: Trx, caller: SessionCaller, row: SessionRow, action: string): Promise<void> {
+  if (caller.run === null) {
+    if (caller.ctx.actor.kind !== 'human') fail('DR456', { action })
+    return
+  }
+  if (row.parent_session_id === null) fail('DR456', { action })
+  const parent = await trx
+    .selectFrom('sessions')
+    .select('run_id')
+    .where('id', '=', row.parent_session_id)
+    .executeTakeFirstOrThrow()
+  if (parent.run_id !== caller.run.runId) fail('DR456', { action })
+}
+
+/** Whether `caller` may type into session `id`'s terminal (api/session-routes.ts); never throws for a refusal. */
+export async function canSteer(caller: SessionCaller, projectKey: string, id: string) {
+  return run(caller.ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id)
+    const allowed = await requireSteer(trx, caller, row, 'type into').then(
+      () => true,
+      () => false,
+    )
+    return { session: viewOf(row), allowed, machineId: row.machine_id, terminal: row.terminal as JobTypeTerminal }
+  })
+}
+
+/**
+ * Opens a terminal session: queues the job's first run and the session around it. A run caller opens a child of its
+ * own session, within the parent job type's `terminal.children` (DR317); a member opens a top-level one.
+ */
+export async function openSession(caller: SessionCaller, projectKey: string, input: OpenInput) {
+  const { ctx } = caller
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    let parent: SessionRow | null = null
+    if (caller.run !== null) {
+      parent = await sessionOfRun(trx, caller.run.runId)
+      if (parent.project_id !== project.id) fail('DR201', { kind: 'session', key: caller.run.runId })
+      // Locked so two children opened at once cannot both pass the count.
+      await trx.selectFrom('sessions').select('id').where('id', '=', parent.id).forNoKeyUpdate().execute()
+      const limits = (parent.terminal as JobTypeTerminal).children
+      if (!limits.job_types.includes(input.jobTypeKey)) {
+        fail('DR317', {
+          session: parent.id,
+          reason: `job type ${input.jobTypeKey} is not in terminal.children.job_types`,
+        })
+      }
+      const open = await trx
+        .selectFrom('sessions')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('parent_session_id', '=', parent.id)
+        .where('state', '!=', 'ended')
+        .executeTakeFirstOrThrow()
+      if (Number(open.n) >= limits.max) {
+        fail('DR317', { session: parent.id, reason: `it has ${open.n} open of at most ${limits.max}` })
+      }
+    }
+    const type = await trx
+      .selectFrom('job_types')
+      .select('terminal')
+      .where('project_id', '=', project.id)
+      .where('key', '=', input.jobTypeKey)
+      .executeTakeFirst()
+    if (type && type.terminal === null) {
+      fail('DR101', { path: '/jobType', reason: `job type ${input.jobTypeKey} has no terminal block` })
+    }
+    const { mode, ...job } = input
+    const first = await enqueueRun({ ...ctx, trx }, { ...job, projectKey })
+    const { job_id } = await trx
+      .selectFrom('runs')
+      .select('job_id')
+      .where('id', '=', first.id)
+      .executeTakeFirstOrThrow()
+    const { id } = await trx
+      .insertInto('sessions')
+      .values({
+        tenant_id: ctx.tenantId,
+        project_id: project.id,
+        job_id,
+        run_id: first.id,
+        parent_session_id: parent?.id ?? null,
+        created_by: ctx.actor.id,
+        mode,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    return viewOf(await findSession(trx, project.id, id))
+  })
+}
+
+export function listSessions(ctx: TenantCtx, projectKey: string, opts: { parent?: string } = {}) {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    let query = sessionRows(trx).where('s.project_id', '=', project.id)
+    if (opts.parent !== undefined) {
+      if (!isUuid(opts.parent)) fail('DR201', { kind: 'session', key: opts.parent })
+      query = query.where('s.parent_session_id', '=', opts.parent)
+    }
+    const rows = await query.orderBy('s.created_at', 'desc').limit(200).execute()
+    return { sessions: rows.map(viewOf) }
+  })
+}
+
+export function getSession(ctx: TenantCtx, projectKey: string, id: string) {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id)
+    const instructions = await trx
+      .selectFrom('session_instructions')
+      .select(['id', 'kind', 'body', 'created_by', 'by_run_id', 'created_at', 'delivered_at', 'delivered_via'])
+      .where('session_id', '=', id)
+      .orderBy('created_at', 'desc')
+      .limit(50)
+      .execute()
+    const attaches = await trx
+      .selectFrom('session_attaches')
+      .select(['member_id', 'by_run_id', 'can_write', 'started_at', 'ended_at', 'input_bytes', 'input_frames'])
+      .where('session_id', '=', id)
+      .orderBy('started_at', 'desc')
+      .limit(50)
+      .execute()
+    return { ...viewOf(row), instructions, attaches }
+  })
+}
+
+// Resumes parked session `row` in a new run of its job, which continues the agent's session (engines/agent-runtime
+// resumeOf) on the same machine, starting with the oldest waiting instruction (sessions/launch.ts).
+async function resumeRow(trx: Trx, tenantId: string, row: SessionRow): Promise<string> {
+  const runId = await queueRetry(trx, tenantId, row.job_id)
+  await trx
+    .updateTable('sessions')
+    .set({ run_id: runId, state: 'working', state_at: sql<Date>`now()` })
+    .where('id', '=', row.id)
+    .execute()
+  await notifyScheduler(trx, tenantId)
+  return runId
+}
+
+type Delivery = { instruction: string; runId: string; machineId: string; text: string; size: JobTypeTerminal }
+
+/**
+ * Queues an instruction (a prompt) or an answer (to the agent's question) for session `id`. A parked session
+ * resumes with it. An agent waiting for input gets it typed into its terminal at once; a working one gets it from its
+ * Stop hook when the turn ends (report()).
+ */
+export async function instruct(
+  caller: SessionCaller,
+  gateway: Sessions,
+  vault: Vault,
+  projectKey: string,
+  id: string,
+  input: { kind: 'prompt' | 'answer'; body: string },
+) {
+  const { ctx } = caller
+  const body = input.body.trim()
+  if (body === '') fail('DR101', { path: '/body', reason: 'must not be empty' })
+  let delivery: Delivery | null = null
+  const view = await run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, input.kind === 'answer' ? 'answer' : 'instruct')
+    const state = effectiveState(row)
+    if (state === 'ended') fail('DR316', { session: id, state })
+    const { id: instruction } = await trx
+      .insertInto('session_instructions')
+      .values({
+        tenant_id: ctx.tenantId,
+        session_id: id,
+        kind: input.kind,
+        body,
+        created_by: ctx.actor.id,
+        by_run_id: caller.run?.runId ?? null,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    if (state === 'parked') await resumeRow(trx, ctx.tenantId, row)
+    // An answer goes to the question in front of the agent; a prompt to an idle agent is the oldest one waiting, so a
+    // prompt whose typing found the machine offline is not overtaken.
+    const answering = input.kind === 'answer' && state === 'question'
+    if ((answering || (input.kind === 'prompt' && state === 'waiting_input')) && row.machine_id !== null) {
+      const next = answering
+        ? { id: instruction, kind: input.kind, body }
+        : await trx
+            .selectFrom('session_instructions')
+            .select(['id', 'kind', 'body'])
+            .where('session_id', '=', id)
+            .where('delivered_at', 'is', null)
+            .orderBy('created_at')
+            .limit(1)
+            .executeTakeFirstOrThrow()
+      const text = next.kind === 'prompt' ? `${PASTE_START}${next.body}${PASTE_END}\r` : `${next.body}\r`
+      const size = row.terminal as JobTypeTerminal
+      delivery = { instruction: next.id, runId: row.run_id, machineId: row.machine_id, text, size }
+    }
+    return viewOf(await findSession(trx, project.id, id))
+  })
+  if (delivery) await typeInstruction(ctx, gateway, vault, delivery)
+  return view
+}
+
+// Typed after the instruction committed, claimed first so the Stop hook cannot hand it out too; released again when
+// the machine is not connected, for the Stop hook or a later instruction to deliver.
+async function typeInstruction(ctx: Ctx, gateway: Sessions, vault: Vault, d: Delivery): Promise<void> {
+  const claimed = await run(ctx, (trx) => claim(trx, d.instruction, 'typed'))
+  if (!claimed) return
+  const redact = await runRedactor(ctx, vault, d.runId)
+  const size = { cols: d.size.cols, rows: d.size.rows }
+  if (gateway.terminals.type(d.machineId, d.runId, size, redact, Buffer.from(d.text, 'utf8'))) return
+  await run(ctx, (trx) =>
+    trx
+      .updateTable('session_instructions')
+      .set({ delivered_at: null, delivered_via: null })
+      .where('id', '=', d.instruction)
+      .execute(),
+  )
+}
+
+async function claim(trx: Trx, instruction: string, via: 'hook' | 'typed'): Promise<string | null> {
+  const row = await trx
+    .updateTable('session_instructions')
+    .set({ delivered_at: sql<Date>`now()`, delivered_via: via })
+    .where('id', '=', instruction)
+    .where('delivered_at', 'is', null)
+    .returning('body')
+    .executeTakeFirst()
+  return row?.body ?? null
+}
+
+export type HookEvent = 'prompt' | 'notification' | 'stop'
+
+// The runtime's notification types (hook input `notification_type`): a permission prompt is a question to answer, an
+// idle prompt an agent waiting for its next instruction.
+const NOTIFICATION_STATES: Record<string, SessionState> = {
+  permission_prompt: 'question',
+  elicitation_dialog: 'question',
+  idle_prompt: 'waiting_input',
+}
+
+const MAX_REPORT_TEXT = 500
+
+/**
+ * One hook of the agent of run `caller.runId` (`devrounds session hook <event>`): records the session's state and
+ * report, and at Stop hands out the oldest waiting instruction as the hook's `block` reason, which makes the agent
+ * go on with it instead of waiting. The report keeps the hook's message, cut, never the transcript.
+ */
+export async function report(
+  db: Ctx['db'],
+  caller: RunCaller,
+  event: HookEvent,
+  input: { message?: string; notificationType?: string },
+): Promise<{ state: SessionState; instruction: string | null }> {
+  return run(runCtx(db, caller), async (trx) => {
+    const row = await sessionOfRun(trx, caller.runId)
+    await trx.selectFrom('sessions').select('id').where('id', '=', row.id).forNoKeyUpdate().execute()
+    if (row.state === 'ended' || row.state === 'parked') fail('DR316', { session: row.id, state: row.state })
+    let instruction: string | null = null
+    let state: SessionState = row.state
+    if (event === 'prompt') state = 'working'
+    if (event === 'notification') state = NOTIFICATION_STATES[input.notificationType ?? ''] ?? row.state
+    if (event === 'stop') {
+      const next = await trx
+        .selectFrom('session_instructions')
+        .select('id')
+        .where('session_id', '=', row.id)
+        .where('delivered_at', 'is', null)
+        .orderBy('created_at')
+        .limit(1)
+        .executeTakeFirst()
+      instruction = next ? await claim(trx, next.id, 'hook') : null
+      state = instruction === null ? 'waiting_input' : 'working'
+    }
+    const message = input.message?.slice(0, MAX_REPORT_TEXT)
+    await trx
+      .updateTable('sessions')
+      .set({
+        state,
+        last_report: JSON.stringify({ event, ...(message ? { message } : {}), at: new Date().toISOString() }),
+        ...(state === row.state ? {} : { state_at: sql<Date>`now()` }),
+      })
+      .where('id', '=', row.id)
+      .execute()
+    return { state, instruction }
+  })
+}
+
+/** Ends session `id`: its run is stopped if live. Closing steers it, so it needs a human or the parent run. */
+export async function closeSession(caller: SessionCaller, gateway: Sessions, projectKey: string, id: string) {
+  const { ctx } = caller
+  const { live, runId } = await run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'close')
+    if (row.state === 'ended') fail('DR316', { session: id, state: row.state })
+    await trx
+      .updateTable('sessions')
+      .set({ state: 'ended', state_at: sql<Date>`now()`, ended_at: sql<Date>`now()` })
+      .where('id', '=', id)
+      .execute()
+    return { live: !TERMINAL.includes(row.run_state), runId: row.run_id }
+  })
+  if (live) await stopRun(ctx, gateway, runId, projectKey)
+  return getSession(ctx, projectKey, id)
+}
+
+/** Resumes parked session `id` without an instruction; the agent comes back where it stopped. */
+export async function resumeSession(caller: SessionCaller, projectKey: string, id: string) {
+  const { ctx } = caller
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'resume')
+    if (row.state !== 'parked') fail('DR316', { session: id, state: effectiveState(row) })
+    const runId = await resumeRow(trx, ctx.tenantId, row)
+    runEvents.emit('changed', runId)
+    return viewOf(await findSession(trx, project.id, id))
+  })
+}
+
+/**
+ * Parks session `sessionId` of tenant `tenantId` if it still waits for input (sessions/park.ts): marks it parked and
+ * stops its run. Its agent session stays on the machine for a resume.
+ */
+export async function parkSession(db: Ctx['db'], gateway: Sessions, tenantId: string, sessionId: string) {
+  const ctx: TenantCtx = { db, tenantId }
+  const parked = await run(ctx, async (trx) => {
+    const row = await trx
+      .updateTable('sessions')
+      .set({ state: 'parked', state_at: sql<Date>`now()` })
+      .where('id', '=', sessionId)
+      .where('state', '=', 'waiting_input')
+      .returning('run_id')
+      .executeTakeFirst()
+    return row?.run_id ?? null
+  })
+  if (parked === null) return null
+  try {
+    await stopRun(ctx, gateway, parked)
+  } catch (err) {
+    // The machine went away (DR350): the run may still be alive, so the session waits for input again.
+    await run(ctx, (trx) =>
+      trx
+        .updateTable('sessions')
+        .set({ state: 'waiting_input' })
+        .where('id', '=', sessionId)
+        .where('state', '=', 'parked')
+        .execute(),
+    )
+    throw err
+  }
+  return parked
+}

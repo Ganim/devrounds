@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { buildServer } from '../api/server.ts'
+import { createToken } from '../auth/tokens.ts'
+import { mintHubToken } from '../engines/hub/tokens.ts'
+import { Sessions } from '../executor/gateway.ts'
+import type { ControlPlaneMessage } from '../executor/protocol.ts'
+import { parseJobTypeFile } from '../job-types/file.ts'
+import { putJobType } from '../job-types/service.ts'
+import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machines/pairing.ts'
+import type { Ctx } from '../planning/resolve.ts'
+import { createProject } from '../planning/service.ts'
+import { withTenant } from '../tenancy/scope.ts'
+import { type TestDb, testDb } from '../test-support/db.ts'
+import { launchPrompt } from './launch.ts'
+import { parkIdleSessions } from './park.ts'
+import { canSteer } from './service.ts'
+
+// Who may steer a terminal session (P4-T08 criterion: instructions, answers and input need a human or the parent
+// run), and the instruction path through the agent's hooks: queued while the agent works, handed out once by the
+// Stop hook, and the session reported waiting when none is left. Over HTTP, so the run-token auth is covered too.
+
+let t: TestDb
+let app: ReturnType<typeof buildServer>
+
+before(async () => {
+  t = await testDb()
+  app = buildServer({ db: t.db, logger: false })
+})
+
+after(() => app.close())
+
+const PAIR = `key: pair
+agent: { runtime: claude-code, prompt: "Work on {{job.args.0}}", result: { kind: text } }
+args_from_job: true
+terminal: { children: { max: 1, job_types: [pair] } }
+`
+
+async function setup() {
+  const tenant = await t.newTenant()
+  const human: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
+  await createProject(human, { key: 'alpha', name: 'Alpha' })
+  await putJobType(human, 'alpha', parseJobTypeFile(PAIR))
+  const { code } = await createPairingCode(human, 'build-01')
+  const { machineId } = await redeemPairingCode(
+    t.db,
+    new PairingLimiter(),
+    code,
+    { os: 'windows', version: '1' },
+    '::1',
+  )
+  const humanToken = await createToken(t.admin, tenant.tenantId, 'human', 'human')
+  const agentToken = await createToken(t.admin, tenant.tenantId, 'robot', 'agent')
+  const call = async (token: string, method: 'GET' | 'POST', url: string, payload?: object) => {
+    const res = await app.inject({
+      method,
+      url: `/api/projects/alpha${url}`,
+      headers: { authorization: `Bearer ${token}` },
+      ...(payload ? { payload } : {}),
+    })
+    return { status: res.statusCode, body: res.json() }
+  }
+  // A session's run as the executor would have it: running on the machine, holding its hub token.
+  const running = async (runId: string) => {
+    await t.admin.updateTable('runs').set({ state: 'running', machine_id: machineId }).where('id', '=', runId).execute()
+    const hub = { serve: false, families: [], max_risk: 'read' as const, allow_publish: [] }
+    return withTenant(t.db, tenant.tenantId, (trx) => mintHubToken(trx, tenant.tenantId, runId, hub, 600))
+  }
+  const open = async (token: string) => call(token, 'POST', '/sessions', { jobType: 'pair', cwd: 'C:\\w', args: ['x'] })
+  return { call, running, open, humanToken, agentToken, human, machineId }
+}
+
+test('only a human or the parent run steers a session; its own run reports and opens children', async () => {
+  const { call, running, open, humanToken, agentToken, human } = await setup()
+  const parent = await open(humanToken)
+  assert.equal(parent.status, 200)
+  const parentRun = await running(parent.body.run.id)
+
+  // The parent's run opens a child of its own session, up to terminal.children.max.
+  const child = await open(parentRun)
+  assert.equal(child.status, 200)
+  assert.equal(child.body.parent, parent.body.id)
+  assert.equal((await open(parentRun)).body.code, 'DR317')
+  const childRun = await running(child.body.run.id)
+
+  const send = (token: string, id: string, body = 'next step') =>
+    call(token, 'POST', `/sessions/${id}/instructions`, { body })
+  // An agent member, the session's own run and a run that is not its parent are refused; nothing is queued.
+  assert.equal((await send(agentToken, child.body.id)).body.code, 'DR456')
+  assert.equal((await send(childRun, child.body.id)).body.code, 'DR456')
+  assert.equal((await send(parentRun, parent.body.id)).body.code, 'DR456')
+  const answer = { kind: 'answer', body: 'yes' }
+  assert.equal((await call(agentToken, 'POST', `/sessions/${child.body.id}/instructions`, answer)).body.code, 'DR456')
+  assert.equal((await call(agentToken, 'POST', `/sessions/${child.body.id}/close`)).body.code, 'DR456')
+  assert.equal((await call(humanToken, 'GET', `/sessions/${child.body.id}`)).body.pending, 0)
+
+  // Typing into the terminal (api/session-routes.ts attach) follows the same rule.
+  const agentCtx = { ...human, actor: { ...human.actor, kind: 'agent' as const } }
+  assert.equal((await canSteer({ ctx: human, run: null }, 'alpha', child.body.id)).allowed, true)
+  assert.equal((await canSteer({ ctx: agentCtx, run: null }, 'alpha', child.body.id)).allowed, false)
+
+  assert.equal((await send(humanToken, child.body.id, 'first')).status, 200)
+  assert.equal((await send(parentRun, child.body.id, 'second')).status, 200)
+  // Members cannot report for a run.
+  assert.equal((await call(humanToken, 'POST', '/sessions/report', { event: 'stop' })).body.code, 'DR454')
+
+  const report = (event: string, extra: object = {}) => call(childRun, 'POST', '/sessions/report', { event, ...extra })
+  assert.equal((await report('prompt')).body.state, 'working')
+  // Each Stop hands out the oldest waiting instruction once; with none left the agent waits for input.
+  assert.deepEqual((await report('stop')).body, { state: 'working', instruction: 'first' })
+  assert.deepEqual((await report('stop')).body, { state: 'working', instruction: 'second' })
+  assert.deepEqual((await report('stop')).body, { state: 'waiting_input', instruction: null })
+  const permission = { notificationType: 'permission_prompt', message: 'Claude needs your permission to use Bash' }
+  assert.equal((await report('notification', permission)).body.state, 'question')
+  const shown = await call(humanToken, 'GET', `/sessions/${child.body.id}`)
+  assert.equal(shown.body.state, 'question')
+  assert.equal(shown.body.lastReport.message, permission.message)
+  assert.deepEqual(
+    shown.body.instructions.map((i: { body: string; delivered_via: string }) => [i.body, i.delivered_via]),
+    [
+      ['second', 'hook'],
+      ['first', 'hook'],
+    ],
+  )
+})
+
+// A session idle past park_after_s is parked (its run stopped), and the next instruction resumes the agent's session in
+// a new run on the same machine, starting with that instruction; a re-sent Offer gets the same one.
+test('an idle session parks and an instruction resumes it with that instruction', async () => {
+  const { call, running, open, humanToken, machineId } = await setup()
+  const opened = await open(humanToken)
+  const firstRun = opened.body.run.id
+  const runToken = await running(firstRun)
+  await t.admin.updateTable('runs').set({ agent_session_id: crypto.randomUUID() }).where('id', '=', firstRun).execute()
+  await call(runToken, 'POST', '/sessions/report', { event: 'stop' })
+  await t.admin
+    .updateTable('sessions')
+    .set({ state_at: new Date(Date.now() - 3 * 3600_000) })
+    .where('id', '=', opened.body.id)
+    .execute()
+
+  const sent: ControlPlaneMessage[] = []
+  // A connected machine that takes every message.
+  const gateway = new (class extends Sessions {
+    override get() {
+      return {} as NonNullable<ReturnType<Sessions['get']>>
+    }
+    override send(_machine: string, message: ControlPlaneMessage) {
+      sent.push(message)
+      return true
+    }
+  })()
+  const log = { warn: () => {}, error: () => {} }
+  await parkIdleSessions(t.db, gateway, log)
+  assert.deepEqual(sent, [{ type: 'Stop', run: firstRun, reason: 'cancel' }])
+  assert.equal((await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body.state, 'parked')
+  await t.admin
+    .updateTable('runs')
+    .set({ state: 'stopped', finished_at: new Date() })
+    .where('id', '=', firstRun)
+    .execute()
+
+  const resumed = await call(humanToken, 'POST', `/sessions/${opened.body.id}/instructions`, { body: 'go on' })
+  assert.equal(resumed.body.state, 'working')
+  const next = resumed.body.run.id
+  assert.notEqual(next, firstRun)
+  const row = await t.admin
+    .selectFrom('runs')
+    .select(['resumed_from_run_id', 'pinned_machine_id'])
+    .where('id', '=', next)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(row, { resumed_from_run_id: firstRun, pinned_machine_id: machineId })
+  const tenantId = (
+    await t.admin.selectFrom('runs').select('tenant_id').where('id', '=', next).executeTakeFirstOrThrow()
+  ).tenant_id
+  const prompt = () => withTenant(t.db, tenantId, (trx) => launchPrompt(trx, next))
+  assert.equal(await prompt(), 'go on')
+  assert.equal(await prompt(), 'go on')
+})

@@ -1,0 +1,13 @@
+# An interactive Claude Code session in a hidden pseudo console (P4-T08). Members watch and type through
+# `devrounds session`; the agent reports through its hooks with the run's DEVROUNDS_HUB_TOKEN. Parked after 2 h waiting
+# for input; a session may keep up to 3 child sessions of this job type open.
+key: terminal
+# USERPROFILE and APPDATA: Claude Code's login and the devrounds CLI its hooks run read their config from the profile.
+env: [PATH, SystemRoot, TEMP, TMP, USERPROFILE, APPDATA, LOCALAPPDATA, CLAUDE_CONFIG_DIR]
+agent:
+  runtime: claude-code
+  prompt: "{{input.prompt}}"
+  result: { kind: text }
+terminal:
+  park_after_s: 7200
+  children: { max: 3, job_types: [terminal] }

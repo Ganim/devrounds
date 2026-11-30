@@ -56,6 +56,7 @@ test('a job type file round-trips through the project', async () => {
     agent: null,
     stall_s: null,
     hub: null,
+    terminal: null,
   })
   await assert.rejects(
     putJobType(ctx, 'devrounds', { ...minimal, classify: [{ class: 'check_red', log_pattern: '[' }] }),

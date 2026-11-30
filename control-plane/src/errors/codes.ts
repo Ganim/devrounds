@@ -28,7 +28,8 @@ export const ERROR_CODES = [
   'DR313',
   'DR314',
   'DR315',
-  // DR316-DR319 are spoken for: P4-T08's terminal sessions and the P6/P7 designs.
+  'DR316',
+  'DR317',
   'DR320',
   'DR321',
   'DR350',
@@ -36,6 +37,7 @@ export const ERROR_CODES = [
   'DR352',
   'DR353',
   'DR354',
+  'DR355',
   'DR401',
   'DR402',
   'DR403',
@@ -46,6 +48,7 @@ export const ERROR_CODES = [
   'DR453',
   'DR454',
   'DR455',
+  'DR456',
   'DR501',
   'DR502',
   'DR503',
@@ -61,6 +64,7 @@ export const ERROR_CODES = [
   'DR556',
   'DR557',
   'DR558',
+  'DR559',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

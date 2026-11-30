@@ -22,9 +22,11 @@ export const FEATURES = [
   'adopt',
   'agent-session',
   'memory-categories',
+  'pty',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
+const U16 = Type.Integer({ minimum: 0, maximum: 65535 })
 // Rust sends u64; a JSON number above 2^53 would silently round here, so the schema refuses it. Seqs and byte counts
 // stay far below. Values that can exceed it (a FILETIME start_time) travel as decimal strings.
 const U64 = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
@@ -66,6 +68,9 @@ const JobSpec = Type.Object({
       result_schema: Type.Optional(Type.Object({}, { additionalProperties: true })),
     }),
   ),
+  // Feature pty: the run is a terminal session; `devrounds-executor pty-host` leads it and starts `program` in a
+  // pseudo console of this size (sessions/).
+  pty: Type.Optional(Type.Object({ cols: U16, rows: U16 })),
 })
 
 export type AgentSessionSpec = NonNullable<Static<typeof JobSpec>['agent_session']>
@@ -184,6 +189,18 @@ export const EXECUTOR_MESSAGES = {
     text: Type.String(),
   }),
   Event: Type.Object({ ...eventFields, event: RunEvent }),
+  // Feature pty: terminal output after a PtyOpen, redacted, base64; never acked. The first one after each PtyOpen is the
+  // snapshot of what the host still holds (a viewer resets its screen); `offset` counts the relay's bytes from there,
+  // so a gap shows a lost chunk.
+  PtyOutput: Type.Object({
+    type: Type.Literal('PtyOutput'),
+    run: Type.String(),
+    offset: U64,
+    data: Type.String(),
+    snapshot: Type.Optional(Type.Boolean()),
+  }),
+  // Feature pty: the executor relays this run's terminal no more; `error` DR355 (no terminal) or DR559 (host failed).
+  PtyClosed: Type.Object({ type: Type.Literal('PtyClosed'), run: Type.String(), error: Type.Optional(Type.String()) }),
 }
 
 // Parsing checks the envelope first so an unknown kind can still be read as an ignorable event.
@@ -216,13 +233,26 @@ export const CONTROL_PLANE_MESSAGES = {
   Stop: Type.Object({ type: Type.Literal('Stop'), run: Type.String(), reason: OneOf('cancel', 'orphan_policy') }),
   Ack: Type.Object({ type: Type.Literal('Ack'), seq: U64 }),
   Resync: Type.Object({ type: Type.Literal('Resync'), from_seq: U64 }),
+  // Feature pty: relay this run's terminal to this session (sent again after every HelloAck while viewers watch).
+  PtyOpen: Type.Object({ type: Type.Literal('PtyOpen'), run: Type.String(), cols: U16, rows: U16 }),
+  PtyInput: Type.Object({ type: Type.Literal('PtyInput'), run: Type.String(), data: Type.String() }),
+  PtyResize: Type.Object({ type: Type.Literal('PtyResize'), run: Type.String(), cols: U16, rows: U16 }),
+  PtyClose: Type.Object({ type: Type.Literal('PtyClose'), run: Type.String() }),
 }
 
 export type Hello = Static<typeof EXECUTOR_MESSAGES.Hello>
 export type MachineReport = Static<typeof EXECUTOR_MESSAGES.MachineReport>
 type UnknownEvent = { kind: 'Unknown' }
 export type EventMessage = Static<typeof EventEnvelope> & { event: RunEvent | UnknownEvent }
-export type ExecutorMessage = Hello | MachineReport | Static<typeof EXECUTOR_MESSAGES.LogChunk> | EventMessage
+export type PtyOutput = Static<typeof EXECUTOR_MESSAGES.PtyOutput>
+export type PtyClosed = Static<typeof EXECUTOR_MESSAGES.PtyClosed>
+export type ExecutorMessage =
+  | Hello
+  | MachineReport
+  | Static<typeof EXECUTOR_MESSAGES.LogChunk>
+  | EventMessage
+  | PtyOutput
+  | PtyClosed
 export type ControlPlaneMessage = {
   [K in keyof typeof CONTROL_PLANE_MESSAGES]: Static<(typeof CONTROL_PLANE_MESSAGES)[K]>
 }[keyof typeof CONTROL_PLANE_MESSAGES]

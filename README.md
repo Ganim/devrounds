@@ -370,6 +370,27 @@ devrounds jobtype set roadmap/fixtures/job-types/hub.yaml
 devrounds hub calls --run <run>
 ```
 
+## Terminal sessions
+
+A job type with a `terminal` block runs its agent interactively in a hidden pseudo console (executor feature `pty`,
+`devrounds-executor pty-host` leads the run) instead of headless. The agent reports `working`, `waiting_input` or
+`question` through its hooks (`devrounds session hook`, with the run's `DEVROUNDS_HUB_TOKEN`). Instructions queue
+per session: one waiting for input gets it typed in at once, a working one gets it when its turn ends. A session
+waiting longer than `terminal.park_after_s` (default 2 h) is parked: its run stops and the next instruction (or
+`session resume`) continues the agent's session in a new run on the same machine.
+
+Any member watches. Instructions, answers, typing into the terminal and closing need a human member's token, or the
+parent session's run for a child session (DR456). Inside a session, `devrounds session open` opens a child within
+`terminal.children`.
+
+```
+devrounds jobtype set roadmap/fixtures/job-types/terminal.yaml
+devrounds session open terminal --cwd <repo> --input prompt="<first prompt>" [--visible]
+devrounds session send <id> --text "<instruction>" [--answer]
+devrounds session attach <id> --tab      # on the run's machine: a Windows Terminal tab on its console
+devrounds session list | show <id> | close <id> | resume <id>
+```
+
 ## Conventions
 
 A project's conventions are a versioned document of rules and facts (`control-plane/src/conventions/file.ts`). Any

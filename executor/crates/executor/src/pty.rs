@@ -105,7 +105,7 @@ impl PtyRelay {
             relay.task.abort();
         }
         let Some(redactor) = self.inner.runs.redactor(run) else {
-            closed(&self.inner.live, run, Some("DR354"));
+            closed(&self.inner.live, run, Some("DR355"));
             return;
         };
         let generation = self.inner.generation.fetch_add(1, Ordering::SeqCst);
@@ -147,7 +147,7 @@ impl PtyRelay {
             }
             None => {
                 drop(relays);
-                closed(&self.inner.live, run, Some("DR354"));
+                closed(&self.inner.live, run, Some("DR355"));
             }
         }
     }
@@ -177,7 +177,7 @@ async fn relay(
     mut input: mpsc::Receiver<Frame>,
 ) -> Option<&'static str> {
     let Ok(client) = devrounds_pty::connect(pipe).await else {
-        return Some("DR354");
+        return Some("DR355");
     };
     let (mut read, mut write) = tokio::io::split(client);
     let mut stream = StreamRedactor::new(Arc::clone(redactor));

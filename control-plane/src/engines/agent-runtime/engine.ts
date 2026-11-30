@@ -6,6 +6,7 @@ import type { Trx } from '../../planning/resolve.ts'
 import type { Classification } from '../../runs/classify.ts'
 import { type SegmentInput, segmentLines } from '../../runs/log-store.ts'
 import { NO_REDACTION, type Redactor } from '../../secrets/redact.ts'
+import { launchPrompt, SESSION_HOOK } from '../../sessions/launch.ts'
 import { HUB_MCP_URL, HUB_TOKEN_VAR } from '../hub/contract.ts'
 import { findAgentRuntime } from '../registry.ts'
 import { usdPerRun } from './budgets.ts'
@@ -33,6 +34,8 @@ export type AgentOfferRow = {
   resumed_from_run_id: string | null
   // The job type's hub block (job-types/file.ts JobTypeHub): a client one gives the runtime the hub's MCP server.
   hub: unknown
+  // The job type's `terminal` block (job-types/file.ts JobTypeTerminal): an interactive run in a pseudo console.
+  terminal: unknown
 }
 
 /**
@@ -68,8 +71,11 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
   }
   const cap = await usdPerRun(trx, row.project_id, row.job_type_id, row.created_by)
   const caps = [agent.max_budget_usd, cap].filter((value) => value !== undefined)
+  const terminal = row.terminal !== null && row.terminal !== undefined
+  // A resumed terminal session starts with the instruction that woke it, or with none; never the job's prompt again.
+  const prompt = terminal && resume ? await launchPrompt(trx, row.id) : renderPrompt(agent.prompt, values)
   const launch: AgentLaunch = {
-    prompt: renderPrompt(agent.prompt, values),
+    prompt,
     session: { id: sessionId, resume },
     ...(agent.model === undefined ? {} : { model: agent.model }),
     ...(agent.permission_mode === undefined ? {} : { permissionMode: agent.permission_mode }),
@@ -79,6 +85,7 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
       : { systemPromptAppend: renderPrompt(agent.system_prompt_append, values) }),
     ...(agent.result.schema === undefined ? {} : { resultSchema: agent.result.schema }),
     ...(hubClient(row.hub) ? { hub: { url: HUB_MCP_URL, tokenVar: HUB_TOKEN_VAR } } : {}),
+    ...(terminal ? { terminal: { hook: SESSION_HOOK } } : {}),
   }
   const command: AgentCommand = provider.mode === 'cli' ? provider.command(launch) : { args: [], env: {} }
   const project = await trx
@@ -313,7 +320,7 @@ export async function settleAgentRun(
 /**
  * What a retry of an agent job carries to resume the session its last run left: that run, and its machine, where the
  * session lives. Empty for a requeue (the run never started), a plain command job type, a provider without `resume`,
- * a run with no session or a job that already resumed `resume.max` times.
+ * a run with no session or a job that already resumed `resume.max` times (a terminal session has no cap).
  */
 export async function resumeOf(
   trx: Trx,
@@ -324,7 +331,7 @@ export async function resumeOf(
   const last = await trx
     .selectFrom('runs')
     .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
-    .select(['runs.id', 'runs.machine_id', 'runs.agent_session_id', 'job_types.agent'])
+    .select(['runs.id', 'runs.machine_id', 'runs.agent_session_id', 'job_types.agent', 'job_types.terminal'])
     .where('runs.job_id', '=', jobId)
     .orderBy('runs.attempt', 'desc')
     .limit(1)
@@ -340,6 +347,8 @@ export async function resumeOf(
     .where('job_id', '=', jobId)
     .where('resumed_from_run_id', 'is not', null)
     .executeTakeFirstOrThrow()
-  if (Number(resumes) >= agent.resume.max) return {}
+  // A terminal session resumes on every instruction after a park (sessions/service.ts), which is not a failure to
+  // bound: a fresh session there would lose the agent's context and start over from the job's prompt.
+  if (last.terminal === null && Number(resumes) >= agent.resume.max) return {}
   return { resumed_from_run_id: last.id, pinned_machine_id: last.machine_id }
 }

@@ -10,7 +10,14 @@ import { environmentOffer, type JobTypeEnvironment } from '../environments/index
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { AgentSessionSpec, ControlPlaneMessage } from '../executor/protocol.ts'
-import { type JobTypeHub, type JobTypeSecret, RESERVED_VARS, sameEnvName, secretEnvName } from '../job-types/file.ts'
+import {
+  type JobTypeHub,
+  type JobTypeSecret,
+  type JobTypeTerminal,
+  RESERVED_VARS,
+  sameEnvName,
+  secretEnvName,
+} from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
@@ -61,6 +68,7 @@ function offerRows(trx: Trx) {
       'job_types.stall_s',
       'job_types.secrets',
       'job_types.hub',
+      'job_types.terminal',
     ])
 }
 
@@ -92,6 +100,7 @@ function offerOf(
   agent: AgentDispatch | null,
   secretEnv: SecretEnv[],
 ): Offer {
+  const terminal = row.terminal as JobTypeTerminal | null
   // Wrapped after the job's (or the provider's) args are appended, so they reach the run's own command.
   const { command, probe } = environmentOffer(row.environment as JobTypeEnvironment | null, {
     program: row.program,
@@ -109,7 +118,9 @@ function offerOf(
       timeout_s: row.timeout_s,
       env_set: explicitEnv(row, agent),
       ...(probe ? { environment_probe: probe } : {}),
-      ...(row.stall_s === null ? {} : { stall_s: row.stall_s }),
+      // A terminal session waits for input as long as it likes; parking (sessions/park.ts) ends an idle one instead.
+      ...(row.stall_s === null || terminal ? {} : { stall_s: row.stall_s }),
+      ...(terminal ? { pty: { cols: terminal.cols, rows: terminal.rows } } : {}),
       ...(agent?.session ? { agent_session: agent.session } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
@@ -239,6 +250,18 @@ function sessionRefusal(agent: AgentDispatch | null, dispatch: DispatchContext):
   return { failureClass: 'environment', summary: NO_AGENT_SESSION_SUMMARY }
 }
 
+export const NO_PTY_SUMMARY = "the machine's executor predates terminal sessions (protocol feature pty); update it"
+
+/** A terminal run on an executor without the feature would run its agent headless with no console to attach to. */
+function terminalRefusal(row: OfferRow, dispatch: DispatchContext): Refusal | null {
+  if (row.terminal === null || dispatch.features.includes('pty')) return null
+  return { failureClass: 'environment', summary: NO_PTY_SUMMARY }
+}
+
+// A terminal session's hooks report with the run's hub token (sessions/service.ts), so a terminal job type without a
+// hub block still gets one, good for no tool family.
+const TERMINAL_HUB: JobTypeHub = { serve: false, families: [], max_risk: 'read', allow_publish: [] }
+
 /**
  * A session's model credential reaches it only as one of the run's secret_env variables (P4-T01), which the executor
  * redacts from the run's output like any secret. registerAgentRuntime ties `credentialEnv` to a manifest secret and
@@ -265,7 +288,7 @@ async function hubTokenEnv(
   row: OfferRow,
   dispatch: DispatchContext,
 ): Promise<SecretEnv[] | Refusal> {
-  const hub = row.hub as JobTypeHub | null
+  const hub = (row.hub as JobTypeHub | null) ?? (row.terminal === null ? null : TERMINAL_HUB)
   if (hub === null) return []
   if (!dispatch.features.includes('secret-env')) return { failureClass: 'environment', summary: NO_SECRET_ENV }
   const missing = await missingHub(trx, row, hub)
@@ -313,7 +336,10 @@ async function dispatchSecrets(
   agent: AgentDispatch | null,
   dispatch: DispatchContext,
 ): Promise<{ env: SecretEnv[] } | Refusal> {
-  const secrets = sessionRefusal(agent, dispatch) ?? (await secretEnvOf(trx, tenantId, row, agent, dispatch))
+  const secrets =
+    sessionRefusal(agent, dispatch) ??
+    terminalRefusal(row, dispatch) ??
+    (await secretEnvOf(trx, tenantId, row, agent, dispatch))
   if ('summary' in secrets) return secrets
   const credential = credentialRefusal(agent, secrets.env)
   if (credential) return credential

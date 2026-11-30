@@ -95,6 +95,11 @@ export type AgentLaunch = {
   // The machine's hub (engines/hub) when the job type has a client hub block: its MCP URL and the variable that holds
   // the run's token. The runtime reads the token from its environment; it is never written into argv or a file.
   hub?: { url: string; tokenVar: string }
+  // A terminal session (the job type's `terminal` block, sessions/service.ts): the runtime starts interactively in the
+  // run's pseudo console, `prompt` as its first message (none on a resume without a waiting instruction), and runs
+  // `${hook} <event>` on its lifecycle events so the session reports its state. Only a runtime with the `terminal`
+  // capability gets it.
+  terminal?: { hook: string }
 }
 
 /** Arguments after the job type's own command args, and values the run gets over the job type's env_set. */
