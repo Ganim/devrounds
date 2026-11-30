@@ -126,9 +126,11 @@ test('a loop bounded by max_visits runs end to end and parks one visit past its 
     view = await s.show(view.id)
     assert.equal(view.nodes.at(-1)?.node, 'pause')
     assert.ok(view.nodes.at(-1)?.wakeAt, 'the wait has a wake time')
-    // Not due yet: the real clock moves nothing.
-    assert.equal(await wakeDueFlowWaits(s.t.db, new Date(), log), 0)
-    assert.equal(await s.wake(), 1)
+    // Not due yet: the real clock leaves this wait open. The returned count is not asserted: the sweep crosses tenants,
+    // and other test files sharing the database may have due waits of their own.
+    await wakeDueFlowWaits(s.t.db, new Date(), log)
+    assert.equal((await s.show(view.id)).nodes.at(-1)?.outcome ?? null, null)
+    assert.ok((await s.wake()) >= 1)
     view = await s.show(view.id)
   }
   assert.equal(view.state, 'parked')
