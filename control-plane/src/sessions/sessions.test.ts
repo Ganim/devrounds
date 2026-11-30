@@ -14,7 +14,7 @@ import { withTenant } from '../tenancy/scope.ts'
 import { type TestDb, testDb } from '../test-support/db.ts'
 import { launchPrompt } from './launch.ts'
 import { parkIdleSessions } from './park.ts'
-import { canSteer } from './service.ts'
+import { canSteer, FIRST_HOOK_S } from './service.ts'
 
 // Who may steer a terminal session (P4-T08 criterion: instructions, answers and input need a human or the parent
 // run), and the instruction path through the agent's hooks: queued while the agent works, handed out once by the
@@ -176,4 +176,26 @@ test('an idle session parks and an instruction resumes it with that instruction'
   const prompt = () => withTenant(t.db, tenantId, (trx) => launchPrompt(trx, next))
   assert.equal(await prompt(), 'go on')
   assert.equal(await prompt(), 'go on')
+})
+
+// A session whose agent never runs a hook (a question in its hidden terminal nobody answers) shows `stalled` once its
+// run has run FIRST_HOOK_S, instead of working forever; the agent's first hook (start) clears it.
+test('a running session with no hook since its run started shows stalled until one comes', async () => {
+  const { call, running, open, humanToken } = await setup()
+  const opened = await open(humanToken)
+  const runId = opened.body.run.id
+  const runToken = await running(runId)
+  const show = async () => (await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body.state
+  const startedAgo = (s: number) =>
+    t.admin
+      .updateTable('runs')
+      .set({ started_at: new Date(Date.now() - s * 1000) })
+      .where('id', '=', runId)
+      .execute()
+  await startedAgo(FIRST_HOOK_S - 30)
+  assert.equal(await show(), 'working')
+  await startedAgo(FIRST_HOOK_S + 30)
+  assert.equal(await show(), 'stalled')
+  assert.equal((await call(runToken, 'POST', '/sessions/report', { event: 'start' })).body.state, 'working')
+  assert.equal(await show(), 'working')
 })

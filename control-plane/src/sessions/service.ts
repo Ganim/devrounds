@@ -33,8 +33,9 @@ export type SessionCaller = { ctx: Ctx; run: RunCaller | null }
 export type SessionView = {
   id: string
   mode: SessionMode
-  // working, waiting_input or question as the agent last reported; parked; ended (closed, or its run ended).
-  state: SessionState
+  // working, waiting_input or question as the agent last reported; parked; ended (closed, or its run ended); stalled
+  // (viewState): working, but its agent has run no hook since its run started FIRST_HOOK_S ago.
+  state: SessionState | 'stalled'
   stateAt: Date
   lastReport: unknown
   jobType: string
@@ -75,6 +76,7 @@ function sessionRows(trx: Trx) {
       's.job_id',
       's.run_id',
       'r.state as run_state',
+      'r.started_at as run_started_at',
       'r.machine_id',
       'm.name as machine',
       't.key as job_type',
@@ -96,11 +98,31 @@ function effectiveState(row: SessionRow): SessionState {
   return TERMINAL.includes(row.run_state) ? 'ended' : row.state
 }
 
+/**
+ * Seconds a running session's agent has to run its first hook before the session shows `stalled`. The first one
+ * comes once the runtime is up, in seconds; a session without one is stuck on something the runtime asks in its
+ * terminal before it starts its hooks (a provider makes its runtime start unattended, but cannot foresee every
+ * question), which nobody in a hidden console answers.
+ */
+export const FIRST_HOOK_S = 120
+
+// A working session whose agent has run no hook since its run started FIRST_HOOK_S ago shows `stalled` instead of
+// working, until a hook comes. Only shown: the state stays working, so instructions still queue for it.
+function viewState(row: SessionRow): SessionView['state'] {
+  const state = effectiveState(row)
+  if (state !== 'working' || row.run_state !== 'running' || row.run_started_at === null) return state
+  const started = row.run_started_at.getTime()
+  if (Date.now() - started < FIRST_HOOK_S * 1000) return state
+  const at = (row.last_report as { at?: unknown } | null)?.at
+  const reported = typeof at === 'string' ? Date.parse(at) : Number.NaN
+  return reported >= started ? state : 'stalled'
+}
+
 function viewOf(row: SessionRow): SessionView {
   return {
     id: row.id,
     mode: row.mode,
-    state: effectiveState(row),
+    state: viewState(row),
     stateAt: row.state_at,
     lastReport: row.last_report,
     jobType: row.job_type,
@@ -358,7 +380,8 @@ async function claim(trx: Trx, instruction: string, via: 'hook' | 'typed'): Prom
   return row?.body ?? null
 }
 
-export type HookEvent = 'prompt' | 'notification' | 'stop'
+// start (SessionStart) only reports that the agent is up; the state stays what it was.
+export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop'
 
 // The runtime's notification types (hook input `notification_type`): a permission prompt is a question to answer, an
 // idle prompt an agent waiting for its next instruction.

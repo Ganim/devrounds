@@ -24,6 +24,7 @@ export const RESULT_DATA_MAX = 65536
 /** What dispatch reads of an agent run (runs/dispatch.ts offerRows). */
 export type AgentOfferRow = {
   id: string
+  cwd: string
   project_id: string
   job_type_id: string
   created_by: string
@@ -76,6 +77,7 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
   const prompt = terminal && resume ? await launchPrompt(trx, row.id) : renderPrompt(agent.prompt, values)
   const launch: AgentLaunch = {
     prompt,
+    cwd: row.cwd,
     session: { id: sessionId, resume },
     ...(agent.model === undefined ? {} : { model: agent.model }),
     ...(agent.permission_mode === undefined ? {} : { permissionMode: agent.permission_mode }),
@@ -94,7 +96,11 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
     .where('id', '=', row.project_id)
     .executeTakeFirstOrThrow()
   // The agent's own `devrounds` calls (run result) find their project and run without flags.
-  const dispatch = { args: command.args, env: { ...command.env, DEVROUNDS_PROJECT: project.key } }
+  const dispatch: AgentCommand = {
+    args: command.args,
+    env: { ...command.env, DEVROUNDS_PROJECT: project.key },
+    ...(command.jsonSet === undefined ? {} : { jsonSet: command.jsonSet }),
+  }
   return provider.mode === 'cli' ? dispatch : { ...dispatch, session: sessionSpec(provider, agent, launch) }
 }
 

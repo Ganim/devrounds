@@ -127,7 +127,12 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
         params: Type.Object({ key: Key }),
         body: Type.Object(
           {
-            event: Type.Union([Type.Literal('prompt'), Type.Literal('notification'), Type.Literal('stop')]),
+            event: Type.Union([
+              Type.Literal('start'),
+              Type.Literal('prompt'),
+              Type.Literal('notification'),
+              Type.Literal('stop'),
+            ]),
             message: Type.Optional(Type.String({ maxLength: 20000 })),
             notificationType: Type.Optional(Type.String({ maxLength: 100 })),
           },

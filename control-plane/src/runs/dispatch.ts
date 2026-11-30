@@ -122,6 +122,7 @@ function offerOf(
       ...(row.stall_s === null || terminal ? {} : { stall_s: row.stall_s }),
       ...(terminal ? { pty: { cols: terminal.cols, rows: terminal.rows } } : {}),
       ...(agent?.session ? { agent_session: agent.session } : {}),
+      ...(agent?.jsonSet?.length ? { json_set: agent.jsonSet } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -258,6 +259,15 @@ function terminalRefusal(row: OfferRow, dispatch: DispatchContext): Refusal | nu
   return { failureClass: 'environment', summary: NO_PTY_SUMMARY }
 }
 
+const NO_JSON_SET_SUMMARY =
+  "the machine's executor predates runtime state set before the run (protocol feature json-set); update it"
+
+/** An executor without the feature would start the runtime without the state its provider set up for it. */
+function jsonSetRefusal(agent: AgentDispatch | null, dispatch: DispatchContext): Refusal | null {
+  if (!agent?.jsonSet?.length || dispatch.features.includes('json-set')) return null
+  return { failureClass: 'environment', summary: NO_JSON_SET_SUMMARY }
+}
+
 // A terminal session's hooks report with the run's hub token (sessions/service.ts), so a terminal job type without a
 // hub block still gets one, good for no tool family.
 const TERMINAL_HUB: JobTypeHub = { serve: false, families: [], max_risk: 'read', allow_publish: [] }
@@ -339,6 +349,7 @@ async function dispatchSecrets(
   const secrets =
     sessionRefusal(agent, dispatch) ??
     terminalRefusal(row, dispatch) ??
+    jsonSetRefusal(agent, dispatch) ??
     (await secretEnvOf(trx, tenantId, row, agent, dispatch))
   if ('summary' in secrets) return secrets
   const credential = credentialRefusal(agent, secrets.env)

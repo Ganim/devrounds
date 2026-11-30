@@ -374,7 +374,11 @@ devrounds hub calls --run <run>
 
 A job type with a `terminal` block runs its agent interactively in a hidden pseudo console (executor feature `pty`,
 `devrounds-executor pty-host` leads the run) instead of headless. The agent reports `working`, `waiting_input` or
-`question` through its hooks (`devrounds session hook`, with the run's `DEVROUNDS_HUB_TOKEN`). Instructions queue
+`question` through its hooks (`devrounds session hook`, with the run's `DEVROUNDS_HUB_TOKEN`). Nobody answers a
+question the runtime asks before its hooks start, so its provider has it start unattended (`claude-code` marks the
+run's directory trusted in Claude Code's `.claude.json` through the executor, feature `json-set`); a running session
+with no hook `FIRST_HOOK_S` (120 s) after its run started shows `stalled`, and `devrounds session show` points to
+`session attach`. Instructions queue
 per session: one waiting for input gets it typed in at once, a working one gets it when its turn ends. A session
 waiting longer than `terminal.park_after_s` (default 2 h) is parked: its run stops and the next instruction (or
 `session resume`) continues the agent's session in a new run on the same machine.

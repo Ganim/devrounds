@@ -85,6 +85,8 @@ export const DEFAULT_RESUME_MAX = 2
 /** What a provider gets to build one run's command. */
 export type AgentLaunch = {
   prompt: string
+  // The run's working directory as the job gives it (absolute).
+  cwd: string
   // A fresh session gets this id; a resume continues the session with it.
   session: { id: string; resume: boolean }
   model?: string
@@ -97,13 +99,25 @@ export type AgentLaunch = {
   hub?: { url: string; tokenVar: string }
   // A terminal session (the job type's `terminal` block, sessions/service.ts): the runtime starts interactively in the
   // run's pseudo console, `prompt` as its first message (none on a resume without a waiting instruction), and runs
-  // `${hook} <event>` on its lifecycle events so the session reports its state. Only a runtime with the `terminal`
-  // capability gets it.
+  // `${hook} <event>` on its lifecycle events so the session reports its state. Nobody answers what the runtime asks
+  // before its first hook (the session then shows `stalled`), so the provider has it start unattended, with the args or
+  // a `jsonSet`. Only a runtime with the `terminal` capability gets it.
   terminal?: { hook: string }
 }
 
-/** Arguments after the job type's own command args, and values the run gets over the job type's env_set. */
-export type AgentCommand = { args: string[]; env: Record<string, string> }
+/**
+ * A value the executor merges into a JSON file of the machine before the run starts (protocol feature json-set):
+ * `value` at `path` (object keys from the root) in `file` of the directory named by the first of `dir_env` the run's
+ * environment sets. For state a runtime keeps outside its arguments, such as which directories it trusts; the
+ * executor merges it into what the file holds then, so the runtime's other keys stay.
+ */
+export type JsonSet = { dir_env: string[]; file: string; path: string[]; value: unknown }
+
+/**
+ * Arguments after the job type's own command args, values the run gets over the job type's env_set, and JSON values
+ * the machine needs before the runtime starts (none when absent).
+ */
+export type AgentCommand = { args: string[]; env: Record<string, string>; jsonSet?: JsonSet[] }
 
 const Count = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
 const TokensSchema = Type.Object({ tokensIn: Count, tokensOut: Count, cacheRead: Count, cacheWrite: Count })

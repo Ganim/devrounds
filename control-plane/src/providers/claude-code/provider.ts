@@ -1,3 +1,4 @@
+import { win32 } from 'node:path'
 import {
   AGENT_RUNTIME_CONTRACT,
   AGENT_RUNTIME_ENGINE,
@@ -6,6 +7,7 @@ import {
   type AgentEvent,
   type AgentLaunch,
   type CliRuntimeProvider,
+  type JsonSet,
   type Tokens,
 } from '../../engines/agent-runtime/contract.ts'
 import type { Issue } from '../../yaml-file.ts'
@@ -18,9 +20,30 @@ import type { Issue } from '../../yaml-file.ts'
 const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default', 'dontAsk', 'plan']
 
 // The Claude Code hooks a terminal session reports through (`devrounds session hook <event>`, sessions/service.ts):
-// a prompt starts a turn, a notification is a permission question or an idle prompt, Stop ends the turn and may
-// get the next queued instruction back as its `block` reason.
-const TERMINAL_HOOKS = { UserPromptSubmit: 'prompt', Notification: 'notification', Stop: 'stop' }
+// SessionStart says the CLI is up, a prompt starts a turn, a notification is a permission question or an idle prompt,
+// Stop ends the turn and may get the next queued instruction back as its `block` reason. Claude Code runs no hook in
+// a workspace it does not trust, so SessionStart is also what tells a started session from one stuck before it.
+const TERMINAL_HOOKS = { SessionStart: 'start', UserPromptSubmit: 'prompt', Notification: 'notification', Stop: 'stop' }
+
+/**
+ * Interactive Claude Code asks "Is this a project you created or one you trust?" in a directory it has no trust
+ * record for, and nobody answers in a hidden console. `claude --help` documents no flag for it (only that `-p` skips
+ * it); the record is `projects[<dir>].hasTrustDialogAccepted: true` in `.claude.json` under CLAUDE_CONFIG_DIR, else
+ * the user's home (code.claude.com/docs/en/permissions, "Project allow rules and workspace trust"); the dialog's "Yes"
+ * leaves it on the repository root. For the dialog, Claude Code counts a record on the directory or one above it up to
+ * the repository root, keyed by the resolved path with forward slashes, so marking the run's own directory is enough
+ * and trusts nothing above it. The home directory itself takes no record (its trust holds one session), so a session
+ * there still asks.
+ */
+function trustCwd(cwd: string): JsonSet {
+  const dir = win32.resolve(cwd).replaceAll('\\', '/')
+  return {
+    dir_env: ['CLAUDE_CONFIG_DIR', 'USERPROFILE'],
+    file: '.claude.json',
+    path: ['projects', dir, 'hasTrustDialogAccepted'],
+    value: true,
+  }
+}
 
 function terminalSettings(hook: string): string {
   const hooks = Object.fromEntries(
@@ -54,7 +77,7 @@ function command(launch: AgentLaunch): AgentCommand {
     }
     args.push('--mcp-config', JSON.stringify({ mcpServers: { devrounds: server } }), '--strict-mcp-config')
   }
-  return { args, env: {} }
+  return { args, env: {}, ...(launch.terminal ? { jsonSet: [trustCwd(launch.cwd)] } : {}) }
 }
 
 function checkAgent(agent: AgentDef): Issue | null {

@@ -973,7 +973,7 @@ function sessionConnect(inv: Invocation, connect: () => Promise<Api>, deps: Deps
     )
 }
 
-const HOOK_EVENTS = ['prompt', 'notification', 'stop']
+const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop']
 
 // Terminal sessions (sessions/service.ts): an agent CLI running interactively in a run's terminal, which members
 // watch and type into from the web view.
@@ -1005,6 +1005,16 @@ const sessionCommands: Spec[] = [
       const report = s.lastReport?.message
         ? [fmt`last report: ${s.lastReport.event ?? ''} ${s.lastReport.message}`]
         : []
+      if (s.state === 'stalled') {
+        // Stuck before the agent's first hook (sessions/service.ts FIRST_HOOK_S): what it waits on is on its screen.
+        const stalled =
+          'stalled: the agent has run no hook since its run started; it may wait on a question in its terminal'
+        return {
+          failures: [stalled],
+          body: [sessionLine(s), ...report],
+          next: `devrounds session attach ${shellArg(s.id)} --tab`,
+        }
+      }
       return { failures: [], body: [sessionLine(s), ...report], next: `devrounds run logs ${shellArg(s.run.id)}` }
     },
   },
@@ -1112,7 +1122,7 @@ const sessionCommands: Spec[] = [
   {
     path: ['session', 'hook'],
     usage:
-      'session hook <prompt|notification|stop>   run by a terminal session agent on its hooks (reads the hook JSON ' +
+      'session hook <start|prompt|notification|stop>   run by a terminal session agent on its hooks (reads the hook JSON ' +
       'on stdin); at stop it prints the next waiting instruction as the block decision',
     args: 1,
     options: {},
