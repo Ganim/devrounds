@@ -32,6 +32,10 @@ devrounds plan import roadmap/snapshot.yaml
 devrounds-admin login create --tenant <name> --member <human> --email <email>                  # prints a web password once
 ```
 
+Sign-in accepts the loopback origins only. To open the web view through a local https proxy (devlanes), add its
+origin to server.json, for example `"webOrigins": ["https://devrounds.clickmax.localhost"]`, or set
+`DEVROUNDS_WEB_ORIGINS` (comma-separated), then restart serve.
+
 A tenant can hold several projects: `devrounds-admin project add --tenant <name> --key <key> --name <project name>`.
 Every `devrounds` command except `login` takes `--project <key>` to use that project for one invocation instead of
 the configured one; a key outside the token's tenant answers DR201.

@@ -11,6 +11,8 @@ import { fail } from './errors/error.ts'
 // kekFile is the vault's key encryption key, DPAPI-protected for the account that runs `serve` (secrets/kek.ts).
 // authSecret signs the session cookies (auth/session.ts); `devrounds-admin migrate` writes it, and without it `serve`
 // runs with session login off.
+// webOrigins are extra origins the web view is opened from besides loopback (a local https proxy); sign-in and cookie
+// writes from any other origin are refused.
 export type Config = {
   databaseUrl: string
   adminDatabaseUrl: string
@@ -22,6 +24,7 @@ export type Config = {
   offerTimeoutS: number
   otlpEndpoint?: string
   authSecret?: string
+  webOrigins?: string[]
   appPassword?: string
 }
 
@@ -72,6 +75,7 @@ export type ServerConfig = Pick<
   | 'offerTimeoutS'
   | 'otlpEndpoint'
   | 'authSecret'
+  | 'webOrigins'
 >
 
 function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConfig {
@@ -114,6 +118,15 @@ function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConf
       fail('DR502', { reason: `authSecret must be at least ${MIN_AUTH_SECRET_LENGTH} characters` })
     }
     fields.authSecret = authSecret
+  }
+  const webOrigins: unknown = env.DEVROUNDS_WEB_ORIGINS?.split(',').map((o) => o.trim()) ?? file.webOrigins
+  if (webOrigins !== undefined) {
+    // Compared as the browser sends Origin: scheme, host and port only, no path or trailing slash.
+    const isOrigin = (o: unknown) => typeof o === 'string' && /^https?:/.test(o) && URL.parse(o)?.origin === o
+    if (!Array.isArray(webOrigins) || !webOrigins.every(isOrigin)) {
+      fail('DR502', { reason: 'webOrigins must be a list of http(s) origins like https://host' })
+    }
+    fields.webOrigins = webOrigins
   }
   const otlpEndpoint = env.DEVROUNDS_OTLP_ENDPOINT ?? file.otlpEndpoint
   if (otlpEndpoint === undefined || otlpEndpoint === '') return fields

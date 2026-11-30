@@ -51,7 +51,12 @@ async function serve(): Promise<void> {
   const telemetry = await startTelemetry(config.otlpEndpoint, undefined, (message) => warn(message))
   // Session login only once `devrounds-admin migrate` has written authSecret; until then the token API alone works.
   const sessionAuth = config.authSecret
-    ? await startAuth({ databaseUrl: config.databaseUrl, port: config.port, secret: config.authSecret })
+    ? await startAuth({
+        databaseUrl: config.databaseUrl,
+        port: config.port,
+        secret: config.authSecret,
+        extraOrigins: config.webOrigins,
+      })
     : undefined
   const vault = new Vault(await loadKek(config.kekFile))
   const sessions = new Sessions()

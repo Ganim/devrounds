@@ -42,18 +42,21 @@ export function authDb(databaseUrl: string): Kysely<unknown> {
   return new Kysely({ dialect: new PostgresDialect({ pool }) })
 }
 
-/** Where the web view runs: the control plane serves it on loopback, by address or by name. */
-export function webOrigins(port: number): string[] {
-  return [`http://127.0.0.1:${port}`, `http://localhost:${port}`]
+/**
+ * Where the web view runs: the control plane serves it on loopback, by address or by name, plus the `extra` origins
+ * of server.json `webOrigins` (a local proxy such as devlanes, which serves it under its own https host).
+ */
+export function webOrigins(port: number, extra: readonly string[] = []): string[] {
+  return [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...extra]
 }
 
 // The one place the Better Auth options are written, shared by serve, the migration and `login create`. Only
 // `login create` passes signUp: there is no self sign-up, the operator creates every login.
 export function authOptions(
   db: Kysely<unknown>,
-  o: { port: number; secret: string; signUp?: boolean; signInLimit?: RateRule },
+  o: { port: number; secret: string; signUp?: boolean; signInLimit?: RateRule; extraOrigins?: readonly string[] },
 ): BetterAuthOptions {
-  const origins = webOrigins(o.port)
+  const origins = webOrigins(o.port, o.extraOrigins)
   return {
     appName: 'DevRounds',
     baseURL: origins[0],
@@ -84,7 +87,7 @@ export function authOptions(
 // Test-only options: signInLimit for tests that sign in many times from one address (serve always uses SIGN_IN_LIMIT),
 // silent for tests that fail sign-ins on purpose (serve keeps Better Auth's warnings, a trail of failed sign-ins).
 export async function startAuth(
-  o: AuthConnection & { signInLimit?: RateRule; silent?: boolean },
+  o: AuthConnection & { signInLimit?: RateRule; silent?: boolean; extraOrigins?: readonly string[] },
 ): Promise<SessionAuth> {
   const [{ betterAuth }, { toNodeHandler }] = await Promise.all([import('better-auth'), import('better-auth/node')])
   const db = authDb(o.databaseUrl)
@@ -96,7 +99,7 @@ export async function startAuth(
       const session = await auth.api.getSession({ headers })
       return session?.user.id ?? null
     },
-    origins: webOrigins(o.port),
+    origins: webOrigins(o.port, o.extraOrigins),
     close: () => db.destroy(),
   }
 }
