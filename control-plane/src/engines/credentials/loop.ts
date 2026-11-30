@@ -2,16 +2,16 @@ import { type Kysely, sql } from 'kysely'
 import type { Database } from '../../db/schema.ts'
 import { DevRoundsError } from '../../errors/error.ts'
 import type { SchedulerLog } from '../../scheduler/scheduler.ts'
-import { NO_REDACTION, type Redactor } from '../../secrets/redact.ts'
-import { dueManagedSecret, storeManagedSecret } from '../../secrets/service.ts'
+import { NO_REDACTION, type Redactor, redactor } from '../../secrets/redact.ts'
+import { type DueSecret, dueManagedSecret, resolveProviderSecret, storeManagedSecret } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { findHubProvider, listUserLoginSources } from '../registry.ts'
-import { forgetProviderSecret, intakeIo } from '../webhooks/io.ts'
-import type { UserLoginSource } from './contract.ts'
+import { intakeIo } from '../webhooks/io.ts'
+import type { UserGrant, UserLoginSource } from './contract.ts'
 
 // The refresh loop of `serve` for user logins (contract.ts). Every REFRESH_EVERY_MS, for each tenant holding a
-// provider-kept secret (managed_secret_tenants, 0042), a login token that ends within REFRESH_BEFORE_MS is refreshed
+// provider-kept secret (managed_secret_tenants, 0041), a login token that ends within REFRESH_BEFORE_MS is refreshed
 // with its refresh token and both are written back in one transaction. Dispatch only reads the vault, so no request to
 // the service ever runs inside a claim's transaction.
 //
@@ -26,12 +26,17 @@ import type { UserLoginSource } from './contract.ts'
 
 export const REFRESH_EVERY_MS = 10 * 60 * 1000
 export const REFRESH_BEFORE_MS = 6 * 60 * 60 * 1000
+// Waits before the 2nd and 3rd try of the write after a refresh (#store).
+const WRITE_RETRY_MS = [1000, 5000]
+const REFRESH_TOOL = 'user-token-refresh'
 
 export type CredentialLoopOptions = {
   db: Kysely<Database>
   vault: Vault
   log: SchedulerLog
   everyMs?: number
+  // Tests shorten the write retries.
+  writeRetryMs?: number[]
 }
 
 export class CredentialLoop {
@@ -82,23 +87,74 @@ export class CredentialLoop {
     const { db, vault, log } = this.#o
     let redact: Redactor = NO_REDACTION
     try {
-      const horizon = new Date(now + REFRESH_BEFORE_MS)
-      const due = await withTenant(db, tenantId, (trx) => dueManagedSecret(trx, source.id, source.token, horizon))
-      if (due === null) return false
+      // The due token, the refresh token's version and its value in one transaction (dueManagedSecret locks both
+      // rows), so the refresh token sent is exactly the version held; a login landing after this read is caught by the
+      // version checks of #store.
+      const read = await withTenant(db, tenantId, async (trx) => {
+        const horizon = new Date(now + REFRESH_BEFORE_MS)
+        const due = await dueManagedSecret(trx, source.id, source.token, source.refresh, horizon)
+        if (due === null) return null
+        const refresh = await resolveProviderSecret(trx, vault, tenantId, {
+          name: source.refresh,
+          provider: source.id,
+          tool: REFRESH_TOOL,
+          runId: null,
+          projectId: null,
+          taskId: null,
+          memberId: null,
+        })
+        return { due, refresh }
+      })
+      if (read === null) return false
+      const { due, refresh } = read
+      const readRedact = redactor([refresh])
+      redact = (text) => readRedact(text)
       const provider = findHubProvider(source.id)
       if (!provider) return false
-      const io = await intakeIo(db, vault, tenantId, provider, 'user-token-refresh')
+      const io = await intakeIo(db, vault, tenantId, provider, REFRESH_TOOL)
       // Settings changed since the login (the OAuth client removed): no refresh can succeed, so none is sent.
       const notReady = source.notReady(io.io.config)
       if (notReady !== null) {
         log.warn({ tenant: tenantId, provider: source.id, reason: notReady }, 'user token refresh skipped')
         return false
       }
+      let grant: UserGrant
       try {
-        forgetProviderSecret(tenantId, source.id, source.refresh)
-        const grant = await source.refreshGrant(io.io, await io.secret(source.refresh))
-        await withTenant(db, tenantId, async (trx) => {
+        grant = await source.refreshGrant(io.io, refresh.value)
+      } finally {
+        const ioRedact = io.redact()
+        redact = (text) => ioRedact(readRedact(text))
+      }
+      return await this.#store(tenantId, source, due, grant, redact)
+    } catch (err) {
+      const code = err instanceof DevRoundsError ? err.code : 'DR501'
+      const data = err instanceof DevRoundsError ? JSON.parse(redact(JSON.stringify(err.data))) : {}
+      log.warn({ tenant: tenantId, provider: source.id, code, data }, 'user token refresh failed')
+      return false
+    }
+  }
+
+  /**
+   * Writes a refresh's grant back. The service has already rotated the refresh token, so the one in the vault is dead
+   * and the grant's is the only live one: the write is retried, and a final failure is an error that names the way
+   * out. Returns whether the token was rewritten.
+   */
+  async #store(
+    tenantId: string,
+    source: UserLoginSource,
+    due: DueSecret,
+    grant: UserGrant,
+    redact: Redactor,
+  ): Promise<boolean> {
+    const { db, vault, log } = this.#o
+    const delays = this.#o.writeRetryMs ?? WRITE_RETRY_MS
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await withTenant(db, tenantId, async (trx) => {
           const managed = { managedBy: source.id, memberId: due.memberId }
+          // Both writes check the version read: a pair changed since (a new login) wins, and this grant is dropped
+          // knowingly, the login's own refresh token being live. A token changed alone (set by hand, so no longer
+          // kept) is left as set, while the rotated refresh token is still kept, being the only live one.
           const written = await storeManagedSecret(trx, vault, tenantId, {
             ...managed,
             name: source.token,
@@ -106,26 +162,31 @@ export class CredentialLoop {
             expiresAt: grant.expiresAt,
             expectVersion: due.version,
           })
-          // A newer login replaced the token meanwhile; its own refresh token stands.
-          if (written === null || grant.refreshToken === null) return
-          await storeManagedSecret(trx, vault, tenantId, {
-            ...managed,
-            name: source.refresh,
-            value: grant.refreshToken,
-            expiresAt: grant.refreshExpiresAt,
-            grantProvider: true,
-          })
+          if (grant.refreshToken !== null) {
+            await storeManagedSecret(trx, vault, tenantId, {
+              ...managed,
+              name: source.refresh,
+              value: grant.refreshToken,
+              expiresAt: grant.refreshExpiresAt,
+              grantProvider: true,
+              expectVersion: due.refreshVersion,
+            })
+          }
+          return written !== null
         })
-        return true
-      } finally {
-        forgetProviderSecret(tenantId, source.id, source.refresh)
-        redact = io.redact()
+      } catch (err) {
+        if (attempt < delays.length) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]))
+          continue
+        }
+        const code = err instanceof DevRoundsError ? err.code : 'DR501'
+        const data = err instanceof DevRoundsError ? JSON.parse(redact(JSON.stringify(err.data))) : {}
+        log.error(
+          { tenant: tenantId, provider: source.id, code, data },
+          'user token refresh could not store the rotated refresh token; a human member runs devrounds vcs login again',
+        )
+        return false
       }
-    } catch (err) {
-      const code = err instanceof DevRoundsError ? err.code : 'DR501'
-      const data = err instanceof DevRoundsError ? JSON.parse(redact(JSON.stringify(err.data))) : {}
-      log.warn({ tenant: tenantId, provider: source.id, code, data }, 'user token refresh failed')
-      return false
     }
   }
 }

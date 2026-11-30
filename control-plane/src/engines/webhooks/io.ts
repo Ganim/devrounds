@@ -23,14 +23,6 @@ const SECRET_TTL_MS = 5 * 60 * 1000
 const MAX_REMEMBERED = 1024
 const remembered = new Map<string, { value: Resolved; until: number }>()
 
-/**
- * Drops the remembered value of a secret, for a caller that must read its current version: the refresh of a user
- * login (engines/credentials/loop.ts) reads a refresh token that each refresh replaces, so a remembered one is dead.
- */
-export function forgetProviderSecret(tenantId: string, provider: string, name: string): void {
-  remembered.delete(`${tenantId}\0${provider}\0${name}`)
-}
-
 export type IntakeIo = {
   io: HubIo
   requests: ProviderRequest[]

@@ -239,7 +239,7 @@ export function setSecret(
     if (existing) {
       await trx
         .updateTable('secrets')
-        // A value set by hand is nobody's to refresh, and its end is not known (0042).
+        // A value set by hand is nobody's to refresh, and its end is not known (0041).
         .set({
           ...sealed,
           version,
@@ -773,24 +773,42 @@ export async function storeManagedSecret(
   return version
 }
 
-/** A provider-kept tenant-wide secret that ends before the refresh horizon (engines/credentials/loop.ts). */
-export type DueSecret = { version: number; expiresAt: Date; memberId: string }
+/**
+ * A provider-kept tenant-wide token that ends before the refresh horizon (engines/credentials/loop.ts), with the
+ * version of the refresh token kept beside it.
+ */
+export type DueSecret = { version: number; expiresAt: Date; memberId: string; refreshVersion: number }
 
-/** Tenant-wide secret `name` kept by `provider` when it expires before `before`, else null. Reads no value. */
+/**
+ * Tenant-wide secret `name` kept by `provider` when it expires before `before`, and its refresh token `refreshName`
+ * (kept by the same provider), else null. Reads no value. Both rows are locked for share until `trx` ends, so a
+ * login cannot replace either between this read and the refresh token's value read in the same transaction: the
+ * refresh then sends exactly the refresh token whose version it holds.
+ */
 export async function dueManagedSecret(
   trx: Trx,
   provider: string,
   name: string,
+  refreshName: string,
   before: Date,
 ): Promise<DueSecret | null> {
-  const row = await liveSecrets(trx)
-    .select(['version', 'expires_at', 'created_by', 'rotated_by'])
-    .where('name', '=', name)
+  const rows = await liveSecrets(trx)
+    .select(['name', 'version', 'expires_at', 'created_by', 'rotated_by'])
+    .where('name', 'in', [name, refreshName])
     .where('environment', '=', 'default')
     .where('project_id', 'is', null)
     .where('managed_by', '=', provider)
-    .where('expires_at', '<', before)
-    .executeTakeFirst()
-  if (!row || row.expires_at === null) return null
-  return { version: row.version, expiresAt: new Date(row.expires_at), memberId: row.rotated_by ?? row.created_by }
+    .forShare()
+    .execute()
+  const token = rows.find((row) => row.name === name)
+  const refresh = rows.find((row) => row.name === refreshName)
+  if (!token || !refresh || token.expires_at === null) return null
+  const expiresAt = new Date(token.expires_at)
+  if (expiresAt >= before) return null
+  return {
+    version: token.version,
+    expiresAt,
+    memberId: token.rotated_by ?? token.created_by,
+    refreshVersion: refresh.version,
+  }
 }
