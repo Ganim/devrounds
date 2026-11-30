@@ -67,3 +67,8 @@ credentials from the vault).
   repo requires signed commits.
 - The agent runtime's own login (`CLAUDE_CONFIG_DIR` OAuth). An API key or gateway token for the runtime
   (`ANTHROPIC_AUTH_TOKEN`) is a vault secret injected through the job type's `secrets`.
+- Guilherme's human token in `~/.devrounds/guilherme-human-token.txt`, readable by every process of his user, agents
+  included. He delegated approvals (conventions versions, plans, secret grants, `provider set`, `jobtype set`) to the
+  agent on 28/11 and 30/11/2026, so a human-only check (DR453) does not tell him from an agent on this machine. Every
+  approval made with it says "approved by agent under Guilherme's standing authorization" in its `--reason`. Removed
+  in P6, when the token leaves the machine.
