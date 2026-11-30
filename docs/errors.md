@@ -274,6 +274,14 @@ Run {run} already reported a result.
 
 A run reports one result; read it with `devrounds run show {run}`. Retry the run to report another.
 
+## DR354
+
+Machine {machine} has no running hub, which job type {jobType} calls.
+
+### Fix
+
+Start the hub on {machine} with `devrounds run start hub --cwd <dir> --machine {machine}` and check it stays running with `devrounds run show <id>`; if it fails to spawn, the `devrounds-hub` bin is missing there (`npm link` in control-plane links every bin). Then start this job again.
+
 ## DR401
 
 Missing or invalid API token.

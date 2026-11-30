@@ -208,6 +208,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['run'],
   },
+  DR354: {
+    text: 'Machine {machine} has no running hub, which job type {jobType} calls.',
+    hint: 'Start the hub on {machine} with `devrounds run start hub --cwd <dir> --machine {machine}` and check it stays running with `devrounds run show <id>`; if it fails to spawn, the `devrounds-hub` bin is missing there (`npm link` in control-plane links every bin). Then start this job again.',
+    httpStatus: 409,
+    keys: ['machine', 'jobType'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

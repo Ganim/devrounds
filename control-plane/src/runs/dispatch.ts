@@ -3,7 +3,7 @@ import { sql } from 'kysely'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { type AgentDispatch, agentCommand } from '../engines/agent-runtime/engine.ts'
 import { HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
-import { mintHubToken } from '../engines/hub/tokens.ts'
+import { LIVE_RUN_STATES, mintHubToken } from '../engines/hub/tokens.ts'
 import type { ProviderManifest } from '../engines/manifest.ts'
 import { findAgentRuntime } from '../engines/registry.ts'
 import { environmentOffer, type JobTypeEnvironment } from '../environments/index.ts'
@@ -42,6 +42,7 @@ function offerRows(trx: Trx) {
       'runs.trace_span_id',
       'runs.agent_session_id',
       'runs.resumed_from_run_id',
+      'runs.machine_id',
       'jobs.cwd',
       'jobs.args as job_args',
       'jobs.env as job_env',
@@ -267,9 +268,38 @@ async function hubTokenEnv(
   const hub = row.hub as JobTypeHub | null
   if (hub === null) return []
   if (!dispatch.features.includes('secret-env')) return { failureClass: 'environment', summary: NO_SECRET_ENV }
+  const missing = await missingHub(trx, row, hub)
+  if (missing) return missing
   const value = await mintHubToken(trx, tenantId, row.id, hub, row.timeout_s)
   dispatch.vault.rememberMinted(row.id, { name: HUB_TOKEN_MARKER, value })
   return [{ name: HUB_TOKEN_VAR, secret: HUB_TOKEN_MARKER, value }]
+}
+
+/**
+ * DR354 for a hub client run (`serve: false`) whose machine has no live serving hub run in this tenant (F-0018): its
+ * hub calls would fail with ECONNREFUSED mid-session, after the model has already cost money, so it fails at the
+ * Offer instead, with the fix in its summary. Live is resolveHubCaller's rule (LIVE_RUN_STATES, same machine).
+ */
+async function missingHub(trx: Trx, row: OfferRow, hub: JobTypeHub): Promise<Refusal | null> {
+  if (hub.serve || row.machine_id === null) return null
+  const live = await trx
+    .selectFrom('runs')
+    .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
+    .select('runs.id')
+    .where('runs.machine_id', '=', row.machine_id)
+    .where('runs.state', 'in', LIVE_RUN_STATES)
+    .where(sql<boolean>`(job_types.hub->>'serve')::boolean`)
+    .limit(1)
+    .executeTakeFirst()
+  if (live) return null
+  const machine = await trx
+    .selectFrom('machines')
+    .select('name')
+    .where('id', '=', row.machine_id)
+    .executeTakeFirstOrThrow()
+  const err = new DevRoundsError('DR354', { machine: machine.name, jobType: row.key })
+  const { text, hint } = explain(err.code, err.data)
+  return { failureClass: 'environment', summary: `${err.code} ${text} ${hint}` }
 }
 
 /**

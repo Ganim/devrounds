@@ -723,6 +723,24 @@ test('a ship-shaped run gets only the hub (--strict-mcp-config) and GH_TOKEN fro
   const exec = await executor(machine.token)
   const ship = (tag: string) =>
     enqueueRun(agentCtx, { projectKey, jobTypeKey: 'ship', cwd: 'C:work', input: { prompt: `/ship ${tag} --auto` } })
+  // No hub runs on the machine: the run fails at the claim, before any session, naming the fix (F-0018).
+  const hubless = await waitForRun(ctx, (await ship('FLOWS-0')).id, 10)
+  assert.equal(hubless.state, 'failed')
+  assert.equal(hubless.outcome.failureClass, 'environment')
+  assert.match(
+    hubless.outcome.failureSummary ?? '',
+    /^DR354 Machine build-01 has no running hub.*devrounds run start hub/,
+  )
+  await putJobType(ctx, projectKey, {
+    key: 'hub',
+    command: { program: 'devrounds-hub' },
+    env: ['PATH'],
+    hub: { serve: true },
+  })
+  const hub = await enqueueRun(ctx, { projectKey, jobTypeKey: 'hub', cwd: 'C:work' })
+  const hubOffer = (await exec.next()) as unknown as Offer
+  assert.equal(hubOffer.run, hub.id)
+  await exec.ship(hub.id, [])
   const queued = await ship('FLOWS-1')
   // Only offered: the fake agent does not take the hub flags, and what is checked here is the Offer itself.
   const offer = (await exec.next()) as unknown as Offer
