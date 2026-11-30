@@ -292,5 +292,13 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
 
 /** Parses a job type file; the first problem is DR101 with its path (e.g. `/classify/0/class`). */
 export function parseJobTypeFile(text: string): JobTypeDef {
-  return withDefaults(parseYamlFile<JobTypeFile>(text, findJobTypeIssue))
+  return withDefaults(readJobTypeFile(text))
+}
+
+/**
+ * The file as written, checked but without defaults: what putJobType takes. Its defaults fill a session runtime's
+ * program into `command`, which the file check then refuses (a session job type gives no command).
+ */
+export function readJobTypeFile(text: string): JobTypeFile {
+  return parseYamlFile<JobTypeFile>(text, findJobTypeIssue)
 }

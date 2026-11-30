@@ -5,7 +5,7 @@ import type { Database } from '../db/schema.ts'
 import { JobInput } from '../engines/agent-runtime/contract.ts'
 import { fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
-import { EnvValues, JobArgs, parseJobTypeFile } from '../job-types/file.ts'
+import { EnvValues, JobArgs, readJobTypeFile } from '../job-types/file.ts'
 import { getJobType, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
@@ -37,7 +37,7 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
     { schema: { params: JobTypeParams, headers: Headers, body: Type.String({ minLength: 1 }) } },
     (request, reply) =>
       mutateIdempotent(db, request, reply, (ctx) => {
-        const file = parseJobTypeFile(request.body)
+        const file = readJobTypeFile(request.body)
         if (file.key !== request.params.jobType) {
           fail('DR101', { path: '/key', reason: `the file is for job type ${file.key}` })
         }

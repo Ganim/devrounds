@@ -1,0 +1,30 @@
+# Classifies one failure log through the Messages API (P4-T21). No tools: the log comes in the prompt, the answer is
+# schema-checked JSON recorded as the run result. Patrols (P4-T22) reuse it on gate and CI failures.
+key: triage-failure
+# SystemRoot: without it Winsock cannot load in the session process and every DNS lookup fails (os error 11003).
+env: [PATH, SystemRoot, TEMP, TMP]
+timeout_s: 600
+stall_s: 600
+agent:
+  runtime: anthropic-api
+  model: claude-sonnet-5-5
+  max_budget_usd: 0.25
+  tools: []
+  max_turns: 2
+  prompt: |
+    Classify this failing check log. "regression" when the change under test broke it, "flaky" when it depends on
+    timing, ordering, load or shared state outside the test, "infra" when the environment failed (network, disk,
+    missing tool, killed process). Quote the lines that decide it as evidence, and name the file and line to fix
+    when the log shows one.
+
+    {{input.log}}
+  result:
+    kind: json
+    schema:
+      type: object
+      properties:
+        class: { type: string, enum: [regression, flaky, infra] }
+        evidence: { type: string }
+        fix_at: { type: [string, "null"] }
+      required: [class, evidence, fix_at]
+      additionalProperties: false
