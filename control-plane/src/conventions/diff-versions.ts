@@ -9,6 +9,16 @@ export type VersionDiff = {
   removed: DiffItem[]
   changed: (DiffItem & { fields: string[] })[]
   targets: { added: string[]; removed: string[] }
+  // The lists whose shared entries come in another order. Render follows document order, so a proposal that only
+  // reorders changes the rendered blocks while added, removed and changed stay empty.
+  reordered: ('rules' | 'facts' | 'targets')[]
+}
+
+// Whether the entries `a` and `b` share appear in a different order.
+function reorders(a: string[], b: string[]): boolean {
+  const [inA, inB] = [new Set(a), new Set(b)]
+  const shared = a.filter((x) => inB.has(x))
+  return b.filter((x) => inA.has(x)).some((x, i) => x !== shared[i])
 }
 
 type Item = { key: string; item: 'rule' | 'fact'; severity: 'warn' | 'block' | null; value: Record<string, unknown> }
@@ -42,6 +52,12 @@ export function diffVersions(a: ConventionsDef, b: ConventionsDef): VersionDiff 
   }
   const targetsOf = (def: ConventionsDef) => new Set(def.targets.map((target) => target.path))
   const [targetsBefore, targetsAfter] = [targetsOf(a), targetsOf(b)]
+  const lists = {
+    rules: (def: ConventionsDef) => def.rules.map((r) => r.key),
+    facts: (def: ConventionsDef) => def.facts.map((f) => f.key),
+    targets: (def: ConventionsDef) => def.targets.map((t) => t.path),
+  }
+  const reordered = (['rules', 'facts', 'targets'] as const).filter((name) => reorders(lists[name](a), lists[name](b)))
   return {
     added: [...after.values()].filter((item) => !before.has(item.key)).map(entry),
     removed: [...before.values()].filter((item) => !after.has(item.key)).map(entry),
@@ -50,5 +66,6 @@ export function diffVersions(a: ConventionsDef, b: ConventionsDef): VersionDiff 
       added: [...targetsAfter].filter((path) => !targetsBefore.has(path)),
       removed: [...targetsBefore].filter((path) => !targetsAfter.has(path)),
     },
+    reordered,
   }
 }

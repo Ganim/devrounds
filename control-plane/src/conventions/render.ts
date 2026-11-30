@@ -10,10 +10,11 @@ const MARKER = '<!-- devrounds:conventions '
 export type Block = { version: number; sha: string; body: string }
 
 // `stale_block`: a block in a file that is no longer a target (the caller passes the previously active version's
-// targets too), so the superseded rules it carries do not stay there looking generated.
+// targets too), so the superseded rules it carries do not stay there looking generated. `uncommitted`: `conventions
+// check` was told the target differs from the commit it checks, so its disk content says nothing about that commit.
 export type Drift = {
   path: string
-  reason: 'missing_file' | 'missing_block' | 'malformed' | 'different' | 'stale_block'
+  reason: 'missing_file' | 'missing_block' | 'malformed' | 'different' | 'stale_block' | 'uncommitted'
 }
 
 const lf = (text: string) => text.replaceAll('\r\n', '\n')

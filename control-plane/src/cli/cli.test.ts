@@ -1289,6 +1289,15 @@ test('conventions check --diff <fixture> prints blocking first and exits 1', asy
   assert.equal(warned.exitCode, 0, warned.stdout + warned.stderr)
   assert.match(warned.stdout, /\nchecked 1 files against version 1: 0 blocking, 1 warnings\n/)
 
+  // A rendered target the gate names as uncommitted: the commit it checks may hold another block, so it is refused.
+  const dirty = await runCli(
+    ['conventions', 'check', '--cwd', repo, '--diff', warnOnly, '--uncommitted', 'docs/', '--uncommitted', 'agents.md'],
+    opts,
+  )
+  assert.equal(dirty.exitCode, 1, dirty.stdout + dirty.stderr)
+  assert.match(dirty.stdout, /^AGENTS\.md docs_drift uncommitted\n/)
+  assert.match(dirty.stdout, /\nnext: devrounds conventions render --cwd .*, then commit AGENTS\.md\n$/)
+
   await writeFile(join(repo, 'AGENTS.md'), 'hand-written only\n')
   const drift = await runCli(['conventions', 'check', '--cwd', repo, '--diff', CHECK_DIFF], opts)
   assert.equal(drift.exitCode, 1)

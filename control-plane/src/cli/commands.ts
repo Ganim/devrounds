@@ -18,7 +18,7 @@ import {
   targetPathIssue,
   withDefaults,
 } from '../conventions/file.ts'
-import { applyBlock, driftOf, readBlock, removeBlock, renderBlocks } from '../conventions/render.ts'
+import { applyBlock, type Drift, driftOf, readBlock, removeBlock, renderBlocks } from '../conventions/render.ts'
 import type { ConventionIndicators } from '../conventions/results.ts'
 import { parseUnifiedDiff } from '../conventions/unified-diff.ts'
 import type { BudgetView } from '../engines/agent-runtime/budgets.ts'
@@ -2668,17 +2668,24 @@ export const COMMANDS: Spec[] = [
         await writeFile(file, next)
         body.push(line)
       }
-      return { failures: [], body, next: `devrounds conventions render --cwd ${shellArg(cwd)} --check` }
+      // A gate's check reads the committed change, so a render that is not committed leaves the gate red (uncommitted).
+      const next =
+        writes.length > 0
+          ? `commit ${writes.map((w) => shellArg(w.target)).join(' ')}, then run the gate again`
+          : `devrounds conventions render --cwd ${shellArg(cwd)} --check`
+      return { failures: [], body, next }
     },
   },
   {
     path: ['conventions', 'check'],
     usage:
-      'conventions check --cwd <repo> --diff <-|path>   check the added lines and new paths of a unified diff (- reads ' +
-      'stdin) and the generated blocks against the active version; blocking first, exits 1 on any; inside a run ' +
-      '(DEVROUNDS_RUN_ID) it records the result first, and a refused record exits 6',
+      'conventions check --cwd <repo> --diff <-|path> [--uncommitted <path>]...   check the added lines and new paths ' +
+      'of a unified diff (- reads stdin) and the generated blocks against the active version; a target named by ' +
+      '--uncommitted (a path changed since the diffed commit, a directory ending in /) is docs_drift uncommitted; ' +
+      'blocking first, exits 1 on any; inside a run (DEVROUNDS_RUN_ID) it records the result first, and a refused ' +
+      'record exits 6',
     args: 0,
-    options: { cwd: str, diff: str },
+    options: { cwd: str, diff: str, uncommitted: many },
     run: async (inv, connect, deps) => {
       const cwd = await repoDir(inv)
       const source = text(inv, 'diff') ?? fail('DR101', { path: '--diff', reason: 'is required' })
@@ -2696,7 +2703,19 @@ export const COMMANDS: Spec[] = [
       const files = parsed.filter((file) => file.status !== 'deleted')
       const api = await connect()
       const { view, def, files: targets } = await conventionsWorktree(api, cwd)
-      const violations = [...driftViolations(driftOf(def, view.version, targets)), ...checkChange(def, files)]
+      // The diff comes from commits but the targets from disk: a block hand-edited in a commit and then rendered on
+      // disk only would pass while the commit keeps the edit. So a target the caller names as changed since that commit
+      // is refused instead of read (case-insensitive, as on Windows).
+      const dirty = (list(inv, 'uncommitted') ?? []).map((p) => p.toLowerCase())
+      const isDirty = (target: string) => {
+        const t = target.toLowerCase()
+        return dirty.some((p) => p === t || (p.endsWith('/') && t.startsWith(p)))
+      }
+      const drift: Drift[] = [
+        ...[...targets.keys()].filter(isDirty).map((path): Drift => ({ path, reason: 'uncommitted' })),
+        ...driftOf(def, view.version, targets).filter((d) => !isDirty(d.path)),
+      ]
+      const violations = [...driftViolations(drift), ...checkChange(def, files)]
       // filesChecked is the count the output prints: the diff's files that are not deleted.
       const shown = conventionsCheckShow(view.version, def, files.length, violations, cwd)
       const runId = deps.env.DEVROUNDS_RUN_ID

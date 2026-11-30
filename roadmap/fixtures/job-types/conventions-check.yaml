@@ -1,7 +1,10 @@
 # DevRounds's conventions check as a gate check (run it with --cwd <worktree>): the committed changes since the merge
 # base with the job's one arg (the base, e.g. origin/main), checked against the active conventions version, with the
 # generated blocks compared to its render. Uncommitted changes are not read; the gate's `dirty` flag says when there
-# were some. A repo whose DevRounds CLI lives elsewhere writes its own job type. Without a base, or when the diff
+# were some. The blocks are read from disk, so each path the worktree status lists (a directory for untracked files
+# under it) is passed as --uncommitted, and a target among them fails as `docs_drift uncommitted`: otherwise a block
+# hand-edited in a commit and rendered on disk only would pass. --text keeps a `-diff` attribute from turning a file
+# into "Binary files differ", which the pattern rules skip. A repo whose DevRounds CLI lives elsewhere writes its own job type. Without a base, or when the diff
 # fails, it exits 2 before the check: an empty diff would pass. DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent token) and
 # DEVROUNDS_PROJECT are user variables on the machine. No cache_key unless it names the change (head and base
 # commits, or the tree) and the active documentSha (`devrounds conventions show --json`): the cache matches on the key
@@ -16,9 +19,11 @@ command:
     - -c
     - >-
       [ -n "$1" ] || { echo 'conventions-check: the base is its job arg' >&2; exit 2; };
-      diff=$(git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U0 --end-of-options
-      "$1"...HEAD) || exit 2;
-      printf '%s\n' "$diff" | node control-plane/src/cli/main.ts conventions check --cwd . --diff -
+      diff=$(git diff --text --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U0
+      --end-of-options "$1"...HEAD) || exit 2;
+      u=(); while IFS= read -r -d '' e; do u+=("--uncommitted=${e:3}"); done < <(git status --porcelain=v1 -z
+      --no-renames --untracked-files=normal); wait $! || exit 2;
+      printf '%s\n' "$diff" | node control-plane/src/cli/main.ts conventions check --cwd . --diff - "${u[@]}"
     - bash
 args_from_job: true
 env:

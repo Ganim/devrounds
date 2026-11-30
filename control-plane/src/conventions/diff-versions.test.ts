@@ -25,5 +25,15 @@ test('a changed severity lists the rule under changed with field severity', () =
     removed: [],
     changed: [{ key: 'engine.no-tool-names', item: 'rule', severity: 'block', fields: ['severity'] }],
     targets: { added: [], removed: [] },
+    reordered: [],
   })
+})
+
+test('a proposal that only reorders rules and targets reports the order, since the render changes', () => {
+  // An explicit target: the default one is the first target, which the reorder would change.
+  const rule = { ...file('warn').rules[0], target: 'AGENTS.md' }
+  const a = { targets: [{ path: 'AGENTS.md' }, { path: 'web/AGENTS.md' }], rules: [rule, { ...rule, key: 'b' }] }
+  const b = { targets: [...a.targets].reverse(), rules: [...a.rules].reverse() }
+  const diff = diffVersions(withDefaults(a), withDefaults(b))
+  assert.deepEqual([diff.added, diff.removed, diff.changed, diff.reordered], [[], [], [], ['rules', 'targets']])
 })

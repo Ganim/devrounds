@@ -279,6 +279,7 @@ export function conventionsDiffShow(d: VersionDiff & { version: number; against:
       ...d.added.map((x) => diffLine('added', x)),
       ...d.targets.added.map((path) => fmt`added target ${path}`),
       ...d.targets.removed.map((path) => fmt`removed target ${path}`),
+      ...d.reordered.map((list) => fmt`reordered ${list}`),
     ],
     next: `devrounds conventions show --version ${d.version}`,
   }
@@ -309,7 +310,8 @@ function violationLines(violations: Violation[], titles: Map<string, string>, la
 
 /**
  * `conventions check`: blocking violations first (docs drift included), then warnings, then the counts. `next:` is
- * the render command when blocks drifted, else the rules of the paths that were hit.
+ * the render command when blocks drifted (plus a commit for uncommitted targets), else the rules of the paths that
+ * were hit.
  */
 export function conventionsCheckShow(
   version: number,
@@ -322,8 +324,11 @@ export function conventionsCheckShow(
   const blocking = violations.filter((v) => v.severity === 'block')
   const warnings = violations.filter((v) => v.severity === 'warn')
   const paths = [...new Set([...blocking, ...warnings].filter((v) => v.rule !== DOCS_DRIFT).map((v) => v.path))]
+  // Rendering alone fixes the disk, not the commit the check read, so an uncommitted target also needs a commit.
+  const uncommitted = violations.filter((v) => v.rule === DOCS_DRIFT && v.excerpt === 'uncommitted').map((v) => v.path)
   const next = violations.some((v) => v.rule === DOCS_DRIFT)
-    ? `devrounds conventions render --cwd ${shellArg(cwd)}`
+    ? `devrounds conventions render --cwd ${shellArg(cwd)}` +
+      (uncommitted.length > 0 ? `, then commit ${uncommitted.map(shellArg).join(' ')}` : '')
     : paths.length > 0
       ? `devrounds conventions show --paths ${shellArg(paths.slice(0, 20).join(','))}`
       : 'devrounds plan show'

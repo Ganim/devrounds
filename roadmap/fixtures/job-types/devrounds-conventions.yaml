@@ -10,9 +10,11 @@ command:
     - -c
     - >-
       [ -n "$1" ] || { echo 'devrounds-conventions: the base is its job arg' >&2; exit 2; };
-      diff=$(git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U0 --end-of-options
-      "$1"...HEAD) || exit 2;
-      printf '%s\n' "$diff" | node control-plane/src/cli/main.ts conventions check --cwd . --diff -
+      diff=$(git diff --text --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U0
+      --end-of-options "$1"...HEAD) || exit 2;
+      u=(); while IFS= read -r -d '' e; do u+=("--uncommitted=${e:3}"); done < <(git status --porcelain=v1 -z
+      --no-renames --untracked-files=normal); wait $! || exit 2;
+      printf '%s\n' "$diff" | node control-plane/src/cli/main.ts conventions check --cwd . --diff - "${u[@]}"
     - bash
 args_from_job: true
 env:

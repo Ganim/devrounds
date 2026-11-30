@@ -214,6 +214,14 @@ function Proposal({
                     <td />
                   </tr>
                 ))}
+                {d.reordered.map((list) => (
+                  <tr key={`reordered ${list}`}>
+                    <td>reordered</td>
+                    <td>{list}</td>
+                    <td />
+                    <td />
+                  </tr>
+                ))}
               </tbody>
             </Table>
           </>

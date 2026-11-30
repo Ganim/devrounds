@@ -393,7 +393,8 @@ worktree the evidence comes from (see Evidence below).
 
 `diff` lists what a version changes from the active one (or `--against <n>`), by key: removed and changed blocking
 rules first, then the other removed and changed items with the fields that differ, then the added ones and the
-targets. Against no active version, everything is added.
+targets, then `reordered rules|facts|targets` for each list whose shared entries moved (render follows document order,
+so a reorder alone changes the blocks). Against no active version, everything is added.
 
 Approve and reject need a human member token; an agent token exits 5 with DR453:
 
@@ -486,7 +487,7 @@ skipped, and so are `node_modules`, `.git`, `dist`, `target` and `.superpowers`.
 ### The check
 
 ```
-devrounds conventions check --cwd <repo> --diff <-|path>
+devrounds conventions check --cwd <repo> --diff <-|path> [--uncommitted <path>]...
 ```
 
 `check` reads a unified diff (`-` for stdin, or a file) and checks only what the change adds, so legacy code never
@@ -494,8 +495,11 @@ fails it. A `pattern` rule fires on each added line of a file its `paths` cover 
 `forbid` and not `unless`; deleted and binary files are skipped. A `path` rule fires on each new file (or a rename from
 outside into it) that matches `forbid_new` and the rule's `paths`/`exclude`. `job_type` and `judgment` rules are not
 run here. The target files under `--cwd` are compared with the active version's render, each drifted one a blocking
-`docs_drift` violation (see Generated blocks). Input with text but no file header (an external diff driver's output,
-another format) is DR101 rather than an empty change that passes.
+`docs_drift` violation (see Generated blocks). The targets are read from disk while the diff may come from commits, so
+a caller checking commits names each path changed since them with `--uncommitted` (a directory ending in `/` covers
+what is under it); a target among them is `docs_drift uncommitted` instead of being read, and `next:` says to render
+and commit it. Without that, a block hand-edited in a commit and rendered on disk only would pass. Input with text but
+no file header (an external diff driver's output, another format) is DR101 rather than an empty change that passes.
 
 Globs in `paths`, `exclude` and `forbid_new` take `*` and `?` within a segment, `**` as a whole segment, `[...]`
 (`[!...]` negated) and `{a,b}`; they match the same on every OS: case-sensitive, and `*`/`**` enter dot directories
@@ -514,7 +518,8 @@ check to a gate only after version 1 is approved.
 
 In a gate, `roadmap/fixtures/job-types/conventions-check.yaml` produces the diff of the committed changes since the
 merge base with the check's one arg, the base branch, and pipes it in (uncommitted changes are not read; the gate's
-`--dirty` says when there were some). Without a base, or when the diff cannot be made, it exits 2 instead of passing on
+`--dirty` says when there were some). It passes every path the worktree status lists as `--uncommitted`, and diffs
+with `--text`, so a `-diff` attribute cannot turn a file into an unchecked binary. Without a base, or when the diff cannot be made, it exits 2 instead of passing on
 an empty diff. Exit 1 is `check_red`, 2, 3 and 5 `environment`, 4 and 6 `infra`.
 
 ```yaml
