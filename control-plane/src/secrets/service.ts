@@ -38,6 +38,9 @@ export type SecretView = {
   createdAt: string
   rotatedBy: string | null
   rotatedAt: string | null
+  // A provider-kept value (`devrounds vcs login`): when it stops working, and who refreshes it. Null otherwise.
+  expiresAt: string | null
+  managedBy: string | null
   lastUsedAt: string | null
   // No use in the last 30 days (counted from its last change when it was never used).
   unused: boolean
@@ -86,6 +89,8 @@ const SECRET_COLUMNS = [
   'ciphertext',
   'nonce',
   'data_key_id',
+  'expires_at',
+  'managed_by',
 ] as const
 
 type SecretRow = {
@@ -98,6 +103,8 @@ type SecretRow = {
   ciphertext: Buffer
   nonce: Buffer
   data_key_id: string
+  expires_at: Date | string | null
+  managed_by: string | null
 }
 
 function liveSecrets(trx: Trx) {
@@ -232,7 +239,15 @@ export function setSecret(
     if (existing) {
       await trx
         .updateTable('secrets')
-        .set({ ...sealed, version, rotated_by: ctx.actor.id, rotated_at: sql`now()` })
+        // A value set by hand is nobody's to refresh, and its end is not known (0042).
+        .set({
+          ...sealed,
+          version,
+          rotated_by: ctx.actor.id,
+          rotated_at: sql`now()`,
+          expires_at: null,
+          managed_by: null,
+        })
         .where('id', '=', existing.id)
         .execute()
     } else {
@@ -347,6 +362,8 @@ async function secretViews(
       's.version',
       's.created_at',
       's.rotated_at',
+      's.expires_at',
+      's.managed_by',
       'p.key as project',
       'c.name as created_by',
       'r.name as rotated_by',
@@ -402,6 +419,8 @@ async function secretViews(
     createdAt: new Date(row.created_at).toISOString(),
     rotatedBy: row.rotated_by,
     rotatedAt: iso(row.rotated_at),
+    expiresAt: iso(row.expires_at),
+    managedBy: row.managed_by,
     lastUsedAt: iso(row.last_used_at as Date | string | null),
     unused: row.unused,
     grants: grants
@@ -479,7 +498,8 @@ export type RunSecretWant = JobTypeSecret & { provider?: string }
  * `{name: env var, secret, value}`, plus the resolved pairs for its redactor; every resolution is a secret_uses row,
  * naming the provider for a provider's. A secret resolves to the project's of that name and environment, else the
  * tenant-wide one (DR201 kind secret when neither exists); without a grant to the job type (or to the provider, for a
- * provider's) it is DR403, before any value is decrypted. DR505 when the KEK is missing or another.
+ * provider's) it is DR403, and past its `expires_at` DR320, before any value is decrypted. DR505 when the KEK is
+ * missing or another.
  */
 export async function resolveRunSecrets(
   trx: Trx,
@@ -505,6 +525,10 @@ export async function resolveRunSecrets(
     if (!(await isGranted(trx, row.id, subject))) {
       const named = want.provider === undefined ? `job type ${input.jobTypeKey}` : `provider ${want.provider}`
       fail('DR403', { name: want.name, subject: named })
+    }
+    // A run handed a dead token would fail on its first call to the service, far from the cause.
+    if (row.expires_at !== null && new Date(row.expires_at).getTime() <= Date.now()) {
+      fail('DR320', { name: want.name, at: new Date(row.expires_at).toISOString() })
     }
     found.push({ want, row })
   }
@@ -671,4 +695,102 @@ export async function runSecretValue(
     .limit(1)
     .executeTakeFirst()
   return row ? (await decrypt(trx, vault, tenantId, row)).toString('utf8') : null
+}
+
+/** A value a provider derived for the tenant (engines/credentials): a login's token or its refresh token. */
+export type ManagedSecretInput = {
+  name: string
+  value: string
+  // When the value stops working; null when the service gives it no end.
+  expiresAt: Date | null
+  // The provider that rewrites it (secrets.managed_by) and, with `grantProvider`, the one granted to read it.
+  managedBy: string
+  // The human whose login it comes from: the secret's creator, or the member of a rotation.
+  memberId: string
+  grantProvider?: boolean
+  // Refresh only: the version the refresh read. A secret changed since (a new login, a hand-set value) is kept and
+  // this write is skipped, so a slow refresh never overwrites a newer login.
+  expectVersion?: number
+}
+
+/**
+ * Writes tenant-wide secret `name` for a provider without a human actor: the login a human member started
+ * (engines/credentials/service.ts checks the human) and the refresh loop that keeps its token fresh. Returns the
+ * version written, or null when `expectVersion` no longer matches. Values are checked as `secret set` checks them
+ * (DR105, DR101).
+ */
+export async function storeManagedSecret(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  input: ManagedSecretInput,
+): Promise<number | null> {
+  const bytes = checkValue(input.value)
+  const existing = await findSecret(trx, input.name, null, 'default', { lock: true })
+  if (input.expectVersion !== undefined && existing?.version !== input.expectVersion) return null
+  const version = (existing?.version ?? 0) + 1
+  const address = { projectId: null, name: input.name, environment: 'default', version }
+  const sealed = await encrypt(trx, vault, tenantId, address, bytes)
+  bytes.fill(0)
+  const managed = { expires_at: input.expiresAt, managed_by: input.managedBy }
+  let secretId: string
+  if (existing) {
+    secretId = existing.id
+    await trx
+      .updateTable('secrets')
+      .set({ ...sealed, ...managed, version, rotated_by: input.memberId, rotated_at: sql`now()` })
+      .where('id', '=', existing.id)
+      .execute()
+  } else {
+    const inserted = await trx
+      .insertInto('secrets')
+      .values({
+        tenant_id: tenantId,
+        project_id: null,
+        name: input.name,
+        environment: 'default',
+        version,
+        created_by: input.memberId,
+        ...sealed,
+        ...managed,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    secretId = inserted.id
+  }
+  if (input.grantProvider) {
+    await trx
+      .insertInto('secret_grants')
+      .values({
+        tenant_id: tenantId,
+        secret_id: secretId,
+        created_by: input.memberId,
+        ...subjectColumns({ kind: 'provider', provider: input.managedBy }),
+      })
+      .onConflict((oc) => oc.doNothing())
+      .execute()
+  }
+  return version
+}
+
+/** A provider-kept tenant-wide secret that ends before the refresh horizon (engines/credentials/loop.ts). */
+export type DueSecret = { version: number; expiresAt: Date; memberId: string }
+
+/** Tenant-wide secret `name` kept by `provider` when it expires before `before`, else null. Reads no value. */
+export async function dueManagedSecret(
+  trx: Trx,
+  provider: string,
+  name: string,
+  before: Date,
+): Promise<DueSecret | null> {
+  const row = await liveSecrets(trx)
+    .select(['version', 'expires_at', 'created_by', 'rotated_by'])
+    .where('name', '=', name)
+    .where('environment', '=', 'default')
+    .where('project_id', 'is', null)
+    .where('managed_by', '=', provider)
+    .where('expires_at', '<', before)
+    .executeTakeFirst()
+  if (!row || row.expires_at === null) return null
+  return { version: row.version, expiresAt: new Date(row.expires_at), memberId: row.rotated_by ?? row.created_by }
 }

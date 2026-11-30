@@ -192,7 +192,7 @@ async function secretEnvOf(
     })
     return { env }
   } catch (err) {
-    if (!(err instanceof DevRoundsError) || !['DR201', 'DR403', 'DR505'].includes(err.code)) throw err
+    if (!(err instanceof DevRoundsError) || !['DR201', 'DR320', 'DR403', 'DR505'].includes(err.code)) throw err
     const failureClass = err.code === 'DR505' ? 'infra' : 'environment'
     return { failureClass, summary: `${err.code} ${explain(err.code, err.data).text}` }
   }

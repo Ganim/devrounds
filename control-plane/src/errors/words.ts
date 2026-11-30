@@ -172,6 +172,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['provider', 'reason'],
   },
+  DR320: {
+    text: 'Secret {name} expired at {at}.',
+    hint: 'A provider keeps {name} fresh from a human login that has lapsed or was revoked: a human member logs in again (`devrounds vcs login` for a code host token), then retries the run.',
+    httpStatus: 409,
+    keys: ['name', 'at'],
+  },
+  DR321: {
+    text: 'Login {login} ended without a token: {reason}.',
+    hint: 'Start a new login with `devrounds vcs login` and approve it in the browser before the code expires.',
+    httpStatus: 409,
+    keys: ['login', 'reason'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

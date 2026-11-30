@@ -226,6 +226,22 @@ Provider {provider} is not ready: {reason}.
 
 A human member fixes it with `devrounds provider set {provider}`; `devrounds provider list` shows each provider with its settings and missing secrets.
 
+## DR320
+
+Secret {name} expired at {at}.
+
+### Fix
+
+A provider keeps {name} fresh from a human login that has lapsed or was revoked: a human member logs in again (`devrounds vcs login` for a code host token), then retries the run.
+
+## DR321
+
+Login {login} ended without a token: {reason}.
+
+### Fix
+
+Start a new login with `devrounds vcs login` and approve it in the browser before the code expires.
+
 ## DR350
 
 Machine {machine} is not connected.
