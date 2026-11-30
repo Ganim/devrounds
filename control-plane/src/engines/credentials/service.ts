@@ -148,8 +148,10 @@ export async function pollUserLogin(ctx: Ctx, vault: Vault, login: string, now =
   pending.delete(login)
   if (answer.status === 'ended') fail('DR321', { login, reason: answer.reason })
   const { grant } = answer
-  const account = await source.whoami(io, grant.token)
+  // The device code is spent: the token is stored before anything else can fail, and the account name is only for
+  // the answer, so a failed lookup leaves it unknown instead of losing an approved login (or rolling back its write).
   await storeGrant(ctx, vault, source, grant)
+  const account = await source.whoami(io, grant.token).catch(() => null)
   return {
     status: 'done',
     provider: source.id,

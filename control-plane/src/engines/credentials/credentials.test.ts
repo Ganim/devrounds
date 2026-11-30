@@ -6,10 +6,11 @@ import { after, before, test } from 'node:test'
 import { DevRoundsError } from '../../errors/error.ts'
 import type { Ctx } from '../../planning/resolve.ts'
 import { kekFromBytes } from '../../secrets/kek.ts'
-import { grantSecret, listSecrets, setSecret } from '../../secrets/service.ts'
+import { grantSecret, listSecrets, setSecret, storeManagedSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
+import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
-import { setProvider } from '../hub/settings.ts'
+import { listProviders, setProvider } from '../hub/settings.ts'
 import { CredentialLoop } from './loop.ts'
 import { pollUserLogin, startUserLogin } from './service.ts'
 
@@ -46,6 +47,9 @@ type Host = {
   polls: Record<string, unknown>[]
   seen: { path: string; body: Record<string, unknown>; auth: string | undefined }[]
   refreshAnswer: (n: number) => Record<string, unknown>
+  // Runs before a refresh is answered: what else happens while the request is in flight.
+  onRefresh?: () => Promise<void>
+  userFails?: boolean
 }
 
 async function fakeHost(): Promise<Host> {
@@ -77,9 +81,12 @@ async function fakeHost(): Promise<Host> {
       }
     } else if (path === '/login/oauth/access_token' && body.grant_type === 'refresh_token') {
       refreshes += 1
+      await host.onRefresh?.()
       answer = host.refreshAnswer(refreshes)
     } else if (path === '/login/oauth/access_token') {
       answer = host.polls.shift() ?? { error: 'authorization_pending' }
+    } else if (path === '/user' && host.userFails) {
+      status = 500
     } else if (path === '/user') {
       answer = { login: 'octo-human' }
     } else {
@@ -159,6 +166,10 @@ test('a human logs in by device flow: the token and refresh token land in the va
     grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
   })
   assert.equal(s.host.seen.at(-1)?.auth, 'Bearer ghu_login_token_0001')
+  // The login's secrets are optional to the provider: a tenant without them is not shown short of them.
+  const github = (await listProviders(s.human)).find((p) => p.provider === 'github')
+  assert.ok(github?.secrets.includes('github-app-client-secret'))
+  assert.equal(github?.missingSecrets.includes('github-app-client-secret'), false)
 
   const secrets = await listSecrets(s.human)
   const token = secrets.find((x) => x.name === 'github-user')
@@ -175,7 +186,7 @@ test('a human logs in by device flow: the token and refresh token land in the va
   await assert.rejects(pollUserLogin(s.human, vault, started.login, now + 30_000), code('DR201'))
 })
 
-test('a denied or expired login ends with DR321', async () => {
+test('a denied or expired login ends with DR321; an approved one survives a failed account lookup', async () => {
   const s = await setup()
   const now = Date.now()
   const denied = await startUserLogin(s.human, vault, 'github', now)
@@ -184,6 +195,14 @@ test('a denied or expired login ends with DR321', async () => {
   const late = await startUserLogin(s.human, vault, 'github', now)
   await assert.rejects(pollUserLogin(s.human, vault, late.login, now + 901_000), code('DR321'))
   assert.equal((await listSecrets(s.human)).length, 0)
+
+  // The device code is spent once approved: a failed account lookup must not lose the login.
+  s.host.userFails = true
+  const approved = await startUserLogin(s.human, vault, 'github', now)
+  s.host.polls.push(granted('ghu_login_token_0003', 28_800))
+  const done = await pollUserLogin(s.human, vault, approved.login, now + 5000)
+  assert.equal(done.status === 'done' ? done.account : 'pending', null)
+  assert.deepEqual((await listSecrets(s.human)).map((x) => x.name).sort(), ['github-user', 'github-user-refresh'])
 })
 
 test('the refresh loop rotates a token close to its end; a hand-set value or a dead refresh token is left alone', async () => {
@@ -244,5 +263,60 @@ test('the refresh loop rotates a token close to its end; a hand-set value or a d
   const before = s.host.seen.length
   await loop.refreshOnce(Date.now() + 9 * 3600_000)
   assert.equal(s.host.seen.length, before)
+  await loop.stop()
+})
+
+// GitHub rotates the refresh token on use, so the vault must end with a live one whatever lands during the request.
+test('a login completing during a refresh wins; a token set by hand meanwhile keeps the rotated refresh token', async () => {
+  const s = await setup()
+  const loop = new CredentialLoop({ db: t.db, vault, log: { warn: () => {}, error: () => {} }, writeRetryMs: [] })
+  const now = Date.now()
+  const started = await startUserLogin(s.human, vault, 'github', now)
+  s.host.polls.push(granted('ghu_login_token_0004', 3600))
+  await pollUserLogin(s.human, vault, started.login, now + 5000)
+  await setSecret(s.human, vault, { name: 'github-app-client-secret', scope: tenantWide, value: CLIENT_SECRET })
+  await grantSecret(s.human, 'github-app-client-secret', tenantWide, { provider: 'github' })
+
+  // While the refresh is in flight, the human logs in again (as storeGrant writes it): a new pair, also due soon.
+  s.host.onRefresh = async () => {
+    await withTenant(t.db, s.tenant.tenantId, async (trx) => {
+      const managed = { managedBy: 'github', memberId: s.tenant.human.id }
+      const expiresAt = new Date(Date.now() + 3600_000)
+      await storeManagedSecret(trx, vault, s.tenant.tenantId, {
+        ...managed,
+        name: 'github-user',
+        value: 'ghu_relogin_token_0005',
+        expiresAt,
+      })
+      await storeManagedSecret(trx, vault, s.tenant.tenantId, {
+        ...managed,
+        name: 'github-user-refresh',
+        value: 'ghr_relogin_refresh_0005',
+        expiresAt: null,
+        grantProvider: true,
+      })
+    })
+  }
+  await loop.refreshOnce()
+  const versions = async () => Object.fromEntries((await listSecrets(s.human)).map((x) => [x.name, x.version]))
+  // Only the login's writes: the rotated pair of the older grant was dropped.
+  assert.deepEqual(await versions(), { 'github-app-client-secret': 1, 'github-user': 2, 'github-user-refresh': 2 })
+
+  s.host.onRefresh = undefined
+  await loop.refreshOnce()
+  assert.equal(s.host.seen.at(-1)?.body.refresh_token, 'ghr_relogin_refresh_0005')
+  assert.deepEqual(await versions(), { 'github-app-client-secret': 1, 'github-user': 3, 'github-user-refresh': 3 })
+
+  // A token set by hand during the refresh stays as set, but the rotated refresh token is kept: the vault's old one
+  // died with the rotation.
+  const before = await versions()
+  s.host.onRefresh = () =>
+    setSecret(s.human, vault, { name: 'github-user', scope: tenantWide, value: 'ghp_hand_set_token_0006' }).then(
+      () => {},
+    )
+  await loop.refreshOnce(Date.now() + 3 * 3600_000)
+  const hand = await versions()
+  assert.equal(hand['github-user'], before['github-user'] + 1)
+  assert.equal(hand['github-user-refresh'], before['github-user-refresh'] + 1)
   await loop.stop()
 })

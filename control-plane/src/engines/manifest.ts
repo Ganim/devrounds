@@ -17,10 +17,15 @@ export const ProviderManifest = Type.Object(
     // The engine contract version the provider implements; the engine refuses another.
     contract: Type.Integer({ minimum: 1 }),
     capabilities: Type.Array(Id, { uniqueItems: true }),
-    // Names of vault secrets the provider needs, and the variable each reaches a run as, if any.
+    // Names of vault secrets the provider needs, and the variable each reaches a run as, if any. `optional`: read only
+    // by a feature a tenant may not use (a user login, engines/credentials), so never counted as missing.
     secrets: Type.Array(
       Type.Object(
-        { name: Id, as: Type.Optional(Type.String({ pattern: '^[A-Za-z_][A-Za-z0-9_]{0,199}$' })) },
+        {
+          name: Id,
+          as: Type.Optional(Type.String({ pattern: '^[A-Za-z_][A-Za-z0-9_]{0,199}$' })),
+          optional: Type.Optional(Type.Boolean()),
+        },
         { additionalProperties: false },
       ),
     ),

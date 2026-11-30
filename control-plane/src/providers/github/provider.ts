@@ -163,9 +163,10 @@ export const github: HubProvider = {
       { name: TOKEN_SECRET },
       { name: PRIVATE_KEY_SECRET },
       { name: WEBHOOK_SECRET },
-      // The user login (user-token.ts): read only by the refresh, in the control plane.
-      { name: USER_REFRESH_SECRET },
-      { name: CLIENT_SECRET },
+      // The user login (user-token.ts): read only by the refresh, in the control plane; a tenant that never runs
+      // `vcs login` has neither, and is not short of them.
+      { name: USER_REFRESH_SECRET, optional: true },
+      { name: CLIENT_SECRET, optional: true },
     ],
     tools: TOOLS.map(({ name, risk }) => ({ name, risk })),
   },

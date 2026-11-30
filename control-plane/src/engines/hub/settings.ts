@@ -43,8 +43,8 @@ export type ProviderView = {
   defaults: Record<string, unknown>
   // The vault secret names the manifest declares; a human sets each and grants it to the provider.
   secrets: string[]
-  // What a call would still lack: the manifest secrets with no live value or no grant to the provider, and the
-  // provider's own notReady reason.
+  // What a call would still lack: the manifest secrets (optional ones aside) with no live value or no grant to the
+  // provider, and the provider's own notReady reason.
   missingSecrets: string[]
   notReady: string | null
   tools: ToolView[]
@@ -86,7 +86,12 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
         configFields: Object.keys(provider.configSchema.properties),
         defaults: provider.defaults,
         secrets,
-        missingSecrets: await missingProviderSecrets(trx, manifest.id, secrets, projectId),
+        missingSecrets: await missingProviderSecrets(
+          trx,
+          manifest.id,
+          manifest.secrets.filter((secret) => secret.optional !== true).map((secret) => secret.name),
+          projectId,
+        ),
         notReady: provider.notReady?.(settings.config) ?? null,
         tools: ('tools' in provider ? provider.tools : []).map(({ name, risk, description }) => ({
           name,
