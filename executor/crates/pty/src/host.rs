@@ -39,10 +39,11 @@ pub async fn host_main(spec_file: &Path) -> u32 {
     match host(spec_file).await {
         Ok(code) => code,
         Err(error) => {
-            eprintln!(
-                "DR559 {}",
-                serde_json::json!({ "reason": error.to_string() })
+            let error = devrounds_core::DrError::new(
+                "DR559",
+                serde_json::json!({ "reason": error.to_string() }),
             );
+            eprintln!("{error}");
             2
         }
     }

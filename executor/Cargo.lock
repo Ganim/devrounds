@@ -280,6 +280,7 @@ dependencies = [
 name = "devrounds-pty"
 version = "0.1.0"
 dependencies = [
+ "devrounds-core",
  "devrounds-runner-windows",
  "devrounds-sys-windows",
  "serde",

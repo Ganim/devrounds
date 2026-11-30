@@ -266,20 +266,23 @@ impl StreamRedactor {
             return bytes.to_vec();
         }
         self.held.extend_from_slice(bytes);
-        let redacted = self
+        // A character split across reads waits whole for the next one: decoded
+        // now, its first bytes would come out as U+FFFD.
+        let tail = self.held.split_off(incomplete_tail(&self.held));
+        let mut redacted = self
             .redactor
             .redact(&String::from_utf8_lossy(&self.held))
             .into_bytes();
+        let complete = redacted.len();
         // A form not complete yet is shorter than the longest one, so it lies
         // within the last `longest - 1` bytes; cut on a character boundary.
-        let mut cut = redacted
-            .len()
-            .saturating_sub(self.redactor.longest().saturating_sub(1));
+        let mut cut = complete.saturating_sub(self.redactor.longest().saturating_sub(1));
         while cut > 0 && redacted.get(cut).is_some_and(|byte| byte & 0xc0 == 0x80) {
             cut -= 1;
         }
-        self.held = redacted[cut..].to_vec();
-        redacted[..cut].to_vec()
+        self.held = redacted.split_off(cut);
+        self.held.extend_from_slice(&tail);
+        redacted
     }
 
     /// Everything held, redacted.
@@ -292,6 +295,26 @@ impl StreamRedactor {
             .redact(&String::from_utf8_lossy(&held))
             .into_bytes()
     }
+}
+
+/// Where the UTF-8 character `bytes` ends in the middle of starts, or
+/// `bytes.len()` when it ends on a boundary.
+fn incomplete_tail(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(3) {
+        let start = bytes.len() - back;
+        let byte = bytes[start];
+        if byte & 0xc0 == 0x80 {
+            continue;
+        }
+        let needs = match byte {
+            0xc0..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf7 => 4,
+            _ => 1,
+        };
+        return if needs > back { start } else { bytes.len() };
+    }
+    bytes.len()
 }
 
 #[cfg(test)]
