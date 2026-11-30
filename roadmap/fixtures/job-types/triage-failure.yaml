@@ -1,7 +1,7 @@
 # Classifies one failure log through the Messages API (P4-T21). No tools: the log comes in the prompt, the answer is
 # schema-checked JSON recorded as the run result. Patrols (P4-T22) reuse it on gate and CI failures.
 key: triage-failure
-# SystemRoot: without it Winsock cannot load in the session process and every DNS lookup fails (os error 11003).
+# SystemRoot: executors since F-0017 add it to session runs themselves; listed for executors built before.
 env: [PATH, SystemRoot, TEMP, TMP]
 timeout_s: 600
 stall_s: 600

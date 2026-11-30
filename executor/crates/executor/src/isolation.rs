@@ -11,6 +11,14 @@ use devrounds_protocol::SecretEnv;
 /// Name of the variable that tells a run which run it is.
 pub const RUN_ID_VAR: &str = "DEVROUNDS_RUN_ID";
 
+/// Variables an agent session process gets from the machine even when its job
+/// type does not list them. The session process is the executor itself, so
+/// what it needs is the executor's concern, not the job type author's: without
+/// `SystemRoot` Winsock cannot load and every DNS lookup fails (os error
+/// 11003, F-0017); `windir` is its older alias, still read by system DLLs.
+/// Commands keep the bare allowlist: what they need depends on the program.
+pub const SESSION_OS_ENV: [&str; 2] = ["SystemRoot", "windir"];
+
 /// Why a run could not be prepared. The run fails before it starts.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PrepareError {
@@ -32,7 +40,8 @@ impl std::error::Error for PrepareError {}
 pub trait Isolation {
     /// Builds the launch spec of run `run`, writing output into `run_dir`.
     /// `machine_env` is the executor's own environment; only the names in the
-    /// job's allowlist are copied from it, then the job's `env_set` values,
+    /// job's allowlist (plus [`SESSION_OS_ENV`] for an agent session) are
+    /// copied from it, then the job's `env_set` values,
     /// then the Offer's `secrets`.
     fn prepare(
         &self,
@@ -80,6 +89,16 @@ impl Isolation for NoneIsolation {
             })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
+        if job.agent_session.is_some() {
+            for (name, value) in machine_env {
+                if SESSION_OS_ENV
+                    .iter()
+                    .any(|os| os.eq_ignore_ascii_case(name))
+                {
+                    env.entry(name.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
         // A value the job sets wins over the machine's, under the job's
         // spelling: Windows would see `Path` and `PATH` as one variable.
         for (name, value) in &job.env_set {

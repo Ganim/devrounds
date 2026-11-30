@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use devrounds_core::JobSpec;
+use devrounds_core::{AgentSession, JobSpec};
 use devrounds_executor::isolation::{Isolation, NoneIsolation, PrepareError};
 use devrounds_protocol::{SecretEnv, SecretValue};
 use devrounds_runner_windows::{WindowsRunner, WindowsUnit};
@@ -236,5 +236,44 @@ fn secret_env_is_set_after_env_set_and_before_run_id() {
             ("DEVROUNDS_RUN_ID", "run-1"),
             ("gh_token", "from-the-vault")
         ]
+    );
+}
+
+/// F-0017: a session job type that lists only `PATH` still gets `SystemRoot`
+/// and `windir`, which its process needs for DNS; a command job does not.
+#[test]
+fn a_session_gets_the_os_minimum_and_a_command_does_not() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir");
+    let machine_env = BTreeMap::from([
+        ("PATH".to_owned(), r"C:\bin".to_owned()),
+        ("SystemRoot".to_owned(), r"C:\Windows".to_owned()),
+        ("windir".to_owned(), r"C:\Windows".to_owned()),
+        ("SECRET_TOKEN".to_owned(), "s3cr3t".to_owned()),
+    ]);
+    let names = |job: &JobSpec| -> Vec<String> {
+        let spec = NoneIsolation
+            .prepare("run-1", job, &[], dir.path(), &machine_env)
+            .expect("prepare");
+        spec.env.into_keys().collect()
+    };
+    let command = job(&dir.path().to_string_lossy(), &["PATH"]);
+    assert_eq!(names(&command), ["DEVROUNDS_RUN_ID", "PATH"]);
+    let mut session = command;
+    session.agent_session = Some(AgentSession {
+        client: "scripted".to_owned(),
+        model: None,
+        credential_env: None,
+        session_id: "s".to_owned(),
+        prompt: "p".to_owned(),
+        system: None,
+        tools: Vec::new(),
+        max_turns: 1,
+        tool_timeout_s: 1,
+        max_budget_usd: None,
+        result_schema: None,
+    });
+    assert_eq!(
+        names(&session),
+        ["DEVROUNDS_RUN_ID", "PATH", "SystemRoot", "windir"]
     );
 }
