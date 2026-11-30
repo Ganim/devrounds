@@ -23,8 +23,9 @@ import { runView } from '../../runs/view.ts'
 import { unplacedReasons } from '../../scheduler/placeable.ts'
 import { Scheduler } from '../../scheduler/scheduler.ts'
 import { kekFromBytes } from '../../secrets/kek.ts'
-import { grantSecret, setSecret } from '../../secrets/service.ts'
+import { grantSecret, setSecret, storeManagedSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
+import { withTenant } from '../../tenancy/scope.ts'
 import { TEST_DATABASE_URL, type TestDb, testDb } from '../../test-support/db.ts'
 import { EXECUTOR } from '../../test-support/rust-files.ts'
 import { registerAgentRuntime } from '../registry.ts'
@@ -680,5 +681,70 @@ test('an executor without agent-session never gets a session run: it fails at th
   assert.equal(view.state, 'failed')
   assert.equal(view.outcome.failureClass, 'environment')
   assert.equal(view.outcome.failureSummary, NO_AGENT_SESSION_SUMMARY)
+  exec.close()
+})
+
+// The shape of a Clickmax `/ship` job type (P4 design §2.C 22): hub client, `gh` reading GH_TOKEN from the vault. The
+// token is a user login's (engines/credentials), stored with its end; dispatch hands it over while it lives and
+// refuses the run once it has ended (DR320), before anything spawns.
+test('a ship-shaped run gets only the hub (--strict-mcp-config) and GH_TOKEN from the login token; an ended token is DR320', async () => {
+  const { ctx, agentCtx, machine } = await setup()
+  await putJobType(
+    ctx,
+    projectKey,
+    agentType(
+      'ship',
+      { result: { kind: 'reported', done: ['pr_opened'], park: ['aborted'] } },
+      {
+        secrets: [{ name: 'github-user', as: 'GH_TOKEN' }],
+        hub: { families: ['linear', 'github', 'sentry', 'browser'], max_risk: 'write-internal' },
+      },
+    ),
+  )
+  const login = async (value: string, expiresAt: Date) =>
+    withTenant(t.db, ctx.tenantId, (trx) =>
+      storeManagedSecret(trx, vault, ctx.tenantId, {
+        name: 'github-user',
+        value,
+        expiresAt,
+        managedBy: 'github',
+        memberId: ctx.actor.id,
+      }),
+    )
+  const token = 'ghu_ship_login_token_5e1c'
+  await login(token, new Date(Date.now() + 8 * 3600_000))
+  await grantSecret(
+    ctx,
+    'github-user',
+    { project: null, environment: 'default' },
+    { jobType: { project: projectKey, key: 'ship' } },
+  )
+
+  const exec = await executor(machine.token)
+  const ship = (tag: string) =>
+    enqueueRun(agentCtx, { projectKey, jobTypeKey: 'ship', cwd: 'C:work', input: { prompt: `/ship ${tag} --auto` } })
+  const queued = await ship('FLOWS-1')
+  // Only offered: the fake agent does not take the hub flags, and what is checked here is the Offer itself.
+  const offer = (await exec.next()) as unknown as Offer
+  await exec.ship(offer.run, [])
+  assert.equal(offer.run, queued.id)
+  const mcp = JSON.parse(flag(offer.job.args, '--mcp-config')) as { mcpServers: Record<string, { url: string }> }
+  assert.deepEqual(Object.keys(mcp.mcpServers), ['devrounds'])
+  assert.ok(offer.job.args.includes('--strict-mcp-config'))
+  // The token reaches the run only through secret_env, never argv; the hub token rides along.
+  assert.deepEqual(offer.secret_env?.map((e) => e.name).sort(), ['DEVROUNDS_HUB_TOKEN', 'GH_TOKEN'])
+  assert.equal(offer.secret_env?.find((e) => e.name === 'GH_TOKEN')?.value, token)
+  assert.doesNotMatch(JSON.stringify(offer.job), new RegExp(token))
+  await reportResult(agentCtx, vault, projectKey, queued.id, { label: 'pr_opened', data: { tag: 'FLOWS-1', pr: 101 } })
+  await exec.finish(queued.id)
+  assert.equal((await runView(ctx, queued.id)).state, 'finished')
+
+  // The login lapsed (refresh token revoked): the run fails at the claim, class environment, naming the fix.
+  await login('ghu_ship_login_token_dead', new Date(Date.now() - 60_000))
+  const refused = await ship('FLOWS-2')
+  const view = await waitForRun(ctx, refused.id, 10)
+  assert.equal(view.state, 'failed')
+  assert.equal(view.outcome.failureClass, 'environment')
+  assert.match(view.outcome.failureSummary ?? '', /^DR320 Secret github-user expired at /)
   exec.close()
 })
