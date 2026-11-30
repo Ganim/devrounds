@@ -143,7 +143,9 @@ export function driftOf(def: ConventionsDef, version: number, files: Map<string,
           ? 'missing_block'
           : found === 'malformed'
             ? 'malformed'
-            : found.version !== want.version || found.sha !== want.sha || found.body !== want.body
+            : // The marker's version is not compared: a version that only re-points evidence renders the same body, and
+              // that body is already approved. Counting it as drift turned every Clickmax /ship red after v2 (30/11).
+              found.sha !== want.sha || found.body !== want.body
               ? 'different'
               : null
     if (reason) drift.push({ path, reason })

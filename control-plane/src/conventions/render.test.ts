@@ -111,12 +111,12 @@ test('a hand edit inside the block is different', () => {
   assert.deepEqual(driftOf(def, 2, files), [{ path: 'AGENTS.md', reason: 'different' }])
 })
 
-test('a block of version 3 while 2 is active is different', () => {
+test('a block of another version with the same body has no drift', () => {
   const files = new Map<string, string | null>([
-    ['AGENTS.md', applyBlock(HAND, renderBlocks(def, 3).get('AGENTS.md') ?? '')],
+    ['AGENTS.md', applyBlock(HAND, renderBlocks(def, 1).get('AGENTS.md') ?? '')],
     ['README.md', applyBlock('', renderBlocks(def, 2).get('README.md') ?? '')],
   ])
-  assert.deepEqual(driftOf(def, 2, files), [{ path: 'AGENTS.md', reason: 'different' }])
+  assert.deepEqual(driftOf(def, 2, files), [])
 })
 
 test('a target without a block is missing_block', () => {
