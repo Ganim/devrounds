@@ -11,6 +11,7 @@ mod environment;
 #[cfg(windows)]
 pub mod handover;
 pub mod isolation;
+pub mod json_set;
 pub mod memory;
 #[cfg(windows)]
 pub mod orphans;

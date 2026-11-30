@@ -29,7 +29,15 @@
         "additionalProperties": false
       }
     },
-    "pty": { "cols": 120, "rows": 32 }
+    "pty": { "cols": 120, "rows": 32 },
+    "json_set": [
+      {
+        "dir_env": ["TOOL_HOME", "USERPROFILE"],
+        "file": "tool.json",
+        "path": ["folders", "C:/work/repo", "trusted"],
+        "value": true
+      }
+    ]
   },
   "memory_need": 536870912,
   "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",

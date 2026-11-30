@@ -146,6 +146,7 @@ fn offer(run: &str, cwd: &Path) -> ServerMessage {
             stall_s: None,
             agent_session: None,
             pty: None,
+            json_set: Vec::new(),
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

@@ -131,6 +131,7 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
             stall_s: None,
             agent_session: None,
             pty: None,
+            json_set: Vec::new(),
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

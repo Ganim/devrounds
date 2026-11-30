@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 15] = [
+pub const FEATURES: [&str; 16] = [
     "seq",
     "steps",
     "log-segments",
@@ -31,6 +31,7 @@ pub const FEATURES: [&str; 15] = [
     "agent-session",
     "memory-categories",
     "pty",
+    "json-set",
 ];
 
 /// The features both sides speak, in the order of `ours`.

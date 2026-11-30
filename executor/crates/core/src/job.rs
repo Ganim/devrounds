@@ -43,6 +43,25 @@ pub struct JobSpec {
     /// the run gets plain output files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pty: Option<PtySpec>,
+    /// Feature `json-set`: values merged into JSON files of the machine just
+    /// before the run starts, such as a runtime's record that the run's
+    /// directory is trusted, which it would otherwise ask a person about in
+    /// its terminal. The control plane takes them from the run's agent-runtime
+    /// provider, so the executor names no tool. Absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub json_set: Vec<JsonSet>,
+}
+
+/// One value of [`JobSpec::json_set`]: `value` at `path` (object keys from
+/// the root, created as objects where missing) in file `file` of the
+/// directory named by the first of `dir_env` that the run's environment sets
+/// to a non-blank value. Every other key of the file stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JsonSet {
+    pub dir_env: Vec<String>,
+    pub file: String,
+    pub path: Vec<String>,
+    pub value: serde_json::Value,
 }
 
 /// A terminal session's pseudo console size at start, in character cells.

@@ -23,6 +23,7 @@ export const FEATURES = [
   'agent-session',
   'memory-categories',
   'pty',
+  'json-set',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -71,6 +72,18 @@ const JobSpec = Type.Object({
   // Feature pty: the run is a terminal session; `devrounds-executor pty-host` leads it and starts `program` in a
   // pseudo console of this size (sessions/).
   pty: Type.Optional(Type.Object({ cols: U16, rows: U16 })),
+  // Feature json-set: values the executor merges into JSON files of the machine before the run starts
+  // (engines/agent-runtime/contract.ts JsonSet).
+  json_set: Type.Optional(
+    Type.Array(
+      Type.Object({
+        dir_env: Type.Array(Type.String()),
+        file: Type.String(),
+        path: Type.Array(Type.String()),
+        value: Type.Unknown(),
+      }),
+    ),
+  ),
 })
 
 export type AgentSessionSpec = NonNullable<Static<typeof JobSpec>['agent_session']>

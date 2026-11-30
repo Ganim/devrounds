@@ -49,6 +49,7 @@ fn job(cwd: &str, env_allow: &[&str]) -> JobSpec {
         stall_s: None,
         agent_session: None,
         pty: None,
+        json_set: Vec::new(),
     }
 }
 

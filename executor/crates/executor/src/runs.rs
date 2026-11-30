@@ -790,6 +790,13 @@ async fn prepare(
             .map_err(|PrepareError::Environment { summary }| {
                 Ending::before_start(FinishReason::SpawnFailed, Some(summary))
             })?;
+        // With the run's own environment, which names the files' directories.
+        crate::json_set::apply(&job.json_set, &spec.env).map_err(|reason| {
+            Ending::before_start(
+                FinishReason::SpawnFailed,
+                Some(format!("json_set {reason}")),
+            )
+        })?;
         if let Some(session) = &job.agent_session {
             session_launch(&mut spec, session, &secrets, &run_dir)?;
         }
