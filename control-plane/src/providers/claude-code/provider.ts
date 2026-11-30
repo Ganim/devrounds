@@ -58,8 +58,15 @@ function terminalSettings(hook: string): string {
 function command(launch: AgentLaunch): AgentCommand {
   // Interactive in the run's pseudo console: the prompt is the first message, and the print-mode flags (output
   // format, budget, result schema) do not exist there; the session's report comes from the hooks instead.
+  // --no-chrome: with the Chrome extension installed, an interactive start first asks whether to use the browser,
+  // and nobody is at the hidden console to answer (live smoke of F-0019, 30/11/2026).
   const args = launch.terminal
-    ? [...(launch.prompt === '' ? [] : [launch.prompt]), '--settings', terminalSettings(launch.terminal.hook)]
+    ? [
+        ...(launch.prompt === '' ? [] : [launch.prompt]),
+        '--settings',
+        terminalSettings(launch.terminal.hook),
+        '--no-chrome',
+      ]
     : ['-p', launch.prompt, '--output-format', 'stream-json', '--verbose']
   args.push(launch.session.resume ? '--resume' : '--session-id', launch.session.id)
   if (launch.model !== undefined) args.push('--model', launch.model)
