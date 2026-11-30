@@ -632,7 +632,7 @@ export interface SecretsTable {
   rotated_by: string | null
   rotated_at: NullableTimestamp
   deleted_at: NullableTimestamp
-  // A provider-kept value (0042): when it stops working, and the provider that rewrites it.
+  // A provider-kept value (0041): when it stops working, and the provider that rewrites it.
   expires_at: NullableTimestamp
   managed_by: string | null
 }

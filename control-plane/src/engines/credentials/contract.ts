@@ -4,7 +4,7 @@ import type { HubIo } from '../hub/contract.ts'
 // service (a code host CLI opening a pull request authored by the human, "via DevRounds"), so the run gets a
 // short-lived token of that person's login, never the stored credential behind it. The login is an OAuth device flow a
 // human member starts once (`devrounds vcs login`): the control plane asks the service for a code, the human approves it in a browser, and
-// the answer is a token plus a refresh token. Both go into the vault as provider-kept secrets (0042): `token` is what
+// the answer is a token plus a refresh token. Both go into the vault as provider-kept secrets (0041): `token` is what
 // a job type names in `secrets` (granted to it by a human like any secret), `refresh` stays in the control plane,
 // granted to the provider only. The refresh loop (loop.ts) rewrites both before the token ends.
 //
