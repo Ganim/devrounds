@@ -9,6 +9,7 @@ import { loadServerConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
 import { ModelBatches } from './engines/agent-runtime/batches.ts'
+import { CredentialLoop } from './engines/credentials/loop.ts'
 import { WebhookLoop } from './engines/webhooks/loop.ts'
 import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
@@ -94,6 +95,15 @@ async function serve(): Promise<void> {
       error: (data, message) => app.log.error(data, message),
     },
   })
+  // Refreshes the user login tokens runs get from the vault (engines/credentials); outbound only, like the intake.
+  const credentials = new CredentialLoop({
+    db,
+    vault,
+    log: {
+      warn: (data, message) => app.log.warn(data, message),
+      error: (data, message) => app.log.error(data, message),
+    },
+  })
   const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault, live })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
@@ -114,6 +124,7 @@ async function serve(): Promise<void> {
     await scheduler.stop()
     await modelBatches.stop()
     await webhooks.stop()
+    await credentials.stop()
     await live.stop()
     // The 'disconnect' listener below keeps the IPC channel, and so this process, alive until it is closed.
     process.off('disconnect', stop)
@@ -144,6 +155,7 @@ async function serve(): Promise<void> {
   modelBatches.start()
   await live.start(config.databaseUrl)
   webhooks.start()
+  credentials.start()
   await prune()
 }
 

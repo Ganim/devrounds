@@ -2,11 +2,13 @@ import { fail } from '../errors/error.ts'
 import { anthropicApi } from '../providers/anthropic-api/provider.ts'
 import { claudeCode } from '../providers/claude-code/provider.ts'
 import { github } from '../providers/github/provider.ts'
+import { githubUserLogin } from '../providers/github/user-token.ts'
 import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { linear } from '../providers/linear/provider.ts'
 import { sentry } from '../providers/sentry/provider.ts'
 import { webhookRelay } from '../providers/webhook-relay/provider.ts'
 import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider } from './agent-runtime/contract.ts'
+import type { UserLoginSource } from './credentials/contract.ts'
 import {
   familyOf,
   HUB_CONTRACT,
@@ -158,4 +160,26 @@ export type ConfigurableProvider = HubProvider | WebhookRelay
 export function findConfigurable(engine: string, id: string): ConfigurableProvider | undefined {
   const found = hubProviders.get(id) ?? webhookRelays.get(id)
   return found?.manifest.engine === engine ? found : undefined
+}
+
+// User logins (engines/credentials): a source's id is a hub provider's, whose manifest must name the refresh token
+// among the secrets the provider may read, since the refresh loop reads it through the provider's io.
+const USER_LOGIN_SOURCES: UserLoginSource[] = [githubUserLogin]
+const userLoginSources = new Map<string, UserLoginSource>()
+
+for (const source of USER_LOGIN_SOURCES) {
+  const provider = hubProviders.get(source.id)
+  if (!provider) fail('DR501', { reason: `user login ${source.id} names no hub provider` })
+  if (!provider.manifest.secrets.some((secret) => secret.name === source.refresh)) {
+    fail('DR501', { reason: `user login ${source.id} reads ${source.refresh}, which its provider does not name` })
+  }
+  userLoginSources.set(source.id, source)
+}
+
+export function listUserLoginSources(): UserLoginSource[] {
+  return [...userLoginSources.values()]
+}
+
+export function findUserLoginSource(id: string): UserLoginSource | undefined {
+  return userLoginSources.get(id)
 }

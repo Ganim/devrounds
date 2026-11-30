@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database, PullRequestState } from '../db/schema.ts'
+import { pollUserLogin, startUserLogin } from '../engines/credentials/service.ts'
 import {
   appView,
   linkRepo,
@@ -55,6 +56,27 @@ export const webhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; va
 
   app.put('/vcs/repos', { schema: { headers: Headers, body: RepoLinkInput } }, (r, reply) =>
     mutateIdempotent(db, r, reply, async (ctx) => ({ repo: await linkRepo(ctx, r.body) })),
+  )
+
+  // A human member's login to the code host (engines/credentials): the first call returns the code to approve in a
+  // browser, the second (repeated at the returned interval) stores the token in the vault once it is approved.
+  app.post(
+    '/vcs/login',
+    {
+      schema: {
+        headers: Headers,
+        body: Type.Object({ provider: Type.Optional(Id) }, { additionalProperties: false }),
+      },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => startUserLogin(ctx, vault, r.body.provider ?? 'github')),
+  )
+
+  app.post(
+    '/vcs/login/:login',
+    {
+      schema: { params: Type.Object({ login: Type.String({ pattern: '^drl_[A-Za-z0-9_-]{22}$' }) }), headers: Headers },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => pollUserLogin(ctx, vault, r.params.login)),
   )
 
   // `check` reads the registered app from the host with the provider's credentials; without it nothing leaves.

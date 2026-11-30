@@ -2,6 +2,7 @@ import { type Static, Type } from '@sinclair/typebox'
 import { HUB_CONTRACT, type HubProvider, tool } from '../../engines/hub/contract.ts'
 import { DEFAULT_API_URL, PRIVATE_KEY_SECRET } from './app.ts'
 import { rest, TOKEN_SECRET } from './rest.ts'
+import { CLIENT_SECRET, USER_REFRESH_SECRET } from './user-token.ts'
 import { WEBHOOK_SECRET } from './webhooks.ts'
 
 // GitHub's REST API as hub tools: reading pull requests and their checks, and the label swap of a PR round. The
@@ -158,7 +159,14 @@ export const github: HubProvider = {
     version: '1.0.0',
     contract: HUB_CONTRACT,
     capabilities: ['pull-requests', 'checks', 'labels', 'comments'],
-    secrets: [{ name: TOKEN_SECRET }, { name: PRIVATE_KEY_SECRET }, { name: WEBHOOK_SECRET }],
+    secrets: [
+      { name: TOKEN_SECRET },
+      { name: PRIVATE_KEY_SECRET },
+      { name: WEBHOOK_SECRET },
+      // The user login (user-token.ts): read only by the refresh, in the control plane.
+      { name: USER_REFRESH_SECRET },
+      { name: CLIENT_SECRET },
+    ],
     tools: TOOLS.map(({ name, risk }) => ({ name, risk })),
   },
   where: 'control-plane',
@@ -167,6 +175,9 @@ export const github: HubProvider = {
       url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
       // The App's id (GitHub's App settings page); set, every call uses an installation token instead of github-token.
       app_id: Type.Optional(Type.String({ pattern: '^[0-9]{1,20}$' })),
+      // The App's client id (public) for the user login's device flow (user-token.ts), and GitHub's OAuth address.
+      client_id: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9._-]{1,100}$' })),
+      oauth_url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
     },
     { additionalProperties: false },
   ),

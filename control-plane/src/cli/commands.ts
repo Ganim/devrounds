@@ -270,6 +270,8 @@ type Deps = {
   now?: () => number
   // Where `secret set --from-stdin` reads the value (process.stdin by default).
   stdin?: NodeJS.ReadableStream
+  // How `vcs login` waits between polls (setTimeout by default); tests pass one that returns at once.
+  sleep?: (ms: number) => Promise<void>
 }
 // `nextFor` gets the index one past the last body line printed, for a next step that depends on what was shown.
 // `exitCode` is for a command that completes its output but failed part of its work (default 0).
@@ -758,10 +760,16 @@ type SecretViewJson = {
   createdAt: string
   rotatedBy: string | null
   rotatedAt: string | null
+  expiresAt?: string | null
+  managedBy?: string | null
   lastUsedAt: string | null
   unused: boolean
   grants: { kind: string; subject: string }[]
 }
+type LoginStartJson = { login: string; userCode: string; verificationUri: string; intervalS: number; expiresAt: string }
+type LoginAnswerJson =
+  | { status: 'pending'; intervalS: number }
+  | { status: 'done'; provider: string; account: string | null; secret: string; expiresAt: string | null }
 type SecretUseJson = { version: number; at: string; run: string | null; task: string | null; provider: string | null }
 
 const secretScopeOptions = { env: str } as const
@@ -843,6 +851,10 @@ const secretCommands: Spec[] = [
     run: async (inv, connect) => {
       const api = await connect()
       const secrets = await api.secrets().get<SecretViewJson[]>('/', { project: text(inv, 'project') })
+      // A provider-kept value past its end is refused at dispatch (DR320), so it is listed first as a failure.
+      const failures = secrets
+        .filter((s) => s.expiresAt != null && Date.parse(s.expiresAt) <= Date.now())
+        .map((s) => fmt`${s.name} expired at ${s.expiresAt ?? ''}; log in again: devrounds vcs login`)
       const body = secrets.map((secret) => {
         const where = secret.project ?? 'tenant-wide'
         const grants =
@@ -851,11 +863,14 @@ const secretCommands: Spec[] = [
             : 'no grants'
         return (
           fmt`${secret.name}  ${where} · env ${secret.environment} · v${secret.version} · by ${secret.rotatedBy ?? secret.createdBy} ` +
-          fmt`${secret.rotatedAt ?? secret.createdAt} · last use ${secret.lastUsedAt ?? 'never'}${secret.unused ? ' (unused 30 days)' : ''} · ${grants}`
+          fmt`${secret.rotatedAt ?? secret.createdAt} · last use ${secret.lastUsedAt ?? 'never'}${secret.unused ? ' (unused 30 days)' : ''} · ${grants}` +
+          (secret.expiresAt == null
+            ? ''
+            : fmt` · expires ${secret.expiresAt}${secret.managedBy ? ` (kept by ${secret.managedBy})` : ''}`)
         )
       })
       return {
-        failures: [],
+        failures,
         body: body.length > 0 ? body : ['no secrets'],
         next: body.length > 0 ? 'devrounds secret uses <name>' : 'devrounds secret set <name> --from-stdin',
       }
@@ -1156,6 +1171,40 @@ const webhookCommands: Spec[] = [
         failures,
         body: repos.length > 0 ? repos.map(repoLine) : ['no linked repositories'],
         next: 'devrounds vcs repo link <owner/name> --project <key>',
+      }
+    },
+  },
+  {
+    path: ['vcs', 'login'],
+    usage:
+      'vcs login [--provider <id>]   log in to the code host as yourself (human members only): open the printed ' +
+      'address, enter the code; the token is then the vault secret the answer names, kept fresh by the control ' +
+      'plane, for the job types a human grants it to',
+    args: 0,
+    options: { provider: str },
+    run: async (inv, connect, deps) => {
+      const api = (await connect()).tenant()
+      const started = await api.send<LoginStartJson>('POST', '/vcs/login', { provider: text(inv, 'provider') })
+      // On stderr while it lasts (the bin's progress), so the code shows before the wait for its approval.
+      const prompt = `open ${started.verificationUri} and enter ${started.userCode} (before ${started.expiresAt})`
+      deps.progress?.(prompt)
+      const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+      let intervalS = started.intervalS
+      for (;;) {
+        await sleep(intervalS * 1000)
+        const answer = await api.send<LoginAnswerJson>('POST', `/vcs/login/${encodeURIComponent(started.login)}`)
+        if (answer.status === 'pending') {
+          intervalS = answer.intervalS
+          continue
+        }
+        return {
+          failures: [],
+          body: [
+            fmt`logged in to ${answer.provider} as ${answer.account ?? 'an unknown account'}`,
+            fmt`vault secret ${answer.secret} expires ${answer.expiresAt ?? 'never'}; the control plane refreshes it`,
+          ],
+          next: `devrounds secret grant ${answer.secret} --job-type <key>`,
+        }
       }
     },
   },

@@ -122,6 +122,8 @@ export function setProvider(
     const wrong = Value.Errors(provider.configSchema, input.config).First()
     if (wrong) fail('DR101', { path: `/config${wrong.path}`, reason: wrong.message })
     checkBaseUrl('/config/url', input.config.url)
+    // A login's OAuth endpoints (engines/credentials) carry a client secret and refresh tokens: the same rule.
+    checkBaseUrl('/config/oauth_url', input.config.oauth_url)
   }
   return run(ctx, async (trx) => {
     const values = {
