@@ -13,6 +13,7 @@ export type IssueLink = { kind: string; ref: string }
 // The board reads the plan (task titles and links), the flows' runs and one run's node runs.
 const refreshed = () => [
   queryKeyOf('plan').slice(0, 2),
+  queryKeyOf('flowBoard').slice(0, 2),
   queryKeyOf('flowRuns').slice(0, 2),
   queryKeyOf('flowRun').slice(0, 2),
 ]
@@ -31,9 +32,14 @@ export function useWorkWrites() {
       }),
     refresh: refreshed(),
   })
-  const cancel = useWrite<{ id: string }, FlowRunJson, never>({
-    send: ({ id }) =>
-      write<FlowRunJson>(urlOf(endpoints.cancelFlowRun, { id }), { method: 'POST', action: 'flow.cancel' }),
+  // A parked run is dismissed with a reason (F-0031: human only, reason required); a running one may say why.
+  const cancel = useWrite<{ id: string; reason?: string }, FlowRunJson, never>({
+    send: ({ id, reason }) =>
+      write<FlowRunJson>(urlOf(endpoints.cancelFlowRun, { id }), {
+        method: 'POST',
+        action: 'flow.cancel',
+        ...(reason ? { body: { reason } } : {}),
+      }),
     refresh: refreshed(),
   })
   const resume = useWrite<{ id: string; answer: Record<string, unknown> }, FlowRunJson, never>({

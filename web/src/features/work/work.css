@@ -90,6 +90,30 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+/* A node's job run state and its log / conversation toggles, under its name. */
+.work-step__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+}
+/* A node's log opens under it, bounded (LogView's height), so the stepper stays readable. */
+.work-log {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+/* The agent's conversation scrolls inside the column, so the actions under it stay in reach. */
+.work-thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 120px;
+  max-height: 300px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  border: var(--hair) solid var(--border);
+}
 /* A phone shows the modal as a bottom sheet: the columns stack and the sheet scrolls as one. */
 @media (max-width: 899px) {
   .work-cols {

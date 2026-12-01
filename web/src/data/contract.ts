@@ -17,7 +17,7 @@ import type {
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
-import type { FlowRunSummary, FlowRunView, FlowView } from '../../../control-plane/src/flows/service.ts'
+import type { FlowBoard, FlowRunSummary, FlowRunView, FlowView } from '../../../control-plane/src/flows/service.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
@@ -136,6 +136,9 @@ export type FlowDocumentJson = FlowJson['document']
 export type FlowRunJson = Wire<FlowRunView>
 export type FlowNodeRunJson = FlowRunJson['nodes'][number]
 export type FlowRunSummaryJson = Wire<FlowRunSummary>
+// The work board's read (P5-T28): each task's newest run of the flow or its pull request flow, with the run's input.
+export type FlowBoardJson = Wire<FlowBoard>
+export type FlowBoardRunJson = FlowBoardJson['runs'][number]
 export type OpenedTaskJson = OpenedTask
 // Messages (P5-T05, api/messaging-routes.ts): the chat workspace of the credential in the vault, read and written from
 // the web. The service answers plain JSON (no dates), so these are its own types.
@@ -245,6 +248,7 @@ export const endpoints = {
   system: get<SystemJson>('/api/system', false),
   // The work board (P5-T18).
   flow: get<FlowJson>('/flows/:flow'),
+  flowBoard: get<FlowBoardJson>('/flows/:flow/board'),
   flowRuns: get<FlowRunSummaryJson[]>('/flow-runs'),
   flowRun: get<FlowRunJson>('/flow-runs/:id'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),

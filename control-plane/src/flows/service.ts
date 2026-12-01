@@ -1,7 +1,8 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import { sql } from 'kysely'
-import type { FlowNodeKind, FlowRunState, RunState } from '../db/schema.ts'
+import { type ExpressionBuilder, sql } from 'kysely'
+import type { Database, FlowNodeKind, FlowRunState, FlowRunsTable, RunState } from '../db/schema.ts'
+import { type Cursor, before, decodeCursor, micros, paged } from '../db/keyset.ts'
 import { fail } from '../errors/error.ts'
 import { findJobType } from '../job-types/service.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
@@ -64,6 +65,8 @@ export type FlowNodeRunView = {
   // A job node's job and its latest run.
   job: string | null
   run: { id: string; state: RunState } | null
+  // The agent session of that job (sessions.job_id is unique): the board-task modal shows its conversation.
+  session: string | null
   wakeAt: Date | null
   startedAt: Date
   endedAt: Date | null
@@ -553,6 +556,7 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
       'n.job_id',
       'run.id as run_id',
       'run.state as run_state',
+      (eb) => eb.selectFrom('sessions as s').select('s.id').whereRef('s.job_id', '=', 'n.job_id').as('session'),
       'n.wake_at',
       'n.started_at',
       'n.ended_at',
@@ -575,6 +579,7 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
       data: n.data as Record<string, unknown>,
       job: n.job_id,
       run: n.run_id === null ? null : { id: n.run_id, state: n.run_state as RunState },
+      session: n.session,
       wakeAt: n.wake_at,
       startedAt: n.started_at,
       endedAt: n.ended_at,
@@ -583,31 +588,96 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
   }
 }
 
-/** Flow runs of the project, newest first, optionally of one state or flow; `limit` at most 200. */
+// The open nodes of the run, comma-joined: one per branch still out of a join or race; the block itself names none.
+const openNodes = (eb: ExpressionBuilder<Database & { r: FlowRunsTable }, 'r'>) =>
+  eb
+    .selectFrom('flow_node_runs as n')
+    .select(sql<string>`string_agg(n.node, ',' order by n.seq)`.as('nodes'))
+    .whereRef('n.flow_run_id', '=', 'r.id')
+    .where('n.ended_at', 'is', null)
+    .where('n.kind', 'not in', ['join', 'race'])
+    .as('open_node')
+
+/** Flow runs of the project, newest first, optionally of one state, flow or task; `limit` at most 200. */
 export function listFlowRuns(
   ctx: TenantCtx,
   projectKey: string,
-  o: { state?: FlowRunState; flow?: string; limit?: number } = {},
+  o: { state?: FlowRunState; flow?: string; task?: string; limit?: number } = {},
 ): Promise<FlowRunSummary[]> {
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     let query = flowRuns(trx, project.id)
-      .select((eb) =>
-        eb
-          .selectFrom('flow_node_runs as n')
-          // One per branch still out of a join or race; the block itself names none.
-          .select(sql<string>`string_agg(n.node, ',' order by n.seq)`.as('nodes'))
-          .whereRef('n.flow_run_id', '=', 'r.id')
-          .where('n.ended_at', 'is', null)
-          .where('n.kind', 'not in', ['join', 'race'])
-          .as('open_node'),
-      )
+      .select(openNodes)
       .orderBy('r.started_at', 'desc')
       .orderBy('r.id', 'desc')
       .limit(Math.min(o.limit ?? 50, 200))
     if (o.state !== undefined) query = query.where('r.state', '=', o.state)
     if (o.flow !== undefined) query = query.where('r.flow_key', '=', o.flow)
+    if (o.task !== undefined) query = query.where('t.key', '=', o.task)
     const rows = await query.execute()
     return rows.map((r) => ({ ...summaryOf(r), node: r.open_node }))
+  })
+}
+
+export type FlowBoardRun = FlowRunSummary & { input: Record<string, string> }
+
+export type FlowBoard = {
+  // The board's flows: `flow` first, then the flows its pull_request nodes start (task-to-pr's pr-round).
+  flows: string[]
+  runs: FlowBoardRun[]
+  nextCursor: string | null
+}
+
+/** The flows the latest version of `doc`'s pull_request nodes start, in node order, without `doc.key`. */
+function roundFlows(doc: FlowDocument): string[] {
+  const found = new Set<string>()
+  for (const node of Object.values(doc.nodes)) {
+    if (node.kind === 'pull_request' && node.flow !== undefined && node.flow !== doc.key) found.add(node.flow)
+  }
+  return [...found]
+}
+
+/**
+ * The work board's read (web `#/work`): for each task, its newest run of flow `flowKey` or of a flow the latest
+ * version's pull_request nodes start, newest first, with the run's input (the board filters by its `repo`). One query
+ * replaces a fan-out of `flow-runs` per flow, whose 200-run cap dropped a task whose newest run was older than the
+ * 200th. Pages by a (started_at, id) keyset cursor; `limit` at most 500. DR201 when the flow does not exist.
+ */
+export function flowBoard(
+  ctx: TenantCtx,
+  projectKey: string,
+  flowKey: string,
+  o: { limit?: number; cursor?: string } = {},
+): Promise<FlowBoard> {
+  const cursor = decodeCursor(o.cursor)
+  const limit = Math.min(o.limit ?? 200, 500)
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const flow = (await latestFlow(trx, project.id, flowKey)) ?? fail('DR201', { kind: 'flow', key: flowKey })
+    const flows = [flowKey, ...roundFlows(flow.document as FlowDocument)]
+    // The newest run per task: distinct on the task, newest start first (ties by id, as the page order).
+    const newest = trx
+      .selectFrom('flow_runs as l')
+      .select('l.id')
+      .distinctOn('l.task_id')
+      .where('l.project_id', '=', project.id)
+      .where('l.flow_key', 'in', flows)
+      .orderBy('l.task_id')
+      .orderBy('l.started_at', 'desc')
+      .orderBy('l.id', 'desc')
+    const rows = await flowRuns(trx, project.id)
+      .select((eb) => [openNodes(eb), micros('r.started_at').as('us')])
+      .where('r.id', 'in', newest)
+      .$if(cursor !== null, (query) => query.where(before('r.started_at', 'r.id', cursor as Cursor)))
+      .orderBy('r.started_at', 'desc')
+      .orderBy('r.id', 'desc')
+      .limit(limit + 1)
+      .execute()
+    const { page, nextCursor } = paged(rows, limit)
+    return {
+      flows,
+      runs: page.map((r) => ({ ...summaryOf(r), node: r.open_node, input: r.input as Record<string, string> })),
+      nextCursor,
+    }
   })
 }

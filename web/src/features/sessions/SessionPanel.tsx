@@ -14,7 +14,6 @@ import { runTone } from '../../lib/tones.ts'
 import {
   Badge,
   Banner,
-  Bubble,
   Button,
   ComboList,
   ComposerShell,
@@ -25,8 +24,8 @@ import {
   Loading,
   Mono,
   Section,
+  SessionThread,
   Text,
-  Thread,
   Time,
   Toolbar,
   useToast,
@@ -236,34 +235,12 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
   )
 }
 
-const VIA: Record<string, string> = { hook: 'delivered at the end of a turn', typed: 'typed', launch: 'sent at start' }
-
-// What was sent to the session, oldest first, and what the agent last reported. The transcript stays on the machine
-// (sessions keep the hook's message, never the conversation), so the agent's side is its last report.
+// What was sent to the session and what the agent last reported (ui/patterns/SessionThread, shared with the work board).
 function Conversation({ session: s }: { session: SessionDetailJson }) {
   const report = lastReportText(s)
-  const sent = [...s.instructions].reverse()
   return (
     <div className="session-thread">
-      <Thread label="Instructions" empty="Nothing sent to this session yet.">
-        {sent.map((i) => (
-          <Bubble
-            key={i.id}
-            from="me"
-            pending={i.delivered_at === null}
-            meta={
-              <>
-                {i.by_run_id ? 'parent session' : 'member'}
-                {i.kind === 'answer' ? ' · answer' : ''} · <Time at={i.created_at} /> ·{' '}
-                {i.delivered_via ? (VIA[i.delivered_via] ?? i.delivered_via) : 'waiting'}
-              </>
-            }
-          >
-            {i.body}
-          </Bubble>
-        ))}
-        {report ? <Bubble from="system">{`${stateOf(s.state).label}: ${report}`}</Bubble> : null}
-      </Thread>
+      <SessionThread instructions={s.instructions} report={report ? `${stateOf(s.state).label}: ${report}` : null} />
     </div>
   )
 }

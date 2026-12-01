@@ -1,4 +1,5 @@
 import type {
+  FlowBoardRunJson,
   FlowDocumentJson,
   FlowRunJson,
   FlowRunSummaryJson,
@@ -77,8 +78,8 @@ export function plannedPath(doc: FlowDocumentJson): string[] {
 export type WorkCard = {
   task: TaskView
   column: Column
-  /** The task's newest run of the board's flows; null in triage. */
-  run: FlowRunSummaryJson | null
+  /** The task's newest run of the board's flows; null for a work task no run picked up. */
+  run: FlowBoardRunJson | null
   /** The task's open pull request, else its most recently changed one. */
   pr: PullRequestJson | null
   /** What the card says under the title: where a live run is, why a run parked. */
@@ -91,11 +92,11 @@ const newest = <T>(items: T[], at: (item: T) => string): T | null =>
 const ENDED_TASK = new Set(['done', 'cancelled'])
 
 /**
- * Where each task sits. `runs` are the runs of the delivery flow and of its round flow; `pulls` any state, most
- * recently changed first. A parked run needs a person whatever else is true; a finished task or a merged or closed
- * pull request is done; a live run of the delivery flow is implementing until its ship node, then shipping; any other
- * live run, or an ended one with an open pull request, is in PR rounds. A cancelled run waits for a person to rerun it
- * or close the task. A T- task no run picked up is in triage.
+ * Where each task sits. `runs` are the runs of the delivery flow and of its round flow (the board's server read sends
+ * only each task's newest); `pulls` any state, most recently changed first. A parked run needs a person whatever else
+ * is true; a finished task or a merged or closed pull request is done; a live run of the delivery flow is implementing
+ * until its ship node, then shipping; any other live run, or an ended one with an open pull request, is in PR rounds.
+ * A cancelled run needs no one (placeOf). A T- task no run picked up is in triage.
  */
 export function placeCards({
   tasks,
@@ -105,12 +106,12 @@ export function placeCards({
   ship,
 }: {
   tasks: TaskView[]
-  runs: FlowRunSummaryJson[]
+  runs: FlowBoardRunJson[]
   pulls: PullRequestJson[]
   flow: string
   ship: Set<string>
 }): WorkCard[] {
-  const runsOf = new Map<string, FlowRunSummaryJson[]>()
+  const runsOf = new Map<string, FlowBoardRunJson[]>()
   for (const run of runs) runsOf.set(run.task, [...(runsOf.get(run.task) ?? []), run])
   const pullsOf = new Map<string, PullRequestJson[]>()
   for (const pr of pulls) if (pr.task) pullsOf.set(pr.task, [...(pullsOf.get(pr.task) ?? []), pr])
@@ -147,8 +148,45 @@ function placeOf(
     const nodes = run.node?.split(',') ?? []
     return { column: nodes.some((n) => ship.has(n)) ? 'shipping' : 'implementing', note: at }
   }
-  if (run.state === 'cancelled') return { column: 'parked', note: 'cancelled' }
+  // A cancelled run (stopped, or a parked one a person dismissed) no longer waits for anyone (cx-env: it leaves the
+  // board or follows its PR): an open PR keeps the card in PR rounds; a work task without one goes back to triage,
+  // where Start sends it again; any other task is done with it.
+  if (run.state === 'cancelled') {
+    const note = run.reason ? `cancelled: ${run.reason}` : 'cancelled'
+    if (pr) return { column: 'pr', note }
+    return { column: task.key.startsWith(WORK_PREFIX) ? 'triage' : 'done', note }
+  }
   return pr ? { column: 'pr', note: null } : { column: 'done', note: null }
+}
+
+/** The repository a run works on: its `repo` input (task-to-pr's), or null for a flow that takes none. */
+export const repoOf = (run: FlowBoardRunJson | null): string | null => run?.input.repo ?? null
+
+/** The board's filters (`?repo=` and `?assignee=`, NO_ASSIGNEE for tasks without one); '' keeps every card. */
+export type CardFilter = { repo: string; assignee: string }
+export const NO_ASSIGNEE = '-'
+
+/**
+ * The cards `filter` keeps. A card with no run (triage) has no repository yet, so a repository filter hides it.
+ */
+export function filterCards(cards: WorkCard[], filter: CardFilter): WorkCard[] {
+  return cards.filter(
+    (c) =>
+      (filter.repo === '' || repoOf(c.run) === filter.repo) &&
+      (filter.assignee === '' || (c.task.assignee ?? NO_ASSIGNEE) === filter.assignee),
+  )
+}
+
+/** The values the board's filters offer: the repositories and assignees on its cards, sorted. */
+export function filterOptions(cards: WorkCard[]): { repos: string[]; assignees: string[] } {
+  const repos = new Set<string>()
+  const assignees = new Set<string>()
+  for (const c of cards) {
+    const repo = repoOf(c.run)
+    if (repo) repos.add(repo)
+    if (c.task.assignee) assignees.add(c.task.assignee)
+  }
+  return { repos: [...repos].sort(), assignees: [...assignees].sort() }
 }
 
 /** The cards of `column`, the most recently moved first (by their newest run's start; triage by key, newest first). */
@@ -167,12 +205,13 @@ const no = (why: string): Action => ({ enabled: false, why })
 /**
  * What the board-task modal offers on run `run` (its own document `doc`, the version it started on), with the
  * reason a person reads when an action is off. The server decides again on every call; this only spares a click
- * that would be refused. Resume and rerun are human-only on the server (DR453); the web view signs in a person.
+ * that would be refused. Resume, rerun and dismiss are human-only on the server (DR453); the web view signs in a
+ * person. Dismiss is the cancel of a parked run (F-0031), which needs a reason, so it is its own action.
  */
 export function runActions(
   run: FlowRunJson,
   doc: FlowDocumentJson | null,
-): { cancel: Action; resume: Action; rerun: Action } {
+): { cancel: Action; dismiss: Action; resume: Action; rerun: Action } {
   const parkedOrCancelled = run.state === 'parked' || run.state === 'cancelled'
   const last = run.nodes.at(-1)
   const edges = edgesOf(last ? doc?.nodes[last.node] : undefined)
@@ -184,6 +223,7 @@ export function runActions(
         : yes
   return {
     cancel: run.state === 'running' ? yes : no(`Only a running run cancels; this one is ${run.state}.`),
+    dismiss: run.state === 'parked' ? yes : no(`Only a parked run is dismissed; this one is ${run.state}.`),
     resume,
     rerun: parkedOrCancelled ? yes : no(`Only a parked or cancelled run reruns; this one is ${run.state}.`),
   }
@@ -195,6 +235,21 @@ export function runActions(
  */
 export function rerunNodes(run: FlowRunJson): string[] {
   return [...new Set(run.nodes.filter((n) => n.branch === null).map((n) => n.node))]
+}
+
+/**
+ * The agent sessions of a run's job nodes, newest first, one entry per session with the node it ran for: the modal
+ * shows the first one's conversation unless the stepper picks another.
+ */
+export function sessionsOf(run: FlowRunJson): { node: string; session: string }[] {
+  const seen = new Set<string>()
+  const found: { node: string; session: string }[] = []
+  for (const n of [...run.nodes].reverse()) {
+    if (n.session === null || seen.has(n.session)) continue
+    seen.add(n.session)
+    found.push({ node: n.node, session: n.session })
+  }
+  return found
 }
 
 /** Whether `task` may start the delivery flow now, and why not: a live run of it already holds the task (DR314). */

@@ -1,9 +1,9 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
-import { type Kysely, sql } from 'kysely'
+import type { Kysely } from 'kysely'
+import { type Cursor, before, decodeCursor, micros, paged } from '../db/keyset.ts'
 import type { Database, GateState, JobState, RunState } from '../db/schema.ts'
 import { environmentsView } from '../environments/inventory.ts'
-import { fail } from '../errors/error.ts'
 import { gateIndicators } from '../gates/indicators.ts'
 import type { JobSummary } from '../jobs/enqueue.ts'
 import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
@@ -30,34 +30,6 @@ const GATE_STATES: GateState[] = ['running', 'passed', 'failed', 'cancelled']
 const Page = {
   cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   limit: Type.Integer({ minimum: 1, maximum: 100, default: 50 }),
-}
-
-// A keyset cursor over (time, id), base64url of `<microseconds since epoch>.<uuid>`. Microseconds, not a Date:
-// timestamptz keeps them and a JS Date does not, so a cursor built from a Date would repeat or skip rows queued in
-// the same millisecond.
-type Cursor = { us: string; id: string }
-const CURSOR = /^(\d{1,17})\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
-
-const encodeCursor = (us: string, id: string): string => Buffer.from(`${us}.${id}`).toString('base64url')
-
-function decodeCursor(cursor: string | undefined): Cursor | null {
-  if (cursor === undefined) return null
-  const match = CURSOR.exec(Buffer.from(cursor, 'base64url').toString('utf8'))
-  if (!match) fail('DR101', { path: 'querystring/cursor', reason: 'is not a cursor this list returned' })
-  return { us: match[1], id: match[2] }
-}
-
-// Rows strictly after the cursor in (time desc, id desc) order. The bigint times an interval of one microsecond is
-// exact: the product stays below 2^53.
-const before = (time: string, id: string, c: Cursor) =>
-  sql<boolean>`(${sql.ref(time)}, ${sql.ref(id)}) < (timestamptz 'epoch' + ${c.us}::bigint * interval '1 microsecond', ${c.id}::uuid)`
-const micros = (time: string) => sql<string>`(extract(epoch from ${sql.ref(time)}) * 1000000)::bigint`
-
-// One page plus one row: the extra row says whether there is a next page, and is not returned.
-function paged<T>(rows: (T & { us: string; id: string })[], limit: number) {
-  const page = rows.slice(0, limit)
-  const last = page.at(-1)
-  return { page, nextCursor: rows.length > limit && last ? encodeCursor(last.us, last.id) : null }
 }
 
 /** Runs of the project, newest `queued_at` first. */

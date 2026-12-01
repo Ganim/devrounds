@@ -1,24 +1,11 @@
 import type { SessionDetailJson, SessionJobTypeJson, SessionJson } from '../../data/contract.ts'
 import { rankMatches } from '../../lib/rank.ts'
-import type { Tone } from '../../lib/tones.ts'
 
 // The sessions page's pure rules (P5-T16): how a session's state reads, how the list nests children under their
 // parent, and what the composer's slash list offers for the text typed so far.
 
-type State = SessionJson['state']
-
-const STATE: Record<State, { tone: Tone; label: string }> = {
-  working: { tone: 'info', label: 'working' },
-  // Idle and ready for the next instruction: it needs someone, as cx-env's amber "aguardando".
-  waiting_input: { tone: 'warn', label: 'waiting for input' },
-  question: { tone: 'danger', label: 'question' },
-  // Working with no hook since its run started (sessions/service.ts viewState): stuck before the agent came up.
-  stalled: { tone: 'danger', label: 'stalled' },
-  parked: { tone: 'idle', label: 'parked' },
-  ended: { tone: 'neutral', label: 'ended' },
-}
-
-export const stateOf = (state: State) => STATE[state] ?? { tone: 'neutral' as Tone, label: state }
+// The state words and the last report are shared with the work board's conversation (lib/sessions.ts).
+export { lastReportText, stateOf } from '../../lib/sessions.ts'
 
 /** A session a member can still steer: not ended (a parked one resumes on its next instruction). */
 export const isOpen = (s: SessionJson) => s.state !== 'ended'
@@ -43,19 +30,6 @@ export function sessionRows(
     for (const c of kept) if (c.parent === s.id) rows.push({ session: c, child: true })
   }
   return rows
-}
-
-/** What the agent last said through its hooks, in words: the hook's message when it sent one. */
-export function lastReportText(s: Pick<SessionJson, 'lastReport' | 'state'>): string | null {
-  const report = s.lastReport as { event?: string; message?: string } | null
-  if (report?.message) return report.message
-  const EVENT: Record<string, string> = {
-    start: 'agent started',
-    prompt: 'turn started',
-    stop: 'turn ended',
-    notification: 'notified',
-  }
-  return report?.event ? (EVENT[report.event] ?? report.event) : null
 }
 
 /** The last segment of a working directory, for a card title (`C:\work\api` -> `api`). */

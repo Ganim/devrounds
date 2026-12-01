@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type {
-  FlowDocumentJson,
-  FlowRunJson,
-  FlowRunSummaryJson,
-  PullRequestJson,
-  TaskView,
-} from '../../data/contract.ts'
-import { inputNamesOf, placeCards, plannedPath, roundFlowOf, runActions, shipNodes } from './work.ts'
+import type { FlowBoardRunJson, FlowDocumentJson, FlowRunJson, PullRequestJson, TaskView } from '../../data/contract.ts'
+import {
+  filterCards,
+  inputNamesOf,
+  NO_ASSIGNEE,
+  placeCards,
+  plannedPath,
+  roundFlowOf,
+  runActions,
+  shipNodes,
+} from './work.ts'
 
 // Why: the board is the owner's daily view of every card in flight. A wrong rule puts a parked run (someone must act)
 // in a column nobody watches, or shows a merged card as still open, and nothing errors.
@@ -37,11 +40,11 @@ const TO_PR = {
   },
 } as FlowDocumentJson
 
-const task = (key: string, state: TaskView['state'] = 'todo'): TaskView =>
-  ({ key, title: key, state, links: [], criteria: [] }) as unknown as TaskView
+const task = (key: string, state: TaskView['state'] = 'todo', assignee: string | null = null): TaskView =>
+  ({ key, title: key, state, assignee, links: [], criteria: [] }) as unknown as TaskView
 
 let seq = 0
-const run = (taskKey: string, o: Partial<FlowRunSummaryJson>): FlowRunSummaryJson =>
+const run = (taskKey: string, o: Partial<FlowBoardRunJson>): FlowBoardRunJson =>
   ({
     id: `r${++seq}`,
     flow: 'task-to-pr',
@@ -49,9 +52,10 @@ const run = (taskKey: string, o: Partial<FlowRunSummaryJson>): FlowRunSummaryJso
     state: 'running',
     reason: null,
     node: null,
+    input: { repo: 'acme/app' },
     startedAt: `2026-12-01T10:${String(seq).padStart(2, '0')}:00.000Z`,
     ...o,
-  }) as FlowRunSummaryJson
+  }) as FlowBoardRunJson
 
 const pull = (taskKey: string, state: PullRequestJson['state']): PullRequestJson =>
   ({ id: `p-${taskKey}`, task: taskKey, state, number: 7, ci: 'pending' }) as PullRequestJson
@@ -81,6 +85,8 @@ test('each task sits where its newest run is; a parked run needs a person whatev
     task('T-0008'),
     task('P4-T16'),
     task('T-0009'),
+    task('T-0010'),
+    task('P4-T17'),
   ]
   const runs = [
     run('T-0001', { node: 'implement' }),
@@ -91,11 +97,19 @@ test('each task sits where its newest run is; a parked run needs a person whatev
     run('T-0004', { state: 'done' }),
     run('T-0004', { flow: 'pr-round', state: 'parked', reason: 'rerun needed' }),
     run('T-0005', { state: 'done' }),
-    run('T-0006', { state: 'cancelled' }),
+    // A parked run a person dismissed (F-0031): it needs no one now.
+    run('T-0006', { state: 'cancelled', reason: 'stale' }),
     run('T-0007', { state: 'done' }),
     run('P4-T16', { state: 'done' }),
+    run('T-0010', { state: 'cancelled' }),
+    run('P4-T17', { state: 'cancelled' }),
   ]
-  const pulls = [pull('T-0003', 'open'), pull('T-0004', 'open'), pull('T-0005', 'merged')]
+  const pulls = [
+    pull('T-0003', 'open'),
+    pull('T-0004', 'open'),
+    pull('T-0005', 'merged'),
+    pull('T-0010', 'open'),
+  ]
   const cards = placeCards({ tasks, runs, pulls, flow: 'task-to-pr', ship: shipNodes(TO_PR) })
   assert.deepEqual(
     cards.map((c) => [c.task.key, c.column, c.note]),
@@ -105,14 +119,29 @@ test('each task sits where its newest run is; a parked run needs a person whatev
       ['T-0003', 'pr', 'at round'],
       ['T-0004', 'parked', 'rerun needed'],
       ['T-0005', 'done', null],
-      ['T-0006', 'parked', 'cancelled'],
+      // Cancelled: a work task goes back to triage, one with an open PR follows it, any other is done.
+      ['T-0006', 'triage', 'cancelled: stale'],
       ['T-0007', 'done', null],
       // Unstarted work task: triage. A plan task with no run is not on the board; with a run it is.
       ['T-0008', 'triage', null],
       ['P4-T16', 'done', null],
       ['T-0009', 'triage', null],
+      ['T-0010', 'pr', 'cancelled'],
+      ['P4-T17', 'done', 'cancelled'],
     ],
   )
+})
+
+test('the filters keep the cards of one repository and one assignee; a card with no run has no repository', () => {
+  const tasks = [task('T-0001', 'todo', 'ana'), task('T-0002'), task('T-0003', 'todo', 'ana')]
+  const runs = [run('T-0001', { input: { repo: 'acme/web' } }), run('T-0002', {})]
+  const cards = placeCards({ tasks, runs, pulls: [], flow: 'task-to-pr', ship: shipNodes(TO_PR) })
+  const keys = (repo: string, assignee: string) => filterCards(cards, { repo, assignee }).map((c) => c.task.key)
+  assert.deepEqual(keys('', ''), ['T-0001', 'T-0002', 'T-0003'])
+  assert.deepEqual(keys('acme/web', ''), ['T-0001'])
+  assert.deepEqual(keys('', 'ana'), ['T-0001', 'T-0003'])
+  assert.deepEqual(keys('', NO_ASSIGNEE), ['T-0002'])
+  assert.deepEqual(keys('acme/app', 'ana'), [])
 })
 
 const flowRun = (o: Partial<FlowRunJson>): FlowRunJson =>
@@ -127,11 +156,15 @@ test('resume is offered only at a park with a resume edge; rerun only once the r
   const atPark = flowRun({ nodes: [{ node: 'ask', kind: 'park', branch: null }] as FlowRunJson['nodes'] })
   assert.deepEqual(runActions(atPark, doc), {
     cancel: { enabled: false, why: 'Only a running run cancels; this one is parked.' },
+    dismiss: { enabled: true, why: null },
     resume: { enabled: true, why: null },
     rerun: { enabled: true, why: null },
   })
   const noEdge = flowRun({ nodes: [{ node: 'implement', kind: 'job', branch: null }] as FlowRunJson['nodes'] })
   assert.equal(runActions(noEdge, TO_PR).resume.enabled, false)
   const running = runActions(flowRun({ state: 'running' }), TO_PR)
-  assert.deepEqual([running.cancel.enabled, running.resume.enabled, running.rerun.enabled], [true, false, false])
+  assert.deepEqual(
+    [running.cancel.enabled, running.dismiss.enabled, running.resume.enabled, running.rerun.enabled],
+    [true, false, false, false],
+  )
 })

@@ -8,6 +8,7 @@ import {
   cancelFlowRun,
   type FlowCancelInput,
   FlowRerunInput,
+  flowBoard,
   FlowResumeInput,
   FlowRunInput,
   flowRunView,
@@ -68,6 +69,7 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
         querystring: Type.Object({
           state: Type.Optional(FlowRunState),
           flow: Type.Optional(Key),
+          task: Type.Optional(Key),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
         }),
       },
@@ -76,8 +78,24 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       listFlowRuns(memberCtx(db, r), r.params.key, {
         state: r.query.state as 'running' | 'done' | 'parked' | 'cancelled' | undefined,
         flow: r.query.flow,
+        task: r.query.task,
         limit: r.query.limit,
       }),
+  )
+
+  // The work board: each task's newest run of the flow or its pull request flow, one page (flows/service.ts flowBoard).
+  app.get(
+    '/flows/:flow/board',
+    {
+      schema: {
+        params: Type.Object({ key: Key, flow: Key }),
+        querystring: Type.Object({
+          cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+        }),
+      },
+    },
+    (r) => flowBoard(memberCtx(db, r), r.params.key, r.params.flow, r.query),
   )
 
   app.get('/flow-runs/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>

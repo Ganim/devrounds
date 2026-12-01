@@ -1,18 +1,20 @@
 import { useState } from 'react'
 import type { PlanView, PullRequestJson, TaskView } from '../../data/contract.ts'
-import { type Remote, useFlow, useFlowRuns, usePullRequests } from '../../data/resources.ts'
+import { type Remote, useFlow, useFlowBoard, usePullRequests } from '../../data/resources.ts'
 import {
   Badge,
+  Banner,
   Button,
   Dialog,
   EmptyState,
-  ErrorBox,
+  Field,
   IconButton,
   Kanban,
   type KanbanColumn,
   ListCard,
   Loading,
   Mono,
+  Select,
   Stack,
   Text,
   Toolbar,
@@ -21,10 +23,14 @@ import { BoardTaskDialog } from './BoardTaskDialog.tsx'
 import { DispatchForm, StartForm } from './WorkForms.tsx'
 import {
   COLUMNS,
+  type CardFilter,
   cardsIn,
   ciOf,
   DEFAULT_FLOW,
+  filterCards,
+  filterOptions,
   inputNamesOf,
+  NO_ASSIGNEE,
   placeCards,
   roundFlowOf,
   shipNodes,
@@ -43,25 +49,29 @@ const allTasks = (plan: PlanView): TaskView[] => [...plan.phases.flatMap((p) => 
  * The work board (P5 design §2.3 rows 26 and 28; cx-env `kanbanScreen` for task-to-pr and `architectScreen`): each
  * task the delivery flow (`?flow=`, task-to-pr by default) or its pull request flow ran on, in the column of its newest
  * run, live through the `flow`, `plan` and `pull` topics; the T- tasks no run picked up wait in Triage, where Start
- * promotes one. A card opens the board-task modal (`?task=<key>`), so the open task is a link too.
+ * promotes one. A card opens the board-task modal (`?task=<key>`), so the open task is a link too; `?repo=` (the run's
+ * repo input) and `?assignee=` narrow the cards.
  */
 export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filters: URLSearchParams }) {
   const flow = filters.get('flow') ?? DEFAULT_FLOW
   const selected = filters.get('task')
+  const filter: CardFilter = { repo: filters.get('repo') ?? '', assignee: filters.get('assignee') ?? '' }
   const flowRead = useFlow(flow)
   const doc = flowRead.data?.document ?? null
   const round = doc ? roundFlowOf(doc) : null
-  const runs = useFlowRuns(flow)
-  // The same query as above while the round flow is unknown, so the hook count stays fixed and nothing extra is fetched.
-  const roundRuns = useFlowRuns(round ?? flow)
+  // Each task's newest run of the flow or its round flow, from one server read (P5-T28).
+  const board = useFlowBoard(flow)
   const pulls = usePullRequests(PULLS)
   const [dispatching, setDispatching] = useState(false)
   const [starting, setStarting] = useState<string | null>(null)
 
-  const hrefWith = (task: string | null) => {
+  // The board's URL with `changes` applied (null or '' removes the parameter): the open card and the filters are links.
+  const hrefWith = (changes: Record<string, string | null>) => {
     const query = new URLSearchParams(filters)
-    if (task === null) query.delete('task')
-    else query.set('task', task)
+    for (const [name, value] of Object.entries(changes)) {
+      if (value === null || value === '') query.delete(name)
+      else query.set(name, value)
+    }
     return `#/work${query.size > 0 ? `?${query}` : ''}`
   }
 
@@ -73,27 +83,73 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
       </EmptyState>
     )
 
-  const data = plan.data && doc && runs.data && roundRuns.data && pulls.data ? plan.data : null
-  const allRuns = [...(runs.data ?? []), ...(round && round !== flow ? (roundRuns.data ?? []) : [])]
+  const data = plan.data && doc && board.data && pulls.data ? plan.data : null
   const tasks = data ? allTasks(data) : []
-  const cards = doc
-    ? placeCards({ tasks, runs: allRuns, pulls: pulls.data?.pullRequests ?? [], flow, ship: shipNodes(doc) })
+  const placed = doc
+    ? placeCards({
+        tasks,
+        runs: board.data?.runs ?? [],
+        pulls: pulls.data?.pullRequests ?? [],
+        flow,
+        ship: shipNodes(doc),
+      })
     : []
+  const options = filterOptions(placed)
+  const cards = filterCards(placed, filter)
   const columns: KanbanColumn<WorkCard>[] = COLUMNS.map((c) => {
     const items = cardsIn(cards, c.key)
     return { key: c.key, title: c.title, tone: c.tone, items: c.key === 'done' ? items.slice(0, DONE_SHOWN) : items }
   })
   const inputs = doc ? inputNamesOf(doc) : []
-  const open = selected ? (cards.find((c) => c.task.key === selected) ?? null) : null
+  const open = selected ? (placed.find((c) => c.task.key === selected) ?? null) : null
   const startTask = starting ? (tasks.find((t) => t.key === starting) ?? null) : null
+  const narrowed = filter.repo !== '' || filter.assignee !== ''
 
   return (
-    <Loading data={data} error={plan.error ?? flowRead.error ?? runs.error ?? pulls.error}>
+    <Loading data={data} error={plan.error ?? flowRead.error ?? board.error ?? pulls.error}>
       <Stack>
         <Toolbar label="Work board">
           <Button variant="primary" icon="plus" onClick={() => setDispatching(true)}>
             New task
           </Button>
+          <Field label="Repository">
+            {({ id }) => (
+              <Select
+                id={id}
+                size="sm"
+                value={filter.repo}
+                onChange={(e) => {
+                  location.hash = hrefWith({ repo: e.target.value })
+                }}
+                options={[
+                  { value: '', label: 'All repositories' },
+                  ...[...new Set([...options.repos, ...(filter.repo ? [filter.repo] : [])])].map((r) => ({
+                    value: r,
+                    label: r,
+                  })),
+                ]}
+              />
+            )}
+          </Field>
+          <Field label="Assignee">
+            {({ id }) => (
+              <Select
+                id={id}
+                size="sm"
+                value={filter.assignee}
+                onChange={(e) => {
+                  location.hash = hrefWith({ assignee: e.target.value })
+                }}
+                options={[
+                  { value: '', label: 'Anyone' },
+                  { value: NO_ASSIGNEE, label: 'Unassigned' },
+                  ...[...new Set([...options.assignees, ...(filter.assignee ? [filter.assignee] : [])])]
+                    .filter((a) => a !== NO_ASSIGNEE)
+                    .map((a) => ({ value: a, label: a })),
+                ]}
+              />
+            )}
+          </Field>
           <Text as="span" small muted>
             Following <Mono>{flow}</Mono>
             {round ? (
@@ -102,11 +158,19 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
                 and its pull request flow <Mono>{round}</Mono>
               </>
             ) : null}
-            .
+            .{filter.repo ? ' Tasks not started yet have no repository, so they are hidden.' : ''}
           </Text>
         </Toolbar>
-        <ErrorBox error={roundRuns.error} />
-        {cards.length === 0 ? (
+        {board.data?.nextCursor ? (
+          <Banner tone="info">
+            Showing the {board.data.runs.length} tasks with the newest runs; older ones are not on the board.
+          </Banner>
+        ) : null}
+        {cards.length === 0 && narrowed ? (
+          <EmptyState title="No task matches these filters." icon="play">
+            Pick another repository or assignee, or <a href={hrefWith({ repo: null, assignee: null })}>clear them</a>.
+          </EmptyState>
+        ) : cards.length === 0 ? (
           <EmptyState title="Nothing in flight." icon="play">
             New task opens a T- task from an issue and starts {flow} on it.
           </EmptyState>
@@ -118,7 +182,7 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
             renderCard={(card) => (
               <CardView
                 card={card}
-                href={hrefWith(card.task.key)}
+                href={hrefWith({ task: card.task.key })}
                 selected={card.task.key === selected}
                 onStart={() => setStarting(card.task.key)}
               />
@@ -132,10 +196,10 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
           task={open?.task ?? tasks.find((t) => t.key === selected) ?? null}
           flow={flow}
           inputs={inputs}
-          runs={allRuns.filter((r) => r.task === selected).sort((a, b) => b.startedAt.localeCompare(a.startedAt))}
+          flows={board.data?.flows ?? [flow]}
           pr={open?.pr ?? null}
           onClose={() => {
-            location.hash = hrefWith(null)
+            location.hash = hrefWith({ task: null })
           }}
         />
       ) : null}
@@ -152,7 +216,7 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
             linkKind={doc?.requires_link ?? 'linear'}
             onOpened={(key) => {
               setDispatching(false)
-              location.hash = hrefWith(key)
+              location.hash = hrefWith({ task: key })
             }}
           />
         ) : null}

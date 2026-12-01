@@ -46,7 +46,7 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   // A pull request lists its flow runs.
   // The work board places each task by its latest flow run (P5-T18).
-  flow: ['pullRequests', 'pullRequest', 'flow', 'flowRuns', 'flowRun'],
+  flow: ['pullRequests', 'pullRequest', 'flow', 'flowBoard', 'flowRuns', 'flowRun'],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts).
   pull: ['pullRequests', 'pullRequest'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and

@@ -7,8 +7,9 @@ import type {
   PullRequestJson,
   TaskView,
 } from '../../data/contract.ts'
-import { useFlow, useFlowRun } from '../../data/resources.ts'
+import { useFlow, useFlowRun, useRunLog, useSession, useTaskFlowRuns } from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
+import { lastReportText, stateOf } from '../../lib/sessions.ts'
 import { runTone, taskTone } from '../../lib/tones.ts'
 import {
   Badge,
@@ -16,32 +17,47 @@ import {
   Button,
   Dialog,
   Dot,
+  ErrorBox,
   Field,
   Icon,
   Input,
   KeyValues,
   Loading,
+  LogView,
   Mono,
   Select,
+  SessionThread,
   Text,
+  Textarea,
   Time,
   useToast,
 } from '../../ui/index.ts'
 import { refusal, StartForm } from './WorkForms.tsx'
-import { ciOf, flowRunTone, issueHref, plannedPath, rerunNodes, runActions, safeHostLink, startAction } from './work.ts'
+import {
+  ciOf,
+  flowRunTone,
+  issueHref,
+  plannedPath,
+  rerunNodes,
+  runActions,
+  safeHostLink,
+  sessionsOf,
+  startAction,
+} from './work.ts'
 
 /**
  * One task of the work board in a modal (cx-env `boardTaskPanel`): the task and its issue links, the progress of one of
- * its runs (the newest unless another is picked) as a stepper over the flow's path with every node run below, and the
- * pull request with what a person may do now. Three columns that scroll by themselves; the modal never scrolls as a
- * whole (a bottom sheet on a phone, where they stack).
+ * its runs (the newest unless another is picked) as a stepper over the flow's path, where each node's log opens in
+ * place, with every node run below; then the pull request, the agent session's conversation and what a person may do
+ * now. Three columns that scroll by themselves; the modal never scrolls as a whole (a bottom sheet on a phone, where
+ * they stack).
  */
 export function BoardTaskDialog({
   taskKey,
   task,
   flow,
   inputs,
-  runs,
+  flows,
   pr,
   onClose,
 }: {
@@ -49,13 +65,36 @@ export function BoardTaskDialog({
   task: TaskView | null
   flow: string
   inputs: string[]
-  /** The task's runs of the board's flows, newest first. */
-  runs: FlowRunSummaryJson[]
+  /** The board's flows (the flow and its pull request flow): the task's runs of other flows are not shown. */
+  flows: string[]
   pr: PullRequestJson | null
   onClose: () => void
 }) {
   const [picked, setPicked] = useState<string | null>(null)
+  // The task's own runs (newest first), read when the modal opens: the board holds only each task's newest.
+  const read = useTaskFlowRuns(taskKey)
+  const runs = (read.data ?? []).filter((r) => flows.includes(r.flow))
   const shown = runs.find((r) => r.id === picked) ?? runs[0] ?? null
+  const runPicker =
+    runs.length > 1 ? (
+      <Field label="Run">
+        {({ id }) => (
+          <Select
+            id={id}
+            size="sm"
+            value={shown?.id ?? ''}
+            onChange={(e) => setPicked(e.target.value)}
+            options={runs.map((r) => ({
+              value: r.id,
+              label: `${r.flow} · ${r.state} · ${new Date(r.startedAt).toLocaleString()}`,
+            }))}
+          />
+        )}
+      </Field>
+    ) : null
+  const start = task ? (
+    <StartForm task={task.key} flow={flow} inputs={inputs} disabledWhy={startAction(task, runs).why} />
+  ) : null
   return (
     <Dialog
       open
@@ -77,41 +116,110 @@ export function BoardTaskDialog({
           <h3 className="work-col__title">Task</h3>
           {task ? <TaskFacts task={task} /> : <Text muted>Not found in this project's plan.</Text>}
         </section>
-        <section className="work-col" aria-label="Progress">
-          <h3 className="work-col__title">Progress</h3>
-          {runs.length > 1 ? (
-            <Field label="Run">
-              {({ id }) => (
-                <Select
-                  id={id}
-                  size="sm"
-                  value={shown?.id ?? ''}
-                  onChange={(e) => setPicked(e.target.value)}
-                  options={runs.map((r) => ({
-                    value: r.id,
-                    label: `${r.flow} · ${r.state} · ${new Date(r.startedAt).toLocaleString()}`,
-                  }))}
-                />
-              )}
-            </Field>
-          ) : null}
-          {shown ? (
-            <RunProgress key={shown.id} runId={shown.id} />
-          ) : (
-            <Text muted>No run yet. Start {flow} to send it on its way.</Text>
-          )}
-        </section>
-        <section className="work-col" aria-label="Actions">
-          <h3 className="work-col__title">Pull request</h3>
-          <PullRequestBox pr={pr} />
-          <h3 className="work-col__title">Actions</h3>
-          {task ? (
-            <StartForm task={task.key} flow={flow} inputs={inputs} disabledWhy={startAction(task, runs).why} />
-          ) : null}
-          {shown ? <RunActions key={shown.id} runId={shown.id} /> : null}
-        </section>
+        {shown ? (
+          <RunColumns key={shown.id} runId={shown.id} picker={runPicker} pr={pr} start={start} />
+        ) : (
+          <>
+            <section className="work-col" aria-label="Progress">
+              <h3 className="work-col__title">Progress</h3>
+              <Loading data={read.data} error={read.error}>
+                <Text muted>No run yet. Start {flow} to send it on its way.</Text>
+              </Loading>
+            </section>
+            <section className="work-col" aria-label="Actions">
+              <h3 className="work-col__title">Pull request</h3>
+              <PullRequestBox pr={pr} />
+              <h3 className="work-col__title">Actions</h3>
+              {start}
+            </section>
+          </>
+        )}
       </div>
     </Dialog>
+  )
+}
+
+/**
+ * The progress and actions columns of one run. The conversation shown is the agent session of the run's newest job
+ * node that has one, until the stepper picks another node's.
+ */
+function RunColumns({
+  runId,
+  picker,
+  pr,
+  start,
+}: {
+  runId: string
+  picker: ReactNode
+  pr: PullRequestJson | null
+  start: ReactNode
+}) {
+  const read = useFlowRun(runId)
+  const run = read.data
+  const sessions = run ? sessionsOf(run) : []
+  const [pickedSession, setPickedSession] = useState<string | null>(null)
+  const talk = sessions.find((s) => s.session === pickedSession) ?? sessions[0] ?? null
+  return (
+    <>
+      <section className="work-col" aria-label="Progress">
+        <h3 className="work-col__title">Progress</h3>
+        {picker}
+        <Loading data={run} error={read.error}>
+          {run ? <RunSteps run={run} talking={talk?.session ?? null} onTalk={setPickedSession} /> : null}
+        </Loading>
+      </section>
+      <section className="work-col" aria-label="Actions">
+        <h3 className="work-col__title">Pull request</h3>
+        <PullRequestBox pr={pr} />
+        <h3 className="work-col__title">Conversation</h3>
+        {talk ? (
+          <SessionConversation key={talk.session} sessionId={talk.session} node={talk.node} />
+        ) : (
+          <Text small muted>
+            No agent session on this run yet. A job node that runs an agent shows its conversation here.
+          </Text>
+        )}
+        <h3 className="work-col__title">Actions</h3>
+        {start}
+        {run ? <RunActionForms run={run} /> : null}
+      </section>
+    </>
+  )
+}
+
+/**
+ * The agent session of a job node, as the sessions page shows it (ui/patterns/SessionThread): what was sent to it and
+ * what it last reported. Instructions are sent from the session's own page, where the composer is.
+ */
+function SessionConversation({ sessionId, node }: { sessionId: string; node: string }) {
+  const read = useSession(sessionId)
+  const s = read.data
+  const report = s ? lastReportText(s) : null
+  return (
+    <Loading data={s} error={read.error}>
+      {s ? (
+        <>
+          <span className="work-chips">
+            <Badge tone={stateOf(s.state).tone} dot>
+              {stateOf(s.state).label}
+            </Badge>
+            <Text as="span" small muted>
+              {node} · <Mono>{s.jobType}</Mono>
+            </Text>
+            <a href={`#/sessions/${encodeURIComponent(s.id)}`}>
+              Open session <Icon name="external-link" />
+            </a>
+          </span>
+          <div className="work-thread">
+            <SessionThread
+              label={`Conversation of ${node}`}
+              instructions={s.instructions}
+              report={report ? `${stateOf(s.state).label}: ${report}` : null}
+            />
+          </div>
+        </>
+      ) : null}
+    </Loading>
   )
 }
 
@@ -216,19 +324,50 @@ function nodeMeta(n: FlowNodeRunJson): ReactNode {
   )
 }
 
-/** The run's stepper over the path of the flow version it started on, its park reason and every node run so far. */
-function RunProgress({ runId }: { runId: string }) {
-  const read = useFlowRun(runId)
-  const run = read.data
+const ENDED_RUN = new Set(['finished', 'failed', 'stopped', 'orphaned', 'skipped'])
+// The most lines a node's log shows in the modal: past it the run page has the rest, so a long agent log never grows
+// the column without bound.
+const NODE_LOG_LINES = 2000
+
+/** One node's job log, loaded only once opened (useRunLog: first page, then "more", live tail while it runs). */
+function NodeLog({ runId, state }: { runId: string; state: string }) {
+  const { lines, error, loading, more } = useRunLog(runId, ENDED_RUN.has(state))
+  const capped = lines.length >= NODE_LOG_LINES
   return (
-    <Loading data={run} error={read.error}>
-      {run ? <RunSteps run={run} /> : null}
-    </Loading>
+    <div className="work-log">
+      <ErrorBox error={error} />
+      <LogView
+        label="Node log"
+        height={220}
+        lines={lines.slice(0, NODE_LOG_LINES).map((line) => line.text)}
+        empty={loading ? 'Loading...' : 'No output yet.'}
+      />
+      <Text as="div" small muted>
+        {more !== null && !capped ? (
+          <Button size="sm" variant="ghost" icon="chevron-down" disabled={loading} onClick={more}>
+            more
+          </Button>
+        ) : null}
+        {capped ? `First ${NODE_LOG_LINES} lines; ` : ''}
+        <a href={`#/runs/${encodeURIComponent(runId)}`}>open the job run</a>
+      </Text>
+    </div>
   )
 }
 
-function RunSteps({ run }: { run: FlowRunJson }) {
+/** The run's stepper over the path of the flow version it started on, its park reason and every node run so far. */
+function RunSteps({
+  run,
+  talking,
+  onTalk,
+}: {
+  run: FlowRunJson
+  /** The session whose conversation the modal shows, marked on its node. */
+  talking: string | null
+  onTalk: (session: string) => void
+}) {
   const doc = useFlow(run.flow, run.version).data?.document ?? null
+  const [logOf, setLogOf] = useState<string | null>(null)
   const latest = new Map<string, FlowNodeRunJson>()
   for (const n of run.nodes) latest.set(n.node, n)
   const path = doc ? plannedPath(doc) : [...latest.keys()]
@@ -260,11 +399,33 @@ function RunSteps({ run }: { run: FlowRunJson }) {
                   {n ? <> · {nodeMeta(n)}</> : null}
                 </span>
                 {n?.run ? (
-                  <Text as="div" small muted>
-                    <a href={`#/runs/${encodeURIComponent(n.run.id)}`}>job run</a>{' '}
+                  <span className="work-step__tools">
                     <Badge tone={runTone(n.run.state)}>{n.run.state}</Badge>
-                  </Text>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={logOf === node ? 'chevron-down' : 'chevron-right'}
+                      aria-expanded={logOf === node}
+                      onClick={() => setLogOf(logOf === node ? null : node)}
+                    >
+                      log
+                    </Button>
+                    {n.session ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon="message-square"
+                        aria-pressed={talking === n.session}
+                        disabled={talking === n.session}
+                        title={talking === n.session ? 'Its conversation is shown' : 'Show its agent conversation'}
+                        onClick={() => onTalk(n.session as string)}
+                      >
+                        conversation
+                      </Button>
+                    ) : null}
+                  </span>
                 ) : null}
+                {n?.run && logOf === node ? <NodeLog key={n.run.id} runId={n.run.id} state={n.run.state} /> : null}
               </span>
             </li>
           )
@@ -292,18 +453,16 @@ function RunSteps({ run }: { run: FlowRunJson }) {
   )
 }
 
-/** Cancel, resume and rerun of one run, each off with its reason when the run's state does not allow it. */
-function RunActions({ runId }: { runId: string }) {
-  const read = useFlowRun(runId)
-  const run = read.data
-  return run ? <RunActionForms run={run} /> : null
-}
-
+/**
+ * Cancel (running) or dismiss (parked), resume and rerun of one run, each off with its reason when the run's state
+ * does not allow it.
+ */
 function RunActionForms({ run }: { run: FlowRunJson }) {
   const doc = useFlow(run.flow, run.version).data?.document ?? null
   const actions = runActions(run, doc)
   const { cancel } = useWorkWrites()
   const toast = useToast()
+  const [dismissing, setDismissing] = useState(false)
   const send = async (what: string, write: () => Promise<unknown>) => {
     try {
       await write()
@@ -312,28 +471,93 @@ function RunActionForms({ run }: { run: FlowRunJson }) {
       toast({ text: refusal(err), tone: 'danger' })
     }
   }
+  const parked = run.state === 'parked'
   return (
     <>
       <div className="work-actions">
-        <Button
-          variant="danger"
-          icon="square"
-          confirm="Cancel the run?"
-          disabled={!actions.cancel.enabled || cancel.pending}
-          title={actions.cancel.why ?? 'Cancels its open nodes and stops their job runs.'}
-          onClick={() => void send('cancelled', () => cancel.write({ id: run.id }))}
-        >
-          Cancel run
-        </Button>
+        {parked ? (
+          <Button
+            variant="danger"
+            icon="x"
+            disabled={!actions.dismiss.enabled || cancel.pending}
+            title="Cancels the parked run with a reason; it leaves Needs a person and no longer resumes."
+            onClick={() => setDismissing(true)}
+          >
+            Dismiss run
+          </Button>
+        ) : (
+          <Button
+            variant="danger"
+            icon="square"
+            confirm="Cancel the run?"
+            disabled={!actions.cancel.enabled || cancel.pending}
+            title={actions.cancel.why ?? 'Cancels its open nodes and stops their job runs.'}
+            onClick={() => void send('cancelled', () => cancel.write({ id: run.id }))}
+          >
+            Cancel run
+          </Button>
+        )}
       </div>
-      {actions.cancel.why ? (
+      {!parked && actions.cancel.why ? (
         <Text small muted>
           {actions.cancel.why}
         </Text>
       ) : null}
       <ResumeForm run={run} doc={doc} why={actions.resume.why} send={send} />
       <RerunForm run={run} why={actions.rerun.why} send={send} />
+      <Dialog
+        open={dismissing}
+        onClose={() => setDismissing(false)}
+        title={`Dismiss the parked ${run.flow} run`}
+        subtitle={`${run.task} · ${run.reason ?? 'parked'}`}
+      >
+        {dismissing ? (
+          <DismissForm
+            pending={cancel.pending}
+            onDismiss={(reason) =>
+              send('dismissed', async () => {
+                await cancel.write({ id: run.id, reason })
+                setDismissing(false)
+              })
+            }
+          />
+        ) : null}
+      </Dialog>
     </>
+  )
+}
+
+// `devrounds flow cancel <run> --reason`: the reason is the run's and the plan event's, so it is required (DR101).
+function DismissForm({ pending, onDismiss }: { pending: boolean; onDismiss: (reason: string) => void }) {
+  const [reason, setReason] = useState('')
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (reason.trim() !== '') onDismiss(reason.trim())
+  }
+  return (
+    <form className="work-form" onSubmit={submit} aria-label="Dismiss">
+      <Text small muted>
+        The run ends cancelled and leaves Needs a person. It no longer resumes; a rerun from a node stays possible.
+      </Text>
+      <Field label="Reason" hint="Kept on the run and in the task's history.">
+        {({ id, describedBy }) => (
+          <Textarea
+            id={id}
+            aria-describedby={describedBy}
+            rows={3}
+            maxLength={1000}
+            value={reason}
+            autoFocus
+            onChange={(e) => setReason(e.target.value)}
+          />
+        )}
+      </Field>
+      <div className="work-actions">
+        <Button type="submit" variant="danger" icon="x" disabled={reason.trim() === '' || pending}>
+          Dismiss run
+        </Button>
+      </div>
+    </form>
   )
 }
 
