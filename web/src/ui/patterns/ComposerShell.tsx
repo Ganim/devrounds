@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from 'react'
 import { IconButton } from '../primitives/IconButton.tsx'
 import './ComposerShell.css'
 
@@ -9,24 +9,32 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * suggestions (the slash list). Enter rules follow cx-env: on a keyboard, Enter sends and Shift+Enter breaks the line;
  * on touch, Enter breaks the line and Ctrl/Cmd+Enter sends, because a phone keyboard has no Shift+Enter habit.
  * The caller owns the text (drafts per session live in its state).
+ *
+ * With `suggestions` driven by the text (the slash list, a ComboList), `onKeyDown` sees each key first and takes the
+ * ones it uses (arrows, Enter, Tab, Esc) with preventDefault; `listbox` names that list and its active option, so the
+ * textarea reads as its combobox.
  */
 export function ComposerShell({
   value,
   onChange,
   onSend,
   onAttach,
+  onKeyDown,
   placeholder = 'Message',
   disabled = false,
   suggestions,
+  listbox,
   label = 'Message',
 }: {
   value: string
   onChange: (value: string) => void
   onSend: () => void
   onAttach?: () => void
+  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   placeholder?: string
   disabled?: boolean
   suggestions?: ReactNode
+  listbox?: { id: string; active: string | undefined }
   label?: string
 }) {
   const box = useRef<HTMLTextAreaElement>(null)
@@ -50,11 +58,22 @@ export function ComposerShell({
           className="dr-composer__input"
           rows={1}
           aria-label={label}
+          {...(listbox
+            ? {
+                role: 'combobox',
+                'aria-expanded': true,
+                'aria-controls': listbox.id,
+                'aria-activedescendant': listbox.active,
+                'aria-autocomplete': 'list' as const,
+              }
+            : {})}
           placeholder={placeholder}
           disabled={disabled}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
+            onKeyDown?.(event)
+            if (event.defaultPrevented) return
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
             const send = coarsePointer() ? event.ctrlKey || event.metaKey : !event.shiftKey
             if (!send) return

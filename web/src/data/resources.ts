@@ -13,6 +13,9 @@ import {
   type ScheduleJson,
   type ScheduleSettings,
   type SecretJson,
+  type SessionDetailJson,
+  type SessionInstructionJson,
+  type SessionJson,
   type SignedIn,
 } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
@@ -167,6 +170,92 @@ export function useStartRun() {
     refresh: [projectKeyOf('environments'), projectKeyOf('runs'), projectKeyOf('jobs')],
   })
   return { start: action.write, pending: action.pending, error: action.error }
+}
+
+// Terminal sessions (P5-T16): the routes of `devrounds session list|show|open|send|close|resume`. Their rows notify as
+// `run` (topics.ts), so the list and the open session follow the agent's hooks live.
+export const useSessions = () => useEndpoint('sessions')
+export const useSession = (id: string) => useEndpoint('sessionDetail', { id })
+export const useSessionJobTypes = () => useEndpoint('sessionJobTypes')
+
+const sessionKeys = () => [projectKeyOf('sessions'), projectKeyOf('sessionDetail')]
+
+/**
+ * What the open dialog sends (`devrounds session open <jobType> --cwd <path> [--machine] [--task]`). `afterOpen`: an
+ * instruction queued right after it opens (the model picker's `/model <id>`: a session cannot open on another model
+ * than its job type's, so the switch runs once the first turn ends).
+ */
+export type OpenSessionInput = { jobType: string; cwd: string; machine?: string; task?: string; afterOpen?: string }
+
+export function useOpenSession() {
+  const action = useWrite<OpenSessionInput, SessionJson, never>({
+    send: async ({ afterOpen, ...body }) => {
+      const opened = await write<SessionJson>(urlOf(endpoints.openSession), {
+        method: 'POST',
+        action: 'session.open',
+        body: { ...body, mode: 'hidden' },
+      })
+      if (afterOpen) {
+        await write(urlOf(endpoints.instructSession, { id: opened.id }), {
+          method: 'POST',
+          action: 'session.send',
+          body: { kind: 'prompt', body: afterOpen },
+        })
+      }
+      return opened
+    },
+    refresh: sessionKeys(),
+  })
+  return { open: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * Send a prompt or an answer to session `id` (`devrounds session send`). The bubble shows at once as waiting in the
+ * open session (cx-env optimistic bubbles, src/ui/optimistic.ts) and goes away again when the server refuses it; the
+ * refetch after it settles puts the server's row in its place.
+ */
+export function useInstructSession(id: string) {
+  const key = queryKeyOf('sessionDetail', { id })
+  const action = useWrite<{ kind: 'prompt' | 'answer'; body: string }, SessionJson, SessionDetailJson | undefined>({
+    send: (body) =>
+      write<SessionJson>(urlOf(endpoints.instructSession, { id }), { method: 'POST', action: 'session.send', body }),
+    optimistic: { key, apply: (current, sent) => withPendingInstruction(current, sent) },
+    refresh: sessionKeys(),
+  })
+  return { send: action.write, pending: action.pending, error: action.error }
+}
+
+/** The optimistic row of a just-sent instruction: newest first, as GET /sessions/:id lists them. */
+function withPendingInstruction(
+  current: SessionDetailJson | undefined,
+  sent: { kind: 'prompt' | 'answer'; body: string },
+  now = new Date(),
+): SessionDetailJson | undefined {
+  if (!current) return undefined
+  const row: SessionInstructionJson = {
+    id: `pending-${now.getTime()}`,
+    kind: sent.kind,
+    body: sent.body,
+    created_by: '',
+    by_run_id: null,
+    created_at: now.toISOString(),
+    delivered_at: null,
+    delivered_via: null,
+  }
+  return { ...current, pending: current.pending + 1, instructions: [row, ...current.instructions] }
+}
+
+/** Close a session (its run stops) or resume a parked one, as `devrounds session close|resume`. */
+export function useSessionAction() {
+  const action = useWrite<{ id: string; verb: 'close' | 'resume' }, unknown, never>({
+    send: ({ id, verb }) =>
+      write(urlOf(verb === 'close' ? endpoints.closeSession : endpoints.resumeSession, { id }), {
+        method: 'POST',
+        action: `session.${verb}`,
+      }),
+    refresh: [...sessionKeys(), projectKeyOf('runs')],
+  })
+  return { run: action.write, pending: action.pending, error: action.error }
 }
 
 export const useRunFeedback = (id: string) => useEndpoint('runFeedback', { id })

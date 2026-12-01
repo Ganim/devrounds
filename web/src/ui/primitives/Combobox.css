@@ -51,6 +51,9 @@
   background: var(--surface-2);
 }
 .dr-combo__label {
+  /* The label names the option; a long hint beside it gives way first. */
+  flex-shrink: 0;
+  max-width: 70%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -62,6 +65,9 @@
   font-size: 11.5px;
   color: var(--text-muted);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dr-combo__tick {
   font-size: 18px;

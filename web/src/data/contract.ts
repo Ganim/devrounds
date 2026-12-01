@@ -32,6 +32,7 @@ import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.t
 import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts'
 import type { ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
+import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
 
 export type {
   BalanceRow,
@@ -107,6 +108,14 @@ export type HubReadJson = { result: unknown }
 export type PullRequestJson = Wire<PullRequestView>
 export type PullRequestListJson = { pullRequests: PullRequestJson[] }
 export type RepoJson = Wire<RepoView>
+// Terminal sessions (P4-T08 routes, P5-T16 page): the list, one session with its instructions and attaches, and the
+// terminal job types with the slash commands and models their runtime offers.
+export type SessionJson = Wire<SessionView>
+export type SessionListJson = { sessions: SessionJson[] }
+export type SessionDetailJson = Wire<SessionDetail>
+export type SessionInstructionJson = SessionDetailJson['instructions'][number]
+export type SessionJobTypeJson = SessionJobType
+export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -171,6 +180,14 @@ export const endpoints = {
   editTask: write<MutationJson>('PATCH', '/tasks/:task'),
   checkCriterion: write<MutationJson>('POST', '/criteria/check'),
   addLink: write<MutationJson>('POST', '/links'),
+  // Terminal sessions: the routes of `devrounds session list|show|open|send|close|resume` (P5-T16).
+  sessions: get<SessionListJson>('/sessions'),
+  sessionJobTypes: get<SessionJobTypesJson>('/sessions/job-types'),
+  sessionDetail: get<SessionDetailJson>('/sessions/:id'),
+  openSession: act<SessionJson>('/sessions'),
+  instructSession: act<SessionJson>('/sessions/:id/instructions'),
+  closeSession: act<SessionDetailJson>('/sessions/:id/close'),
+  resumeSession: act<SessionJson>('/sessions/:id/resume'),
   machines: get<MachineJson[]>('/api/machines', false),
   // The integrations, vault, hub audit and issues pages (P5-T21): the routes of `devrounds provider|secret|hub`.
   providers: tenant<ProviderListJson>('GET', '/api/providers'),

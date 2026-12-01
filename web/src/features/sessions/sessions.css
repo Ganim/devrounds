@@ -1,0 +1,37 @@
+/* Layout of the sessions page only; colors and surfaces come from the primitives. */
+.session-child {
+  margin-left: var(--space-8);
+}
+.session-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 100%;
+}
+/* The thread scrolls inside the panel, so the composer under it stays in reach. */
+.session-thread {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 160px;
+  max-height: 46dvh;
+}
+/* Pinned to the bottom of the panel while the facts above it scroll (the aside body pads 20px at the bottom). */
+.session-composer {
+  position: sticky;
+  bottom: -20px;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-4);
+  background: var(--panel);
+}
+.session-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+@media (max-width: 899px) {
+  .session-child {
+    margin-left: var(--space-5);
+  }
+}

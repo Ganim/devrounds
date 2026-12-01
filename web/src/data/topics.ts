@@ -14,11 +14,15 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   // The pull requests view shows the state of each one's task.
   plan: ['plan', 'balance', 'events', 'pullRequests', 'pullRequest'],
   // A job's state feeds the job counts of the batch and gate lists.
-  job: ['jobs', 'queues', 'batches', 'batch', 'gates'],
+  // A job type's terminal block and agent feed the sessions page's launch dialog and composer.
+  job: ['jobs', 'queues', 'batches', 'batch', 'gates', 'sessionJobTypes'],
   // A check's run is listed in its gate and batch.
   // A run's state and its environment reading feed the worktrees of the environments view. A verdict on a run
   // (run_feedback, 0037_run_feedback.ts) notifies as its run: the run page and the indicators show it.
+  // Terminal sessions, their instructions and attaches notify as `run` too (0042_sessions.ts).
   run: [
+    'sessions',
+    'sessionDetail',
     'runs',
     'run',
     'runFeedback',

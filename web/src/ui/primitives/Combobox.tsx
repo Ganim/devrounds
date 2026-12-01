@@ -6,10 +6,14 @@ import './Combobox.css'
 
 export type ComboItem = { value: string; label: string; hint?: string; group?: string }
 
+/** The id of option `index` of the ComboList `listId`, for the input's aria-activedescendant. */
+export const comboOptionId = (listId: string, index: number) => `${listId}-option-${index}`
+
 /**
  * A search box over a list (the model picker and the slash list). Typing ranks prefix matches first, then the rest
  * that contain the text (lib/rank.ts); ArrowUp/Down move, Enter picks, and the list keeps the active row in view.
- * Rendered inline: put it in a Dialog (model picker) or a Popover (slash list).
+ * Rendered inline: put it in a Dialog (model picker) or a Popover. A list driven by another input (the slash list,
+ * filtered by the composer's text) uses ComboList alone.
  */
 export function Combobox({
   items,
@@ -29,27 +33,18 @@ export function Combobox({
   autoFocus?: boolean
 }) {
   const id = useId()
+  const listId = `${id}-list`
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
-  const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  // A picker opened on purpose is where the person types next.
+  // A picker opened on purpose is where the person types next. A frame later: inside a Dialog, the parent's effect runs
+  // showModal after this one, and it moves focus to the first focusable (the close button).
   useEffect(() => {
-    if (autoFocus) input.current?.focus()
+    if (!autoFocus) return
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
   }, [autoFocus])
   const shown = useMemo(() => rankMatches(items, query, (item) => `${item.label} ${item.value}`), [items, query])
-  // Keep the active row in view by scrolling the list only: scrollIntoView would also scroll the page.
-  useEffect(() => {
-    const box = list.current
-    const row = document.getElementById(`${id}-option-${active}`)
-    if (!box || !row) return
-    // The list is position: relative, so offsetTop is measured from it.
-    const top = row.offsetTop
-    if (top < box.scrollTop) box.scrollTop = top
-    else if (top + row.offsetHeight > box.scrollTop + box.clientHeight)
-      box.scrollTop = top + row.offsetHeight - box.clientHeight
-  }, [id, active])
-  const optionId = (i: number) => `${id}-option-${i}`
 
   return (
     <div className="dr-combo">
@@ -61,8 +56,8 @@ export function Combobox({
           role="combobox"
           aria-label={label}
           aria-expanded="true"
-          aria-controls={`${id}-list`}
-          aria-activedescendant={shown.length > 0 ? optionId(active) : undefined}
+          aria-controls={listId}
+          aria-activedescendant={shown.length > 0 ? comboOptionId(listId, active) : undefined}
           aria-autocomplete="list"
           placeholder={placeholder}
           value={query}
@@ -82,29 +77,77 @@ export function Combobox({
           }}
         />
       </div>
-      <div ref={list} id={`${id}-list`} className="dr-combo__list" role="listbox" aria-label={label}>
-        {shown.length === 0 ? <div className="dr-combo__empty">{empty}</div> : null}
-        {shown.map((item, i) => (
-          <div
-            key={item.value}
-            id={optionId(i)}
-            role="option"
-            tabIndex={-1}
-            aria-selected={i === active}
-            className={cx('dr-combo__option', i === active && 'is-active')}
-            onPointerMove={() => setActive(i)}
-            // Pointer down, not click: the input keeps focus, and the keyboard reaches options through it.
-            onPointerDown={(event) => {
-              event.preventDefault()
-              onSelect(item.value)
-            }}
-          >
-            <span className="dr-combo__label">{item.label}</span>
-            {item.hint ? <span className="dr-combo__hint">{item.hint}</span> : null}
-            {item.value === selected ? <Icon name="check" className="dr-combo__tick" label="current" /> : null}
-          </div>
-        ))}
-      </div>
+      <ComboList
+        id={listId}
+        label={label}
+        items={shown}
+        active={active}
+        onActive={setActive}
+        onSelect={onSelect}
+        selected={selected}
+        empty={empty}
+      />
+    </div>
+  )
+}
+
+/**
+ * The option list of a combobox, already filtered and ranked by its owner, which also owns the keyboard: the input
+ * that drives it points at `comboOptionId(id, active)`. Options are picked by pointer down, so that input keeps focus.
+ */
+export function ComboList({
+  id,
+  label,
+  items,
+  active,
+  onActive,
+  onSelect,
+  selected,
+  empty = 'No match',
+}: {
+  id: string
+  label: string
+  items: ComboItem[]
+  active: number
+  onActive: (index: number) => void
+  onSelect: (value: string) => void
+  selected?: string
+  empty?: ReactNode
+}) {
+  const list = useRef<HTMLDivElement>(null)
+  // Keep the active row in view by scrolling the list only: scrollIntoView would also scroll the page.
+  useEffect(() => {
+    const box = list.current
+    const row = document.getElementById(comboOptionId(id, active))
+    if (!box || !row) return
+    // The list is position: relative, so offsetTop is measured from it.
+    const top = row.offsetTop
+    if (top < box.scrollTop) box.scrollTop = top
+    else if (top + row.offsetHeight > box.scrollTop + box.clientHeight)
+      box.scrollTop = top + row.offsetHeight - box.clientHeight
+  }, [id, active])
+  return (
+    <div ref={list} id={id} className="dr-combo__list" role="listbox" aria-label={label}>
+      {items.length === 0 ? <div className="dr-combo__empty">{empty}</div> : null}
+      {items.map((item, i) => (
+        <div
+          key={item.value}
+          id={comboOptionId(id, i)}
+          role="option"
+          tabIndex={-1}
+          aria-selected={i === active}
+          className={cx('dr-combo__option', i === active && 'is-active')}
+          onPointerMove={() => onActive(i)}
+          onPointerDown={(event) => {
+            event.preventDefault()
+            onSelect(item.value)
+          }}
+        >
+          <span className="dr-combo__label">{item.label}</span>
+          {item.hint ? <span className="dr-combo__hint">{item.hint}</span> : null}
+          {item.value === selected ? <Icon name="check" className="dr-combo__tick" label="current" /> : null}
+        </div>
+      ))}
     </div>
   )
 }
