@@ -9,6 +9,8 @@ type DevicePrefs = {
   // null follows prefers-color-scheme.
   theme: 'dark' | 'light' | null
   asideWidth: number
+  // This browser's push device id (P5-T23), so the settings page marks it and can remove it; null when not subscribed.
+  pushDevice: string | null
 }
 
 type Spec<T> = { storageKey: string; fallback: T; parse: (raw: string) => T | undefined }
@@ -30,6 +32,11 @@ const DEVICE: { [K in keyof DevicePrefs]: Spec<DevicePrefs[K]> } = {
       const width = Number(raw)
       return Number.isFinite(width) && width > 0 ? width : undefined
     },
+  },
+  pushDevice: {
+    storageKey: 'devrounds.push-device',
+    fallback: null,
+    parse: (raw) => (/^[0-9a-f-]{36}$/.test(raw) ? raw : undefined),
   },
 }
 

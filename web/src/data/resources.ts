@@ -10,7 +10,10 @@ import {
   type PostedJson,
   type PrefJson,
   type ProviderJson,
+  type PushDeliveryJson,
+  type PushDeviceJson,
   type QueueJson,
+  type ReviewRequestResultJson,
   type RunFeedbackJson,
   type RunJson,
   type ScheduleJson,
@@ -568,6 +571,69 @@ export function useMessagingActions() {
     refresh: [at('conversations'), at('messagingFeed')],
   })
   return { send: send.write, edit: edit.write, react: react.write, forward: forward.write, mark: mark.write }
+}
+
+// The notification dock (P5-T23). Parked flow runs and questions refresh it live (topics.ts); its chat bubble has no
+// live stream, so it also polls at the feed's pace (the engine caches the feed 30 s, so the dock and the Messages
+// sidebar share one read).
+export const useNotifications = () => usePolled('notifications', SIDEBAR_POLL_MS)
+
+/** Mark one dock item, or a whole bubble, read; a chat read also moves the Messages screen's read state. */
+export function useNotificationActions() {
+  const at = (name: keyof Endpoints) => queryKeyOf(name).slice(0, 2)
+  const refresh = [at('notifications'), at('conversations'), at('messagingFeed')]
+  const one = useWrite<{ source: string; item: string }, { ok: true }, never>({
+    send: ({ source, item }) =>
+      write(urlOf(endpoints.markNotificationRead, { source }), {
+        method: 'POST',
+        action: 'notifications.read',
+        body: { item },
+      }),
+    refresh,
+  })
+  const all = useWrite<{ source: string }, { ok: true }, never>({
+    send: ({ source }) =>
+      write(urlOf(endpoints.markNotificationsRead, { source }), { method: 'POST', action: 'notifications.read-all' }),
+    refresh,
+  })
+  return { read: one.write, readAll: all.write, pending: one.pending || all.pending }
+}
+
+/** Web push for the signed-in member: the tenant's public key and this member's devices. */
+export const usePushStatus = () => useEndpoint('pushStatus')
+
+export function usePushActions() {
+  const refresh = [queryKeyOf('pushStatus').slice(0, 2)]
+  const subscribe = useWrite<{ endpoint: string; p256dh: string; auth: string; label: string }, PushDeviceJson, never>({
+    send: (body) => write(urlOf(endpoints.subscribePush), { method: 'PUT', action: 'push.subscribe', body }),
+    refresh,
+  })
+  const unsubscribe = useWrite<{ id: string }, { id: string }, never>({
+    send: ({ id }) => write(urlOf(endpoints.unsubscribePush, { id }), { method: 'DELETE', action: 'push.unsubscribe' }),
+    refresh,
+  })
+  const test = useWrite<void, PushDeliveryJson, never>({
+    send: () => write(urlOf(endpoints.testPush), { method: 'POST', action: 'push.test' }),
+    refresh,
+  })
+  return {
+    subscribe: subscribe.write,
+    unsubscribe: unsubscribe.write,
+    test: test.write,
+    pending: subscribe.pending || unsubscribe.pending || test.pending,
+  }
+}
+
+/** A pull request's review requests on chat (newest first), and the write that asks for one for its current head. */
+export const useReviewRequest = (id: string) => useEndpoint('reviewRequest', { id })
+
+export function useRequestReview(id: string) {
+  const action = useWrite<{ conversation?: string }, ReviewRequestResultJson, never>({
+    send: (body) =>
+      write(urlOf(endpoints.requestReview, { id }), { method: 'POST', action: 'pulls.request-review', body }),
+    refresh: [queryKeyOf('reviewRequest').slice(0, 2)],
+  })
+  return { request: action.write, pending: action.pending, error: action.error }
 }
 
 const fetchRunLogs = (id: string, cursor: number | null) =>

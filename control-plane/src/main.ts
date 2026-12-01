@@ -14,6 +14,7 @@ import { WebhookLoop } from './engines/webhooks/loop.ts'
 import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
 import { LiveHub } from './live/hub.ts'
+import { PushLoop } from './notifications/loop.ts'
 import { pruneLogSegments } from './runs/log-store.ts'
 import { Scheduler } from './scheduler/scheduler.ts'
 import { loadDpapiKek } from './secrets/kek.ts'
@@ -104,6 +105,15 @@ async function serve(): Promise<void> {
       error: (data, message) => app.log.error(data, message),
     },
   })
+  // Pushes what is new in the notification dock to the members' subscribed browsers (notifications/loop.ts).
+  const push = new PushLoop({
+    db,
+    vault,
+    log: {
+      warn: (data, message) => app.log.warn(data, message),
+      error: (data, message) => app.log.error(data, message),
+    },
+  })
   const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault, live })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
@@ -125,6 +135,7 @@ async function serve(): Promise<void> {
     await modelBatches.stop()
     await webhooks.stop()
     await credentials.stop()
+    await push.stop()
     await live.stop()
     // The 'disconnect' listener below keeps the IPC channel, and so this process, alive until it is closed.
     process.off('disconnect', stop)
@@ -156,6 +167,7 @@ async function serve(): Promise<void> {
   await live.start(config.databaseUrl)
   webhooks.start()
   credentials.start()
+  push.start()
   await prune()
 }
 

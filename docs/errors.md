@@ -282,6 +282,14 @@ Provider {provider} is rate limited; it asks to wait {seconds} s.
 
 Send the request again after {seconds} s. The web view slows its polling down by itself.
 
+## DR324
+
+Pull request {pullRequest} cannot ask for review now: {reason}.
+
+### Fix
+
+Only an open pull request with a known head asks for review, once per head. Push a new commit to ask again, or wait for the request in flight to finish.
+
 ## DR350
 
 Machine {machine} is not connected.

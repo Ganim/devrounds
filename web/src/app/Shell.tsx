@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { setDevicePref } from '../data/prefs.ts'
+import { Dock } from '../features/notifications/Dock.tsx'
 import { shortId } from '../lib/format.ts'
 import { Icon, type IconName, ThemeToggle } from '../ui/index.ts'
 import { ASIDE_DEFAULT, clampAside, saveAside, savedAside } from './aside.ts'
@@ -37,6 +38,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   schedules: 'clock',
   metrics: 'chart-column',
   messages: 'message-square',
+  notifications: 'bell',
   integrations: 'plug',
   vault: 'key-round',
   hubCalls: 'scroll-text',
@@ -136,6 +138,7 @@ export function Shell({ route, render, project, summary, onSignOut }: ShellProps
         </button>
       </nav>
       {more ? <MoreSheet active={active} onClose={() => setMore(false)} onSignOut={onSignOut} /> : null}
+      <Dock />
     </div>
   )
 }

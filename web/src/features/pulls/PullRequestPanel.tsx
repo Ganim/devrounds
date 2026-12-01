@@ -12,6 +12,7 @@ import {
   safeHostLink,
 } from './pulls.ts'
 import './pulls.css'
+import { ReviewRequest } from './ReviewRequest.tsx'
 
 const badge = (fact: Fact) => (
   <Badge tone={fact.tone} title={fact.title} dot>
@@ -20,7 +21,8 @@ const badge = (fact: Fact) => (
 )
 
 // One pull request beside the list (GET /pull-requests/:id): its checks, branch, labels, linked task and flow runs,
-// and the event that last changed it. Read-only: acting on a pull request happens on the code host or in a flow run.
+// and the event that last changed it. Acting on a pull request happens on the code host or in a flow run; the one write
+// here is asking for review on chat (ReviewRequest, P5-T23).
 export function PullRequestPanel({ pullId }: { pullId: string }) {
   const read = usePullRequest(pullId)
   const readyLabel = useMemberPref<string>(READY_LABEL_PREF, '').value
@@ -182,6 +184,7 @@ export function PullRequestPanel({ pullId }: { pullId: string }) {
               },
             ]}
           />
+          <ReviewRequest pr={pr} />
           <Section title="Flow runs" level={3} meta="This pull request's and its task's, newest first.">
             {pr.flowRuns.length === 0 ? (
               <Text muted>No flow run yet.</Text>

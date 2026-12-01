@@ -125,6 +125,8 @@ export type FeedItem = {
   text: string
   at: number
   url: string
+  // The call room the message invites to (a huddle, a meeting link), for the dock's join button; null when none.
+  callUrl: string | null
   more: number
 }
 
@@ -517,6 +519,7 @@ async function computeFeed(session: Session): Promise<MessagingFeed> {
       text: provider.render(m.text, names).text || '(attachment)',
       at: m.at,
       url,
+      callUrl: provider.callLink(m.text),
       more: 0,
     }
     const prev = rows.get(key)
@@ -671,6 +674,49 @@ export async function sendMessage(
     conversation: input.conversation,
     id: (await provider.post(io, input.conversation, input.text, input.threadId ?? null)).id,
   }))
+}
+
+/** A piece of a composed message: text shown as typed (escaped for the service), or a person to mention by id. */
+export type MessagePart = { text: string } | { mention: string }
+
+/**
+ * Posts a message the control plane composed (P5-T23: a pull request's review request) rather than one a person
+ * typed: each line's parts are escaped or turned into mentions by the provider, so a title can never smuggle markup or
+ * a broadcast in. Same guards and audit as sendMessage; the answer adds the message's link, null when the service
+ * would not give one (the message is out either way).
+ */
+export async function publishMessage(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  input: { conversation: string; lines: MessagePart[][] },
+): Promise<{ conversation: string; id: string; url: string | null }> {
+  requireHuman(ctx, 'send a message')
+  const checked = await providerFor(ctx)
+  checkId(checked.conversationId, '/conversation', input.conversation)
+  const text = input.lines
+    .map((line) =>
+      line
+        .map((part) =>
+          'mention' in part
+            ? checked.mention(checkId(checked.personId, '/mentions', part.mention))
+            : checked.escape(part.text),
+        )
+        .join(''),
+    )
+    .filter((line) => line.trim() !== '')
+    .join('\n')
+  checkText(checked, text)
+  return audited(db, vault, ctx, 'send', 'publish-external', input, async ({ provider, io }) => {
+    const { id } = await provider.post(io, input.conversation, text, null)
+    let url: string | null = null
+    try {
+      url = await provider.permalink(io, input.conversation, id)
+    } catch {
+      // The link is only for the screen; a failure here must not read as a failed post.
+    }
+    return { conversation: input.conversation, id, url }
+  })
 }
 
 /** Replaces the text of one of the user's own messages (DR457 for anyone else's, checked before the service is asked). */

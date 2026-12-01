@@ -80,6 +80,17 @@ export type MessagingProvider = {
   render(text: string, names: ReadonlyMap<string, string>): { text: string; mentions: string[] }
   /** Where the conversation opens in the service's own app. */
   openUrl(identity: ChatIdentity, conversation: string): string
+  // A person's id, checked before it is written into a message as a mention.
+  personId: RegExp
+  /** `text` with the service's markup characters escaped, so it reads as typed (a title with <, > or &). */
+  escape(text: string): string
+  /** The markup that mentions person `id` (notifies them). */
+  mention(id: string): string
+  /**
+   * The call room a message invites to (a huddle or a meeting link in its text), or null: the notification dock's
+   * "join call". `text` is the service's own markup.
+   */
+  callLink(text: string): string | null
 
   identity(io: HubIo): Promise<ChatIdentity>
   people(io: HubIo): Promise<ChatPerson[]>

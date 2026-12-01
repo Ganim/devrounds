@@ -46,6 +46,9 @@ const TOKEN_ERRORS = new Set([
 // A raw broadcast ping (<!channel>, <!here>, <!everyone>): the screen never notifies a whole conversation.
 const BROADCAST = /<!(channel|here|everyone)\b[^>]*>/i
 const TS = /^\d{1,12}\.\d{1,9}$/
+// Where a message's call link may point for the dock's "join call": a Slack huddle, or the meeting services people
+// paste. Any other link stays a plain link.
+const CALL_HOSTS = ['slack.com', 'meet.google.com', 'zoom.us', 'teams.microsoft.com', 'whereby.com']
 
 type Json = Record<string, unknown>
 type Params = Record<string, string | number | boolean | undefined>
@@ -224,6 +227,21 @@ export const slackMessaging: MessagingProvider = {
   },
   openUrl: (identity, conversation) =>
     `https://slack.com/app_redirect?${new URLSearchParams({ channel: conversation, team: identity.workspaceId })}`,
+  personId: /^[UW][A-Z0-9]{2,20}$/,
+  // Slack's three control characters (api.slack.com/reference/surfaces/formatting#escaping), cx-env prSlackEscape.
+  escape: (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+  mention: (id) => `<@${id}>`,
+  callLink(text) {
+    // A huddle shows as a link to its room; a meeting as a link typed or pasted into the message (cx-env call-tabs.ts).
+    for (const match of text.matchAll(/<(https:[^|>\s]+)(?:\|[^>]*)?>|(https:\/\/[^\s<>|]+)/g)) {
+      const url = URL.parse(match[1] ?? match[2])
+      if (url && CALL_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
+        if (url.hostname.endsWith('slack.com') && !url.pathname.includes('/huddle')) continue
+        return url.toString()
+      }
+    }
+    return null
+  },
 
   async identity(io) {
     const b = await call(io, 'auth.test', {})

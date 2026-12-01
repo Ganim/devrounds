@@ -8,6 +8,36 @@ import type { Tone } from '../../lib/tones.ts'
 /** The member pref that names the label a pull request carries once it is ready for review (`pulls.ready-label`). */
 export const READY_LABEL_PREF = 'pulls.ready-label'
 
+/**
+ * The member pref that names where "Ask for review" posts (P5-T23): a chat conversation id and the people to mention.
+ * Read by the control plane (notifications/review-request.ts REVIEW_PREF), so the shape is a contract.
+ */
+export const REVIEW_PREF = 'pulls.review-channel'
+export type ReviewTarget = { conversation: string; mentions?: string[] }
+
+/**
+ * The message "Ask for review" posts, for the dialog's preview. The control plane composes the real one
+ * (notifications/review-request.ts reviewLines, the title without the task key there too); this mirrors it so the
+ * preview reads the same, and a difference only misleads the preview, never the post.
+ */
+export function reviewPreview(pr: Pick<PullRequestJson, 'url' | 'title' | 'task'>, mentions: string[]): string {
+  let title = (pr.title ?? '').trim()
+  if (pr.task) {
+    const key = pr.task.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const stripped = title
+      .replace(new RegExp(`[\\[(]?\\b${key}\\b[\\])]?\\s*[:–—-]?`, 'g'), ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[:–—-]\s*/, '')
+      .replace(/\s*[:–—-]$/, '')
+      .trim()
+    if (stripped !== '') title = stripped
+  }
+  const lines = [`RFR - ${pr.url ?? ''}`, title]
+  if (mentions.length > 0) lines.push(mentions.map((id) => `@${id}`).join(' '))
+  return lines.join('\n')
+}
+
 export type Fact = { key: string; tone: Tone; label: string; title?: string }
 
 const CI: Record<string, Omit<Fact, 'key'>> = {

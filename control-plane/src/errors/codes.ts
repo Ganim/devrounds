@@ -35,6 +35,7 @@ export const ERROR_CODES = [
   'DR321',
   'DR322',
   'DR323',
+  'DR324',
   'DR350',
   'DR351',
   'DR352',

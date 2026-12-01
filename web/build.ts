@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { THEME_BOOT_SCRIPT } from './src/data/prefs.ts'
@@ -6,15 +6,35 @@ import { THEME_BOOT_SCRIPT } from './src/data/prefs.ts'
 // web/dist is gitignored; the control plane serves it at `/` (hash routes, so no server-side fallback is needed).
 const dist = fileURLToPath(new URL('./dist/', import.meta.url))
 
-// The theme lands on <html> before the first paint, so a reload never flashes the other theme.
-const page = (title: string, name: string) => `<!doctype html>
+// The installed app's colors (P5-T23 PWA manifest and icon) come from ui/tokens.css, so a redesign still lands by
+// editing the tokens alone: the dark background and the dark theme's accent.
+const tokens = await readFile(new URL('./src/ui/tokens.css', import.meta.url), 'utf8')
+const token = (name: string) => {
+  const found = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{3,8})`).exec(tokens)
+  if (!found) throw new Error(`web/build.ts: --${name} is not a hex color in ui/tokens.css`)
+  return found[1]
+}
+const background = token('gray-12')
+const accent = token('violet-4')
+
+// The theme lands on <html> before the first paint, so a reload never flashes the other theme. The app page links the
+// manifest, so a phone can install it and receive web push (iOS only delivers push to an installed web app).
+const page = (title: string, name: string, app = false) => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
     <title>${title}</title>
-    <script>${THEME_BOOT_SCRIPT}</script>
+    <script>${THEME_BOOT_SCRIPT}</script>${
+      app
+        ? `
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="${background}" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />`
+        : ''
+    }
     <link rel="stylesheet" href="${name}.css" />
   </head>
   <body>
@@ -22,6 +42,23 @@ const page = (title: string, name: string) => `<!doctype html>
     <script type="module" src="${name}.js"></script>
   </body>
 </html>
+`
+
+const manifest = {
+  name: 'DevRounds',
+  short_name: 'DevRounds',
+  start_url: './#/',
+  scope: './',
+  display: 'standalone',
+  background_color: background,
+  theme_color: background,
+  icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
+}
+
+const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="${background}" />
+  <text x="256" y="320" text-anchor="middle" font-family="system-ui, sans-serif" font-size="200" font-weight="700" fill="${accent}">DR</text>
+</svg>
 `
 
 // splitting: code behind a dynamic import (the graph pattern: React Flow and dagre) goes to its own chunk under
@@ -48,5 +85,16 @@ await build({
   sourcemap: true,
   define: { 'process.env.NODE_ENV': '"production"' },
 })
-await writeFile(`${dist}index.html`, page('DevRounds', 'app'))
+// The service worker on its own: a classic script at the root, so its scope is the whole app.
+await build({
+  entryPoints: { sw: fileURLToPath(new URL('./src/app/sw.ts', import.meta.url)) },
+  outdir: dist,
+  bundle: true,
+  format: 'iife',
+  target: 'es2022',
+  minify: true,
+})
+await writeFile(`${dist}index.html`, page('DevRounds', 'app', true))
 await writeFile(`${dist}gallery.html`, page('DevRounds UI gallery', 'gallery'))
+await writeFile(`${dist}manifest.webmanifest`, `${JSON.stringify(manifest, null, 2)}\n`)
+await writeFile(`${dist}icon.svg`, icon)

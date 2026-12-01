@@ -37,6 +37,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'environments',
     // The work board's stepper shows the state of a flow run's open job node's run.
     'flowRun',
+    // A session asking a question is a bubble of the notification dock (P5-T23).
+    'notifications',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
@@ -46,9 +48,11 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   // A pull request lists its flow runs.
   // The work board places each task by its latest flow run (P5-T18).
-  flow: ['pullRequests', 'pullRequest', 'flow', 'flowBoard', 'flowRuns', 'flowRun'],
-  // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts).
-  pull: ['pullRequests', 'pullRequest'],
+  // A parked flow run is a bubble of the notification dock (P5-T23).
+  flow: ['pullRequests', 'pullRequest', 'flow', 'flowBoard', 'flowRuns', 'flowRun', 'notifications'],
+  // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
+  // (0047_notifications.ts) notifies as its pull request.
+  pull: ['pullRequests', 'pullRequest', 'reviewRequest'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
   // A secret set or granted, or a provider set, can make voice input or messages ready (speechStatus, messagingStatus).

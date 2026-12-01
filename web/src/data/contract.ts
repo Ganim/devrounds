@@ -23,6 +23,9 @@ import type { GateView } from '../../../control-plane/src/gates/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
 import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
+import type { Dock } from '../../../control-plane/src/notifications/dock.ts'
+import type { DeliveryResult, PushDevice, PushStatus } from '../../../control-plane/src/notifications/push.ts'
+import type { ReviewRequestResult, ReviewRequestView } from '../../../control-plane/src/notifications/review-request.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
 import type {
@@ -152,6 +155,17 @@ export type MessagingFeedJson = MessagingFeed
 export type FeedItemJson = MessagingFeed['items'][number]
 export type PostedJson = { conversation: string; id: string }
 
+// Notifications (P5-T23, api/notification-routes.ts): the dock's sources, web push devices and a pull request's review
+// request on chat.
+export type DockJson = Dock
+export type DockSourceJson = Dock['sources'][number]
+export type DockItemJson = DockSourceJson['items'][number]
+export type PushStatusJson = Wire<PushStatus>
+export type PushDeviceJson = Wire<PushDevice>
+export type PushDeliveryJson = DeliveryResult
+export type ReviewRequestJson = ReviewRequestView
+export type ReviewRequestResultJson = ReviewRequestResult
+
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
  * `/api/projects/:key` and get the selected project's key. `response` is never set: it only carries the type.
@@ -267,6 +281,17 @@ export const endpoints = {
   reactChatMessage: tenant<{ ok: true }>('POST', '/api/messaging/conversations/:id/messages/:message/reactions'),
   forwardChatMessage: tenant<PostedJson>('POST', '/api/messaging/conversations/:id/messages/:message/forward'),
   markConversationRead: tenant<{ ok: true }>('POST', '/api/messaging/conversations/:id/read'),
+  // Notifications (P5-T23): the dock is any member's, its reads and the review request a human's; push devices are the
+  // calling member's own.
+  notifications: get<DockJson>('/notifications'),
+  markNotificationRead: act<{ ok: true }>('/notifications/:source/read'),
+  markNotificationsRead: act<{ ok: true }>('/notifications/:source/read-all'),
+  reviewRequest: get<ReviewRequestJson>('/pull-requests/:id/review-request'),
+  requestReview: act<ReviewRequestResultJson>('/pull-requests/:id/review-request'),
+  pushStatus: tenant<PushStatusJson>('GET', '/api/push'),
+  subscribePush: tenant<PushDeviceJson>('PUT', '/api/push/subscriptions'),
+  unsubscribePush: tenant<{ id: string }>('DELETE', '/api/push/subscriptions/:id'),
+  testPush: tenant<PushDeliveryJson>('POST', '/api/push/test'),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),
   signIn: post<unknown>('/api/auth/sign-in/email'),

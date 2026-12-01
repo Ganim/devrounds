@@ -1,0 +1,184 @@
+import { type Kysely, sql } from 'kysely'
+import type { Database } from '../db/schema.ts'
+import { messagingStatus, readFeed } from '../engines/messaging/service.ts'
+import type { SchedulerLog } from '../scheduler/scheduler.ts'
+import type { Vault } from '../secrets/vault.ts'
+import { withTenant } from '../tenancy/scope.ts'
+import { localSources } from './dock.ts'
+import { deliver, PUSH_PREF, type PushSource, wantedSources } from './push.ts'
+import { type PushFetch, type PushMessage, platformPushFetch } from './web-push.ts'
+
+// The push loop of `serve` (P5-T23): every PUSH_EVERY_MS, for each tenant with a subscribed device (push_tenants,
+// 0047), what is new in the dock's sources goes to the devices of the members who want that source pushed (pref
+// push.sources, per project; every source when unset).
+//
+// "New" is an item this process has not pushed yet: the first tick only learns what is there (a restart pushes nothing
+// old), later ticks push what appeared since. An item dismissed in the dock by a member is not pushed to them. The
+// chat source is read as one of the members who want it (the feed is the credential owner's, shared by the tenant,
+// and cached 30 s by the engine, so the dock and this loop share one read).
+//
+// Outbound only, like the webhook and credential loops: serve still listens on loopback alone.
+
+export const PUSH_EVERY_MS = 30_000
+// What one tenant's memory of pushed items holds before the oldest are forgotten.
+const SEEN_MAX = 2000
+const BODY_MAX = 200
+
+export type PushLoopOptions = {
+  db: Kysely<Database>
+  vault: Vault
+  log: SchedulerLog
+  everyMs?: number
+  // The push services' fetch; tests pass a fake, so nothing reaches a real push service.
+  fetch?: PushFetch
+}
+
+type TenantMemory = { seen: Set<string>; primed: boolean }
+
+const truncate = (text: string) => (text.length > BODY_MAX ? `${text.slice(0, BODY_MAX - 1)}…` : text)
+
+export class PushLoop {
+  readonly #o: PushLoopOptions
+  readonly #memory = new Map<string, TenantMemory>()
+  #timer: NodeJS.Timeout | undefined
+  #running: Promise<void> | undefined
+  #stopped = false
+
+  constructor(o: PushLoopOptions) {
+    this.#o = o
+  }
+
+  start(): void {
+    if (this.#stopped) return
+    this.#timer = setInterval(() => void this.tickOnce(), this.#o.everyMs ?? PUSH_EVERY_MS)
+    void this.tickOnce()
+  }
+
+  async stop(): Promise<void> {
+    this.#stopped = true
+    clearInterval(this.#timer)
+    await this.#running
+  }
+
+  /** One pass over every tenant with a device; a pass still running is joined, never doubled. */
+  tickOnce(): Promise<void> {
+    this.#running ??= this.#tick().finally(() => {
+      this.#running = undefined
+    })
+    return this.#running
+  }
+
+  async #tick(): Promise<void> {
+    const { rows } = await sql<{ tenant_id: string }>`select tenant_id from push_tenants()`.execute(this.#o.db)
+    for (const { tenant_id: tenantId } of rows) {
+      if (this.#stopped) return
+      try {
+        await this.#tenant(tenantId)
+      } catch (err) {
+        this.#o.log.warn({ err, tenantId }, 'push tick failed')
+      }
+    }
+  }
+
+  #memoryOf(tenantId: string): TenantMemory {
+    let memory = this.#memory.get(tenantId)
+    if (!memory) {
+      memory = { seen: new Set(), primed: false }
+      this.#memory.set(tenantId, memory)
+    }
+    return memory
+  }
+
+  async #tenant(tenantId: string): Promise<void> {
+    const { db } = this.#o
+    const memory = this.#memoryOf(tenantId)
+    // Who has a device, and in each project which sources they want.
+    const plan = await withTenant(db, tenantId, async (trx) => {
+      const members = await trx.selectFrom('push_subscriptions').select('member_id').distinct().execute()
+      const ids = members.map((m) => m.member_id)
+      const projects = await trx.selectFrom('projects').select(['id', 'key']).execute()
+      const prefs =
+        ids.length === 0
+          ? []
+          : await trx
+              .selectFrom('member_prefs')
+              .select(['member_id', 'project_id', 'value'])
+              .where('name', '=', PUSH_PREF)
+              .where('member_id', 'in', ids)
+              .execute()
+      const wants = (memberId: string, projectId: string) =>
+        wantedSources(prefs.find((p) => p.member_id === memberId && p.project_id === projectId)?.value ?? null)
+      // Per project and member: the local items they have not dismissed, for the sources they want.
+      const local: { projectId: string; memberId: string; source: PushSource; id: string; message: PushMessage }[] = []
+      for (const project of projects) {
+        for (const memberId of ids) {
+          const wanted = wants(memberId, project.id)
+          for (const source of await localSources(trx, project.id, memberId)) {
+            if (!wanted.has(source.id)) continue
+            for (const item of source.items) {
+              local.push({
+                projectId: project.id,
+                memberId,
+                source: source.id,
+                id: `${source.id}|${item.id}`,
+                message: {
+                  title: source.id === 'questions' ? `Agent question · ${item.subtitle ?? ''}` : 'Flow run waiting',
+                  body: truncate(
+                    source.id === 'questions'
+                      ? item.title
+                      : `${item.title}${item.subtitle ? ` · ${item.subtitle}` : ''}`,
+                  ),
+                  url: item.url,
+                  tag: `${source.id}:${item.id.split('@')[0]}`,
+                },
+              })
+            }
+          }
+        }
+      }
+      // Chat: wanted when a member wants it in any project.
+      const chatMembers = ids.filter((memberId) => projects.some((p) => wants(memberId, p.id).has('messages')))
+      return { local, chatMembers }
+    })
+
+    const sends = new Map<string, { message: PushMessage; members: Set<string> }>()
+    const queue = (id: string, memberId: string, message: PushMessage) => {
+      const entry = sends.get(id) ?? { message, members: new Set<string>() }
+      entry.members.add(memberId)
+      sends.set(id, entry)
+    }
+    for (const item of plan.local) queue(item.id, item.memberId, item.message)
+
+    if (plan.chatMembers.length > 0) {
+      const reader = { db, tenantId, actor: { id: plan.chatMembers[0], kind: 'human' as const } }
+      try {
+        if ((await messagingStatus(reader)).ready) {
+          const feed = await readFeed(db, this.#o.vault, reader)
+          for (const item of feed.items) {
+            const message: PushMessage = {
+              title: `${item.author} · ${item.where}`,
+              body: truncate(item.text),
+              url: `#/messages?${new URLSearchParams({ c: item.conversation })}`,
+              tag: `messages:${item.conversation}`,
+            }
+            for (const memberId of plan.chatMembers)
+              queue(`messages|${item.conversation}:${item.message}`, memberId, message)
+          }
+        }
+      } catch (err) {
+        this.#o.log.warn({ err, tenantId }, 'push could not read the chat feed')
+      }
+    }
+
+    const fresh = [...sends].filter(([id]) => !memory.seen.has(id))
+    for (const [id] of fresh) memory.seen.add(id)
+    while (memory.seen.size > SEEN_MAX) memory.seen.delete(memory.seen.values().next().value as string)
+    if (!memory.primed) {
+      memory.primed = true
+      return
+    }
+    for (const [, { message, members }] of fresh) {
+      await deliver(db, this.#o.vault, tenantId, [...members], message, this.#o.fetch ?? platformPushFetch)
+    }
+  }
+}

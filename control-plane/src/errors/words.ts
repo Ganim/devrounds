@@ -214,6 +214,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 429,
     keys: ['provider', 'seconds'],
   },
+  DR324: {
+    text: 'Pull request {pullRequest} cannot ask for review now: {reason}.',
+    hint: 'Only an open pull request with a known head asks for review, once per head. Push a new commit to ask again, or wait for the request in flight to finish.',
+    httpStatus: 409,
+    keys: ['pullRequest', 'reason'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',
