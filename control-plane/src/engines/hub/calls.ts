@@ -9,6 +9,7 @@ import { NO_REDACTION, type Redactor, type Resolved, redactor } from '../../secr
 import { resolveProviderSecret } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
+import { ARTIFACT_BROWSER_TOOLS, BROWSER_TOOLS } from '../browser/contract.ts'
 import { findHubTool, listHubProviders } from '../registry.ts'
 import { ARTIFACT_PUBLISH_TOOL, ARTIFACT_TOOL } from '../storage/tool.ts'
 import type { HubIo, ProviderRequest, ToolView } from './contract.ts'
@@ -46,6 +47,17 @@ export function listToolsFor(caller: HubCaller): ListedTool[] {
     const shown = toolRefusal(caller.scope, ARTIFACT_PUBLISH_TOOL) === null ? ARTIFACT_PUBLISH_TOOL : ARTIFACT_TOOL
     const { name, risk, description, input } = shown
     listed.push({ name, risk, description, inputSchema: JSON.parse(JSON.stringify(input)) })
+  }
+  // The browser tools the hub serves (engines/browser), authorized per call by engines/hub/machine.ts; a tool whose
+  // answer is an artifact only when the run may also upload one.
+  if (caller.runId !== null) {
+    const artifacts = toolRefusal(caller.scope, ARTIFACT_TOOL) === null
+    for (const tool of BROWSER_TOOLS) {
+      if (toolRefusal(caller.scope, tool) !== null) continue
+      if (ARTIFACT_BROWSER_TOOLS.includes(tool.name) && !artifacts) continue
+      const { name, risk, description, input } = tool
+      listed.push({ name, risk, description, inputSchema: JSON.parse(JSON.stringify(input)) })
+    }
   }
   return listed
 }

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { GrantSubjectKind, SecretKind } from '../db/schema.ts'
+import { browserLoginProblem } from '../engines/browser/contract.ts'
 import { fail } from '../errors/error.ts'
 import type { JobTypeSecret } from '../job-types/file.ts'
 import { findJobType } from '../job-types/service.ts'
@@ -66,8 +67,14 @@ function requireHuman(ctx: Ctx, action: string): void {
   if (ctx.actor.kind !== 'human') fail('DR453', { action })
 }
 
-function checkValue(value: string): Buffer {
+function checkValue(value: string, kind: SecretKind = 'value'): Buffer {
   if (value.length < MIN_VALUE_LENGTH) fail('DR105', { length: value.length })
+  // A browser login is applied by the hub (engines/browser): a value it cannot read would fail at the run, far from
+  // the human who set it. The reason never quotes the value.
+  if (kind === 'browser_login') {
+    const problem = browserLoginProblem(value)
+    if (problem !== null) fail('DR101', { path: '/value', reason: problem })
+  }
   const bytes = Buffer.from(value, 'utf8')
   if (bytes.length > MAX_VALUE_BYTES) {
     fail('DR101', { path: '/value', reason: `must be at most ${MAX_VALUE_BYTES} bytes` })
@@ -223,10 +230,10 @@ async function encrypt(
 export function setSecret(
   ctx: Ctx,
   vault: Vault,
-  input: { name: string; scope: SecretScope; value: string; mustExist?: boolean },
+  input: { name: string; scope: SecretScope; value: string; mustExist?: boolean; kind?: SecretKind },
 ): Promise<SecretView> {
   requireHuman(ctx, 'set a secret')
-  const bytes = checkValue(input.value)
+  const bytes = checkValue(input.value, input.kind)
   const { name, scope } = input
   return run(ctx, async (trx) => {
     const projectId = await projectIdOf(trx, scope.project)
@@ -234,6 +241,9 @@ export function setSecret(
     if (!existing && input.mustExist) fail('DR201', { kind: 'secret', key: name })
     const version = (existing?.version ?? 0) + 1
     const address = { projectId, name, environment: scope.environment, version }
+    // A new version keeps the kind unless one is given: `secret rotate` of a browser login stays a browser login.
+    const kind = input.kind ?? existing?.kind ?? 'value'
+    if (kind !== input.kind) checkValue(input.value, kind).fill(0)
     const sealed = await encrypt(trx, vault, ctx.tenantId, address, bytes)
     bytes.fill(0)
     if (existing) {
@@ -242,6 +252,7 @@ export function setSecret(
         // A value set by hand is nobody's to refresh, and its end is not known (0041).
         .set({
           ...sealed,
+          kind,
           version,
           rotated_by: ctx.actor.id,
           rotated_at: sql`now()`,
@@ -258,6 +269,7 @@ export function setSecret(
           project_id: projectId,
           name,
           environment: scope.environment,
+          kind,
           version,
           created_by: ctx.actor.id,
           ...sealed,
@@ -679,6 +691,87 @@ export async function resolveProviderSecret(
     })
     .execute()
   return { name: input.name, value }
+}
+
+/** A secret read for a machine tool (engines/browser/logins.ts): its value and what its use row needs. */
+export type GrantedSecret = { id: string; kind: SecretKind; version: number; value: string }
+
+/**
+ * The value of secret `name` (the project's in environment `default`, else the tenant-wide one; DR201 kind secret)
+ * when one of `subjects` holds a grant on it, else DR403 naming `label`. Writes no use row: the caller checks what
+ * the value is for first and records the use with recordSecretUse only when it hands the value on.
+ */
+export async function grantedSecret(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  input: { name: string; projectId: string; subjects: GrantSubject[]; label: string },
+): Promise<GrantedSecret> {
+  const row = await runSecret(trx, input.projectId, { name: input.name, environment: 'default' })
+  if (!row) return fail('DR201', { kind: 'secret', key: input.name })
+  let granted = false
+  for (const subject of input.subjects) granted ||= await isGranted(trx, row.id, subject)
+  if (!granted) fail('DR403', { name: input.name, subject: input.label })
+  const value = (await decrypt(trx, vault, tenantId, row)).toString('utf8')
+  return { id: row.id, kind: row.kind, version: row.version, value }
+}
+
+/** One secret_uses row: `secret` was handed to a provider's tool for a run. */
+export async function recordSecretUse(
+  trx: Trx,
+  tenantId: string,
+  secret: Pick<GrantedSecret, 'id' | 'version'>,
+  use: { runId: string; taskId: string | null; memberId: string; provider: string; tool: string },
+): Promise<void> {
+  await trx
+    .insertInto('secret_uses')
+    .values({
+      tenant_id: tenantId,
+      secret_id: secret.id,
+      version: secret.version,
+      run_id: use.runId,
+      task_id: use.taskId,
+      member_id: use.memberId,
+      provider: use.provider,
+      tool: use.tool,
+    })
+    .execute()
+}
+
+/**
+ * Stores a new secret `name` of project `projectId` (environment `default`) made by a run, not a human: a browser
+ * login a run saved (engines/browser/logins.ts). It gets no grant, so nothing can use it until a human grants it.
+ * DR327 when a live secret of that name exists in the project or tenant-wide: a run never writes over a value
+ * someone set or granted, nor shadows a tenant-wide one. Values are checked as `secret set` checks them.
+ */
+export async function createRunSecret(
+  trx: Trx,
+  vault: Vault,
+  tenantId: string,
+  input: { name: string; projectId: string; kind: SecretKind; value: string; createdBy: string },
+): Promise<void> {
+  const bytes = checkValue(input.value, input.kind)
+  // Locks the tenant row (liveDataKey does too) before the check, so two saves of one name do not both pass it.
+  await trx.selectFrom('tenants').select('id').where('id', '=', tenantId).forNoKeyUpdate().executeTakeFirstOrThrow()
+  if (await runSecret(trx, input.projectId, { name: input.name, environment: 'default' })) {
+    fail('DR327', { name: input.name })
+  }
+  const address = { projectId: input.projectId, name: input.name, environment: 'default', version: 1 }
+  const sealed = await encrypt(trx, vault, tenantId, address, bytes)
+  bytes.fill(0)
+  await trx
+    .insertInto('secrets')
+    .values({
+      tenant_id: tenantId,
+      project_id: input.projectId,
+      name: input.name,
+      environment: 'default',
+      kind: input.kind,
+      version: 1,
+      created_by: input.createdBy,
+      ...sealed,
+    })
+    .execute()
 }
 
 /**

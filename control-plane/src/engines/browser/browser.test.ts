@@ -1,0 +1,432 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { buildServer } from '../../api/server.ts'
+import type { DevRoundsError } from '../../errors/error.ts'
+import { createHubServer } from '../../hub/server.ts'
+import { parseJobTypeFile } from '../../job-types/file.ts'
+import { putJobType } from '../../job-types/service.ts'
+import { enqueueRun } from '../../jobs/enqueue.ts'
+import { createPairingCode, PairingLimiter, redeemPairingCode } from '../../machines/pairing.ts'
+import type { Ctx } from '../../planning/resolve.ts'
+import { createProject } from '../../planning/service.ts'
+import { launcherFor } from '../../providers/playwright/driver.ts'
+import { verifiedBinary } from '../../providers/playwright/install.ts'
+import { kekFromBytes } from '../../secrets/kek.ts'
+import { grantSecret, setSecret } from '../../secrets/service.ts'
+import { Vault } from '../../secrets/vault.ts'
+import { withTenant } from '../../tenancy/scope.ts'
+import { type TestDb, testDb } from '../../test-support/db.ts'
+import { removeDir } from '../../test-support/remove-dir.ts'
+import { mintHubToken } from '../hub/tokens.ts'
+import type { ActAction, BrowserDriver, ContextDriver, PageDriver, StorageCookie, StorageState } from './contract.ts'
+import { BrowserEngine, type BrowserLink } from './engine.ts'
+import type { SnapshotNode } from './snapshot.ts'
+
+// The browser tools end to end where a break would be silent: a run's agent calls them on the machine's hub, the hub
+// asks the control plane first and audits after. Covered: no password or cookie in any answer, error or audit row; a
+// login handed over only with a human's grant and only for its own origin; a trace stored private; a browser binary
+// that differs from the pin refused. The browser is a fake here (what it shows is the test's choice, including a page
+// that prints its cookies); one smoke test drives the pinned headless shell against a page this test serves, when it
+// is installed under DEVROUNDS_BROWSERS_DIR.
+
+const PASSWORD = 'dr-canary-password-7f3a91c2e4'
+const COOKIE = 'dr-canary-cookie-b81d06fa53e2'
+const SITE = 'http://app.example.test'
+const OTHER = 'http://other.example.test'
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(32)])
+const tenantWide = { project: null, environment: 'default' }
+
+const listen = async (server: Server) => {
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+// A page that shows whatever leaks a real site can show: a "show password" field in plain text, document.cookie
+// printed in the page, and an element whose failure message quotes both.
+class FakePage implements PageDriver {
+  readonly context: FakeContext
+  current = 'about:blank'
+  filled: { username: string; password: string } | null = null
+
+  constructor(context: FakeContext) {
+    this.context = context
+  }
+
+  async goto(url: string) {
+    this.current = url
+    // The site answers its login form with a session cookie.
+    this.context.cookies.push({
+      name: 'sid',
+      value: COOKIE,
+      domain: new URL(url).hostname,
+      path: '/',
+      expires: -1,
+      httpOnly: true,
+      secure: false,
+      sameSite: 'Lax',
+    })
+  }
+  url() {
+    return this.current
+  }
+  async title() {
+    return `Welcome ${this.filled?.username ?? 'guest'}`
+  }
+  async collect(): Promise<SnapshotNode[]> {
+    return [
+      { ref: 'e1', role: 'textbox', name: 'Password', depth: 0, states: [], value: this.filled?.password ?? '' },
+      { ref: null, role: 'text', name: `document.cookie = sid=${COOKIE}`, depth: 0, states: [] },
+      { ref: 'e2', role: 'button', name: 'Sign in', depth: 0, states: [] },
+    ]
+  }
+  async act(ref: string, _action: ActAction, _value: string | undefined) {
+    if (ref === 'e2') throw new Error(`element <input value="${this.filled?.password}"> sid=${COOKIE} is detached`)
+  }
+  async fillLogin(_origin: string, login: { username: string; password: string }) {
+    this.filled = login
+    return ['username', 'password']
+  }
+  async screenshot() {
+    return PNG
+  }
+  async bringToFront() {}
+  async close() {
+    this.context.open = this.context.open.filter((page) => page !== this)
+  }
+}
+
+class FakeContext implements ContextDriver {
+  cookies: StorageCookie[] = []
+  open: FakePage[] = []
+  applied: StorageState | null = null
+
+  pages() {
+    return this.open
+  }
+  async newPage() {
+    const page = new FakePage(this)
+    this.open.push(page)
+    return page
+  }
+  async storageState(): Promise<StorageState> {
+    return { cookies: this.cookies, origins: [] }
+  }
+  async cookieValues() {
+    return this.cookies.map((cookie) => cookie.value)
+  }
+  async applyState(state: StorageState) {
+    this.applied = state
+    this.cookies.push(...state.cookies)
+  }
+  async startTrace() {}
+  async stopTrace(path: string) {
+    // A trace carries the context's cookies, which is why it may only ever be private.
+    await writeFile(path, `PK trace with sid=${COOKIE}`)
+  }
+  async close() {}
+}
+
+class FakeBrowser implements BrowserDriver {
+  contexts: FakeContext[] = []
+  async newContext() {
+    const context = new FakeContext()
+    this.contexts.push(context)
+    return context
+  }
+  async close() {}
+  onDisconnected() {}
+}
+
+let t: TestDb
+const vault = new Vault(kekFromBytes(randomBytes(32)))
+let root: string
+let app: ReturnType<typeof buildServer>
+let controlPlane: string
+
+before(async () => {
+  t = await testDb()
+  root = await mkdtemp(join(tmpdir(), 'devrounds-browser-'))
+  app = buildServer({ db: t.db, logger: false, vault, artifactsRoot: join(root, 'artifacts') })
+  controlPlane = await app.listen({ host: '127.0.0.1', port: 0 })
+})
+
+after(async () => {
+  await app.close()
+  await removeDir(root)
+})
+
+// A tenant with project `alpha`, a hub run and an agent run of job type `work` on one machine, and the hub process
+// holding the hub run's token with a browser engine on a fake browser.
+async function setup(workHub = 'hub: { families: [browser, artifact], max_risk: write-internal }') {
+  const tenant = await t.newTenant()
+  const human: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
+  await createProject(human, { key: 'alpha', name: 'Alpha' })
+  const hubDef = parseJobTypeFile('key: hub\ncommand: { program: devrounds-hub }\nhub: { serve: true }\n')
+  const workDef = parseJobTypeFile(`key: work\ncommand: { program: agent }\n${workHub}\n`)
+  await putJobType(human, 'alpha', hubDef)
+  await putJobType(human, 'alpha', workDef)
+  const { code } = await createPairingCode(human, 'build-01')
+  const { machineId } = await redeemPairingCode(
+    t.db,
+    new PairingLimiter(),
+    code,
+    { os: 'windows', version: '1' },
+    '::1',
+  )
+  const start = async (key: string) => {
+    const run = await enqueueRun(human, { projectKey: 'alpha', jobTypeKey: key, cwd: root })
+    await t.admin
+      .updateTable('runs')
+      .set({ state: 'running', machine_id: machineId })
+      .where('id', '=', run.id)
+      .execute()
+    const def = key === 'hub' ? hubDef : workDef
+    const token = await withTenant(t.db, tenant.tenantId, (trx) =>
+      mintHubToken(trx, tenant.tenantId, run.id, def.hub ?? assert.fail('hub block'), 600),
+    )
+    return { runId: run.id, token }
+  }
+  const hubRun = await start('hub')
+  const work = await start('work')
+  const browser = new FakeBrowser()
+  let launches = 0
+  const workDir = await mkdtemp(join(root, 'work-'))
+  const engine = new BrowserEngine({
+    launch: async () => {
+      launches += 1
+      return browser
+    },
+    workDir,
+    provider: 'playwright',
+  })
+  const hub = createHubServer({ controlPlane, token: hubRun.token, machineTools: engine })
+  const hubUrl = await listen(hub)
+  after(async () => {
+    hub.close()
+    await engine.close()
+  })
+  let id = 0
+  const rpc = async (method: string, params: unknown) => {
+    const res = await fetch(`${hubUrl}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${work.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+    })
+    return (await res.json()) as { result?: Record<string, unknown> }
+  }
+  // Every answer as the agent reads it: the content text and the structured copy.
+  const answers: string[] = []
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = (await rpc('tools/call', { name, arguments: args })).result as {
+      isError: boolean
+      content: { text: string }[]
+      structuredContent: Record<string, unknown>
+    }
+    answers.push(JSON.stringify(result))
+    return result
+  }
+  const calls = () =>
+    t.admin.selectFrom('hub_calls').selectAll().where('tenant_id', '=', tenant.tenantId).orderBy('at').execute()
+  const setLogin = (name: string, value: unknown, kind: 'browser_login' | 'value' = 'browser_login') =>
+    setSecret(human, vault, { name, scope: tenantWide, value: JSON.stringify(value), kind })
+  const grant = (name: string) => grantSecret(human, name, tenantWide, { jobType: { project: 'alpha', key: 'work' } })
+  return { tenant, human, work, rpc, call, calls, answers, browser, launches: () => launches, workDir, setLogin, grant }
+}
+
+const login = { origin: SITE, username: 'robot', password: PASSWORD }
+
+test('a login is handed over only with a grant and for its own origin', async () => {
+  const s = await setup()
+  await s.setLogin('site-login', login)
+
+  const refused = await s.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' })
+  assert.equal(refused.isError, true)
+  assert.equal(refused.structuredContent.code, 'DR403')
+  // Asked before any browser starts.
+  assert.equal(s.launches(), 0)
+
+  await s.grant('site-login')
+  const elsewhere = await s.call('browser_open', { url: `${OTHER}/signin`, login: 'site-login' })
+  assert.equal(elsewhere.structuredContent.code, 'DR458')
+  await s.setLogin('plain', 'not a login value at all', 'value')
+  await s.grant('plain')
+  const plain = await s.call('browser_open', { url: `${SITE}/`, login: 'plain' })
+  assert.equal(plain.structuredContent.code, 'DR458')
+  assert.equal(s.launches(), 0)
+
+  const opened = await s.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' })
+  assert.equal(opened.isError, false, JSON.stringify(opened))
+  assert.deepEqual(opened.structuredContent.login, {
+    name: 'site-login',
+    applied: 'form',
+    filled: ['username', 'password'],
+  })
+  assert.equal(s.browser.contexts[0].open[0].filled?.password, PASSWORD)
+
+  const uses = await t.admin
+    .selectFrom('secret_uses')
+    .select(['tool', 'run_id'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .execute()
+  // One hand-over, the granted one; the refused ones handed nothing.
+  assert.deepEqual(uses, [{ tool: 'browser_open', run_id: s.work.runId }])
+})
+
+test('no password or cookie reaches an answer, an error or the audit', async () => {
+  const s = await setup()
+  await s.setLogin('site-login', login)
+  await s.grant('site-login')
+  assert.equal((await s.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' })).isError, false)
+
+  const snapshot = await s.call('browser_snapshot', {})
+  assert.equal(snapshot.isError, false)
+  assert.match(snapshot.structuredContent.snapshot as string, /\[secret:/)
+  const failed = await s.call('browser_act', { ref: 'e2', action: 'click' })
+  assert.equal(failed.structuredContent.code, 'DR506')
+  assert.match(failed.content[0].text, /is detached/)
+  const saved = await s.call('browser_save_login', { origin: SITE })
+  assert.equal(saved.isError, false, JSON.stringify(saved))
+  assert.equal((await s.call('browser_tabs', {})).isError, false)
+
+  const audit = JSON.stringify(await s.calls())
+  for (const leak of [PASSWORD, COOKIE]) {
+    for (const answer of s.answers) assert.ok(!answer.includes(leak), `an answer holds ${leak}: ${answer}`)
+    assert.ok(!audit.includes(leak), `the audit holds ${leak}`)
+  }
+  assert.deepEqual(
+    (await s.calls()).map((call) => [call.tool, call.outcome]),
+    [
+      ['browser_open', 'ok'],
+      ['browser_snapshot', 'ok'],
+      ['browser_act', 'error'],
+      ['browser_save_login', 'ok'],
+      ['browser_tabs', 'ok'],
+    ],
+  )
+
+  // The saved session is a new secret nobody may use until a human grants it.
+  const secret = await t.admin
+    .selectFrom('secrets')
+    .select(['kind', 'project_id'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('name', '=', saved.structuredContent.name as string)
+    .executeTakeFirstOrThrow()
+  assert.equal(secret.kind, 'browser_login')
+  assert.notEqual(secret.project_id, null)
+  const reuse = await s.call('browser_open', { url: SITE, login: saved.structuredContent.name, new_tab: true })
+  assert.equal(reuse.structuredContent.code, 'DR403')
+})
+
+test('a trace is stored private and leaves no file behind', async () => {
+  const s = await setup()
+  await s.call('browser_open', { url: `${SITE}/` })
+  assert.equal((await s.call('browser_trace', { action: 'start' })).isError, false)
+  const stopped = await s.call('browser_trace', { action: 'stop', name: 'checkout' })
+  assert.equal(stopped.isError, false, JSON.stringify(stopped))
+  // The tool takes no visibility at all.
+  const asked = await s.call('browser_trace', { action: 'stop', visibility: 'unlisted' })
+  assert.equal(asked.structuredContent.code, 'DR101')
+  const shot = await s.call('browser_screenshot', {})
+  assert.equal(shot.isError, false, JSON.stringify(shot))
+
+  const rows = await t.admin
+    .selectFrom('artifacts')
+    .select(['kind', 'visibility', 'url', 'run_id'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .orderBy('kind')
+    .execute()
+  assert.deepEqual(rows, [
+    { kind: 'screenshot', visibility: 'private', url: null, run_id: s.work.runId },
+    { kind: 'trace', visibility: 'private', url: null, run_id: s.work.runId },
+  ])
+  assert.deepEqual(await readdir(s.workDir), [])
+})
+
+test('a run whose job type lacks the browser family is refused and audited, and no browser starts', async () => {
+  const s = await setup('hub: { families: [artifact], max_risk: write-internal }')
+  const listed = (await s.rpc('tools/list', {})).result?.tools as { name: string }[]
+  assert.ok(!listed.some((tool) => tool.name.startsWith('browser_')))
+  const refused = await s.call('browser_open', { url: `${SITE}/` })
+  assert.equal(refused.structuredContent.code, 'DR455')
+  assert.equal(s.launches(), 0)
+  assert.deepEqual(
+    (await s.calls()).map((call) => [call.tool, call.outcome]),
+    [['browser_open', 'refused']],
+  )
+})
+
+// The pinned tree under a root: the real download when DEVROUNDS_BROWSERS_DIR has one, else nothing to copy.
+const installed = await verifiedBinary().then(
+  () => true,
+  () => false,
+)
+
+test('a browser binary that differs from the pin is refused', async () => {
+  const fake = await mkdtemp(join(root, 'browsers-'))
+  const dir = join(fake, 'chromium_headless_shell-1255', 'chrome-headless-shell-win64')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'chrome-headless-shell.exe'), 'MZ not the pinned build')
+  await assert.rejects(launcherFor(fake)(), (err: DevRoundsError) => err.code === 'DR560')
+  await assert.rejects(verifiedBinary(join(root, 'nothing-here')), (err: DevRoundsError) => err.code === 'DR560')
+
+  if (!installed) return
+  // The real download: a DLL planted next to the executable (the loader's search order) is refused, then accepted
+  // again once removed.
+  const exe = await verifiedBinary()
+  const planted = join(exe, '..', 'version.dll')
+  try {
+    await appendFile(planted, 'MZ')
+    await assert.rejects(verifiedBinary(), (err: DevRoundsError) =>
+      /differ from the pinned build/.test(String(err.data.reason)),
+    )
+  } finally {
+    await rm(planted, { force: true })
+  }
+  assert.equal(await verifiedBinary(), exe)
+})
+
+test('smoke: the pinned headless shell masks a filled password field', { skip: !installed }, async () => {
+  const page = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `sid=${COOKIE}; Path=/` })
+    res.end(
+      `<form><label>User <input name="user"></label><label>Password <input type="password" id="pw"></label>` +
+        `<button type="button" onclick="document.title=document.cookie">Sign in</button></form>`,
+    )
+  })
+  const url = await listen(page)
+  const workDir = await mkdtemp(join(root, 'smoke-'))
+  const engine = new BrowserEngine({ launch: launcherFor(), workDir, provider: 'playwright' })
+  const uploaded: string[] = []
+  const link: BrowserLink = {
+    login: async () => assert.fail('no login here'),
+    saveLogin: async () => assert.fail('no save here'),
+    putArtifact: async (kind, _name, bytes) => {
+      uploaded.push(`${kind}:${bytes.subarray(1, 4).toString()}`)
+      return { kind }
+    },
+  }
+  const caller = { run: 'smoke-run', tenant: 'smoke-tenant', link }
+  try {
+    await engine.call('browser_open', { url: `${url}/` }, caller)
+    const first = (await engine.call('browser_snapshot', {}, caller)) as { snapshot: string }
+    const ref = (name: string) => first.snapshot.match(new RegExp(`"${name}"[^\\n]*\\[ref=(e\\d+)\\]`))?.[1]
+    await engine.call('browser_act', { ref: ref('Password'), action: 'fill', value: PASSWORD }, caller)
+    await engine.call('browser_act', { ref: ref('Sign in'), action: 'click' }, caller)
+    const after = (await engine.call('browser_snapshot', {}, caller)) as { snapshot: string; title: string }
+    assert.match(after.snapshot, /textbox "Password" \[ref=e\d+\] value="•••"/)
+    assert.ok(!JSON.stringify(after).includes(PASSWORD))
+    // The page put its cookie in its title: the engine redacts it.
+    assert.ok(!JSON.stringify(after).includes(COOKIE), after.title)
+    await engine.call('browser_screenshot', {}, caller)
+    assert.deepEqual(uploaded, ['screenshot:PNG'])
+  } finally {
+    await engine.close()
+    page.close()
+  }
+})

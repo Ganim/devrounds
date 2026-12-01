@@ -26,6 +26,16 @@ const ScopeFields = { project: Type.Optional(Key), environment: Type.Optional(Se
 const Scope = Type.Object(ScopeFields, { additionalProperties: false })
 // The length floor is the service's (DR105), so a short value gets that code rather than a schema DR101.
 const ValueBody = Type.Object({ ...ScopeFields, value: Type.String() }, { additionalProperties: false })
+// A human sets a plain value or a site login (engines/browser/contract.ts BrowserLogin); `oauth` is only ever written by
+// a provider's connect flow. Without a kind a new secret is a value and a new version keeps the existing kind.
+const SetBody = Type.Object(
+  {
+    ...ScopeFields,
+    value: Type.String(),
+    kind: Type.Optional(Type.Union([Type.Literal('value'), Type.Literal('browser_login')])),
+  },
+  { additionalProperties: false },
+)
 const GrantBody = Type.Object(
   {
     ...ScopeFields,
@@ -65,9 +75,9 @@ export const secretRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vau
     (request) => listSecrets(memberCtx(db, request), { project: request.query.project }),
   )
 
-  app.put('/:name', { schema: { params: Params, body: ValueBody } }, (request) => {
-    const { value, ...scope } = request.body
-    return setSecret(memberCtx(db, request), vault, { name: request.params.name, scope: scopeOf(scope), value })
+  app.put('/:name', { schema: { params: Params, body: SetBody } }, (request) => {
+    const { value, kind, ...scope } = request.body
+    return setSecret(memberCtx(db, request), vault, { name: request.params.name, scope: scopeOf(scope), value, kind })
   })
 
   app.post('/:name/rotate', { schema: { params: Params, body: ValueBody } }, (request) => {

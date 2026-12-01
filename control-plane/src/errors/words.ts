@@ -238,6 +238,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['task', 'version', 'reason'],
   },
+  DR327: {
+    text: 'Secret {name} already exists.',
+    hint: 'A run never writes over a secret a human set. Save under another name, or ask a human member to rotate {name} with `devrounds secret set {name}`.',
+    httpStatus: 409,
+    keys: ['name'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',
@@ -352,6 +358,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 403,
     keys: ['message', 'conversation'],
   },
+  DR458: {
+    text: 'Browser login {name} cannot be used here: {reason}.',
+    hint: 'A browser login is a vault secret of kind browser_login for one site origin. Open a page on that origin, or ask a human member to set (`devrounds secret set <name> --kind browser_login`) and grant the right one.',
+    httpStatus: 403,
+    keys: ['name', 'reason'],
+  },
   DR501: {
     text: 'Internal error.',
     hint: 'Retry once; if it keeps failing, check the control plane log for the cause.',
@@ -447,5 +459,11 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: "The run's terminal host (`devrounds-executor pty-host`) could not start or serve the session's console. Read the run's log with `devrounds run logs <run>`, then retry the run.",
     httpStatus: 502,
     keys: ['reason'],
+  },
+  DR560: {
+    text: 'Browser {binary} at {path} failed its check: {reason}.',
+    hint: 'On that machine, run `devrounds-hub browser install`: it downloads the pinned build again and checks it. A binary that changed after install is refused until then.',
+    httpStatus: 500,
+    keys: ['binary', 'path', 'reason'],
   },
 }

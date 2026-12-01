@@ -1126,14 +1126,21 @@ function secretWrite(verb: 'set' | 'rotate'): Spec {
     path: ['secret', verb],
     usage:
       verb === 'set'
-        ? 'secret set <name> [--scope tenant|project] [--env <e>] --from-stdin|--from-file <path>   create or replace ' +
-          'a secret (human members only); tenant-wide unless --scope project; the value is never shown again'
+        ? 'secret set <name> [--scope tenant|project] [--env <e>] [--kind value|browser_login] --from-stdin|--from-file ' +
+          '<path>   create or replace a secret (human members only); tenant-wide unless --scope project; the value is ' +
+          'never shown again. A browser_login value is JSON: {"origin","username","password"} or {"origin","state"}'
         : 'secret rotate <name> [--scope tenant|project] [--env <e>] --from-stdin|--from-file <path>   replace the value ' +
           'of an existing secret with a new version (human members only)',
     args: 1,
-    options: { ...secretScopeOptions, 'from-stdin': { type: 'boolean' }, 'from-file': str },
+    options: {
+      ...secretScopeOptions,
+      'from-stdin': { type: 'boolean' },
+      'from-file': str,
+      ...(verb === 'set' && { kind: str }),
+    },
     run: async (inv, connect, deps) => {
       const name = arg(inv, 0, '<name>')
+      const kind = text(inv, 'kind')
       const value = await secretValue(inv, deps)
       const api = await connect()
       const scope = secretScope(inv, api)
@@ -1141,7 +1148,13 @@ function secretWrite(verb: 'set' | 'rotate'): Spec {
       // Exempt from Idempotency-Key on the server, so a lost answer is not resent: `secret list` shows the version.
       const saved = await api
         .secrets()
-        .send<SecretViewJson>(verb === 'set' ? 'PUT' : 'POST', route, { ...scope, value }, undefined, { retry: false })
+        .send<SecretViewJson>(
+          verb === 'set' ? 'PUT' : 'POST',
+          route,
+          { ...scope, value, ...(kind !== undefined && { kind }) },
+          undefined,
+          { retry: false },
+        )
       return {
         failures: [],
         body: [fmt`saved ${secretLabel(name, scope)} version ${saved.version}`],

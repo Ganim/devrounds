@@ -3,7 +3,10 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import { bearer } from '../auth/tokens.ts'
 import type { Database } from '../db/schema.ts'
+import { StorageState } from '../engines/browser/contract.ts'
+import { resolveBrowserLogin, saveBrowserLogin } from '../engines/browser/logins.ts'
 import { callTool, listHubCalls, listToolsFor, memberReadCaller } from '../engines/hub/calls.ts'
+import { auditMachineCall, authorizeMachineCall } from '../engines/hub/machine.ts'
 import { type HubCaller, resolveHubCaller } from '../engines/hub/tokens.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -58,6 +61,75 @@ const hubSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }>
     async (request) => ({
       result: await callTool(db, vault, request.hubCaller as HubCaller, request.body.tool, request.body.args ?? {}),
     }),
+  )
+
+  // Machine tools (engines/hub/machine.ts): the hub asks before it runs one and reports after.
+  const MachineBody = Type.Object(
+    { tool: ToolName, args: Type.Optional(Type.Object({}, { additionalProperties: true })) },
+    { additionalProperties: false },
+  )
+  app.post('/machine/authorize', { schema: { body: MachineBody } }, (request) =>
+    authorizeMachineCall(db, request.hubCaller as HubCaller, request.body.tool, request.body.args ?? {}),
+  )
+  app.post(
+    '/machine/audit',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            tool: ToolName,
+            args: Type.Object({}, { additionalProperties: true }),
+            durationMs: Type.Number({ minimum: 0, maximum: 86_400_000 }),
+            error: Type.Union([
+              Type.Null(),
+              Type.Object(
+                {
+                  code: Type.String({ pattern: '^DR[0-9]{3}$' }),
+                  data: Type.Object({}, { additionalProperties: true }),
+                },
+                { additionalProperties: false },
+              ),
+            ]),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) => auditMachineCall(db, request.hubCaller as HubCaller, request.body),
+  )
+
+  // Site logins for the hub's browser (engines/browser/logins.ts): one handed over, one saved.
+  app.post(
+    '/browser/login',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            name: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }),
+            url: Type.String({ minLength: 1, maxLength: 4000 }),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) => resolveBrowserLogin(db, vault, request.hubCaller as HubCaller, request.body),
+  )
+  app.post(
+    '/browser/logins',
+    {
+      bodyLimit: 2 * 1024 * 1024,
+      schema: {
+        body: Type.Object(
+          {
+            origin: Type.String({ minLength: 1, maxLength: 300 }),
+            name: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            state: StorageState,
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) => saveBrowserLogin(db, vault, request.hubCaller as HubCaller, request.body),
   )
 }
 

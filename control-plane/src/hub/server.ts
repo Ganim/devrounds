@@ -4,6 +4,8 @@ import { Value } from '@sinclair/typebox/value'
 import pkg from '../../package.json' with { type: 'json' }
 import { RUN_TOKEN_HEADER } from '../api/hub-routes.ts'
 import { bearer } from '../auth/tokens.ts'
+import type { BrowserLogin } from '../engines/browser/contract.ts'
+import { type BrowserEngine, type BrowserLink, failureError } from '../engines/browser/engine.ts'
 import type { ListedTool } from '../engines/hub/calls.ts'
 import { ARTIFACT_TOOL, type ArtifactPutArgs, ArtifactPutInput } from '../engines/storage/tool.ts'
 import { ERROR_CODES, type ErrorCode } from '../errors/codes.ts'
@@ -15,18 +17,16 @@ import { ARTIFACT_DIR, deniedDirs, readArtifactFile } from './artifact-path.ts'
 // token>`; the hub forwards each tools/list and tools/call to the control plane with its own run's token as its
 // identity and the caller's in RUN_TOKEN_HEADER, so the control plane checks both, applies the job type's policy,
 // runs control-plane providers with vault values and audits the call (engines/hub/calls.ts). The hub holds no
-// integration credential, keeps no state between requests and logs nothing about a call: its only secret is its
-// own run token, which dies with that run.
+// integration credential and logs nothing about a call: its only secret is its own run token, which dies with that
+// run. The one state it keeps is the browser engine's (engines/browser/engine.ts): a context per calling run, with the
+// granted logins applied to it, in memory only.
 
 /**
- * The slot for tools that act on the machine (engines/hub/contract.ts `where: machine`, P4-T05 browsers first). None
- * ships yet. An implementation must not run a call before the control plane accepted it: the hub has no policy of
- * its own, so P4-T05 adds an authorize-and-audit step on `/api/hub` that a local call goes through first.
+ * Tools that act on the machine (engines/hub/contract.ts `where: machine`): the browser engine. The control plane
+ * lists them (calls.ts listToolsFor) and decides each call: the hub asks POST /api/hub/machine/authorize before it
+ * runs one and reports the outcome to /machine/audit after (engines/hub/machine.ts), since it has no policy of its own.
  */
-export type MachineTools = {
-  list(): ListedTool[]
-  call(name: string, args: Record<string, unknown>, runToken: string): Promise<unknown>
-}
+export type MachineTools = Pick<BrowserEngine, 'has' | 'call'>
 
 export type HubServerOptions = {
   // The control plane's base URL, e.g. http://127.0.0.1:4992.
@@ -177,11 +177,48 @@ export function createHubServer(opts: HubServerOptions): Server {
     return toolResult(answer.value)
   }
 
+  // The browser engine's way back to the control plane, with this call's tokens: a login, a saved login, an upload.
+  function browserLink(runToken: string): BrowserLink {
+    const answerOf = (answer: Answer): unknown => {
+      if (!answer.ok) throw failureError(answer.failure)
+      return answer.value
+    }
+    return {
+      login: async (name, url) => answerOf(await forward(runToken, '/browser/login', { name, url })) as BrowserLogin,
+      saveLogin: async (input) =>
+        answerOf(await forward(runToken, '/browser/logins', input)) as Record<string, unknown>,
+      // No visibility: a screenshot gets the default (private) and a trace is always private (DR106).
+      putArtifact: async (kind, name, bytes) =>
+        answerOf(await send(runToken, `/api/artifacts?${new URLSearchParams({ kind, name })}`, { bytes })),
+    }
+  }
+
+  // A machine tool: authorized first, run here, audited after with its outcome (the engine already redacted it). A
+  // failed audit does not hide the call's own answer.
+  async function callMachineTool(tools: MachineTools, runToken: string, name: string, input: Record<string, unknown>) {
+    const allowed = await forward(runToken, '/machine/authorize', { tool: name, args: input })
+    if (!allowed.ok) return toolError(allowed.failure)
+    const { run, tenant } = allowed.value as { run: string; tenant: string }
+    const started = performance.now()
+    let outcome: Answer
+    try {
+      outcome = { ok: true, value: await tools.call(name, input, { run, tenant, link: browserLink(runToken) }) }
+    } catch (err) {
+      outcome = { ok: false, failure: failureOf(err instanceof DevRoundsError ? err : new DevRoundsError('DR501')) }
+    }
+    await forward(runToken, '/machine/audit', {
+      tool: name,
+      args: input,
+      durationMs: Math.round(performance.now() - started),
+      error: outcome.ok ? null : { code: outcome.failure.code, data: outcome.failure.data },
+    })
+    return outcome.ok ? toolResult(outcome.value) : toolError(outcome.failure)
+  }
+
   async function listTools(runToken: string): Promise<Answer> {
     const answer = await forward(runToken, '/tools')
     if (!answer.ok) return answer
-    const remote = (answer.value as { tools: ListedTool[] }).tools
-    const tools = [...remote, ...(opts.machineTools?.list() ?? [])].map((t) => ({
+    const tools = (answer.value as { tools: ListedTool[] }).tools.map((t) => ({
       name: t.name,
       description: `${t.description} Risk: ${t.risk}.`,
       inputSchema: t.inputSchema,
@@ -194,8 +231,7 @@ export function createHubServer(opts: HubServerOptions): Server {
     if (typeof name !== 'string') return null
     const input = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {}
     if (name === ARTIFACT_TOOL.name) return putArtifact(runToken, input)
-    const local = opts.machineTools?.list().some((t) => t.name === name) === true
-    if (local) return toolResult(await (opts.machineTools as MachineTools).call(name, input, runToken))
+    if (opts.machineTools?.has(name)) return callMachineTool(opts.machineTools, runToken, name, input)
     const answer = await forward(runToken, '/calls', { tool: name, args: input })
     if (!answer.ok) return toolError(answer.failure)
     return toolResult((answer.value as { result: unknown }).result)

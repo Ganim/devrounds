@@ -6,6 +6,7 @@ import { missingProviderSecrets } from '../../secrets/service.ts'
 import {
   type ConfigurableProvider,
   findConfigurable,
+  listBrowserProviders,
   listHubProviders,
   listMailCalendarProviders,
   listMessagingProviders,
@@ -42,7 +43,8 @@ export type ProviderView = {
   engine: string
   provider: string
   version: string
-  where: HubProvider['where']
+  // Where its tools run: the control plane (HTTP-API providers) or the machine's hub (a browser).
+  where: HubProvider['where'] | 'machine'
   capabilities: string[]
   enabled: boolean
   config: Record<string, unknown>
@@ -74,6 +76,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
       ...listMessagingProviders(),
       ...listMailCalendarProviders(),
       ...listStorageProviders(),
+      ...listBrowserProviders(),
     ]) {
       const { manifest } = provider
       const settings = await providerSettings(trx, provider)
@@ -95,7 +98,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
         engine: manifest.engine,
         provider: manifest.id,
         version: manifest.version,
-        where: 'control-plane',
+        where: provider.manifest.engine === 'browser' ? 'machine' : 'control-plane',
         capabilities: manifest.capabilities,
         enabled: settings.enabled,
         config: settings.config,

@@ -9,11 +9,13 @@ import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { googleMailCalendar } from '../providers/google/mail-calendar.ts'
 import { linear } from '../providers/linear/provider.ts'
 import { localFsStorage } from '../providers/local-fs/storage.ts'
+import { playwrightBrowser } from '../providers/playwright/provider.ts'
 import { s3Storage } from '../providers/s3/storage.ts'
 import { sentry } from '../providers/sentry/provider.ts'
 import { slackMessaging } from '../providers/slack/messaging.ts'
 import { webhookRelay } from '../providers/webhook-relay/provider.ts'
 import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider } from './agent-runtime/contract.ts'
+import { BROWSER_CONTRACT, BROWSER_ENGINE, BROWSER_TOOLS, type BrowserProvider } from './browser/contract.ts'
 import type { UserLoginSource } from './credentials/contract.ts'
 import {
   familyOf,
@@ -290,8 +292,41 @@ export function listStorageProviders(): StorageProvider[] {
   return [...STORAGE_PROVIDERS]
 }
 
-/** What the providers table holds settings for: a hub, speech, messaging, mail-calendar or storage provider, or a webhook relay. */
+// Browsers (engines/browser): the providers the machine's hub drives a browser with, in preference order; the hub
+// loads the driver itself (hub/main.ts), the control plane only the manifest. The same rule again: the id is nobody
+// else's. A manifest's tools are exactly the engine's, which the hub's policy and audit read.
+const BROWSER_PROVIDERS: BrowserProvider[] = [playwrightBrowser]
+const browserProviders = new Map<string, BrowserProvider>()
+
+for (const provider of BROWSER_PROVIDERS) {
+  const id = checkManifest(provider.manifest, BROWSER_ENGINE, BROWSER_CONTRACT).id
+  if (
+    browserProviders.has(id) ||
+    hubProviders.has(id) ||
+    webhookRelays.has(id) ||
+    speechProviders.has(id) ||
+    messagingProviders.has(id) ||
+    mailCalendarProviders.has(id) ||
+    storageProviders.has(id)
+  ) {
+    fail('DR501', { reason: `provider ${id} is registered twice` })
+  }
+  const declared = provider.manifest.tools.map((tool) => `${tool.name}:${tool.risk}`).sort()
+  const engine = BROWSER_TOOLS.map((tool) => `${tool.name}:${tool.risk}`).sort()
+  if (declared.join() !== engine.join()) {
+    fail('DR501', { reason: `browser provider ${id} manifest tools differ from the engine's` })
+  }
+  browserProviders.set(id, provider)
+}
+
+/** The browser providers, in preference order; the first is the one the hub drives. */
+export function listBrowserProviders(): BrowserProvider[] {
+  return [...BROWSER_PROVIDERS]
+}
+
+/** What the providers table holds settings for: a hub, speech, messaging, mail-calendar, storage or browser provider, or a webhook relay. */
 export type ConfigurableProvider =
+  | BrowserProvider
   | HubProvider
   | WebhookRelay
   | SpeechProvider
@@ -306,7 +341,8 @@ export function findConfigurable(engine: string, id: string): ConfigurableProvid
     speechProviders.get(id) ??
     messagingProviders.get(id) ??
     mailCalendarProviders.get(id) ??
-    storageProviders.get(id)
+    storageProviders.get(id) ??
+    browserProviders.get(id)
   return found?.manifest.engine === engine ? found : undefined
 }
 

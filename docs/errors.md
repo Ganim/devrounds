@@ -314,6 +314,14 @@ Plan version {version} of {task} takes no answers: {reason}.
 
 Answer the newest version, once, and only while it has questions: `devrounds triage show {task}` prints it. The triager reads the answers in its next turn and writes a new version.
 
+## DR327
+
+Secret {name} already exists.
+
+### Fix
+
+A run never writes over a secret a human set. Save under another name, or ask a human member to rotate {name} with `devrounds secret set {name}`.
+
 ## DR350
 
 Machine {machine} is not connected.
@@ -466,6 +474,14 @@ Message {message} in {conversation} was not written by the account the messaging
 
 Only your own messages can be edited; reply or react to this one instead.
 
+## DR458
+
+Browser login {name} cannot be used here: {reason}.
+
+### Fix
+
+A browser login is a vault secret of kind browser_login for one site origin. Open a page on that origin, or ask a human member to set (`devrounds secret set <name> --kind browser_login`) and grant the right one.
+
 ## DR501
 
 Internal error.
@@ -593,3 +609,11 @@ The terminal host failed: {reason}.
 ### Fix
 
 The run's terminal host (`devrounds-executor pty-host`) could not start or serve the session's console. Read the run's log with `devrounds run logs <run>`, then retry the run.
+
+## DR560
+
+Browser {binary} at {path} failed its check: {reason}.
+
+### Fix
+
+On that machine, run `devrounds-hub browser install`: it downloads the pinned build again and checks it. A binary that changed after install is refused until then.
