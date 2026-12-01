@@ -1357,10 +1357,12 @@ const webhookCommands: Spec[] = [
         ['pull', s.pull],
         ['reconcile', s.reconcile],
       ] as const) {
+        const overdue = p.overdue ? ` · overdue (every ${p.everyS} s)` : ''
         body.push(
-          fmt`${name} last ${p.at ?? 'never'} · ok ${p.okAt ?? 'never'}${p.error ? ` · failing ${p.error.code}` : ''}`,
+          fmt`${name} last ${p.at ?? 'never'} · ok ${p.okAt ?? 'never'}${p.error ? ` · failing ${p.error.code}` : ''}${overdue}`,
         )
         if (p.error) failures.push(fmt`${name} failing with ${p.error.code}`)
+        if (p.overdue) failures.push(fmt`${name} overdue: last pass ${p.at}, every ${p.everyS} s; is serve running?`)
       }
       body.push(fmt`24h ${s.deliveries24h} deliveries, ${s.unverified24h} unverified`)
       return { failures, body, next: 'devrounds webhook deliveries' }

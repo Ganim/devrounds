@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
+import { sql } from 'kysely'
 import { buildServer } from '../../api/server.ts'
 import { createToken } from '../../auth/tokens.ts'
 import { putFlow } from '../../flows/service.ts'
@@ -17,7 +18,7 @@ import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
 import { setProvider } from '../hub/settings.ts'
 import { WebhookLoop } from './loop.ts'
-import { linkRepo } from './service.ts'
+import { linkRepo, webhookStatus } from './service.ts'
 import { putTrigger } from './triggers.ts'
 
 // The intake end to end with fakes only: the real relay handler (the Worker's) behind a local server, signed fake
@@ -366,4 +367,25 @@ test('GET /pull-requests shows labels, behind, page, checks and flow runs, by st
   } finally {
     await app.close()
   }
+})
+
+test('the timer reconciles a tenant whose last pass is a period old, even right after a restart; status shows a stop', async () => {
+  const s = await setup()
+  const ctx = { db: t.db, tenantId: s.tenant.tenantId }
+  const passes = () => s.hostSeen.filter((line) => line.startsWith('GET /repos/acme/app/pulls?')).length
+  // Never reconciled: due on the first check of a fresh loop, without waiting a period.
+  await loop().reconcileDue()
+  assert.equal(passes(), 1)
+  assert.equal((await webhookStatus(ctx)).reconcile.overdue, false)
+  // Just reconciled: a new loop (serve restarted) does not reconcile again.
+  await loop().reconcileDue()
+  assert.equal(passes(), 1)
+  // Last pass 25 min ago: due, and two periods late reads as overdue until it runs.
+  await s.inTenant((trx) =>
+    trx.updateTable('webhook_status').set({ last_reconcile_at: sql<Date>`now() - interval '25 minutes'` }).execute(),
+  )
+  assert.equal((await webhookStatus(ctx)).reconcile.overdue, true)
+  await loop().reconcileDue()
+  assert.equal(passes(), 2)
+  assert.equal((await webhookStatus(ctx)).reconcile.overdue, false)
 })

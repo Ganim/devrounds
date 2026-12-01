@@ -23,11 +23,22 @@ import { intakeIo } from './io.ts'
 // the open pull requests the engine knows with the host's and makes up an event per change (reconcile in contract.ts),
 // ingested like a delivery. A delivery the relay lost (or the relay itself down) delays a round by at most that long.
 //
+// The reconciliation schedule lives in webhook_status, not in the process: every RECONCILE_CHECK_MS the loop
+// reconciles the tenants whose last pass is RECONCILE_EVERY_MS old or more (or that never had one). A timer that only
+// fired RECONCILE_EVERY_MS after start never reconciled while serve restarted more often than that, and after a
+// downtime waited a full interval more (F-0022).
+//
 // Each pass's outcome is a webhook_status row per tenant (`devrounds webhook status`), its error redacted of every
-// vault value the pass read. Passes never overlap: a slow one delays the next.
+// vault value the pass read; the status calls a pass overdue past OVERDUE_INTERVALS of its period. Passes never
+// overlap: a slow one delays the next.
 
 export const PULL_EVERY_MS = 10_000
 export const RECONCILE_EVERY_MS = 10 * 60 * 1000
+const RECONCILE_CHECK_MS = 60_000
+// A pass whose last run is older than this many periods, and at least OVERDUE_MIN_MS, has stopped; `webhook status`
+// says so. The floor keeps a pull that drains a backlog (up to MAX_BATCHES batches) from reading as a stop.
+export const OVERDUE_INTERVALS = 2
+export const OVERDUE_MIN_MS = 2 * 60 * 1000
 const PULL_BATCH = 100
 // A pass drains at most this many batches per tenant, so one flooded tenant cannot hold the others.
 const MAX_BATCHES = 10
@@ -41,6 +52,7 @@ export type WebhookLoopOptions = {
   log: SchedulerLog
   pullEveryMs?: number
   reconcileEveryMs?: number
+  reconcileCheckMs?: number
 }
 
 type PassError = { code: string; data: Record<string, unknown> }
@@ -93,8 +105,17 @@ export class WebhookLoop {
 
   start(): void {
     if (this.#stopped) return
-    this.#pullTimer = setInterval(() => void this.pullOnce(), this.#o.pullEveryMs ?? PULL_EVERY_MS)
-    this.#reconcileTimer = setInterval(() => void this.reconcileOnce(), this.#o.reconcileEveryMs ?? RECONCILE_EVERY_MS)
+    // A pass that throws outside its per-tenant handling (the database down while listing tenants) would otherwise be
+    // an unhandled rejection, which ends the process.
+    const logged = (pass: string) => (err: unknown) => this.#o.log.error({ err }, `webhook ${pass} pass failed`)
+    this.#pullTimer = setInterval(
+      () => void this.pullOnce().catch(logged('pull')),
+      this.#o.pullEveryMs ?? PULL_EVERY_MS,
+    )
+    this.#reconcileTimer = setInterval(
+      () => void this.reconcileDue().catch(logged('reconcile')),
+      this.#o.reconcileCheckMs ?? RECONCILE_CHECK_MS,
+    )
   }
 
   async stop(): Promise<void> {
@@ -114,7 +135,16 @@ export class WebhookLoop {
 
   /** One reconciliation of every linked repository; resolves with how many made-up events were stored. */
   reconcileOnce(): Promise<number> {
-    this.#reconciling ??= this.#reconcileAll().finally(() => {
+    return this.#reconcile(false)
+  }
+
+  /** Reconciles only the tenants whose last reconciliation is a period old or more, or never ran; what the timer runs. */
+  reconcileDue(): Promise<number> {
+    return this.#reconcile(true)
+  }
+
+  #reconcile(onlyDue: boolean): Promise<number> {
+    this.#reconciling ??= this.#reconcileAll(onlyDue).finally(() => {
       this.#reconciling = undefined
     })
     return this.#reconciling
@@ -216,18 +246,35 @@ export class WebhookLoop {
     return result.duplicate ? 'duplicate' : 'stored'
   }
 
-  async #reconcileAll(): Promise<number> {
+  async #reconcileAll(onlyDue: boolean): Promise<number> {
     let stored = 0
+    // Tenants found due in this pass: a second source of theirs is reconciled too, though the first just wrote the row.
+    const due = new Set<string>()
     for (const source of listWebhookSources()) {
       if (!source.reconcile) continue
       const { rows } = await sql<{ tenant_id: string }>`
         select tenant_id from vcs_repo_tenants(${source.id})`.execute(this.#o.db)
       for (const { tenant_id } of rows) {
         if (this.#stopped) return stored
+        if (onlyDue && !due.has(tenant_id) && !(await this.#reconcileIsDue(tenant_id))) continue
+        due.add(tenant_id)
         stored += await this.#reconcileTenant(tenant_id, source)
       }
     }
     return stored
+  }
+
+  // Due when the last pass (ok or failed) ended a period ago or more, or there was none. Compared in the database so
+  // the clock is the one that wrote last_reconcile_at.
+  async #reconcileIsDue(tenantId: string): Promise<boolean> {
+    const everyS = (this.#o.reconcileEveryMs ?? RECONCILE_EVERY_MS) / 1000
+    const row = await withTenant(this.#o.db, tenantId, (trx) =>
+      trx
+        .selectFrom('webhook_status')
+        .select(sql<boolean>`last_reconcile_at > now() - make_interval(secs => ${everyS})`.as('recent'))
+        .executeTakeFirst(),
+    )
+    return row?.recent !== true
   }
 
   async #reconcileTenant(tenantId: string, source: WebhookSource): Promise<number> {

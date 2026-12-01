@@ -9,6 +9,7 @@ import { validate } from '../../validate.ts'
 import { providerSettings } from '../hub/settings.ts'
 import { findHubProvider, findWebhookSource, listWebhookRelays, listWebhookSources } from '../registry.ts'
 import { intakeIo } from './io.ts'
+import { OVERDUE_INTERVALS, OVERDUE_MIN_MS, PULL_EVERY_MS, RECONCILE_EVERY_MS } from './loop.ts'
 
 // What the webhook intake shows and the one decision a human makes about it, which project a repository belongs to.
 // Read by `devrounds webhook ...`, `devrounds vcs ...` and the PR panel (P4 design §3.G); nothing here returns a
@@ -106,6 +107,10 @@ type PassView = {
   at: string | null
   okAt: string | null
   error: { code: string; data: Record<string, unknown> } | null
+  /** Seconds between passes of serve's loop. */
+  everyS: number
+  /** The last pass is older than OVERDUE_INTERVALS periods (OVERDUE_MIN_MS at least): the loop or serve has stopped. */
+  overdue: boolean
 }
 
 export type WebhookStatusView = {
@@ -131,19 +136,30 @@ export function webhookStatus(ctx: TenantCtx): Promise<WebhookStatusView> {
     const status = await trx.selectFrom('webhook_status').selectAll().executeTakeFirst()
     const counts = await trx
       .selectFrom('webhook_deliveries')
-      .select([sql<string>`count(*)`.as('all'), sql<string>`count(*) filter (where not signature_ok)`.as('unverified')])
+      .select([
+        sql<string>`count(*)`.as('all'),
+        sql<string>`count(*) filter (where not signature_ok)`.as('unverified'),
+        sql<Date>`now()`.as('now'),
+      ])
       .where('pulled_at', '>', sql<Date>`now() - interval '24 hours'`)
       .executeTakeFirstOrThrow()
     const iso = (at: Date | string | null | undefined) => (at ? new Date(at).toISOString() : null)
-    const pass = (p: 'pull' | 'reconcile'): PassView => ({
-      at: iso(status?.[`last_${p}_at`]),
-      okAt: iso(status?.[`last_${p}_ok_at`]),
-      error: (status?.[`last_${p}_error`] as PassView['error'] | undefined) ?? null,
-    })
+    const now = new Date(counts.now).getTime()
+    const pass = (p: 'pull' | 'reconcile', everyMs: number): PassView => {
+      const at = iso(status?.[`last_${p}_at`])
+      return {
+        at,
+        okAt: iso(status?.[`last_${p}_ok_at`]),
+        error: (status?.[`last_${p}_error`] as PassView['error'] | undefined) ?? null,
+        everyS: everyMs / 1000,
+        // Never having run is not overdue: a tenant with no relay or no linked repository has no pass to run.
+        overdue: at !== null && now - new Date(at).getTime() > Math.max(OVERDUE_INTERVALS * everyMs, OVERDUE_MIN_MS),
+      }
+    }
     return {
       relays,
-      pull: pass('pull'),
-      reconcile: pass('reconcile'),
+      pull: pass('pull', PULL_EVERY_MS),
+      reconcile: pass('reconcile', RECONCILE_EVERY_MS),
       deliveries24h: Number(counts.all),
       unverified24h: Number(counts.unverified),
     }
