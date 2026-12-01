@@ -111,6 +111,26 @@ async function latestFlow(trx: Trx, projectId: string, key: string) {
 
 type FlowRow = NonNullable<Awaited<ReturnType<typeof latestFlow>>>
 
+/**
+ * One version of flow `key` to pin: by id, by version number, or the latest when `at` is omitted; undefined when there
+ * is none. Schedules and patrols pin the id (0053).
+ */
+export async function flowPin(
+  trx: Trx,
+  projectId: string,
+  key: string,
+  at: { id?: string; version?: number } = {},
+): Promise<{ id: string; version: number } | undefined> {
+  let query = trx
+    .selectFrom('flows')
+    .select(['id', 'version'])
+    .where('project_id', '=', projectId)
+    .where('key', '=', key)
+  if (at.id !== undefined) query = query.where('id', '=', at.id)
+  if (at.version !== undefined) query = query.where('version', '=', at.version)
+  return query.orderBy('version', 'desc').limit(1).executeTakeFirst()
+}
+
 /** The latest version's document of flow `key`, or null when the project has none (triage reads its input names). */
 export async function latestFlowDocument(trx: Trx, projectId: string, key: string): Promise<FlowDocument | null> {
   return ((await latestFlow(trx, projectId, key))?.document as FlowDocument | undefined) ?? null
@@ -279,9 +299,16 @@ export async function startFlowRunIn(
   projectId: string,
   flowKey: string,
   i: FlowRunInput,
+  pinnedFlowId?: string,
 ): Promise<string> {
   const input = i.input ?? {}
   const flow = (await latestFlow(trx, projectId, flowKey)) ?? fail('DR201', { kind: 'flow', key: flowKey })
+  // A start someone confirmed (a schedule, an armed patrol) runs only the version they confirmed: a later `flow set`
+  // must be confirmed again before it runs as them.
+  if (pinnedFlowId !== undefined && flow.id !== pinnedFlowId) {
+    const pinned = await flowPin(trx, projectId, flowKey, { id: pinnedFlowId })
+    fail('DR330', { flow: flowKey, pinned: pinned?.version ?? '?', latest: flow.version })
+  }
   const doc = flow.document as FlowDocument
   for (const [name, path] of inputNames(doc)) {
     if (!(name in input)) fail('DR101', { path: `/input/${name}`, reason: `is required by ${path}` })

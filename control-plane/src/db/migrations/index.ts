@@ -51,6 +51,7 @@ import { triage } from './0049_triage.ts'
 import { measurements } from './0050_measurements.ts'
 import { services } from './0051_services.ts'
 import { patrols } from './0052_patrols.ts'
+import { flowPins } from './0053_flow_pins.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -110,5 +111,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0050_measurements': measurements,
     '0051_services': services(options),
     '0052_patrols': patrols,
+    '0053_flow_pins': flowPins,
   }
 }

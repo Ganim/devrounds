@@ -80,8 +80,9 @@ export type ReviewComment = {
   author: string
   body: string
   path: string | null
-  // When the host says it was written (ISO 8601).
+  // When the host says it was written, and last changed (ISO 8601); an edit older than the stored one is ignored.
   createdAt: string
+  updatedAt: string
 }
 
 /** What an installation of the code host's app looks like after this event. */

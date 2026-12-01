@@ -23,6 +23,8 @@ import { rest } from './rest.ts'
 // - pull_request_review (submitted): approved or changes_requested; a plain comment review changes nothing.
 // - pull_request_review_comment, pull_request_review_thread: that the pull request moved (fields thread, action); a
 //   created or edited review comment is also read whole (author, body, path), for a patrol's review_comments source.
+//   An edit counts only when its sender is the comment's author: a maintainer can edit anyone's comment, and the
+//   stored comment must stay what its author (the reviewer a patrol trusts) wrote.
 // - check_suite: one suite's result for its head sha, for each pull request GitHub lists on it. cancelled and stale are
 //   superseded runs and forget the suite instead of failing the pull request. GitHub lists only pull requests whose
 //   head is in the same repository; one from a fork gets its CI from the reconciliation.
@@ -134,6 +136,7 @@ function reviewCommentOf(comment: Json, number: unknown): ReviewComment | undefi
     body: str(comment.body) ?? '',
     path: str(comment.path) ?? null,
     createdAt,
+    updatedAt: str(comment.updated_at) ?? createdAt,
   }
 }
 
@@ -154,7 +157,7 @@ function parse(headers: Record<string, string>, raw: unknown): SourceEvent {
       if (typeof obj(body.pull_request).number === 'number') pulls.push(pullOf(obj(body.pull_request)))
       if (event === 'pull_request_review_comment' && (action === 'created' || action === 'edited')) {
         const comment = reviewCommentOf(obj(body.comment), obj(body.pull_request).number)
-        if (comment) comments.push(comment)
+        if (comment && (action === 'created' || sender === comment.author)) comments.push(comment)
       }
       break
     case 'pull_request_review': {

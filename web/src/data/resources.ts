@@ -170,10 +170,16 @@ export function useScheduleToggle() {
         method: 'PUT',
         action: s.enabled ? 'schedule.resume' : 'schedule.pause',
         body: {
-          // A flow schedule (a patrol's) goes back with its flow target, a job schedule with its job target.
+          // A flow schedule goes back with its flow target, a job schedule with its job target.
           ...(s.flow === null
             ? { jobType: s.jobType ?? undefined, cwd: s.cwd ?? undefined, queue: s.queue ?? undefined }
-            : { flow: s.flow, task: s.task ?? undefined, input: s.input ?? undefined }),
+            : {
+                flow: s.flow,
+                // The version it is pinned to: resuming must not confirm a newer flow on the side.
+                flowVersion: s.flowVersion ?? undefined,
+                task: s.task ?? undefined,
+                input: s.input ?? undefined,
+              }),
           ...(s.machine === null ? {} : { machine: s.machine }),
           ...(s.every === null ? {} : { everyS: s.every }),
           ...(s.dailyAt === null ? {} : { dailyAt: s.dailyAt }),

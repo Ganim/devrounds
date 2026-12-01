@@ -2765,15 +2765,18 @@ export const COMMANDS: Spec[] = [
   {
     path: ['schedule', 'set'],
     usage:
-      'schedule set <key> (--job-type <jt> --cwd <path> [--queue <key>] [--machine <name>] | --flow <flow> --task <key> ' +
-      '[--input <name=value>]...) (--daily HH:MM | --every <seconds>) [--disable]   create or replace a schedule of a ' +
-      'job or of a flow run for the task; --daily is the tenant time zone, --every >= 60; a fire missed while serve ' +
-      'was down runs once, and nothing fires while the previous job is open or the previous flow run is running',
+      'schedule set <key> (--job-type <jt> --cwd <path> [--queue <key>] [--machine <name>] | --flow <flow> [--flow-version <n>] --task ' +
+      '<key> [--input <name=value>]...) (--daily HH:MM | --every <seconds>) [--disable]   create or replace a schedule ' +
+      'of a job or of a flow run for the task; --daily is the tenant time zone, --every >= 60; a fire missed while ' +
+      'serve was down runs once, and nothing fires while the previous job is open or the previous flow run is running; ' +
+      'a flow schedule fires only the flow version it was set with (the latest when omitted): after a `flow set`, set ' +
+      'it again',
     args: 1,
     options: {
       'job-type': str,
       cwd: str,
       flow: str,
+      'flow-version': str,
       task: str,
       input: many,
       daily: str,
@@ -2793,6 +2796,7 @@ export const COMMANDS: Spec[] = [
             : text(inv, 'job-type'),
         cwd: text(inv, 'cwd'),
         flow,
+        flowVersion: integer(inv, 'flow-version', 1),
         task: text(inv, 'task'),
         input: pairs(inv, 'input'),
         queue: text(inv, 'queue'),
@@ -3082,6 +3086,7 @@ export const COMMANDS: Spec[] = [
           fmt`patrol ${p.key} version ${p.version} of ${p.versions.length} · armed ${p.armedVersion === null ? 'no' : `version ${p.armedVersion}`}`,
           ...(p.request === null ? [] : [fmt`request: ${p.request}`]),
           ...patrolDocLines(p),
+          ...patrolFlowLines(p),
           p.schedule === null
             ? 'schedule: none'
             : fmt`schedule ${p.schedule.key} · ${p.schedule.enabled ? `next due ${p.schedule.nextDueAt}` : 'disabled'} · task ${p.task ?? ''}`,
@@ -3097,10 +3102,7 @@ export const COMMANDS: Spec[] = [
                 : ''),
           ),
         ],
-        next:
-          p.armedVersion === null
-            ? `devrounds patrol arm ${shellArg(p.key)} --version ${p.version} --sha ${p.sha}`
-            : `devrounds patrol run ${shellArg(p.key)}`,
+        next: p.armedVersion === null ? patrolArmCommand(p) : `devrounds patrol run ${shellArg(p.key)}`,
       }
     },
   },
@@ -3130,23 +3132,29 @@ export const COMMANDS: Spec[] = [
   {
     path: ['patrol', 'arm'],
     usage:
-      'patrol arm <key> --version <n> --sha <sha>   a person confirms the version and document sha `patrol show` ' +
-      'printed, and it runs on its cadence; refused when a newer version exists or the sha differs; arming another ' +
-      'version replaces the one that runs',
+      'patrol arm <key> --version <n> --sha <sha> --flow-version <n> [--act-flow-version <n>]   a person confirms ' +
+      'the version, document sha and flow versions `patrol show` printed, and it runs on its cadence with exactly ' +
+      'those flow versions; refused when a newer version of the patrol or of a flow exists or the sha differs; ' +
+      'arming another version replaces the one that runs',
     args: 1,
-    options: { version: str, sha: str },
+    options: { version: str, sha: str, 'flow-version': str, 'act-flow-version': str },
     run: async (inv, connect) => {
       const api = await connect()
       const key = arg(inv, 0, '<key>')
+      const actFlowVersion = integer(inv, 'act-flow-version', 1)
       const p = await api.send<PatrolJson>('POST', path('patrols', key, 'arm'), {
         version: integer(inv, 'version', 1) ?? fail('DR101', { path: '--version', reason: 'is required' }),
         sha: text(inv, 'sha') ?? fail('DR101', { path: '--sha', reason: 'is required' }),
+        flowVersion:
+          integer(inv, 'flow-version', 1) ?? fail('DR101', { path: '--flow-version', reason: 'is required' }),
+        ...(actFlowVersion === undefined ? {} : { actFlowVersion }),
       })
       return {
         failures: [],
         body: [
           fmt`patrol ${p.key} armed at version ${p.armedVersion ?? ''} · task ${p.task ?? ''}`,
           ...patrolDocLines(p),
+          ...patrolFlowLines(p),
           ...(p.schedule ? [fmt`schedule ${p.schedule.key} next due ${p.schedule.nextDueAt}`] : []),
         ],
         next: `devrounds patrol run ${shellArg(p.key)}`,
@@ -3674,8 +3682,12 @@ type PatrolVersionJson = {
   request: string | null
   document: PatrolDocument
 }
+type PatrolFlowVersionJson = { flow: string; version: number | null }
+type PatrolFlowsJson = { sweep: PatrolFlowVersionJson; act: PatrolFlowVersionJson | null }
 type PatrolJson = PatrolVersionJson & {
   armedVersion: number | null
+  flows: PatrolFlowsJson
+  armedFlows: PatrolFlowsJson | null
   versions: { version: number }[]
   task: string | null
   schedule: { key: string; enabled: boolean; nextDueAt: string } | null
@@ -3696,6 +3708,23 @@ type PatrolSummaryJson = {
   nextDueAt: string | null
   lastSweep: { state: string; outcome: string | null } | null
 }
+
+const flowVersionText = (f: PatrolFlowVersionJson) => `${f.flow} version ${f.version ?? 'missing'}`
+
+// The flow versions arming confirms and pins (latest of this document's flows), and the ones the armed patrol runs.
+const patrolFlowLines = (p: PatrolJson): string[] => [
+  fmt`flows to arm: sweep ${flowVersionText(p.flows.sweep)}` +
+    (p.flows.act === null ? '' : fmt` · act ${flowVersionText(p.flows.act)}`),
+  p.armedFlows === null
+    ? 'armed flows: none'
+    : fmt`armed flows: sweep ${flowVersionText(p.armedFlows.sweep)}` +
+      (p.armedFlows.act === null ? '' : fmt` · act ${flowVersionText(p.armedFlows.act)}`),
+]
+
+const patrolArmCommand = (p: PatrolJson) =>
+  `devrounds patrol arm ${shellArg(p.key)} --version ${p.version} --sha ${p.sha} ` +
+  `--flow-version ${p.flows.sweep.version ?? '<n>'}` +
+  (p.flows.act === null ? '' : ` --act-flow-version ${p.flows.act.version ?? '<n>'}`)
 
 // What a patrol document says, in the words its arming confirms.
 const patrolDocLines = (p: PatrolVersionJson): string[] => {
@@ -3725,6 +3754,7 @@ type ScheduleJson = {
   key: string
   jobType: string | null
   flow: string | null
+  flowVersion: number | null
   task: string | null
   every: number | null
   dailyAt: string | null
@@ -3741,7 +3771,8 @@ const scheduleLine = (s: ScheduleJson) => {
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(new Date(s.nextDueAt))
-  const target = s.flow === null ? (s.jobType ?? '') : `flow ${s.flow} for ${s.task ?? ''}`
+  const target =
+    s.flow === null ? (s.jobType ?? '') : `flow ${s.flow} version ${s.flowVersion ?? ''} for ${s.task ?? ''}`
   const last =
     s.flow === null
       ? `last job ${s.lastJob?.id ?? 'none'} ${s.lastJob?.state ?? ''}`

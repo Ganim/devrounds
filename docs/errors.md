@@ -338,6 +338,14 @@ Patrol {patrol} version {version} is not what would be armed: the latest is vers
 
 A version was stored after you read it, or the sha is not the one shown. Read it again with `devrounds patrol show {patrol}` and arm the version and sha it prints.
 
+## DR330
+
+Flow {flow} changed since it was confirmed: version {latest} is not the confirmed version {pinned}.
+
+### Fix
+
+A schedule or an armed patrol runs only the flow version a person confirmed. Read the new version with `devrounds flow show {flow}`, then put the schedule again (`devrounds schedule set`) or arm the patrol again with the versions `devrounds patrol show` prints.
+
 ## DR350
 
 Machine {machine} is not connected.

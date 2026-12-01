@@ -71,7 +71,14 @@ export async function ingest(db: Kysely<Database>, trx: Trx, tenantId: string, i
     pulls.push(await applyPull(trx, tenantId, link.project_id, incoming.provider, event.repo, update, inserted.id))
   }
   for (const c of event.comments ?? []) {
-    const values = { author: c.author, body: c.body, path: c.path, number: c.number, commented_at: c.createdAt }
+    const values = {
+      author: c.author,
+      body: c.body,
+      path: c.path,
+      number: c.number,
+      commented_at: c.createdAt,
+      source_updated_at: c.updatedAt,
+    }
     await trx
       .insertInto('review_comments')
       .values({
@@ -82,7 +89,13 @@ export async function ingest(db: Kysely<Database>, trx: Trx, tenantId: string, i
         comment_id: c.id,
         ...values,
       })
-      .onConflict((oc) => oc.columns(['tenant_id', 'provider', 'repo', 'comment_id']).doUpdateSet(values))
+      // Deliveries can arrive out of order: only a newer version of the comment replaces the stored one.
+      .onConflict((oc) =>
+        oc
+          .columns(['tenant_id', 'provider', 'repo', 'comment_id'])
+          .doUpdateSet(values)
+          .where('review_comments.source_updated_at', '<', (eb) => eb.ref('excluded.source_updated_at')),
+      )
       .execute()
   }
   const fires = await routeEvent(trx, tenantId, {

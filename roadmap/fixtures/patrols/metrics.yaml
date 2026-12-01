@@ -4,8 +4,8 @@
 # fixes it, measures the merged fix and reverts it when the indicator did not go down. Needs the flows patrol,
 # correction and revert and the job types devrounds-fix and devrounds-revert. Store and arm it with
 #   devrounds patrol set roadmap/fixtures/patrols/metrics.yaml --request "every morning look at yesterday's metrics and fix what got worse"
-#   devrounds patrol show metrics   # then a person arms the version and sha it prints:
-#   devrounds patrol arm metrics --version <n> --sha <sha>
+#   devrounds patrol show metrics   # then a person arms the version, sha and flow versions it prints:
+#   devrounds patrol arm metrics --version <n> --sha <sha> --flow-version <n> --act-flow-version <n>
 key: metrics
 title: Yesterday's DevRounds indicators
 source:

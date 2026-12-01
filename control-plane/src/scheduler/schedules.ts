@@ -2,7 +2,7 @@ import { type Static, Type } from '@sinclair/typebox'
 import { type Kysely, type Selectable, sql } from 'kysely'
 import type { Database, FlowRunState, JobState, SchedulesTable } from '../db/schema.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
-import { FlowRunInput, latestFlowDocument, startFlowRunIn } from '../flows/service.ts'
+import { FlowRunInput, flowPin, startFlowRunIn } from '../flows/service.ts'
 import { resolver } from '../jobs/enqueue.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { withTenant } from '../tenancy/scope.ts'
@@ -22,6 +22,10 @@ export const ScheduleSettings = Type.Object(
     jobType: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
     flow: Type.Optional(Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' })),
+    // The version of `flow` the schedule fires, the latest when omitted. Fires start only that version: after a
+    // `flow set` they are refused (DR330) until the schedule is put again, so a schedule never runs, as the member who
+    // put it, a flow that member did not see.
+    flowVersion: Type.Optional(Type.Integer({ minimum: 1, maximum: INT_MAX })),
     task: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     input: FlowRunInput.properties.input,
     queue: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
@@ -47,6 +51,8 @@ export type ScheduleView = {
   machine: string | null
   // A flow schedule's flow, the task its runs are for and their input; null on a job schedule.
   flow: string | null
+  // The pinned version of `flow`; null on a job schedule.
+  flowVersion: number | null
   task: string | null
   input: Record<string, string> | null
   every: number | null
@@ -189,7 +195,8 @@ type ScheduleRow = Selectable<SchedulesTable>
  * A flow schedule's fire: a run of its flow for its task, started in this transaction (so it moves until its first
  * wait, as `flow run` does), as the schedule's creator. While the run the previous fire started is still running it
  * starts nothing, as a job schedule waits on its open job. A start the flow refuses (DR314: a run of that flow and
- * source key started some other way is running; a flow or job type deleted since) is rolled back and logged, and the
+ * source key started some other way is running; a flow or job type deleted since; DR330: the flow changed since the
+ * schedule was put) is rolled back and logged, and the
  * clock moves on either way, so one bad fire never repeats on every tick.
  */
 async function fireFlow(
@@ -231,6 +238,7 @@ async function fireFlow(
         task: task.key,
         input: (schedule.input ?? {}) as Record<string, string>,
       },
+      schedule.flow_id as string,
     )
     await sql`release savepoint schedule_flow`.execute(trx)
     await moveClock(id)
@@ -335,7 +343,7 @@ export async function putScheduleIn(
 }
 
 async function jobTarget(trx: Trx, projectId: string, settings: ScheduleSettings) {
-  for (const name of ['task', 'input'] as const) {
+  for (const name of ['task', 'input', 'flowVersion'] as const) {
     if (settings[name] !== undefined) fail('DR101', { path: `/${name}`, reason: 'is for a flow schedule' })
   }
   const values = await resolver(
@@ -353,18 +361,21 @@ async function jobTarget(trx: Trx, projectId: string, settings: ScheduleSettings
     machine_id: values.machine_id,
     cwd: values.cwd,
     flow_key: null,
+    flow_id: null,
     task_id: null,
     input: null,
   }
 }
 
-// The flow must exist now, as a job schedule's job type must; the input its templates need is checked by each fire
-// (startFlowRunIn), against the version that is latest then.
+// The flow version must exist now, as a job schedule's job type must; the input its templates need is checked by each
+// fire (startFlowRunIn), which also refuses the fire once that version is no longer the latest.
 async function flowTarget(trx: Trx, projectId: string, flow: string, settings: ScheduleSettings) {
   for (const name of ['cwd', 'queue', 'machine'] as const) {
     if (settings[name] !== undefined) fail('DR101', { path: `/${name}`, reason: 'is for a job schedule' })
   }
-  if ((await latestFlowDocument(trx, projectId, flow)) === null) fail('DR201', { kind: 'flow', key: flow })
+  const pin =
+    (await flowPin(trx, projectId, flow, { version: settings.flowVersion })) ??
+    fail('DR201', { kind: 'flow', key: settings.flowVersion === undefined ? flow : `${flow}@${settings.flowVersion}` })
   const taskKey = settings.task ?? fail('DR101', { path: '/task', reason: 'is required with flow' })
   const task = await findTask(trx, projectId, taskKey)
   return {
@@ -373,6 +384,7 @@ async function flowTarget(trx: Trx, projectId: string, flow: string, settings: S
     machine_id: null,
     cwd: null,
     flow_key: flow,
+    flow_id: pin.id,
     task_id: task.id,
     input: JSON.stringify(settings.input ?? {}),
   }
@@ -393,7 +405,9 @@ async function scheduleViews(trx: Trx, projectId: string, onlyKey?: string): Pro
     .leftJoin('jobs as j', 'j.id', 's.last_job_id')
     .leftJoin('tasks as k', 'k.id', 's.task_id')
     .leftJoin('flow_runs as fr', 'fr.id', 's.last_flow_run_id')
+    .leftJoin('flows as fl', 'fl.id', 's.flow_id')
     .select([
+      'fl.version as flow_version',
       's.key',
       'jt.key as job_type',
       's.cwd',
@@ -422,6 +436,7 @@ async function scheduleViews(trx: Trx, projectId: string, onlyKey?: string): Pro
     queue: row.queue,
     machine: row.machine,
     flow: row.flow_key,
+    flowVersion: row.flow_version,
     task: row.task,
     input: (row.input as Record<string, string> | null) ?? null,
     every: row.every_s,

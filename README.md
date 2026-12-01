@@ -337,7 +337,9 @@ devrounds schedule list
 
 `--every` is at least 60 s, counted from the last fire; `--daily` is the wall clock of the tenant time zone. A schedule
 whose last job is still open lets that fire pass, and one missed while the control plane was down fires once when it
-is back. `schedule set` replaces the whole definition; saving the same timing again keeps the clock.
+is back. `schedule set` replaces the whole definition; saving the same timing again keeps the clock. A flow schedule
+(`--flow <flow> --task <key>`) fires only the flow version it was set with (`--flow-version`, the latest when
+omitted), as the member who set it; after a `flow set` its fires are refused (DR330) until it is set again.
 
 `devrounds run list` and `devrounds indicators` (runs, queue wait, run time and failure classes per day or week) read
 what happened; `devrounds indicators --gates` reads gates instead (pass rate, cache hit share and wall time p50/p90
@@ -403,7 +405,9 @@ some authors on a linked repository, stored from the GitHub webhook), a cadence 
 that flow merge a change no held class applies to), held classes (`migrations`, `authz` and `payments` always, mapped to paths by `holds`, unless
 `lift`ed) and a budget (`max_findings` per sweep, `max_dispatches_per_day`). `patrol set` stores a version with the
 request it came from (the `patrol-compiler` agent writes one from a sentence); only a person arms one, naming the
-version and sha `patrol show` printed, and only while it is the latest. Arming puts the patrol's task (T-, source key
+version, its sha and the versions of its sweep and act flows `patrol show` printed, and only while each is the
+latest. Those flow versions are pinned: after a `flow set` of either, the schedule, `patrol run` and the dispatch
+refuse to start the new version (DR330) until a person arms again. Arming puts the patrol's task (T-, source key
 `patrol:<key>`) and a flow schedule `patrol:<key>` that starts flow `patrol` on it as the person who armed it;
 `schedule set` refuses `patrol:` keys. A slot missed while the control plane was down fires once. Each sweep opens one finding per source key (an open one
 answers again, so the improvement report and the patrol share findings) and dispatches only new ones.
@@ -413,8 +417,8 @@ held, and a held item's fix is dispatched with `merge=manual`.
 ```
 devrounds flow set roadmap/fixtures/flows/patrol.yaml
 devrounds patrol set roadmap/fixtures/patrols/metrics.yaml --request "<the sentence>"
-devrounds patrol show metrics         # prints the version, its sha and every field that drives a run
-devrounds patrol arm metrics --version <n> --sha <sha>   # a person; refused if a newer version exists
+devrounds patrol show metrics         # prints the version, its sha, its flow versions and every field that drives a run
+devrounds patrol arm metrics --version <n> --sha <sha> --flow-version <n> --act-flow-version <n>   # a person; refused if anything is newer
 devrounds patrol run metrics          # one sweep now
 devrounds patrol list
 devrounds patrol disarm metrics

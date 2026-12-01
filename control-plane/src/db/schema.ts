@@ -3,7 +3,7 @@ import type { ColumnType, Generated, GeneratedAlways, Selectable } from 'kysely'
 // Mirrors migrations/0001_core.ts, 0004_machines.ts, 0005_runs.ts, 0006_log_segments.ts, 0008_runs_orphaned_at.ts,
 // 0009_runs_trace_span_id.ts, 0010_queues.ts, 0011_claim_run.ts, 0014_schedules.ts, 0018_job_env.ts, 0019_placement.ts,
 // 0020_result_cache.ts, 0021_gates.ts, 0022_task_source_key.ts, 0024_convention_sets.ts, 0025_convention_checks.ts,
-// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts, 0044_flow_rerun.ts, 0045_flow_branches.ts, 0046_flow_checkouts.ts, 0047_notifications.ts and 0052_patrols.ts (0002,
+// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts, 0044_flow_rerun.ts, 0045_flow_branches.ts, 0046_flow_checkouts.ts, 0047_notifications.ts, 0052_patrols.ts and 0053_flow_pins.ts (0002,
 // 0003, 0007, 0023, 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
@@ -278,6 +278,8 @@ export interface SchedulesTable {
   queue_id: string | null
   machine_id: string | null
   flow_key: string | null
+  // The flow version a flow schedule fires (0053); a newer version is refused until the schedule is put again.
+  flow_id: string | null
   task_id: string | null
   input: NullableJson
   last_flow_run_id: string | null
@@ -955,6 +957,9 @@ export interface PatrolsTable {
   schedule_id: string | null
   armed_by: string | null
   armed_at: NullableTimestamp
+  // The act flow version confirmed at arming (0053); the sweep flow's pin is the schedule's flow_id.
+  act_flow_id: string | null
+  act_flow_key: string | null
   updated_at: Timestamp
 }
 
@@ -970,6 +975,8 @@ export interface ReviewCommentsTable {
   body: string
   path: string | null
   commented_at: Timestamp
+  // When the code host last changed the comment (0053); an older edit never replaces a newer body.
+  source_updated_at: Timestamp
   received_at: Timestamp
 }
 

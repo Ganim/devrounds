@@ -256,6 +256,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['patrol', 'version', 'latest'],
   },
+  DR330: {
+    text: 'Flow {flow} changed since it was confirmed: version {latest} is not the confirmed version {pinned}.',
+    hint: 'A schedule or an armed patrol runs only the flow version a person confirmed. Read the new version with `devrounds flow show {flow}`, then put the schedule again (`devrounds schedule set`) or arm the patrol again with the versions `devrounds patrol show` prints.',
+    httpStatus: 409,
+    keys: ['flow', 'pinned', 'latest'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',
