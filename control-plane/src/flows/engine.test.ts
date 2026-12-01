@@ -12,7 +12,15 @@ import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import type { AskSchema, FlowDocument } from './document.ts'
 import { wakeDueFlowWaits } from './engine.ts'
-import { cancelFlowRun, type FlowRunView, flowRunView, putFlow, resumeFlowRun, startFlowRun } from './service.ts'
+import {
+  cancelFlowRun,
+  type FlowRunView,
+  flowRunView,
+  putFlow,
+  rerunFlowRun,
+  resumeFlowRun,
+  startFlowRun,
+} from './service.ts'
 
 const projectKey = 'devrounds'
 const log = { warn() {}, error() {} }
@@ -410,4 +418,84 @@ test('a run parked by max_visits, by a park without a resume edge, or not parked
   const done = await startFlowRun(s.ctx, projectKey, 'done', { task: 'P4-T16' })
   assert.equal(done.state, 'done')
   await assert.rejects(resumeFlowRun(s.ctx, projectKey, done.id, {}), failsWith('DR203', { state: 'done' }))
+})
+
+// work then ship, each a job; a red ship has no edge, so it parks the run.
+const SHIP = (version: string): FlowDocument => ({
+  key: 'ship',
+  start: 'work',
+  nodes: {
+    work: { kind: 'job', job_type: 'check', cwd: 'C:\src', args: ['work'], next: { done: 'ship' } },
+    ship: { kind: 'job', job_type: 'check', cwd: 'C:\src', args: ['ship', version], max_visits: 1, next: { done: 'end' } },
+    end: { kind: 'finish' },
+  },
+})
+
+test('a failed ship node reruns on the version the run started on, without repeating the work node', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, SHIP('v1'))
+  let view = await startFlowRun(s.ctx, projectKey, 'ship', { task: 'P4-T16' })
+  await s.end(s.waitingRun(view), 0)
+  view = await s.show(view.id)
+  await s.end(s.waitingRun(view), 1)
+  view = await s.show(view.id)
+  assert.deepEqual([view.state, view.reason], ['parked', 'node ship has no edge for outcome failed'])
+  const work = view.nodes[0]
+  // A later version is not what the run reruns on.
+  await putFlow(s.ctx, projectKey, SHIP('v2'))
+
+  const rerun = (from: string, ctx = s.ctx) =>
+    rerunFlowRun(ctx, projectKey, view.id, { from, reason: 'ship flaked' })
+  await assert.rejects(rerun('nowhere'), failsWith('DR101', { path: '/from' }))
+  await assert.rejects(rerun('end'), failsWith('DR318', { node: 'end', reason: 'the run never reached it' }))
+  const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
+  await assert.rejects(rerun('ship', agent), failsWith('DR453'))
+
+  view = await rerun('ship')
+  assert.deepEqual([view.state, view.version, view.reruns], ['running', 1, 1])
+  // ship's max_visits 1 counts this rerun's visits only.
+  assert.deepEqual(trail(view), ['work#1:done', 'ship#1:failed', 'ship#2:open'])
+  assert.deepEqual(
+    view.nodes.map((n) => n.rerun),
+    [0, 0, 1],
+  )
+  await assert.rejects(rerun('ship'), failsWith('DR318', { reason: 'it is running; only a parked or cancelled run reruns' }))
+  await s.end(s.waitingRun(view), 0)
+  view = await s.show(view.id)
+  assert.equal(view.state, 'done')
+  assert.deepEqual(trail(view), ['work#1:done', 'ship#1:failed', 'ship#2:done', 'end#1:done'])
+
+  const jobs = await s.t.admin
+    .selectFrom('jobs')
+    .select('args')
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .orderBy('created_at')
+    .execute()
+  assert.deepEqual(
+    jobs.map((j) => j.args),
+    [['work'], ['ship', 'v1'], ['ship', 'v1']],
+  )
+  // The rerun ship was entered with the work node's recorded result.
+  const prev = await s.t.admin
+    .selectFrom('flow_node_runs as n')
+    .innerJoin('flow_node_runs as p', 'p.id', 'n.prev_id')
+    .select('p.data')
+    .where('n.flow_run_id', '=', view.id)
+    .where('n.node', '=', 'ship')
+    .where('n.visit', '=', 2)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(prev.data, work.data)
+  const events = await s.t.admin
+    .selectFrom('plan_events')
+    .select(['kind', 'reason', 'data'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('kind', '=', 'flow_run_rerun')
+    .execute()
+  assert.deepEqual(events, [
+    {
+      kind: 'flow_run_rerun',
+      reason: 'ship flaked',
+      data: { flow: 'ship', version: 1, run: view.id, node: 'ship', rerun: 1 },
+    },
+  ])
 })

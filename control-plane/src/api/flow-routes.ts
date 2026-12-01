@@ -6,6 +6,7 @@ import { DevRoundsError } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import {
   cancelFlowRun,
+  FlowRerunInput,
   FlowResumeInput,
   FlowRunInput,
   flowRunView,
@@ -13,6 +14,7 @@ import {
   listFlowRuns,
   listFlows,
   putFlow,
+  rerunFlowRun,
   resumeFlowRun,
   startFlowRun,
 } from '../flows/service.ts'
@@ -115,5 +117,11 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
     '/flow-runs/:id/resume',
     { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers, body: FlowResumeInput } },
     (r, reply) => mutateIdempotent(db, r, reply, (ctx) => resumeFlowRun(ctx, r.params.key, r.params.id, r.body)),
+  )
+
+  app.post(
+    '/flow-runs/:id/rerun',
+    { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers, body: FlowRerunInput } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => rerunFlowRun(ctx, r.params.key, r.params.id, r.body)),
   )
 }

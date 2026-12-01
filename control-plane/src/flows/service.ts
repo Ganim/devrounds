@@ -8,7 +8,7 @@ import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '
 import { isUuid } from '../runs/view.ts'
 import { validate } from '../validate.ts'
 import { type AskSchema, askType, type FlowDocument, findFlowIssue, flowSha, inputNames } from './document.ts'
-import { edge, endFlowRun, flowEvent, lockFlowRun, proceed } from './engine.ts'
+import { edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 
@@ -45,6 +45,8 @@ export type FlowNodeRunView = {
   node: string
   kind: FlowNodeKind
   visit: number
+  // The rerun that made it (0 before any rerun).
+  rerun: number
   // Null while the node waits.
   outcome: string | null
   data: Record<string, unknown>
@@ -67,6 +69,8 @@ export type FlowRunView = {
   input: Record<string, string>
   startedAt: Date
   endedAt: Date | null
+  // A person's reruns of it so far.
+  reruns: number
   // Oldest first; the open one (if any) is last.
   nodes: FlowNodeRunView[]
   // Visits per node, for the graph.
@@ -257,7 +261,7 @@ export async function startFlowRun(
       run: id,
       source_key: sourceKey,
     })
-    await proceed(trx, fr, doc.start, { outcome: null, data: {} })
+    await proceed(trx, fr, doc.start, { outcome: null, data: {} }, { prev: null })
     return loadFlowRunView(trx, project.id, id)
   })
 }
@@ -362,7 +366,75 @@ export async function resumeFlowRun(
       .where('id', '=', park.id)
       .execute()
     await flowEvent(trx, fr, ctx.actor.id, 'flow_run_resume', { flow: fr.flow_key, run: id, node: park.node })
-    await proceed(trx, fr, target, { outcome: 'resumed', data: answer })
+    await proceed(trx, fr, target, { outcome: 'resumed', data: answer }, { prev: park.id })
+    return loadFlowRunView(trx, project.id, id)
+  })
+}
+
+/** The body of `POST /flow-runs/:id/rerun`: the node to run again from, and why (the plan event's reason). */
+export const FlowRerunInput = Type.Object(
+  {
+    from: Type.String({ minLength: 1, maxLength: 64 }),
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+  },
+  { additionalProperties: false },
+)
+
+export type FlowRerunInput = Static<typeof FlowRerunInput>
+
+/**
+ * Reruns ended flow run `id` from node `i.from`, on the flow version the run started on (never a later one); human
+ * members only (DR453). The node is entered again with what its last visit was entered with (the outcome and data of
+ * the node run before it, engine.ts entryOf), so the nodes before it are not run again: a failed ship reruns without
+ * repeating the work. Only a parked or cancelled run reruns, from a node it reached (or its start), and every job
+ * type the document runs must still exist (DR201), as at a start; anything else is DR318. The run is running again,
+ * so the live-run lock applies (DR314). The node runs so far stay as the run's journal; the new ones carry the rerun
+ * number, and max_visits counts only those. The rerun is a plan event of the task, with the reason given.
+ */
+export async function rerunFlowRun(
+  ctx: Ctx,
+  projectKey: string,
+  id: string,
+  i: FlowRerunInput,
+): Promise<FlowRunView> {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: 'rerun a flow run' })
+  validate(FlowRerunInput, i)
+  if (!isUuid(id)) fail('DR201', { kind: 'flow run', key: id })
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const fr = await lockFlowRun(trx, id)
+    if (!fr || fr.project_id !== project.id) return fail('DR201', { kind: 'flow run', key: id })
+    const refuse = (reason: string) => fail('DR318', { run: id, node: i.from, reason })
+    if (fr.state !== 'parked' && fr.state !== 'cancelled') {
+      refuse(`it is ${fr.state}; only a parked or cancelled run reruns`)
+    }
+    const flow = await trx.selectFrom('flows').select('version').where('id', '=', fr.flow_id).executeTakeFirstOrThrow()
+    if (!Object.hasOwn(fr.document.nodes, i.from)) {
+      fail('DR101', { path: '/from', reason: `names no node of ${fr.flow_key} version ${flow.version}` })
+    }
+    const entry = (await entryOf(trx, fr, i.from)) ?? refuse('the run never reached it')
+    for (const node of Object.values(fr.document.nodes)) {
+      if (node.kind === 'job') await findJobType(trx, project.id, node.job_type)
+    }
+    const source = await trx.selectFrom('flow_runs').select('source_key').where('id', '=', id).executeTakeFirstOrThrow()
+    await requireFreeSource(trx, project.id, fr.flow_key, source.source_key)
+    const { reruns } = await trx
+      .updateTable('flow_runs')
+      .set((eb) => ({ state: 'running', reason: null, ended_at: null, reruns: eb('reruns', '+', 1) }))
+      .where('id', '=', id)
+      .returning('reruns')
+      .executeTakeFirstOrThrow()
+    fr.state = 'running'
+    fr.reruns = reruns
+    await flowEvent(
+      trx,
+      fr,
+      ctx.actor.id,
+      'flow_run_rerun',
+      { flow: fr.flow_key, version: flow.version, run: id, node: i.from, rerun: reruns },
+      i.reason ?? null,
+    )
+    await proceed(trx, fr, i.from, entry.last, { prev: entry.prev })
     return loadFlowRunView(trx, project.id, id)
   })
 }
@@ -384,6 +456,7 @@ const runColumns = [
   'r.input',
   'r.started_at',
   'r.ended_at',
+  'r.reruns',
 ] as const
 
 function flowRuns(trx: Trx, projectId: string) {
@@ -407,6 +480,7 @@ const summaryOf = (r: RunRow) => ({
   reason: r.reason,
   startedAt: r.started_at,
   endedAt: r.ended_at,
+  reruns: r.reruns,
 })
 
 async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise<FlowRunView> {
@@ -429,6 +503,7 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
       'n.node',
       'n.kind',
       'n.visit',
+      'n.rerun',
       'n.outcome',
       'n.data',
       'n.job_id',
@@ -450,6 +525,7 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
       node: n.node,
       kind: n.kind,
       visit: n.visit,
+      rerun: n.rerun,
       outcome: n.outcome,
       data: n.data as Record<string, unknown>,
       job: n.job_id,

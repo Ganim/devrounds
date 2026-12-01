@@ -592,7 +592,9 @@ function flowRunResult(r: FlowRunJson): Result {
           : `devrounds flow show ${id}`
         : r.state === 'parked' && waiting?.kind === 'park'
           ? `devrounds flow resume ${id} --answer <json object>`
-          : 'devrounds plan show',
+          : r.state === 'parked' || r.state === 'cancelled'
+            ? `devrounds flow rerun ${id} --from <node>`
+            : 'devrounds plan show',
   }
 }
 
@@ -2634,6 +2636,22 @@ export const COMMANDS: Spec[] = [
       }
       const r = await api.send<FlowRunJson>('POST', path('flow-runs', arg(inv, 0, '<run>'), 'resume'), { answer })
       return flowRunResult(r)
+    },
+  },
+  {
+    path: ['flow', 'rerun'],
+    usage:
+      'flow rerun <run> --from <node> [--reason <text>]   human members: run a parked or cancelled run again from a ' +
+      'node it reached, on the version it started on; the nodes before it are not run again',
+    args: 1,
+    options: { from: str, reason: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const body = {
+        from: text(inv, 'from') ?? fail('DR101', { path: '--from', reason: 'is required' }),
+        reason: text(inv, 'reason'),
+      }
+      return flowRunResult(await api.send<FlowRunJson>('POST', path('flow-runs', arg(inv, 0, '<run>'), 'rerun'), body))
     },
   },
   {

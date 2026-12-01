@@ -42,6 +42,7 @@ import { webhooks } from './0040_webhooks.ts'
 import { managedSecrets } from './0041_managed_secrets.ts'
 import { sessions } from './0042_sessions.ts'
 import { pullRequestView } from './0043_pull_request_view.ts'
+import { flowRerun } from './0044_flow_rerun.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -92,5 +93,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0041_managed_secrets': managedSecrets(options),
     '0042_sessions': sessions(options),
     '0043_pull_request_view': pullRequestView,
+    '0044_flow_rerun': flowRerun,
   }
 }

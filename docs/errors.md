@@ -242,6 +242,14 @@ Session {session} cannot open another child session: {reason}.
 
 The parent's job type limits its children (`terminal.children`). Close a child with `devrounds session close <id>`, or ask a human member to change the job type.
 
+## DR318
+
+Flow run {run} cannot rerun from {node}: {reason}.
+
+### Fix
+
+A rerun goes on from a node a parked or cancelled run already reached (or its start), on the version it started on. Read the run with `devrounds flow show {run}`; cancel a running run with `devrounds flow cancel {run}` first.
+
 ## DR320
 
 Secret {name} expired at {at}.

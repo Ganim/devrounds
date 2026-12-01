@@ -3,7 +3,7 @@ import type { ColumnType, Generated, Selectable } from 'kysely'
 // Mirrors migrations/0001_core.ts, 0004_machines.ts, 0005_runs.ts, 0006_log_segments.ts, 0008_runs_orphaned_at.ts,
 // 0009_runs_trace_span_id.ts, 0010_queues.ts, 0011_claim_run.ts, 0014_schedules.ts, 0018_job_env.ts, 0019_placement.ts,
 // 0020_result_cache.ts, 0021_gates.ts, 0022_task_source_key.ts, 0024_convention_sets.ts, 0025_convention_checks.ts,
-// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts and 0043_pull_request_view.ts (0002,
+// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts and 0044_flow_rerun.ts (0002,
 // 0003, 0007, 0023, 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
@@ -357,6 +357,8 @@ export interface FlowRunsTable {
   created_by: string
   started_at: Timestamp
   ended_at: NullableTimestamp
+  // A person's reruns of the run (0043).
+  reruns: Generated<number>
 }
 
 export interface FlowNodeRunsTable {
@@ -373,6 +375,9 @@ export interface FlowNodeRunsTable {
   data: OptionalJson
   started_at: Timestamp
   ended_at: NullableTimestamp
+  // The rerun that made it, and the node run whose outcome entered it (0043).
+  rerun: Generated<number>
+  prev_id: string | null
 }
 
 export type ConventionSetState = 'proposed' | 'active' | 'superseded' | 'rejected' | 'withdrawn'

@@ -29,15 +29,32 @@ export type FlowRunRow = {
   state: FlowRunState
   input: Record<string, string>
   document: FlowDocument
+  // How many times a person reran it (flows/service.ts rerunFlowRun); each node run carries the rerun that made it.
+  reruns: number
 }
 
-type Last = { outcome: string | null; data: Record<string, unknown> }
+export type Last = { outcome: string | null; data: Record<string, unknown> }
+
+// Where a node is entered from: the node run whose outcome led to it (null for the start). Kept on the new node run
+// as prev_id, so a rerun finds what a node was entered with.
+export type At = { prev: string | null }
 
 /** The flow run `id` locked for no key update, with its document and task key; undefined when there is none. */
 export async function lockFlowRun(trx: Trx, id: string, opts: { skipLocked?: boolean } = {}) {
   let query = trx
     .selectFrom('flow_runs')
-    .select(['id', 'tenant_id', 'project_id', 'flow_id', 'flow_key', 'task_id', 'created_by', 'state', 'input'])
+    .select([
+      'id',
+      'tenant_id',
+      'project_id',
+      'flow_id',
+      'flow_key',
+      'task_id',
+      'created_by',
+      'state',
+      'input',
+      'reruns',
+    ])
     .where('id', '=', id)
     .forNoKeyUpdate()
   if (opts.skipLocked) query = query.skipLocked()
@@ -62,7 +79,7 @@ export async function flowEvent(
   trx: Trx,
   fr: Pick<FlowRunRow, 'tenant_id' | 'project_id' | 'task_id'>,
   actorId: string,
-  kind: 'flow_run_start' | 'flow_run_end' | 'flow_run_resume',
+  kind: 'flow_run_start' | 'flow_run_end' | 'flow_run_resume' | 'flow_run_rerun',
   data: object,
   reason: string | null = null,
 ): Promise<void> {
@@ -97,12 +114,18 @@ export async function endFlowRun(
   await flowEvent(trx, fr, actorId, 'flow_run_end', { flow: fr.flow_key, run: fr.id, state }, reason)
 }
 
-// The visits of `node` so far and the run's node runs so far (the next seq is one more).
-async function countsOf(trx: Trx, flowRunId: string, node: string): Promise<{ visits: number; seq: number }> {
-  const { rows } = await sql<{ visits: string; total: string }>`
-    select count(*) filter (where node = ${node}) as visits, count(*) as total
-    from flow_node_runs where flow_run_id = ${flowRunId}`.execute(trx)
-  return { visits: Number(rows[0].visits), seq: Number(rows[0].total) + 1 }
+// The visits of `node` in the run's current rerun (what max_visits bounds: a rerun is a person's decision, so the
+// bound starts again), the visit number it takes next (over the whole run, unique per node) and the next seq.
+async function countsOf(
+  trx: Trx,
+  fr: FlowRunRow,
+  node: string,
+): Promise<{ visits: number; visit: number; seq: number }> {
+  const { rows } = await sql<{ visits: string; last: number | null; total: string }>`
+    select count(*) filter (where node = ${node} and rerun = ${fr.reruns}) as visits,
+      max(visit) filter (where node = ${node}) as last, count(*) as total
+    from flow_node_runs where flow_run_id = ${fr.id}`.execute(trx)
+  return { visits: Number(rows[0].visits), visit: (rows[0].last ?? 0) + 1, seq: Number(rows[0].total) + 1 }
 }
 
 // Queues the node's job (and its first run) as a job of the run's task, as `run start` would.
@@ -139,27 +162,79 @@ export function edge(node: FlowNode, label: string): string | undefined {
 }
 
 /**
+ * What node `node` of flow run `fr` was entered with at its last visit: the outcome and data of the node run before
+ * it (a park's is `resumed` with the answer, as resume passed it) and that node run's id. The start node, never
+ * visited or entered first, is entered with nothing; another node the run never reached gives undefined.
+ */
+export async function entryOf(
+  trx: Trx,
+  fr: FlowRunRow,
+  node: string,
+): Promise<{ last: Last; prev: string | null } | undefined> {
+  const start = { last: { outcome: null, data: {} }, prev: null }
+  const visit = await trx
+    .selectFrom('flow_node_runs')
+    .select(['prev_id', 'seq'])
+    .where('flow_run_id', '=', fr.id)
+    .where('node', '=', node)
+    .orderBy('seq', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  if (!visit) return node === fr.document.start ? start : undefined
+  const before = trx
+    .selectFrom('flow_node_runs')
+    .select(['id', 'kind', 'outcome', 'data'])
+    .where('flow_run_id', '=', fr.id)
+  const prev =
+    visit.prev_id !== null
+      ? await before.where('id', '=', visit.prev_id).executeTakeFirst()
+      : // Rows written before 0043 have no prev_id; a run then had one path, so the row before entered it.
+        node !== fr.document.start
+        ? await before.where('seq', '=', visit.seq - 1).executeTakeFirst()
+        : undefined
+  if (!prev) return start
+  const data = prev.data as Record<string, unknown>
+  if (prev.kind === 'park') {
+    return { last: { outcome: 'resumed', data: (data.answer as Record<string, unknown>) ?? {} }, prev: prev.id }
+  }
+  return { last: { outcome: prev.outcome, data }, prev: prev.id }
+}
+
+/**
  * Enters node `nodeId` of running flow run `fr` (locked by the caller), `last` being the result of the node before
  * it, and passes nodes until one waits or the run ends. A node entered once more than its max_visits parks the run;
  * so does a label with no edge, and a job node whose job cannot be queued (its job type gone, a queue that refuses
  * it): the run stops for a person with the reason, and whatever moved it (a run event) still commits.
  */
-export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: Last): Promise<void> {
+export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: Last, at: At): Promise<void> {
   let id = nodeId
   let result = last
+  let prev = at.prev
   for (let step = 0; step < MAX_STEPS; step++) {
     const node = fr.document.nodes[id]
-    const { visits, seq } = await countsOf(trx, fr.id, id)
+    const { visits, visit, seq } = await countsOf(trx, fr, id)
     const maxVisits = 'max_visits' in node ? node.max_visits : undefined
     if (maxVisits !== undefined && visits >= maxVisits) {
       return endFlowRun(trx, fr, 'parked', `node ${id} reached max_visits ${maxVisits}`)
     }
-    const row = { tenant_id: fr.tenant_id, flow_run_id: fr.id, node: id, kind: node.kind, visit: visits + 1, seq }
-    const ended = (outcome: string, data: object = {}) =>
-      trx
+    const row = {
+      tenant_id: fr.tenant_id,
+      flow_run_id: fr.id,
+      node: id,
+      kind: node.kind,
+      visit,
+      seq,
+      rerun: fr.reruns,
+      prev_id: prev,
+    }
+    const ended = async (outcome: string, data: object = {}) => {
+      const done = await trx
         .insertInto('flow_node_runs')
         .values({ ...row, outcome, data: JSON.stringify(data), ended_at: sql<Date>`now()` })
-        .execute()
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      return done.id
+    }
     switch (node.kind) {
       case 'job': {
         let jobId: string
@@ -193,7 +268,7 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         return endFlowRun(trx, fr, 'done', null)
       case 'branch': {
         const label = branchLabel(node, result, fr.input)
-        await ended(label, result.data)
+        prev = await ended(label, result.data)
         result = { outcome: label, data: result.data }
         const target = edge(node, label)
         if (target === undefined) return endFlowRun(trx, fr, 'parked', `node ${id} has no edge for outcome ${label}`)
@@ -221,7 +296,7 @@ async function leave(
   if (target === undefined) {
     return endFlowRun(trx, fr, 'parked', `node ${nodeRun.node} has no edge for outcome ${outcome}`)
   }
-  return proceed(trx, fr, target, { outcome, data })
+  return proceed(trx, fr, target, { outcome, data }, { prev: nodeRun.id })
 }
 
 /**
