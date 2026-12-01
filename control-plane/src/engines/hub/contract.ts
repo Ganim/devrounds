@@ -44,7 +44,8 @@ export type HttpRequest = {
   body?: unknown
 }
 
-export type HttpAnswer = { status: number; body: unknown }
+// retryAfterS: the answer's Retry-After in seconds, when it gave one (a rate limit says how long to wait).
+export type HttpAnswer = { status: number; body: unknown; retryAfterS?: number }
 
 /** What a tool reaches the world through. Everything a call does outside the control plane goes through here. */
 export type HubIo = {

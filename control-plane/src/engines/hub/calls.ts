@@ -152,7 +152,7 @@ export async function callTool(
   return attempt.result
 }
 
-type AuditRow = {
+export type AuditRow = {
   provider: string | null
   tool: string
   risk: Database['hub_calls']['risk']
@@ -169,7 +169,15 @@ function outcomeOf(row: AuditRow): HubCallOutcome {
   return row.requests.length === 0 && !row.error.code.startsWith('DR5') ? 'refused' : 'error'
 }
 
-async function audit(db: Kysely<Database>, caller: HubCaller, row: AuditRow): Promise<void> {
+/**
+ * Writes one hub_calls row. Also the audit of a member's write from the web outside the hub's tools (the messaging
+ * engine's send, edit, react), so every write a provider makes for the tenant reads in one place.
+ */
+export async function audit(
+  db: Kysely<Database>,
+  caller: Pick<HubCaller, 'tenantId' | 'runId' | 'taskId' | 'memberId' | 'machineId'>,
+  row: AuditRow,
+): Promise<void> {
   await withTenant(db, caller.tenantId, (trx) =>
     trx
       .insertInto('hub_calls')

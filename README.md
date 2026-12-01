@@ -428,6 +428,21 @@ devrounds provider set speech/cloudflare-ai --config account_id=<id> [--config p
 devrounds secret grant anthropic-api-key --provider anthropic-api   # polish; skipped while not granted
 ```
 
+The Messages screen (`#/messages`) is the team's chat workspace in the app: channels and direct messages, a
+conversation, its threads, and the unread feed. Every member reads it. Only human members send, edit their own
+messages, react, forward (a link to the message, with an optional comment) and mark a conversation read, and each of
+those writes is recorded in the hub's call log. The provider is engine `messaging`
+(`control-plane/src/engines/messaging/contract.ts`). `slack` uses one user token (`xoxp-`) shared by the tenant, so
+every member reads and writes as that user. It needs the read scopes `channels:read groups:read im:read mpim:read
+channels:history groups:history im:history mpim:history users:read search:read` and the write scopes `chat:write
+reactions:write channels:write groups:write im:write mpim:write`. Messages are fetched on request and refreshed by
+polling, never pushed. Until the token is granted, the screen says so:
+
+```
+devrounds secret set slack-token --from-stdin     # the Slack user token (xoxp-)
+devrounds secret grant slack-token --provider slack
+```
+
 ## Conventions
 
 A project's conventions are a versioned document of rules and facts (`control-plane/src/conventions/file.ts`). Any

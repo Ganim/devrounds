@@ -208,6 +208,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['flow', 'kind', 'task'],
   },
+  DR323: {
+    text: 'Provider {provider} is rate limited; it asks to wait {seconds} s.',
+    hint: 'Send the request again after {seconds} s. The web view slows its polling down by itself.',
+    httpStatus: 429,
+    keys: ['provider', 'seconds'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',
@@ -309,6 +315,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: "Send it with a human member token, or from the session's parent run (its DEVROUNDS_HUB_TOKEN). Any member may watch the session.",
     httpStatus: 403,
     keys: ['action'],
+  },
+  DR457: {
+    text: 'Message {message} in {conversation} was not written by the account the messaging credential belongs to.',
+    hint: 'Only your own messages can be edited; reply or react to this one instead.',
+    httpStatus: 403,
+    keys: ['message', 'conversation'],
   },
   DR501: {
     text: 'Internal error.',

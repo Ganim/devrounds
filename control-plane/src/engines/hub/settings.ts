@@ -7,13 +7,14 @@ import {
   type ConfigurableProvider,
   findConfigurable,
   listHubProviders,
+  listMessagingProviders,
   listSpeechProviders,
   listWebhookRelays,
 } from '../registry.ts'
 import type { HubProvider, ToolView } from './contract.ts'
 import { checkBaseUrl } from './http.ts'
 
-// A tenant's settings per hub provider, webhook relay and speech provider (providers table, migrations/0036_hub.ts): enabled, and a config of names and
+// A tenant's settings per hub, speech and messaging provider and webhook relay (providers table, migrations/0036_hub.ts): enabled, and a config of names and
 // addresses checked against the provider's configSchema. No row is the provider enabled with its defaults. Only a
 // human changes them (DR453): `url` decides where the provider sends the tenant's credential.
 
@@ -64,7 +65,12 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
   return run(ctx, async (trx) => {
     const projectId = opts.project === undefined ? null : (await findProject(trx, opts.project)).id
     const views: ProviderView[] = []
-    for (const provider of [...listHubProviders(), ...listWebhookRelays(), ...listSpeechProviders()]) {
+    for (const provider of [
+      ...listHubProviders(),
+      ...listWebhookRelays(),
+      ...listSpeechProviders(),
+      ...listMessagingProviders(),
+    ]) {
       const { manifest } = provider
       const settings = await providerSettings(trx, provider)
       const secrets = manifest.secrets.map((secret) => secret.name)

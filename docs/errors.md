@@ -274,6 +274,14 @@ Flow {flow} requires a {kind} link and task {task} has none.
 
 Run the flow on the task of the issue (`devrounds task from-issue --kind {kind} --ref <ref> --title <text>` opens or names it), or link this one with `devrounds link add {task} --kind {kind} --ref <ref>`, then start the flow again.
 
+## DR323
+
+Provider {provider} is rate limited; it asks to wait {seconds} s.
+
+### Fix
+
+Send the request again after {seconds} s. The web view slows its polling down by itself.
+
 ## DR350
 
 Machine {machine} is not connected.
@@ -409,6 +417,14 @@ Only a human member or the parent run can {action} this session.
 ### Fix
 
 Send it with a human member token, or from the session's parent run (its DEVROUNDS_HUB_TOKEN). Any member may watch the session.
+
+## DR457
+
+Message {message} in {conversation} was not written by the account the messaging credential belongs to.
+
+### Fix
+
+Only your own messages can be edited; reply or react to this one instead.
 
 ## DR501
 

@@ -23,6 +23,7 @@ import { SecretPanel } from '../features/integrations/SecretPanel.tsx'
 import { VaultPage } from '../features/integrations/VaultPage.tsx'
 import { JobsPage } from '../features/jobs/JobsPage.tsx'
 import { MachinesPage } from '../features/machines/MachinesPage.tsx'
+import { MessagesPage } from '../features/messaging/MessagesPage.tsx'
 import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
 import { BoardPage } from '../features/planning/BoardPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
@@ -97,6 +98,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   batch: ({ params }) => <BatchPage batchId={params.id} />,
   schedules: () => <SchedulesPage />,
   metrics: () => <MetricsPage />,
+  messages: ({ query }) => <MessagesPage query={query} />,
   integrations: () => <IntegrationsPage selected={selectedId('integration')} />,
   integration: ({ params }) => <ProviderPanel providerId={params.id} />,
   vault: () => <VaultPage selected={selectedId('secret')} />,

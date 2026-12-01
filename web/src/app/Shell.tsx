@@ -36,6 +36,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   batches: 'layers',
   schedules: 'clock',
   metrics: 'chart-column',
+  messages: 'message-square',
   integrations: 'plug',
   vault: 'key-round',
   hubCalls: 'scroll-text',

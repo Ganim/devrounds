@@ -31,6 +31,7 @@ export type RouteName =
   | 'metrics'
   | 'environments'
   | 'environment'
+  | 'messages'
   | 'integrations'
   | 'integration'
   | 'vault'
@@ -108,6 +109,9 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
     nav: { label: 'Schedules', group: 'operate', phone: 'more' },
   },
   metrics: { pattern: '/metrics', title: 'Metrics', nav: { label: 'Metrics', group: 'operate', phone: 'more' } },
+  // P5-T05: the chat workspace. The open conversation and thread live in the query (`?c=<id>&t=<thread>`), so a
+  // phone shows one pane at a time and Back goes from the thread to the conversation to the list.
+  messages: { pattern: '/messages', title: 'Messages', nav: { label: 'Messages', group: 'connect', phone: 'more' } },
   // The hub and the vault (P5-T21). A provider's id is its manifest id; a secret's is `<environment>:<name>:<project>`
   // and an issue's `<provider>:<identifier>` (features/integrations/integrations.ts).
   integrations: {

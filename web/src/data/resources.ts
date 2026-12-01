@@ -1,10 +1,13 @@
 import { type QueryKey, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import {
+  type ChatMessageJson,
+  type ConversationPageJson,
   type Endpoint,
   endpoints,
   type HubReadJson,
   type LogPageJson,
+  type PostedJson,
   type PrefJson,
   type ProviderJson,
   type QueueJson,
@@ -441,6 +444,127 @@ export function useSpeech() {
       headers: { 'x-devrounds-action': 'speech.polish' },
     })
   return { status: status.data, transcribe, polish }
+}
+
+// Messages (P5-T05). The service has no live stream of its own here, so these poll: the open conversation and thread
+// often, the sidebar and the feed less (cx-env: 5 s and 30 s; the conversation is slower here since every poll reads
+// the vault). Not while the tab is hidden, and every MESSAGING_LIMITED_POLL_MS after a rate limit (DR323), so the
+// service's limit is never hit again by the view itself.
+const CONVERSATION_POLL_MS = 10_000
+const SIDEBAR_POLL_MS = 30_000
+const MESSAGING_LIMITED_POLL_MS = 60_000
+
+function usePolled<N extends keyof Endpoints>(
+  name: N,
+  everyMs: number,
+  params: Record<string, string> = {},
+  enabled = true,
+): Remote<ResponseOf<Endpoints[N]>> & { refresh: () => void } {
+  const result = useQuery({
+    queryKey: queryKeyOf(name, params),
+    queryFn: () => request<ResponseOf<Endpoints[N]>>(urlOf(endpoints[name], params)),
+    enabled,
+    refetchInterval: (query) =>
+      (query.state.error as ApiError | null)?.code === 'DR323' ? MESSAGING_LIMITED_POLL_MS : everyMs,
+    refetchIntervalInBackground: false,
+  })
+  return { data: result.data ?? null, error: result.error as ApiError | null, refresh: () => void result.refetch() }
+}
+
+/** Whether messages are ready for the tenant, and what they lack (refreshed by the vault topic). */
+export const useMessagingStatus = () => useEndpoint('messagingStatus')
+export const useConversations = (enabled: boolean) => usePolled('conversations', SIDEBAR_POLL_MS, {}, enabled)
+export const useMessagingFeed = (enabled: boolean) => usePolled('messagingFeed', SIDEBAR_POLL_MS, {}, enabled)
+export const useChatThread = (id: string, thread: string) =>
+  usePolled('chatThread', CONVERSATION_POLL_MS, { id, thread }, id !== '' && thread !== '')
+
+/**
+ * A conversation: its latest page through the cache (polled), and older pages the reader asked for with `older()`,
+ * kept here, outside the cache, until another conversation opens. `messages` are oldest first.
+ */
+export function useConversation(id: string) {
+  const latest = usePolled('conversation', CONVERSATION_POLL_MS, { id }, id !== '')
+  const [older, setOlder] = useState<{ id: string; messages: ChatMessageJson[]; more: boolean | null }>({
+    id,
+    messages: [],
+    more: null,
+  })
+  const [loading, setLoading] = useState(false)
+  const kept = older.id === id ? older : { id, messages: [], more: null }
+  const newest = latest.data?.messages ?? []
+  // A message that moved from the older pages into the latest one (few new ones arrived) is shown once.
+  const shownNewer = new Set(newest.map((m) => m.id))
+  const messages = [...kept.messages.filter((m) => !shownNewer.has(m.id)), ...newest]
+  const more = kept.more ?? latest.data?.more ?? false
+  const loadOlder = async () => {
+    const first = messages[0]
+    if (!first || loading) return
+    setLoading(true)
+    try {
+      const page = await request<ConversationPageJson>(
+        urlOf(endpoints.conversation, { id }, new URLSearchParams({ before: first.id })),
+      )
+      setOlder({ id, messages: [...page.messages, ...kept.messages], more: page.more })
+    } finally {
+      setLoading(false)
+    }
+  }
+  return { ...latest, messages, more, loadOlder, loadingOlder: loading }
+}
+
+/**
+ * The writes of the Messages screen. Each refreshes what it changed once it settles: the conversation and the thread
+ * it was in, and the sidebar and feed after a read state moved.
+ */
+export function useMessagingActions() {
+  const at = (name: keyof Endpoints) => queryKeyOf(name).slice(0, 2)
+  const touched = [at('conversation'), at('chatThread')]
+  const send = useWrite<{ id: string; text: string; thread?: string }, PostedJson, never>({
+    send: ({ id, text, thread }) =>
+      write(urlOf(endpoints.sendChatMessage, { id }), {
+        method: 'POST',
+        action: 'messaging.send',
+        body: thread === undefined ? { text } : { text, thread },
+      }),
+    refresh: touched,
+  })
+  const edit = useWrite<{ id: string; message: string; text: string }, PostedJson, never>({
+    send: ({ id, message, text }) =>
+      write(urlOf(endpoints.editChatMessage, { id, message }), {
+        method: 'PUT',
+        action: 'messaging.edit',
+        body: { text },
+      }),
+    refresh: touched,
+  })
+  const react = useWrite<{ id: string; message: string; name: string; add: boolean }, { ok: true }, never>({
+    send: ({ id, message, name, add }) =>
+      write(urlOf(endpoints.reactChatMessage, { id, message }), {
+        method: 'POST',
+        action: 'messaging.react',
+        body: { name, add },
+      }),
+    refresh: touched,
+  })
+  const forward = useWrite<{ id: string; message: string; target: string; comment?: string }, PostedJson, never>({
+    send: ({ id, message, target, comment }) =>
+      write(urlOf(endpoints.forwardChatMessage, { id, message }), {
+        method: 'POST',
+        action: 'messaging.forward',
+        body: comment ? { target, comment } : { target },
+      }),
+    refresh: touched,
+  })
+  const mark = useWrite<{ id: string; message: string }, { ok: true }, never>({
+    send: ({ id, message }) =>
+      write(urlOf(endpoints.markConversationRead, { id }), {
+        method: 'POST',
+        action: 'messaging.mark',
+        body: { message },
+      }),
+    refresh: [at('conversations'), at('messagingFeed')],
+  })
+  return { send: send.write, edit: edit.write, react: react.write, forward: forward.write, mark: mark.write }
 }
 
 const fetchRunLogs = (id: string, cursor: number | null) =>

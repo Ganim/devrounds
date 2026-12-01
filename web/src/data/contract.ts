@@ -7,6 +7,13 @@ import type { VersionDiff } from '../../../control-plane/src/conventions/diff-ve
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
 import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
+import type {
+  ConversationList,
+  ConversationPage,
+  MessagingFeed,
+  MessagingStatus,
+  ThreadPage,
+} from '../../../control-plane/src/engines/messaging/service.ts'
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
@@ -130,6 +137,17 @@ export type FlowRunJson = Wire<FlowRunView>
 export type FlowNodeRunJson = FlowRunJson['nodes'][number]
 export type FlowRunSummaryJson = Wire<FlowRunSummary>
 export type OpenedTaskJson = OpenedTask
+// Messages (P5-T05, api/messaging-routes.ts): the chat workspace of the credential in the vault, read and written from
+// the web. The service answers plain JSON (no dates), so these are its own types.
+export type MessagingStatusJson = MessagingStatus
+export type ConversationListJson = ConversationList
+export type ConversationRowJson = ConversationList['conversations'][number]
+export type ConversationPageJson = ConversationPage
+export type ChatMessageJson = ConversationPage['messages'][number]
+export type ThreadPageJson = ThreadPage
+export type MessagingFeedJson = MessagingFeed
+export type FeedItemJson = MessagingFeed['items'][number]
+export type PostedJson = { conversation: string; id: string }
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -234,6 +252,17 @@ export const endpoints = {
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),
   rerunFlowRun: act<FlowRunJson>('/flow-runs/:id/rerun'),
   openWorkTask: act<OpenedTaskJson>('/work-tasks'),
+  // Messages (P5-T05): reads are any member's, writes a human's; the feed is the notification dock's source (P5-T23).
+  messagingStatus: tenant<MessagingStatusJson>('GET', '/api/messaging'),
+  conversations: tenant<ConversationListJson>('GET', '/api/messaging/conversations'),
+  conversation: tenant<ConversationPageJson>('GET', '/api/messaging/conversations/:id'),
+  chatThread: tenant<ThreadPageJson>('GET', '/api/messaging/conversations/:id/threads/:thread'),
+  messagingFeed: tenant<MessagingFeedJson>('GET', '/api/messaging/feed'),
+  sendChatMessage: tenant<PostedJson>('POST', '/api/messaging/conversations/:id/messages'),
+  editChatMessage: tenant<PostedJson>('PUT', '/api/messaging/conversations/:id/messages/:message'),
+  reactChatMessage: tenant<{ ok: true }>('POST', '/api/messaging/conversations/:id/messages/:message/reactions'),
+  forwardChatMessage: tenant<PostedJson>('POST', '/api/messaging/conversations/:id/messages/:message/forward'),
+  markConversationRead: tenant<{ ok: true }>('POST', '/api/messaging/conversations/:id/read'),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),
   signIn: post<unknown>('/api/auth/sign-in/email'),

@@ -1,0 +1,450 @@
+/* The Messages screen (P5-T05): layout and the message rows only; colors are the semantic tokens of ui/tokens.css, so
+   both themes follow. The page fills the main column below its title instead of scrolling with it, so the list, the
+   conversation and the thread each scroll on their own. */
+.msg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: calc(var(--vvh, 100dvh) - var(--tabs, 68px) - 120px - env(safe-area-inset-bottom));
+  min-height: 320px;
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.msg-side,
+.msg-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.msg-side {
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-3);
+}
+.msg-side__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+}
+.msg-side__workspace {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  font-size: var(--text-base);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-side__lists {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+.msg-side__group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.msg-side__title {
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.msg-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  text-decoration: none;
+}
+.msg-row:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.msg-row.is-selected {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.msg-row.is-unread {
+  color: var(--text);
+  font-weight: 650;
+}
+.msg-row__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-dim);
+}
+.msg-row__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-row__count {
+  flex: none;
+  min-width: 20px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.msg-pane__empty {
+  margin: auto;
+  padding: var(--space-8);
+}
+.msg-pane__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-3) var(--space-5);
+  border-bottom: var(--hair) solid var(--border);
+}
+.msg-pane__kind {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--text-dim);
+}
+.msg-pane__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-pane__sub {
+  margin-left: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.msg-pane__open,
+.msg-back {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  margin: calc(var(--space-3) * -1) 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+.msg-pane__open:hover,
+.msg-back:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.msg-pane__open svg,
+.msg-back svg {
+  width: 18px;
+  height: 18px;
+}
+
+.msg-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) 0 var(--space-5);
+}
+.msg-older {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3);
+}
+.msg-day {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-5) var(--space-5) var(--space-2);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.msg-day::before,
+.msg-day::after {
+  content: "";
+  flex: 1;
+  border-top: var(--hair) solid var(--border);
+}
+
+.msg-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5) var(--space-1);
+}
+.msg-item.is-grouped {
+  padding-top: 2px;
+}
+.msg-item:hover,
+.msg-item:focus-within {
+  background: var(--surface-1);
+}
+.msg-item__gutter {
+  display: flex;
+  justify-content: center;
+}
+.msg-item__clock {
+  visibility: hidden;
+  padding-top: 3px;
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+.msg-item:hover .msg-item__clock {
+  visibility: visible;
+}
+.msg-item__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+.msg-item__author {
+  font-weight: 650;
+  font-size: var(--text-md);
+}
+.msg-item__time {
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+.msg-text {
+  color: var(--read);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg-text a {
+  color: var(--link);
+}
+.msg-mention {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--state-info) 16%, transparent);
+  color: var(--link);
+}
+.msg-mention.is-me {
+  background: color-mix(in srgb, var(--state-warn) 22%, transparent);
+  color: var(--text);
+}
+.msg-edited {
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+.msg-files {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.msg-files li::before {
+  content: "📎 ";
+}
+.msg-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.msg-reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 26px;
+  padding: 0 var(--space-3);
+  border: var(--hair) solid var(--border-strong);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.msg-reaction.is-mine {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
+.msg-reaction__count {
+  font-variant-numeric: tabular-nums;
+}
+.msg-replies {
+  margin-top: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.msg-replies:hover {
+  text-decoration: underline;
+}
+
+/* The actions sit over the row's top right on hover; on touch, where nothing hovers, a "…" on the row opens them. */
+.msg-item__tools {
+  position: absolute;
+  top: -12px;
+  right: var(--space-5);
+  display: none;
+  gap: 2px;
+  padding: 2px;
+  border: var(--hair) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+.msg-item:hover .msg-item__tools,
+.msg-item:focus-within .msg-item__tools,
+.msg-item__tools.is-open {
+  display: flex;
+}
+.msg-item__more {
+  display: none;
+}
+@media (hover: none) {
+  .msg-item__more {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-3);
+    display: inline-flex;
+    color: var(--text-dim);
+  }
+  .msg-item__tools {
+    top: var(--space-8);
+    right: var(--space-3);
+    z-index: var(--z-sticky);
+  }
+  /* The tapped "…" keeps focus in the row: on touch only its toggle opens the actions. */
+  .msg-item:focus-within .msg-item__tools:not(.is-open) {
+    display: none;
+  }
+  .msg-item__clock {
+    visibility: visible;
+  }
+}
+.msg-picker {
+  display: grid;
+  grid-template-columns: repeat(4, 36px);
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+.msg-picker__item {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: 20px;
+  cursor: pointer;
+}
+.msg-picker__item:hover,
+.msg-picker__item.is-mine {
+  background: var(--surface-3);
+}
+.msg-edit {
+  display: grid;
+  gap: var(--space-2);
+}
+.msg-edit__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.msg-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+.msg-avatar--sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+.msg-avatar--initials {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface-3));
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.msg-avatar--sm.msg-avatar--initials {
+  font-size: 9px;
+}
+
+.msg-composer {
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  border-top: var(--hair) solid var(--border);
+}
+.msg-quote {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Wide: the list beside the conversation, the thread as a third column when open; Back links are a phone's. */
+@media (min-width: 900px) {
+  .msg {
+    grid-template-columns: 264px minmax(0, 1fr);
+    height: calc(100dvh - 150px);
+    min-height: 420px;
+  }
+  .msg.has-thread {
+    grid-template-columns: 264px minmax(0, 1fr) minmax(300px, 380px);
+  }
+  .msg-side {
+    border-right: var(--hair) solid var(--border);
+  }
+  .msg-pane--thread {
+    border-left: var(--hair) solid var(--border);
+  }
+  .msg-back {
+    display: none;
+  }
+}
+
+/* A phone shows one pane, the one MessagesPage marks in front: the thread when one is open, else the conversation,
+   else the list. Last in the file, so it overrides the panes' own display. */
+@media (max-width: 899px) {
+  .msg-side:not(.is-front),
+  .msg-pane:not(.is-front) {
+    display: none;
+  }
+}

@@ -72,6 +72,7 @@ export function httpFor(
     if (request.body !== undefined) headers['content-type'] = 'application/json'
     let text: string
     let status: number
+    let retryAfterS: number | undefined
     try {
       const response = await fetch(request.url, {
         method: request.method,
@@ -82,6 +83,9 @@ export function httpFor(
       })
       status = response.status
       entry.status = status
+      // Seconds only; the HTTP-date form is rare on APIs and is left out.
+      const retry = Number(response.headers.get('retry-after') ?? Number.NaN)
+      if (Number.isInteger(retry) && retry >= 0) retryAfterS = retry
       text = await readCapped(response)
     } catch (err) {
       const name = (err as Error).name
@@ -95,12 +99,13 @@ export function httpFor(
     } finally {
       entry.ms = Math.round(performance.now() - started)
     }
-    if (text === '') return { status, body: null }
+    const retry = retryAfterS === undefined ? {} : { retryAfterS }
+    if (text === '') return { status, body: null, ...retry }
     try {
-      return { status, body: JSON.parse(text) }
+      return { status, body: JSON.parse(text), ...retry }
     } catch {
       // A non-JSON answer (an HTML error page) is kept as text for the provider's error, never parsed further.
-      return { status, body: text.slice(0, 2000) }
+      return { status, body: text.slice(0, 2000), ...retry }
     }
   }
 }

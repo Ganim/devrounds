@@ -8,6 +8,7 @@ import { githubUserLogin } from '../providers/github/user-token.ts'
 import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { linear } from '../providers/linear/provider.ts'
 import { sentry } from '../providers/sentry/provider.ts'
+import { slackMessaging } from '../providers/slack/messaging.ts'
 import { webhookRelay } from '../providers/webhook-relay/provider.ts'
 import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider } from './agent-runtime/contract.ts'
 import type { UserLoginSource } from './credentials/contract.ts'
@@ -20,6 +21,7 @@ import {
   MACHINE_FAMILIES,
 } from './hub/contract.ts'
 import { checkManifest } from './manifest.ts'
+import { MESSAGING_CONTRACT, MESSAGING_ENGINE, type MessagingProvider } from './messaging/contract.ts'
 import {
   SPEECH_CONTRACT,
   SPEECH_ENGINE,
@@ -193,11 +195,29 @@ export function listSpeechProviders(): SpeechProvider[] {
   return [...speechProviders.values()]
 }
 
-/** What the providers table holds settings for: a hub provider, a webhook relay or a speech provider. */
-export type ConfigurableProvider = HubProvider | WebhookRelay | SpeechProvider
+// Messaging (engines/messaging): the chat workspaces a member reads and writes from the web, in the order the engine
+// prefers them. The same rule as speech: the providers table keys settings by id alone, so the id is nobody else's.
+const MESSAGING_PROVIDERS: MessagingProvider[] = [slackMessaging]
+const messagingProviders = new Map<string, MessagingProvider>()
+
+for (const provider of MESSAGING_PROVIDERS) {
+  const id = checkManifest(provider.manifest, MESSAGING_ENGINE, MESSAGING_CONTRACT).id
+  if (messagingProviders.has(id) || hubProviders.has(id) || webhookRelays.has(id) || speechProviders.has(id)) {
+    fail('DR501', { reason: `provider ${id} is registered twice` })
+  }
+  messagingProviders.set(id, provider)
+}
+
+/** The messaging providers, in preference order. */
+export function listMessagingProviders(): MessagingProvider[] {
+  return [...MESSAGING_PROVIDERS]
+}
+
+/** What the providers table holds settings for: a hub, speech or messaging provider, or a webhook relay. */
+export type ConfigurableProvider = HubProvider | WebhookRelay | SpeechProvider | MessagingProvider
 
 export function findConfigurable(engine: string, id: string): ConfigurableProvider | undefined {
-  const found = hubProviders.get(id) ?? webhookRelays.get(id) ?? speechProviders.get(id)
+  const found = hubProviders.get(id) ?? webhookRelays.get(id) ?? speechProviders.get(id) ?? messagingProviders.get(id)
   return found?.manifest.engine === engine ? found : undefined
 }
 
