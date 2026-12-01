@@ -32,6 +32,9 @@ test('edges, the start, templates, kinds and ask fields are checked with their p
     [doc({ a: { kind: 'finish' } }, 'b'), '/start'],
     [doc({ a: job({}, { cwd: '{{steps.x}}' }) }), '/nodes/a/cwd'],
     [doc({ a: job({}, { args: ['{{task.owner}}'] }) }), '/nodes/a/args/0'],
+    // A title is free text: never in an argv, env or cwd.
+    [doc({ a: job({}, { args: ['{{task.title}}'] }) }), '/nodes/a/args/0'],
+    [doc({ a: job({}, { env: { T: '{{task.title}}' } }) }), '/nodes/a/env/T'],
     [doc({ a: job({}, { args: ['{{task.link.Linear}}'] }) }), '/nodes/a/args/0'],
     [{ ...doc({ a: { kind: 'finish' } }), requires_link: 'a:b' }, '/requires_link'],
     [doc({ a: { kind: 'sleep' } }), '/nodes/a/kind'],
@@ -53,7 +56,7 @@ test('edges, the start, templates, kinds and ask fields are checked with their p
   })
   assert.equal(findFlowIssue(linked), null)
   const task = {
-    ...doc({ a: job({}, { args: ['{{task.link.linear}}', '{{task.key}} {{task.title}}'] }) }),
+    ...doc({ a: job({}, { args: ['{{task.link.linear}}', '{{task.key}}'], input: { title: '{{task.title}}' } }) }),
     requires_link: 'linear',
   }
   assert.equal(findFlowIssue(task), null)

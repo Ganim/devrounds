@@ -283,7 +283,10 @@ test('requires_link refuses an unlinked task before any node runs; task template
     requires_link: 'linear',
     nodes: {
       ...LOOP.nodes,
-      build: { ...(LOOP.nodes.build as JobNode), args: ['--tag', '{{task.link.linear}}', '{{task.key}}: {{task.title}}'] },
+      build: {
+        ...(LOOP.nodes.build as JobNode),
+        args: ['--tag', '{{task.link.linear}}', '{{task.key}}'],
+      },
     },
   }
   await putFlow(s.ctx, projectKey, linked)
@@ -300,14 +303,26 @@ test('requires_link refuses an unlinked task before any node runs; task template
   const runs = await s.t.admin.selectFrom('flow_runs').select('id').where('tenant_id', '=', s.tenant.tenantId).execute()
   assert.deepEqual(runs, [])
 
+  // A ref that is not a plain ref never reaches a job's argv: the start refuses it.
+  const unsafe = await openWorkTask(s.ctx, projectKey, {
+    title: 'Bad',
+    link: { kind: 'linear', ref: 'FLOWS-7 --exec x' },
+  })
+  await assert.rejects(
+    startFlowRun(s.ctx, projectKey, 'linked', { task: unsafe.key, input: INPUT }),
+    failsWith('DR101', { path: '/task' }),
+  )
+
   const opened = await openWorkTask(s.ctx, projectKey, { title: 'Card', link: { kind: 'linear', ref: 'FLOWS-7' } })
   const run = await startFlowRun(s.ctx, projectKey, 'linked', { task: opened.key, input: INPUT })
+  // The snapshot is the run's: what later nodes read does not follow edits to the task.
+  assert.deepEqual([run.input['task.key'], run.input['task.link.linear']], ['T-0002', 'FLOWS-7'])
   const job = await s.t.admin
     .selectFrom('jobs')
     .select('args')
     .where('id', '=', run.nodes[0].job as string)
     .executeTakeFirstOrThrow()
-  assert.deepEqual(job.args, ['--tag', 'FLOWS-7', 'T-0001: Card'])
+  assert.deepEqual(job.args, ['--tag', 'FLOWS-7', 'T-0002'])
   assert.equal(run.sourceKey, 'linear:FLOWS-7')
 })
 

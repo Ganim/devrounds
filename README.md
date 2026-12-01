@@ -51,8 +51,10 @@ task new --title <text>` opens one linked to no issue. `devrounds task from-issu
 <text>` opens the task of an issue of an outside tracker (e.g. `--kind linear --ref FLOWS-123`): source key
 `<kind>:<ref>` and a link of that kind and ref; while it is open the same issue prints `already open T-0001` and writes
 nothing. Flows run on a work task with `devrounds flow run <flow> --task T-0001`. A flow template reads the task as
-`{{task.key}}`, `{{task.title}}` and `{{task.link.<kind>}}` (the start refuses, DR101, a task with none or two links of
-a kind it reads), and a flow document with `requires_link: <kind>` refuses (DR322) a task without such a link before
+`{{task.key}}` and `{{task.link.<kind>}}`, and `{{task.title}}` only in a park reason or a job's prompt input (never a
+cwd, argv or env). The start snapshots those values into the run's input (`task.key`, ...), so editing the task later
+changes nothing for the run, and refuses (DR101) a task with none or two links of a kind it reads, a link ref or task
+key of an unsafe shape, or a title that is not one line of at most 1000 characters. A flow document with `requires_link: <kind>` refuses (DR322) a task without such a link before
 any node runs. `flow run --finding <source key>` still works: when the source key is `<provider>:<ref>` of a hub
 provider (e.g. `linear:FLOWS-123`) the finding links that issue, so `requires_link` holds for it too.
 

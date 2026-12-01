@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { type Static, type TSchema, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 import { canonical } from '../conventions/file.ts'
+import { fail } from '../errors/error.ts'
 import { EnvValues, JobArgs } from '../job-types/file.ts'
 import { LINK_KIND } from '../planning/findings.ts'
 import { type Issue, parseYamlFile } from '../yaml-file.ts'
@@ -14,9 +15,13 @@ import { type Issue, parseYamlFile } from '../yaml-file.ts'
 //
 // Templates: `{{input.<name>}}` in a job's cwd, args, env and input values and in a park's reason, filled from the
 // run's input; a pull_request node's repo and number may also read `{{data.<name>}}`, a field of the node before it
-// (the pull request a ship job reported). The same fields may read the run's task: `{{task.key}}`, `{{task.title}}`
-// and `{{task.link.<kind>}}`, the ref of its link of that kind (an issue of a tracker; the start refuses a task
-// without one, or with two). Nothing else is evaluated: a flow names what it runs, it does not compute it.
+// (the pull request a ship job reported). The same fields may read the run's task: `{{task.key}}` and
+// `{{task.link.<kind>}}`, the ref of its link of that kind (an issue of a tracker; the start refuses a task without
+// one, or with two). `{{task.title}}` is free text a member or an outside tracker wrote, so it is read only where free
+// text is the point: a park's reason and a job's prompt input, never a cwd, an argv or an env. The start snapshots what
+// the document reads of the task into the run's input (taskSnapshot), checked like a webhook's input, so an edit to the
+// task mid-run changes nothing later nodes get. Nothing else is evaluated: a flow names what it runs, it does not
+// compute it.
 //
 // `requires_link: <kind>` makes a start refuse (DR322) a task without a link of that kind, so a flow built around an
 // issue never runs on a task that has none; without it a flow runs on any task.
@@ -276,37 +281,50 @@ export function askType(ask: AskSchema | undefined): TSchema {
 const TEMPLATE = /\{\{\s*([^}]*?)\s*\}\}/g
 const INPUT_REF = /^input\.([A-Za-z0-9_]{1,64})$/
 const DATA_REF = /^data\.([A-Za-z0-9_]{1,64})$/
-const TASK_REF = /^task\.(key|title)$/
+const KEY_REF = /^task\.key$/
+const TITLE_REF = /^task\.title$/
 // The kind as LINK_KIND has it.
 const LINK_REF = /^task\.link\.([a-z][a-z0-9_-]{0,63})$/
+// What a snapshot holds, by the template that reads it (the expression is the input name: `task.key` and so on; a
+// request's input names have no dot, so they never collide). Keys as AGENTS.md has them; a ref as a tracker or a code
+// host writes one; a title of one line, bounded, as a prompt input can take.
+const SAFE_TASK_KEY = /^(?:P\d-T\d{2}|[FT]-\d{4})$/
+const SAFE_LINK_REF = /^[A-Za-z0-9][A-Za-z0-9._#/-]{0,127}$/
+const SAFE_TITLE = /^\P{Cc}{1,1000}$/u
 
 function errorOf(schema: TSchema, value: unknown, prefix: string): Issue | null {
   const first = Value.Errors(schema, value).First()
   return first ? { path: `${prefix}${first.path}` || '/', reason: first.message } : null
 }
 
-type Templated = [path: string, text: string, readsData: boolean]
+type Templated = [path: string, text: string, readsData: boolean, freeText: boolean]
 
-// The strings of a node that hold templates, with their paths and whether they may read the previous node's data.
+// The strings of a node that hold templates, with their paths, whether they may read the previous node's data and
+// whether they take free text (the task's title).
 function templated(id: string, node: FlowNode): Templated[] {
   const at = `/nodes/${id}`
-  if (node.kind === 'park') return [[`${at}/reason`, node.reason, false]]
+  if (node.kind === 'park') return [[`${at}/reason`, node.reason, false, true]]
   // Only these two read data: it comes from what a run reported, so it never reaches a job's argv, env or prompt.
   if (node.kind === 'pull_request') {
     return [
-      [`${at}/repo`, node.repo, true],
-      [`${at}/number`, node.number, true],
+      [`${at}/repo`, node.repo, true, false],
+      [`${at}/number`, node.number, true, false],
     ]
   }
   if (node.kind === 'cleanup') {
-    return [[`${at}/cwd`, node.cwd, false], ...(node.branch ? [[`${at}/branch`, node.branch, false] as Templated] : [])]
+    return [
+      [`${at}/cwd`, node.cwd, false, false],
+      ...(node.branch ? [[`${at}/branch`, node.branch, false, false] as Templated] : []),
+    ]
   }
   if (node.kind !== 'job') return []
   const entries = (field: 'env' | 'input') =>
-    Object.entries(node[field] ?? {}).map(([name, value]): Templated => [`${at}/${field}/${name}`, value, false])
+    Object.entries(node[field] ?? {}).map(
+      ([name, value]): Templated => [`${at}/${field}/${name}`, value, false, field === 'input'],
+    )
   return [
-    [`${at}/cwd`, node.cwd, false],
-    ...(node.args ?? []).map((arg, i): Templated => [`${at}/args/${i}`, arg, false]),
+    [`${at}/cwd`, node.cwd, false, false],
+    ...(node.args ?? []).map((arg, i): Templated => [`${at}/args/${i}`, arg, false, false]),
     ...entries('env'),
     ...entries('input'),
   ]
@@ -475,11 +493,14 @@ export function findFlowIssue(value: unknown): Issue | null {
         firsts.set(first, branch)
       }
     }
-    for (const [path, text, readsData] of templated(id, node)) {
+    for (const [path, text, readsData, freeText] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
-        if (INPUT_REF.test(expr) || TASK_REF.test(expr) || LINK_REF.test(expr)) continue
-        if (readsData && DATA_REF.test(expr)) continue
-        const task = '{{task.key}}, {{task.title}}, {{task.link.<kind>}}'
+        if (INPUT_REF.test(expr) || KEY_REF.test(expr) || LINK_REF.test(expr)) continue
+        if ((readsData && DATA_REF.test(expr)) || (freeText && TITLE_REF.test(expr))) continue
+        if (TITLE_REF.test(expr)) {
+          return { path, reason: 'cannot read {{task.title}}: free text goes only to a park reason or a job input' }
+        }
+        const task = '{{task.key}}, {{task.link.<kind>}}'
         const allowed = readsData ? `{{input.<name>}}, {{data.<name>}}, ${task}` : `{{input.<name>}}, ${task}`
         return { path, reason: `template {{${expr}}} must be ${allowed}` }
       }
@@ -529,39 +550,62 @@ export function inputNames(doc: FlowDocument): Map<string, string> {
   return names
 }
 
-/** The link kinds the document's templates read (`{{task.link.<kind>}}`), each with the first path that reads it. */
-export function linkKinds(doc: FlowDocument): Map<string, string> {
-  const kinds = new Map<string, string>()
+/** What the document reads of the run's task: each template (`task.key`, ...) with the first path that reads it. */
+export function taskReads(doc: FlowDocument): Map<string, string> {
+  const reads = new Map<string, string>()
   for (const [id, node] of Object.entries(doc.nodes).sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const [path, text] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
-        const kind = LINK_REF.exec(expr)?.[1]
-        if (kind !== undefined && !kinds.has(kind)) kinds.set(kind, path)
+        const isTask = KEY_REF.test(expr) || TITLE_REF.test(expr) || LINK_REF.test(expr)
+        if (isTask && !reads.has(expr)) reads.set(expr, path)
       }
     }
   }
-  return kinds
+  return reads
 }
 
-/** What a template reads of the run's task: its key, title and the ref of its link of each kind. */
-export type TaskFields = { key: string; title: string; links: Record<string, string> }
-
-/** What a template is filled from: the run's input and its task. */
-export type TemplateScope = { input: Record<string, string>; task: TaskFields }
+/**
+ * The run input entries of the task values `doc` reads (`task.key`, `task.title`, `task.link.<kind>`), taken once at
+ * the start. A value of an unsafe shape, or a link the task has none or two of, is DR101 at `/task`: it would reach a
+ * job's argv, env or prompt, so it fails the start rather than becoming an empty argument.
+ */
+export function taskSnapshot(
+  doc: FlowDocument,
+  task: { key: string; title: string; links: { kind: string; ref: string }[] },
+): Record<string, string> {
+  const snapshot: Record<string, string> = {}
+  const refuse = (reason: string): never => fail('DR101', { path: '/task', reason })
+  for (const [expr, path] of taskReads(doc)) {
+    const kind = LINK_REF.exec(expr)?.[1]
+    if (kind !== undefined) {
+      const refs = task.links.filter((l) => l.kind === kind).map((l) => l.ref)
+      if (refs.length !== 1) {
+        const has = refs.length === 0 ? `has no ${kind} link` : `has ${refs.length} ${kind} links`
+        refuse(`${task.key} ${has}; ${path} reads {{${expr}}}, which needs one`)
+      }
+      if (!SAFE_LINK_REF.test(refs[0])) refuse(`the ${kind} link of ${task.key} is not a plain ref; ${path} reads it`)
+      snapshot[expr] = refs[0]
+    } else if (KEY_REF.test(expr)) {
+      if (!SAFE_TASK_KEY.test(task.key)) refuse(`${task.key} is not a P, F or T task key; ${path} reads it`)
+      snapshot[expr] = task.key
+    } else {
+      if (!SAFE_TITLE.test(task.title)) refuse(`the title of ${task.key} is not one line of at most 1000 characters`)
+      snapshot[expr] = task.title
+    }
+  }
+  return snapshot
+}
 
 /**
  * `text` with each `{{input.<name>}}` replaced by the input's value (the caller checked every name is set), each
- * `{{task.*}}` by the task's field (empty for a link that is gone; the start checked it was there) and each
- * `{{data.<name>}}` by that field of `data`, empty when it is missing or neither a string nor a number.
+ * `{{task.*}}` by the run's snapshot of it (in the input under that name; empty in a run started before snapshots)
+ * and each `{{data.<name>}}` by that field of `data`, empty when it is missing or neither a string nor a number.
  */
-export function render(text: string, scope: TemplateScope, data: Record<string, unknown> = {}): string {
+export function render(text: string, input: Record<string, string>, data: Record<string, unknown> = {}): string {
   return text.replace(TEMPLATE, (_match, expr: string) => {
     const name = INPUT_REF.exec(expr)?.[1]
-    if (name !== undefined) return scope.input[name] ?? ''
-    const field = TASK_REF.exec(expr)?.[1] as 'key' | 'title' | undefined
-    if (field !== undefined) return scope.task[field]
-    const kind = LINK_REF.exec(expr)?.[1]
-    if (kind !== undefined) return scope.task.links[kind] ?? ''
+    if (name !== undefined) return input[name] ?? ''
+    if (KEY_REF.test(expr) || TITLE_REF.test(expr) || LINK_REF.test(expr)) return input[expr] ?? ''
     const value = data[(DATA_REF.exec(expr) as RegExpExecArray)[1]]
     return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
   })

@@ -15,9 +15,9 @@ import {
   findFlowIssue,
   flowSha,
   inputNames,
-  linkKinds,
+  taskSnapshot,
 } from './document.ts'
-import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed, taskFields } from './engine.ts'
+import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 
@@ -267,20 +267,12 @@ export async function startFlowRunIn(
   }
   const task = await findTask(trx, projectId, i.task)
   // Checked before any node runs: a flow built around an issue would otherwise run its jobs with an empty ref.
-  const { counts } = await taskFields(trx, task.id)
-  if (doc.requires_link !== undefined && !counts[doc.requires_link]) {
+  const fields = await trx.selectFrom('tasks').select('title').where('id', '=', task.id).executeTakeFirstOrThrow()
+  const links = await trx.selectFrom('links').select(['kind', 'ref']).where('task_id', '=', task.id).execute()
+  if (doc.requires_link !== undefined && !links.some((l) => l.kind === doc.requires_link)) {
     fail('DR322', { flow: flowKey, task: task.key, kind: doc.requires_link })
   }
-  for (const [kind, path] of linkKinds(doc)) {
-    const n = counts[kind] ?? 0
-    if (n !== 1) {
-      const has = n === 0 ? `has no ${kind} link` : `has ${n} ${kind} links`
-      fail('DR101', {
-        path: '/task',
-        reason: `${task.key} ${has}; ${path} reads {{task.link.${kind}}}, which needs one`,
-      })
-    }
-  }
+  const snapshot = taskSnapshot(doc, { key: task.key, title: fields.title, links })
   const sourceKey = i.sourceKey ?? task.source_key
   await requireFreeSource(trx, projectId, flowKey, sourceKey)
   const { id } = await trx
@@ -292,7 +284,7 @@ export async function startFlowRunIn(
       flow_key: flowKey,
       task_id: task.id,
       source_key: sourceKey,
-      input: JSON.stringify(input),
+      input: JSON.stringify({ ...input, ...snapshot }),
       created_by: actorId,
     })
     .returning('id')
