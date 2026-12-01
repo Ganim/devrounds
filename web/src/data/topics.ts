@@ -48,7 +48,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   pull: ['pullRequests', 'pullRequest'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
-  vault: ['secrets', 'secretUses', 'providers'],
+  // A secret set or granted, or a provider set, can make voice input ready (speechStatus).
+  vault: ['secrets', 'secretUses', 'providers', 'speechStatus'],
   hub: ['hubCalls', 'secrets', 'secretUses', 'providers'],
 }
 

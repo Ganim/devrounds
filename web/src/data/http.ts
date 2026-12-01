@@ -38,11 +38,13 @@ export async function request<T>(
   url: string,
   init?: { method: Method; body?: unknown; headers?: Record<string, string> },
 ): Promise<T> {
-  const json = init?.body !== undefined
+  // A Blob (a voice recording) goes as is, with the content-type its caller sets; any other body as JSON.
+  const blob = init?.body instanceof Blob ? init.body : undefined
+  const json = init?.body !== undefined && blob === undefined
   const response = await fetch(url, {
     method: init?.method ?? 'GET',
     headers: { ...(json ? { 'content-type': 'application/json' } : {}), ...init?.headers },
-    body: json ? JSON.stringify(init.body) : undefined,
+    body: json ? JSON.stringify(init.body) : blob,
   })
   const body = await response.json().catch(() => null)
   if (!response.ok) {

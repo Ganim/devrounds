@@ -17,6 +17,7 @@ import {
   type SessionInstructionJson,
   type SessionJson,
   type SignedIn,
+  type SpeechTextJson,
 } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
 import { onRunLog, useLiveConnected } from './live.ts'
@@ -409,6 +410,28 @@ export function useHubRead<T>(tool: string, args: Record<string, unknown> | null
     loading: result.isFetching,
     refresh: () => void result.refetch(),
   }
+}
+
+/**
+ * Voice input for the composer (P5-T24): whether each step has a provider ready (refreshed by the vault topic, so a
+ * secret granted elsewhere shows at once), and the two calls. The calls are outside the cache: each is billed by a
+ * provider and its answer belongs to one recording, so nothing retries or keeps them.
+ */
+export function useSpeech() {
+  const status = useEndpoint('speechStatus')
+  const transcribe = (wav: Blob) =>
+    request<SpeechTextJson>(urlOf(endpoints.transcribe), {
+      method: 'POST',
+      body: wav,
+      headers: { 'content-type': 'audio/wav', 'x-devrounds-action': 'speech.transcribe' },
+    })
+  const polish = (text: string) =>
+    request<SpeechTextJson>(urlOf(endpoints.polishTranscript), {
+      method: 'POST',
+      body: { text },
+      headers: { 'x-devrounds-action': 'speech.polish' },
+    })
+  return { status: status.data, transcribe, polish }
 }
 
 const fetchRunLogs = (id: string, cursor: number | null) =>

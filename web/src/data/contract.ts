@@ -7,6 +7,7 @@ import type { VersionDiff } from '../../../control-plane/src/conventions/diff-ve
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
 import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
+import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
@@ -116,6 +117,9 @@ export type SessionDetailJson = Wire<SessionDetail>
 export type SessionInstructionJson = SessionDetailJson['instructions'][number]
 export type SessionJobTypeJson = SessionJobType
 export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
+// Voice input in the composer (P5-T24, api/speech-routes.ts): which provider serves each step, and the two calls.
+export type SpeechStatusJson = SpeechStatus
+export type SpeechTextJson = { text: string; provider: string }
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -191,6 +195,10 @@ export const endpoints = {
   closeSession: act<SessionDetailJson>('/sessions/:id/close'),
   resumeSession: act<SessionJson>('/sessions/:id/resume'),
   machines: get<MachineJson[]>('/api/machines', false),
+  // Voice input (P5-T24): the recording goes up as audio/wav, its text comes back for the composer.
+  speechStatus: tenant<SpeechStatusJson>('GET', '/api/speech'),
+  transcribe: tenant<SpeechTextJson>('POST', '/api/speech/transcribe'),
+  polishTranscript: tenant<SpeechTextJson>('POST', '/api/speech/polish'),
   // The integrations, vault, hub audit and issues pages (P5-T21): the routes of `devrounds provider|secret|hub`.
   providers: tenant<ProviderListJson>('GET', '/api/providers'),
   setProvider: tenant<{ provider: ProviderJson }>('PUT', '/api/providers/:engine/:provider'),

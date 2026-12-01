@@ -32,15 +32,16 @@ import { projectRoutes } from './routes.ts'
 import { runRoutes } from './run-routes.ts'
 import { secretRoutes } from './secret-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
+import { speechRoutes } from './speech-routes.ts'
 import { systemRoutes } from './system-routes.ts'
 import { viewRoutes } from './view-routes.ts'
 import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
 
 declare module 'fastify' {
   interface FastifyRequest {
-    // Set by the member auth hook on every /api/projects, /api/machines, /api/secrets, /api/providers, /api/system and
-    // the session routes (a run's hub token there acts as an agent member, api/session-routes.ts), and every
-    // member /api/hub route; null elsewhere.
+    // Set by the member auth hook on every /api/projects, /api/machines, /api/secrets, /api/providers, /api/speech,
+    // /api/system and the session routes (a run's hub token there acts as an agent member, api/session-routes.ts),
+    // and every member /api/hub route; null elsewhere.
     owner: TokenOwner | null
   }
   interface FastifyInstance {
@@ -164,6 +165,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
   app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault })
   app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
+  app.register(speechRoutes, { prefix: '/api/speech', db: opts.db, vault })
   app.register(webhookRoutes, { prefix: '/api', db: opts.db, vault })
   app.register(projectWebhookRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })

@@ -413,6 +413,21 @@ devrounds session attach <id> --tab      # on the run's machine: a Windows Termi
 devrounds session list | show <id> | close <id> | resume <id>
 ```
 
+The session composer has a mic. The browser records and converts the note to a 16 kHz mono WAV (at most 5 minutes).
+The control plane then transcribes it (`POST /api/speech/transcribe`) and, when a polisher is ready, cleans it up
+(`POST /api/speech/polish`). Both calls use vault values server-side. The text lands in the draft for review and is
+never sent on its own. Only human members dictate. The providers are engine `speech`
+(`control-plane/src/engines/speech/contract.ts`): `cloudflare-ai` transcribes with Workers AI Whisper, and
+`anthropic-api` polishes with a small Claude model, reading the same `anthropic-api-key` as the runtime. Until
+transcription is set up, the mic says so:
+
+```
+devrounds secret set cloudflare-ai-token --from-stdin     # a Cloudflare API token with Workers AI access
+devrounds secret grant cloudflare-ai-token --provider cloudflare-ai
+devrounds provider set speech/cloudflare-ai --config account_id=<id> [--config prompt="worktree, PR, rebase"]
+devrounds secret grant anthropic-api-key --provider anthropic-api   # polish; skipped while not granted
+```
+
 ## Conventions
 
 A project's conventions are a versioned document of rules and facts (`control-plane/src/conventions/file.ts`). Any

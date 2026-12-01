@@ -1,6 +1,8 @@
 import { fail } from '../errors/error.ts'
 import { anthropicApi } from '../providers/anthropic-api/provider.ts'
+import { anthropicPolish } from '../providers/anthropic-api/speech.ts'
 import { claudeCode } from '../providers/claude-code/provider.ts'
+import { cloudflareAiSpeech } from '../providers/cloudflare-ai/speech.ts'
 import { github } from '../providers/github/provider.ts'
 import { githubUserLogin } from '../providers/github/user-token.ts'
 import { githubWebhooks } from '../providers/github/webhooks.ts'
@@ -18,6 +20,13 @@ import {
   MACHINE_FAMILIES,
 } from './hub/contract.ts'
 import { checkManifest } from './manifest.ts'
+import {
+  SPEECH_CONTRACT,
+  SPEECH_ENGINE,
+  SPEECH_STEPS,
+  type SpeechProvider,
+  type SpeechStep,
+} from './speech/contract.ts'
 import { WEBHOOKS_CONTRACT, WEBHOOKS_ENGINE, type WebhookRelay, type WebhookSource } from './webhooks/contract.ts'
 
 // Every provider this build ships, registered here and nowhere else (P4 design §2.B 14): an engine asks the registry
@@ -154,11 +163,41 @@ export function findWebhookSource(id: string): WebhookSource | undefined {
   return webhookSources.get(id)
 }
 
-/** What the providers table holds settings for: a hub provider or a webhook relay. */
-export type ConfigurableProvider = HubProvider | WebhookRelay
+// Speech (engines/speech): the transcribers and polishers of voice input, in the order the engine prefers them. The
+// providers table keys settings by id alone, so an id here may not be a hub provider's or a relay's. `anthropic-api`
+// is also an agent runtime: the same vendor and the same granted secret, but a runtime has no providers row, so the
+// row of that id is the speech one.
+const SPEECH_PROVIDERS: SpeechProvider[] = [cloudflareAiSpeech, anthropicPolish]
+const speechProviders = new Map<string, SpeechProvider>()
+
+for (const provider of SPEECH_PROVIDERS) {
+  const manifest = checkManifest(provider.manifest, SPEECH_ENGINE, SPEECH_CONTRACT)
+  const id = manifest.id
+  if (speechProviders.has(id) || hubProviders.has(id) || webhookRelays.has(id)) {
+    fail('DR501', { reason: `provider ${id} is registered twice` })
+  }
+  for (const step of SPEECH_STEPS) {
+    if (manifest.capabilities.includes(step) !== (typeof provider[step] === 'function')) {
+      fail('DR501', { reason: `speech provider ${id}: capability ${step} and its function must come together` })
+    }
+  }
+  speechProviders.set(id, provider)
+}
+
+/** The speech providers serving `step`, in preference order. */
+export function speechProvidersFor(step: SpeechStep): SpeechProvider[] {
+  return SPEECH_PROVIDERS.filter((provider) => provider.manifest.capabilities.includes(step))
+}
+
+export function listSpeechProviders(): SpeechProvider[] {
+  return [...speechProviders.values()]
+}
+
+/** What the providers table holds settings for: a hub provider, a webhook relay or a speech provider. */
+export type ConfigurableProvider = HubProvider | WebhookRelay | SpeechProvider
 
 export function findConfigurable(engine: string, id: string): ConfigurableProvider | undefined {
-  const found = hubProviders.get(id) ?? webhookRelays.get(id)
+  const found = hubProviders.get(id) ?? webhookRelays.get(id) ?? speechProviders.get(id)
   return found?.manifest.engine === engine ? found : undefined
 }
 

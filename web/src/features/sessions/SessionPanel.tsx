@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useId, useState } from 'react'
+import { type KeyboardEvent, useId, useRef, useState } from 'react'
 import type { SessionDetailJson, SessionJobTypeJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import {
@@ -7,6 +7,7 @@ import {
   useSessionAction,
   useSessionJobTypes,
   useSessions,
+  useSpeech,
 } from '../../data/resources.ts'
 import { shortId } from '../../lib/format.ts'
 import { runTone } from '../../lib/tones.ts'
@@ -19,6 +20,7 @@ import {
   ComposerShell,
   comboOptionId,
   EmptyState,
+  IconButton,
   KeyValues,
   Loading,
   Mono,
@@ -40,6 +42,8 @@ import {
   slashQuery,
   stateOf,
 } from './sessions.ts'
+import { useVoice } from './useVoice.ts'
+import { VoiceBar } from './VoiceBar.tsx'
 import './sessions.css'
 
 // Drafts per session for this page load (cx-env keeps a draft per session): switching sessions keeps what was typed.
@@ -280,6 +284,8 @@ function Composer({
 }) {
   const listId = useId()
   const toast = useToast()
+  const speech = useSpeech()
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const [text, setTextState] = useState(drafts.get(s.id) ?? '')
   const [active, setActive] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -325,10 +331,51 @@ function Composer({
     }
   }
 
+  // A dictated note is appended to the draft it was recorded for (a blank line apart, as cx-env does) and the field is
+  // focused for review: it is never sent from here.
+  const insertDictation = (sessionId: string, dictated: string) => {
+    const join = (draft: string) => (draft.trim() === '' ? dictated : `${draft.replace(/\s+$/, '')}\n\n${dictated}`)
+    if (sessionId !== s.id) {
+      drafts.set(sessionId, join(drafts.get(sessionId) ?? ''))
+      return
+    }
+    setText(join(text))
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+    })
+  }
+  const voice = useVoice({ target: s.id, polishReady: speech.status?.polish.ready ?? false, onText: insertDictation })
+  const recording = voice.state.phase === 'recording'
+  const busy = voice.state.phase === 'transcribing' || voice.state.phase === 'polishing'
+  const onMic = () => {
+    if (recording) return voice.stop()
+    const stt = speech.status?.transcribe
+    if (stt && !stt.ready) {
+      toast({ text: `Voice input is not configured: ${stt.reason ?? 'no transcription provider'}.`, tone: 'warn' })
+      return
+    }
+    void voice.start()
+  }
+
   if (ended) return <Text muted>This session has ended; open a new one to go on.</Text>
   return (
     <div className="session-composer">
       <ComposerShell
+        inputRef={inputRef}
+        status={<VoiceBar voice={voice} />}
+        tools={
+          <IconButton
+            icon={recording ? 'square' : 'mic'}
+            label={recording ? 'Stop recording' : 'Dictate'}
+            className={recording ? 'session-mic--live' : undefined}
+            aria-pressed={recording}
+            disabled={busy}
+            onClick={onMic}
+          />
+        }
         label={kind === 'answer' ? 'Answer' : 'Instruction'}
         value={text}
         onChange={setText}

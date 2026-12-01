@@ -25,6 +25,73 @@
   padding: var(--space-3) 0 var(--space-4);
   background: var(--panel);
 }
+/* The voice recorder's line above the field, and the mic while it records (tokens only, so both themes follow). */
+.session-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  border: var(--hair) solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.session-voice--recording {
+  border-color: color-mix(in srgb, var(--state-danger) 45%, transparent);
+}
+.session-voice--error {
+  border-color: color-mix(in srgb, var(--state-warn) 50%, transparent);
+  color: var(--text);
+}
+.session-voice__text {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.session-voice__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--state-danger);
+  animation: session-voice-pulse 1.2s var(--ease) infinite alternate;
+}
+.session-voice__clock {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.session-voice__meter {
+  width: 56px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+  overflow: hidden;
+}
+.session-voice__meter > span {
+  display: block;
+  height: 100%;
+  background: var(--state-danger);
+  transform-origin: left;
+  transition: transform var(--dur-fast) linear;
+}
+.session-mic--live {
+  color: var(--state-danger);
+  border-color: color-mix(in srgb, var(--state-danger) 45%, transparent);
+}
+@keyframes session-voice-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-voice__dot {
+    animation: none;
+  }
+  .session-voice__meter > span {
+    transition: none;
+  }
+}
 .session-links {
   display: flex;
   flex-wrap: wrap;
