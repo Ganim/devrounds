@@ -306,6 +306,14 @@ Flow {flow} is at version {latest}, not {base}, the version this change was plan
 
 Someone saved the flow since: reload it (`devrounds flow list` shows the latest version), look at what changed, then plan and apply again.
 
+## DR326
+
+Plan version {version} of {task} takes no answers: {reason}.
+
+### Fix
+
+Answer the newest version, once, and only while it has questions: `devrounds triage show {task}` prints it. The triager reads the answers in its next turn and writes a new version.
+
 ## DR350
 
 Machine {machine} is not connected.

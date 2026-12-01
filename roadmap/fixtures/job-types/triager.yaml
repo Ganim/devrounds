@@ -1,0 +1,49 @@
+# A generic triager (P5-T29): one turn of triage on a task, run by the `triage` flow (roadmap/fixtures/flows/
+# triage.yaml). It reads the task, its kind, attachments, earlier plan versions and a person's answers with `devrounds
+# triage show`, looks at the repository it runs in, then writes the next plan version with its open questions through
+# `devrounds triage plan`, and reports `planned`. Each answer a person sends on the work board starts the next turn, so
+# the conversation lives in DevRounds, never in a resumed session. Promote (a person's) accepts the newest plan and
+# starts task-to-pr. DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent member's token) and DEVROUNDS_PROJECT are user variables
+# on the machine. Store it with
+#   devrounds job-type set roadmap/fixtures/job-types/triager.yaml
+key: triager
+agent:
+  runtime: claude-code
+  model: sonnet
+  permission_mode: auto
+  prompt: |
+    You triage DevRounds task {{input.task}}. You plan; you never change code, open branches or pull requests.
+
+    1. Run `devrounds triage show {{input.task}} --all`. It prints the task, its kind, its links, its description, its
+       attachments (`devrounds triage attachment {{input.task}} <id> --out <file>` saves one to read), and every plan
+       version with its questions and a person's answers, newest first.
+    2. Read the code in this repository that the task touches, enough to plan it.
+    3. Write the next plan version: what to change and where, how to verify it, and the risks. Ask only what you
+       cannot find out yourself, at most a few short questions, none when the plan is clear:
+         devrounds triage plan {{input.task}} --body-file <plan.md> --question "<text>" --question "<text>"
+       Answers to an earlier version are in step 1: fold them in, never ask the same thing twice.
+    4. Report the turn: devrounds run result --json '{"label":"planned","data":{}}'
+       When the task cannot be planned (it is not software work, or it duplicates another task), still write a plan
+       that says why, then report the same label.
+  result:
+    kind: reported
+    done: [planned]
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    HOME,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    CLAUDE_CONFIG_DIR,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+  ]
+stall_s: 900
+timeout_s: 3600

@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { type Static, type TSchema, Type } from '@sinclair/typebox'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { Kysely } from 'kysely'
-import type { Database } from '../db/schema.ts'
+import type { Database, ItemKind } from '../db/schema.ts'
 import { findHubProvider } from '../engines/registry.ts'
 import { fail } from '../errors/error.ts'
 import { getBalance } from '../planning/balance.ts'
@@ -29,6 +29,7 @@ import {
   reopenPhase,
   transition,
 } from '../planning/service.ts'
+import { ITEM_KINDS } from '../planning/triage.ts'
 import { getPlan, listEvents } from '../planning/view.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -239,10 +240,18 @@ export const projectRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> 
           description: Type.Optional(Type.String()),
           criteria: Type.Optional(Type.Array(Text)),
           link: Type.Optional(object({ kind: Type.String({ pattern: LINK_KIND }), ref: Key })),
+          // What the item is (planning/triage.ts), set on a new task only.
+          itemKind: Type.Optional(Type.Union(ITEM_KINDS.map((k) => Type.Literal(k)))),
         }),
       },
     },
-    (request, reply) => mutate(request, reply, (ctx) => openWorkTask(ctx, request.params.key, request.body)),
+    (request, reply) =>
+      mutate(request, reply, (ctx) =>
+        openWorkTask(ctx, request.params.key, {
+          ...request.body,
+          itemKind: request.body.itemKind as ItemKind | undefined,
+        }),
+      ),
   )
 
   // `null` clears phaseKey, assigneeName or estimateHours; an omitted field stays as it is.

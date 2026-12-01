@@ -38,6 +38,7 @@ import { secretRoutes } from './secret-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { speechRoutes } from './speech-routes.ts'
 import { systemRoutes } from './system-routes.ts'
+import { triageRoutes } from './triage-routes.ts'
 import { viewRoutes } from './view-routes.ts'
 import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
 
@@ -156,6 +157,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(jobRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(gateRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
   app.register(flowRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
+  app.register(triageRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(conventionRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(viewRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(reportRoutes, { prefix: '/api/projects/:key', db: opts.db })

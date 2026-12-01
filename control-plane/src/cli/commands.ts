@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { type ParseArgsOptionsConfig, parseArgs } from 'node:util'
 import type { TSchema } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
@@ -156,6 +156,8 @@ export const DEFAULT_TIMEOUT_MS = 30_000
 type Api = {
   get<T>(path: string, query?: Record<string, string | undefined>): Promise<T>
   getText(path: string): Promise<string>
+  // A binary answer as it came (an attachment).
+  getBytes(path: string): Promise<Buffer>
   // Every mutation sends a random Idempotency-Key, one per invocation: running the command again is a new request.
   // A timeout or dropped connection is retried once with the same key, so the server replays instead of applying twice;
   // `retry: false` is for routes exempt from Idempotency-Key, where a second send could apply twice.
@@ -237,6 +239,9 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
     },
     async getText(path) {
       return (await call(path, { method: 'GET' })).text()
+    },
+    async getBytes(path) {
+      return Buffer.from(await (await call(path, { method: 'GET' })).arrayBuffer())
     },
     async send(method, path, body, contentType = 'application/json', options = {}) {
       const headers: Record<string, string> = { 'idempotency-key': randomUUID() }
@@ -395,7 +400,8 @@ function workTask(verb: 'new' | 'from-issue', usage: string): Spec {
     path: ['task', verb],
     usage,
     args: 0,
-    options: { title: str, description: str, criterion: many, ...(issue && { kind: str, ref: str }) },
+    // --item-kind (bug, idea, ...) because --kind is the issue link's kind.
+    options: { title: str, description: str, criterion: many, 'item-kind': str, ...(issue && { kind: str, ref: str }) },
     run: async (inv, connect) => {
       const api = await connect()
       const link = issue
@@ -409,6 +415,7 @@ function workTask(verb: 'new' | 'from-issue', usage: string): Spec {
         description: text(inv, 'description'),
         criteria: list(inv, 'criterion'),
         link,
+        itemKind: text(inv, 'item-kind'),
       })
       const of = link ? fmt` (${link.kind} ${link.ref})` : ''
       // An already open task may be started already, so only a new one points at `task start`.
@@ -624,6 +631,250 @@ function flowNodeLine(n: NonNullable<FlowRunJson['nodes']>[number]): string {
   const branch = n.branch ? fmt` · branch ${n.branch}` : ''
   return fmt`${n.node}#${n.visit} ${n.kind} ${n.outcome ?? 'waiting'}${branch}${run}${wake}${ask}`
 }
+
+// `devrounds triage ...` (planning/triage.ts): what the triager agent reads and writes, and a person's answers and
+// promotion from a terminal. The views as the server answers them, dates as ISO strings.
+type TriagePlanJson = {
+  version: number
+  body: string
+  questions: string[]
+  answers: string[] | null
+  writtenBy: string
+  writtenByKind: string
+  createdAt: string
+  answeredBy: string | null
+  acceptedBy: string | null
+}
+type TriageItemJson = {
+  task: string
+  itemKind: string | null
+  triageFlow: boolean
+  plans: TriagePlanJson[]
+  attachments: { id: string; name: string; mediaType: string; size: number; createdBy: string }[]
+  run: { id: string; state: string; reason: string | null } | null
+}
+
+// Free text (a plan, a question, an answer) indented under its heading, so no line of it can read as `next:` or a code.
+const indented = (text: string) => text.split(/\r?\n/).map((line) => `    ${line}`)
+
+function planLines(p: TriagePlanJson): string[] {
+  const state = p.acceptedBy
+    ? fmt` · accepted by ${p.acceptedBy}`
+    : p.answeredBy
+      ? fmt` · answered by ${p.answeredBy}`
+      : ''
+  const lines = [
+    fmt`plan v${p.version} by ${p.writtenBy} (${p.writtenByKind}) at ${p.createdAt}${state}`,
+    ...indented(p.body),
+  ]
+  p.questions.forEach((q, i) => {
+    lines.push(fmt`question ${i + 1}:`, ...indented(q))
+    const answer = p.answers?.[i]
+    if (answer !== undefined) lines.push(fmt`answer ${i + 1}:`, ...indented(answer))
+  })
+  return lines
+}
+
+// The media type `triage attach` sends when --media-type is not given: the few kinds people drop on an item.
+const MEDIA_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.txt': 'text/plain',
+  '.log': 'text/plain',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.pdf': 'application/pdf',
+}
+const mediaTypeOf = (file: string) => MEDIA_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
+
+const triageCommands: Spec[] = [
+  {
+    path: ['triage', 'show'],
+    usage:
+      'triage show <task> [--all]   the task, its kind, its newest plan with questions and answers (--all: every\n' +
+      '      version), its attachments and its newest triage run; what a triager agent reads before it writes a plan',
+    args: 1,
+    pages: true,
+    options: { all: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<task>')
+      const plan = await api.get<PlanView>('/plan')
+      const task = [...plan.phases.flatMap((p) => p.tasks), ...plan.unphased].find((t) => t.key === key)
+      const item = await api.get<TriageItemJson>(path('tasks', key, 'triage'))
+      const plans = inv.values.all === true ? item.plans : item.plans.slice(0, 1)
+      const run = item.run
+      const body = [
+        fmt`${item.task} ${task?.title} · ${task?.state} · kind ${item.itemKind ?? 'none'}`,
+        ...(task?.links ?? []).map((l) => fmt`link ${l.kind} ${l.ref}`),
+        ...(task?.description ? ['description:', ...indented(task.description)] : []),
+        ...item.attachments.map(
+          (a) => fmt`attachment ${a.id} ${a.name} · ${a.mediaType} · ${a.size} bytes · by ${a.createdBy}`,
+        ),
+        run ? fmt`triage run ${run.id} ${run.state}${run.reason ? fmt` · ${run.reason}` : ''}` : 'no triage run',
+        ...(plans.length === 0 ? ['no plan yet'] : plans.flatMap(planLines)),
+      ]
+      const newest = item.plans[0]
+      const waiting = newest !== undefined && newest.questions.length > 0 && newest.answers === null
+      return {
+        failures: [],
+        body,
+        next:
+          newest === undefined
+            ? `devrounds triage plan ${shellArg(key)} --body-file <plan.md> [--question <text>]...`
+            : waiting
+              ? `devrounds triage answer ${shellArg(key)} --version ${newest.version} --answer <text>...`
+              : `devrounds triage promote ${shellArg(key)}`,
+      }
+    },
+  },
+  {
+    path: ['triage', 'plan'],
+    usage:
+      'triage plan <task> (--body <text> | --body-file <path>) [--question <text>]...\n' +
+      '      writes the next version of the task plan with your open questions (at most 20); a person answers them on\n' +
+      '      the work board or with triage answer, and the next triage run reads the answers',
+    args: 1,
+    options: { body: str, 'body-file': str, question: many },
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<task>')
+      const file = text(inv, 'body-file')
+      if ((file === undefined) === (text(inv, 'body') === undefined)) {
+        fail('DR101', { path: '--body', reason: 'give exactly one of --body or --body-file' })
+      }
+      const body = file === undefined ? (text(inv, 'body') as string) : await readFile(file, 'utf8')
+      const api = await connect()
+      const p = await api.send<TriagePlanJson>('POST', path('tasks', key, 'plans'), {
+        body,
+        questions: list(inv, 'question'),
+      })
+      return {
+        failures: [],
+        body: [fmt`plan v${p.version} of ${key} written with ${p.questions.length} questions`],
+        next: `devrounds triage show ${shellArg(key)}`,
+      }
+    },
+  },
+  {
+    path: ['triage', 'answer'],
+    usage:
+      'triage answer <task> --version <n> --answer <text>... [--input <name=value>]...\n' +
+      '      human members only: one --answer per question of plan version <n> (the newest), in order; starts the next\n' +
+      '      triage run with the input of the previous one unless --input is given',
+    args: 1,
+    options: { version: str, answer: many, input: many },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<task>')
+      const version = integer(inv, 'version', 1) ?? fail('DR101', { path: '--version', reason: 'is required' })
+      const r = await api.send<{ plan: TriagePlanJson; run: FlowRunJson | null }>(
+        'POST',
+        path('tasks', key, 'plans', String(version), 'answers'),
+        { answers: list(inv, 'answer') ?? [], input: pairs(inv, 'input') },
+      )
+      return {
+        failures: [],
+        body: [
+          fmt`plan v${r.plan.version} of ${key} answered`,
+          r.run ? flowRunLine(r.run) : 'no triage flow in this project: the answers are kept, no triager runs',
+        ],
+        next: r.run ? `devrounds flow show ${shellArg(r.run.id)}` : `devrounds triage show ${shellArg(key)}`,
+      }
+    },
+  },
+  {
+    path: ['triage', 'promote'],
+    usage:
+      'triage promote <task> [--flow <key>] [--input <name=value>]... [--link-kind <kind> --link-ref <ref>]\n' +
+      '      human members only: accepts the newest plan and starts the delivery flow (task-to-pr by default) with the\n' +
+      '      input of the newest triage run unless --input is given; a flow with requires_link needs the task linked\n' +
+      '      (--link-kind and --link-ref add the link first)',
+    args: 1,
+    options: { flow: str, input: many, 'link-kind': str, 'link-ref': str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<task>')
+      const kind = text(inv, 'link-kind')
+      const ref = text(inv, 'link-ref')
+      if ((kind === undefined) !== (ref === undefined)) {
+        fail('DR101', { path: '--link-ref', reason: 'give --link-kind and --link-ref together' })
+      }
+      const r = await api.send<{ plan: TriagePlanJson | null; run: FlowRunJson }>(
+        'POST',
+        path('tasks', key, 'promote'),
+        { flow: text(inv, 'flow'), input: pairs(inv, 'input'), link: kind === undefined ? undefined : { kind, ref } },
+      )
+      const started = flowRunResult(r.run)
+      return {
+        ...started,
+        body: [r.plan ? fmt`plan v${r.plan.version} accepted` : 'no plan to accept', ...started.body],
+      }
+    },
+  },
+  {
+    path: ['triage', 'kind'],
+    usage: 'triage kind <task> <bug|idea|feature|chore|question|none>   sets what the item is',
+    args: 2,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<task>')
+      const kind = arg(inv, 1, '<kind>')
+      const r = await api.send<{ itemKind: string | null }>('POST', path('tasks', key, 'item-kind'), {
+        itemKind: kind === 'none' ? null : kind,
+      })
+      return {
+        failures: [],
+        body: [fmt`${key} kind ${r.itemKind ?? 'none'}`],
+        next: `devrounds triage show ${shellArg(key)}`,
+      }
+    },
+  },
+  {
+    path: ['triage', 'attach'],
+    usage: 'triage attach <task> <file> [--media-type <type>]   stores a file on the task (at most 5 MiB, 20 per task)',
+    args: 2,
+    options: { 'media-type': str },
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<task>')
+      const file = arg(inv, 1, '<file>')
+      const content = await readFile(file)
+      const api = await connect()
+      const a = await api.send<{ id: string; name: string; size: number }>('POST', path('tasks', key, 'attachments'), {
+        name: basename(file),
+        mediaType: text(inv, 'media-type') ?? mediaTypeOf(file),
+        content: content.toString('base64'),
+      })
+      return {
+        failures: [],
+        body: [fmt`attachment ${a.id} ${a.name} (${a.size} bytes) on ${key}`],
+        next: `devrounds triage show ${shellArg(key)}`,
+      }
+    },
+  },
+  {
+    path: ['triage', 'attachment'],
+    usage: 'triage attachment <task> <id> --out <path>   writes one attachment of the task to <path>',
+    args: 2,
+    options: { out: str },
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<task>')
+      const id = arg(inv, 1, '<id>')
+      const out = text(inv, 'out') ?? fail('DR101', { path: '--out', reason: 'is required' })
+      const api = await connect()
+      const bytes = await api.getBytes(path('tasks', key, 'attachments', id))
+      await writeFile(out, bytes)
+      return {
+        failures: [],
+        body: [fmt`wrote ${bytes.length} bytes to ${out}`],
+        next: `devrounds triage show ${shellArg(key)}`,
+      }
+    },
+  },
+]
 
 function flowRunResult(r: FlowRunJson): Result {
   const id = shellArg(r.id)
@@ -1597,6 +1848,7 @@ function repoLine(r: RepoView): string {
 }
 
 export const COMMANDS: Spec[] = [
+  ...triageCommands,
   {
     path: ['login'],
     usage: 'login --url <url> --token <token> --project <key>   save ~/.devrounds/config.json',
@@ -1822,12 +2074,14 @@ export const COMMANDS: Spec[] = [
   },
   workTask(
     'new',
-    'task new --title <text> [--description <text>] [--criterion <text>]...\n' +
-      '      opens a T- work task linked to no issue (link one later with link add)',
+    'task new --title <text> [--description <text>] [--criterion <text>]... [--item-kind <kind>]\n' +
+      '      opens a T- work task linked to no issue (link one later with link add); --item-kind: bug, idea, feature,\n' +
+      '      chore or question',
   ),
   workTask(
     'from-issue',
     'task from-issue --kind <kind> --ref <ref> --title <text> [--description <text>] [--criterion <text>]...\n' +
+      '      [--item-kind <kind>]\n' +
       '      opens the T- work task of an issue of a tracker (e.g. --kind linear --ref FLOWS-123), linked to it,\n' +
       '      or names the open task of that issue; run flows on it with flow run <flow> --task T-NNNN',
   ),

@@ -58,6 +58,20 @@ key of an unsafe shape, or a title that is not one line of at most 1000 characte
 any node runs. `flow run --finding <source key>` still works: when the source key is `<provider>:<ref>` of a hub
 provider (e.g. `linear:FLOWS-123`) the finding links that issue, so `requires_link` holds for it too.
 
+Triage (P5-T29) is where a work task waits before delivery. `task new|from-issue --item-kind <bug|idea|feature|chore|
+question>` (or `devrounds triage kind <task> <kind>`) says what it is; `triage attach <task> <file>` stores a file on
+it (at most 5 MiB, 20 per task; `triage attachment <task> <id> --out <path>` saves one). A triager agent writes the
+task's plan with its open questions, `devrounds triage plan <task> --body-file <plan.md> --question <text>...`, each
+call a new version; `triage show <task> [--all]` prints the task, its files and its plan versions with the answers.
+A person answers the newest version once (`triage answer <task> --version <n> --answer <text>...`, human members
+only; DR326 for an older, answered or question-free version), and the answer starts the project's `triage` flow on
+the task again with the input of the turn before, so the next turn reads the answers (DR314 while a turn still runs).
+`triage promote <task> [--link-kind <kind> --link-ref <ref>]` (human only) accepts the newest plan and starts
+task-to-pr (`--flow` for another) in one write; a flow with `requires_link` refuses an unlinked task (DR322), and
+`--link-*` link it first. The work board shows the kind and plan state on triage cards, and the plan, questions,
+answers, files and promote in the card's modal. A generic triager job type and triage flow are in
+`roadmap/fixtures/job-types/triager.yaml` and `roadmap/fixtures/flows/triage.yaml`.
+
 The web view at http://127.0.0.1:4992/ signs in with that email and password (Better Auth, schema `auth`). A session
 cookie writes only from the page itself: a write needs the `x-devrounds-action` header and, when the browser sends
 them, the server's own `Origin` and `Sec-Fetch-Site: same-origin`; anything else is DR402. The CLI and agents use a

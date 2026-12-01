@@ -2,7 +2,8 @@ import { type FormEvent, useState } from 'react'
 import type { ApiError } from '../../data/http.ts'
 import { useMemberPref } from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
-import { Button, Field, Input, Text, Toggle, useToast } from '../../ui/index.ts'
+import { Button, Field, Input, Select, Text, Textarea, useToast } from '../../ui/index.ts'
+import { ITEM_KINDS, TRIAGE_FLOW } from './work.ts'
 
 /** The server's words for a refused write: code, text and hint, as the CLI prints them. */
 export const refusal = (err: unknown): string => {
@@ -14,7 +15,7 @@ export const refusal = (err: unknown): string => {
 // into every start, and they follow the member to every device.
 const INPUT_PREF = 'work.input'
 
-function useFlowInput(names: string[]) {
+export function useFlowInput(names: string[]) {
   const saved = useMemberPref<Record<string, string>>(INPUT_PREF, {})
   const [typed, setTyped] = useState<Record<string, string>>({})
   const inputValue = (name: string) => typed[name] ?? saved.value[name] ?? ''
@@ -92,36 +93,50 @@ export function StartForm({
   )
 }
 
+type Then = 'triage' | 'start' | 'none'
+
 /**
- * Dispatch from an issue (cx-env's "play" on a Linear card): opens the issue's T- task (`devrounds task from-issue`;
- * the open one when the issue already has one) or an unlinked one, then starts the flow on it unless told not to.
+ * Dispatch (cx-env's "play" on a Linear card, and an idea dropped in triage): opens the issue's T- task (`devrounds
+ * task from-issue`; the open one when the issue already has one) or an unlinked one with its kind and description,
+ * then asks the triager (the project's triage flow, P5-T29), starts the delivery flow, or leaves it in triage.
+ * `triageInputs` is null when the project has no triage flow.
  */
 export function DispatchForm({
   flow,
   inputs,
+  triageInputs,
   linkKind,
   onOpened,
 }: {
   flow: string
   inputs: string[]
+  triageInputs: string[] | null
   linkKind: string
   onOpened: (task: string) => void
 }) {
   const { openTask, start } = useWorkWrites()
   const toast = useToast()
-  const input = useFlowInput(inputs)
+  const [then, setThen] = useState<Then>(triageInputs ? 'triage' : 'start')
+  const input = useFlowInput(then === 'start' ? inputs : then === 'triage' ? (triageInputs ?? []) : [])
   const [kind, setKind] = useState(linkKind)
   const [ref, setRef] = useState('')
   const [title, setTitle] = useState('')
-  const [startNow, setStartNow] = useState(true)
+  const [description, setDescription] = useState('')
+  const [itemKind, setItemKind] = useState('')
   const pending = openTask.pending || start.pending
+  const runFlow = then === 'triage' ? TRIAGE_FLOW : flow
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const link = ref.trim() === '' ? undefined : { kind: kind.trim(), ref: ref.trim() }
     let key: string
     try {
-      const opened = await openTask.write({ title: title.trim(), ...(link ? { link } : {}) })
+      const opened = await openTask.write({
+        title: title.trim(),
+        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(itemKind ? { itemKind } : {}),
+        ...(link ? { link } : {}),
+      })
       key = opened.key
       toast({
         text: opened.created ? `Opened ${key}.` : `${key} is already open for ${link?.kind} ${link?.ref}.`,
@@ -131,11 +146,11 @@ export function DispatchForm({
       toast({ text: refusal(err), tone: 'danger' })
       return
     }
-    if (startNow) {
+    if (then !== 'none') {
       try {
-        await start.write({ flow, task: key, input: input.values })
+        await start.write({ flow: runFlow, task: key, input: input.values })
         input.remember(input.values)
-        toast({ text: `${flow} started for ${key}.`, tone: 'ok' })
+        toast({ text: `${runFlow} started for ${key}.`, tone: 'ok' })
       } catch (err) {
         toast({ text: `${key} opened, not started: ${refusal(err)}`, tone: 'danger' })
       }
@@ -164,16 +179,51 @@ export function DispatchForm({
       <Field label="Title">
         {({ id }) => <Input id={id} value={title} onChange={(e) => setTitle(e.target.value)} />}
       </Field>
-      <Toggle label={`Start ${flow} now`} checked={startNow} onChange={setStartNow} />
-      {startNow ? input.fields : null}
+      <Field label="Kind">
+        {({ id }) => (
+          <Select
+            id={id}
+            value={itemKind}
+            onChange={(e) => setItemKind(e.target.value)}
+            options={[{ value: '', label: '(not set)' }, ...ITEM_KINDS.map((k) => ({ value: k, label: k }))]}
+          />
+        )}
+      </Field>
+      <Field label="Description" hint="What the triager and the agent that delivers it read first.">
+        {({ id, describedBy }) => (
+          <Textarea
+            id={id}
+            aria-describedby={describedBy}
+            rows={3}
+            maxLength={10000}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Then">
+        {({ id }) => (
+          <Select
+            id={id}
+            value={then}
+            onChange={(e) => setThen(e.target.value as Then)}
+            options={[
+              ...(triageInputs ? [{ value: 'triage', label: 'Ask the triager for a plan' }] : []),
+              { value: 'start', label: `Start ${flow} now` },
+              { value: 'none', label: 'Leave it in triage' },
+            ]}
+          />
+        )}
+      </Field>
+      {input.fields}
       <div className="work-actions">
         <Button
           type="submit"
           variant="primary"
-          icon={startNow ? 'play' : 'plus'}
-          disabled={title.trim() === '' || (startNow && !input.ready) || pending}
+          icon={then === 'none' ? 'plus' : 'play'}
+          disabled={title.trim() === '' || !input.ready || pending}
         >
-          {startNow ? 'Open and start' : 'Open task'}
+          {then === 'triage' ? 'Open and ask' : then === 'start' ? 'Open and start' : 'Open task'}
         </Button>
       </div>
     </form>

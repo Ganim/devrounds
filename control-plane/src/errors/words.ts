@@ -232,6 +232,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['flow', 'base', 'latest'],
   },
+  DR326: {
+    text: 'Plan version {version} of {task} takes no answers: {reason}.',
+    hint: 'Answer the newest version, once, and only while it has questions: `devrounds triage show {task}` prints it. The triager reads the answers in its next turn and writes a new version.',
+    httpStatus: 409,
+    keys: ['task', 'version', 'reason'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

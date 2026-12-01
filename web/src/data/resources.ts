@@ -119,6 +119,9 @@ export const useFlowVersions = (flow: string) => useEndpoint('flowVersions', { f
 export const useFlowRunsOf = (flow: string) =>
   useEndpoint('flowRuns', {}, new URLSearchParams({ flow, limit: String(FLOW_RUNS_LIMIT) }))
 export const useFlowCatalog = () => useEndpoint('flowCatalog')
+// Triage (P5-T29): each triaged task's kind, plan state and triage run for the board's cards; one task's whole thread.
+export const useTriageBoard = () => useEndpoint('triageBoard')
+export const useTriageItem = (task: string) => useEndpoint('triageItem', { task })
 
 // Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
 // verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.

@@ -8,6 +8,7 @@ import {
   useRunLog,
   useSession,
   useTaskFlowRuns,
+  useTriageItem,
 } from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
 import { lastReportText, stateOf } from '../../lib/sessions.ts'
@@ -34,6 +35,7 @@ import {
   Time,
   useToast,
 } from '../../ui/index.ts'
+import { TriageColumns, TriageFacts } from './TriagePanel.tsx'
 import { refusal, StartForm } from './WorkForms.tsx'
 import {
   ciOf,
@@ -61,12 +63,18 @@ export function BoardTaskDialog({
   inputs,
   flows,
   pr,
+  doc,
+  triageInputs,
   onClose,
 }: {
   taskKey: string
   task: TaskView | null
   flow: string
+  /** The board flow's latest document: promote asks for the issue its requires_link wants. */
+  doc: FlowDocumentJson | null
   inputs: string[]
+  /** The triage flow's run input; null when the project has none (TriagePanel). */
+  triageInputs: string[] | null
   /** The board's flows (the flow and its pull request flow): the task's runs of other flows are not shown. */
   flows: string[]
   pr: PullRequestJson | null
@@ -75,6 +83,7 @@ export function BoardTaskDialog({
   const [picked, setPicked] = useState<string | null>(null)
   // The task's own runs (newest first), read when the modal opens: the board holds only each task's newest.
   const read = useTaskFlowRuns(taskKey)
+  const triage = useTriageItem(taskKey)
   const runs = (read.data ?? []).filter((r) => flows.includes(r.flow))
   const shown = runs.find((r) => r.id === picked) ?? runs[0] ?? null
   const runPicker =
@@ -118,9 +127,20 @@ export function BoardTaskDialog({
           <h3 className="work-col__title">Task</h3>
           {task ? <TaskFacts task={task} /> : <Text muted>Not found in this project's plan.</Text>}
           <TaskArtifacts taskKey={taskKey} />
+          {task ? <TriageFacts task={task.key} item={triage.data} /> : null}
         </section>
         {shown ? (
           <RunColumns key={shown.id} runId={shown.id} picker={runPicker} pr={pr} start={start} />
+        ) : task && triage.data ? (
+          // Not delivered yet: the triager's plan and questions, and promote in place of a bare start.
+          <TriageColumns
+            task={task}
+            item={triage.data}
+            flow={flow}
+            doc={doc}
+            inputs={inputs}
+            triageInputs={triageInputs}
+          />
         ) : (
           <>
             <section className="work-col" aria-label="Progress">

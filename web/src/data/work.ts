@@ -1,4 +1,11 @@
-import { endpoints, type FlowRunJson, type OpenedTaskJson } from './contract.ts'
+import {
+  type AnsweredJson,
+  type AttachmentJson,
+  endpoints,
+  type FlowRunJson,
+  type OpenedTaskJson,
+  type PromotedJson,
+} from './contract.ts'
 import { urlOf, write } from './http.ts'
 import { queryKeyOf } from './query.tsx'
 import { useWrite } from './resources.ts'
@@ -16,10 +23,16 @@ const refreshed = () => [
   queryKeyOf('flowBoard').slice(0, 2),
   queryKeyOf('flowRuns').slice(0, 2),
   queryKeyOf('flowRun').slice(0, 2),
+  queryKeyOf('triageBoard').slice(0, 2),
+  queryKeyOf('triageItem').slice(0, 2),
 ]
 
 export function useWorkWrites() {
-  const openTask = useWrite<{ title: string; link?: IssueLink }, OpenedTaskJson, never>({
+  const openTask = useWrite<
+    { title: string; description?: string; itemKind?: string; link?: IssueLink },
+    OpenedTaskJson,
+    never
+  >({
     send: (body) => write<OpenedTaskJson>(urlOf(endpoints.openWorkTask), { method: 'POST', action: 'task.new', body }),
     refresh: refreshed(),
   })
@@ -62,3 +75,47 @@ export function useWorkWrites() {
   })
   return { openTask, start, cancel, resume, rerun }
 }
+
+/**
+ * Writes of the triage column and modal (P5-T29), the routes of `devrounds triage kind|answer|promote|attach`. The
+ * server keeps every rule: answers go to the newest version once (DR326), answers, promote and removing a file are a
+ * person's (DR453), promote refuses a flow with requires_link on an unlinked task (DR322) and starts nothing then.
+ */
+export function useTriageWrites(task: string) {
+  const setKind = useWrite<{ itemKind: string | null }, unknown, never>({
+    send: (body) => write(urlOf(endpoints.setItemKind, { task }), { method: 'POST', action: 'triage.kind', body }),
+    refresh: refreshed(),
+  })
+  const answer = useWrite<{ version: number; answers: string[]; input?: Record<string, string> }, AnsweredJson, never>({
+    send: ({ version, ...body }) =>
+      write<AnsweredJson>(urlOf(endpoints.answerPlan, { task, version }), {
+        method: 'POST',
+        action: 'triage.answer',
+        body,
+      }),
+    refresh: refreshed(),
+  })
+  const promote = useWrite<{ flow: string; input?: Record<string, string>; link?: IssueLink }, PromotedJson, never>({
+    send: (body) =>
+      write<PromotedJson>(urlOf(endpoints.promoteTask, { task }), { method: 'POST', action: 'triage.promote', body }),
+    refresh: refreshed(),
+  })
+  const attach = useWrite<{ name: string; mediaType: string; content: string }, AttachmentJson, never>({
+    send: (body) =>
+      write<AttachmentJson>(urlOf(endpoints.addAttachment, { task }), {
+        method: 'POST',
+        action: 'triage.attach',
+        body,
+      }),
+    refresh: refreshed(),
+  })
+  const detach = useWrite<{ id: string }, unknown, never>({
+    send: ({ id }) =>
+      write(urlOf(endpoints.removeAttachment, { task, id }), { method: 'DELETE', action: 'triage.detach' }),
+    refresh: refreshed(),
+  })
+  return { setKind, answer, promote, attach, detach }
+}
+
+/** Where the browser loads one attachment of `task` (an `<img>` or a download link). */
+export const attachmentUrl = (task: string, id: string) => urlOf(endpoints.attachment, { task, id })

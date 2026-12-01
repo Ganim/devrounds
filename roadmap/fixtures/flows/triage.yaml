@@ -1,0 +1,19 @@
+# The triage flow (P5-T29): one turn of the triager agent (roadmap/fixtures/job-types/triager.yaml) on a task. The
+# key must be `triage`: the work board's "Ask the triager" and every answer sent to a plan (`devrounds triage answer`)
+# start this flow on the task, an answer with the input of the turn before. Store it with
+#   devrounds flow set roadmap/fixtures/flows/triage.yaml
+# and start a turn by hand with
+#   devrounds flow run triage --task T-NNNN --input repo=<repository checkout path>
+# A run that ends without the `planned` report parks naming the node and its outcome, so a person sees it on the card.
+key: triage
+start: plan
+nodes:
+  plan:
+    kind: job
+    job_type: triager
+    cwd: "{{input.repo}}"
+    queue: agents
+    input: { task: "{{task.key}}" }
+    next: { planned: finish }
+  finish:
+    kind: finish

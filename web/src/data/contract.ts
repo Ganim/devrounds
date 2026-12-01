@@ -49,6 +49,12 @@ import type { ReviewRequestResult, ReviewRequestView } from '../../../control-pl
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
 import type {
+  AttachmentView,
+  PlanVersionView,
+  TriageBoard,
+  TriageItem,
+} from '../../../control-plane/src/planning/triage.ts'
+import type {
   CriterionView,
   EventView,
   LinkView,
@@ -163,6 +169,15 @@ export type FlowRunSummaryJson = Wire<FlowRunSummary>
 export type FlowBoardJson = Wire<FlowBoard>
 export type FlowBoardRunJson = FlowBoardJson['runs'][number]
 export type OpenedTaskJson = OpenedTask
+// Triage (P5-T29, planning/triage.ts; `devrounds triage show|plan|answer|promote|kind|attach`): what a task is, the
+// triager's plan versions with their questions and a person's answers, the files dropped on it and its triage run.
+export type TriageBoardJson = Wire<TriageBoard>
+export type TriageSummaryJson = TriageBoardJson['items'][number]
+export type TriageItemJson = Wire<TriageItem>
+export type PlanVersionJson = Wire<PlanVersionView>
+export type AttachmentJson = Wire<AttachmentView>
+export type AnsweredJson = { plan: PlanVersionJson; run: FlowRunJson | null }
+export type PromotedJson = { plan: PlanVersionJson | null; run: FlowRunJson }
 // The flow editor (P5-T03, flows/editor.ts): the project's flows, a flow's versions, the plan of a document (its first
 // problem as `flow set` reports it, its warnings and its changes against the latest version).
 export type FlowSummaryJson = Wire<FlowSummary>
@@ -319,6 +334,17 @@ export const endpoints = {
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),
   rerunFlowRun: act<FlowRunJson>('/flow-runs/:id/rerun'),
   openWorkTask: act<OpenedTaskJson>('/work-tasks'),
+  // Triage (P5-T29): answers, promote and removing an attachment are a human member's (DR453). `attachment` is the
+  // file itself (an image shown in the modal, anything else downloaded), never fetched as JSON.
+  triageBoard: get<TriageBoardJson>('/triage'),
+  triageItem: get<TriageItemJson>('/tasks/:task/triage'),
+  setItemKind: act<{ task: string; itemKind: string | null }>('/tasks/:task/item-kind'),
+  writePlan: act<PlanVersionJson>('/tasks/:task/plans'),
+  answerPlan: act<AnsweredJson>('/tasks/:task/plans/:version/answers'),
+  promoteTask: act<PromotedJson>('/tasks/:task/promote'),
+  addAttachment: act<AttachmentJson>('/tasks/:task/attachments'),
+  attachment: get<never>('/tasks/:task/attachments/:id'),
+  removeAttachment: del<{ removed: string }>('/tasks/:task/attachments/:id'),
   // The flow editor (P5-T03): plan is a dry run that writes nothing; apply and rollback are a human member's.
   flows: get<FlowSummaryJson[]>('/flows'),
   flowVersions: get<FlowVersionJson[]>('/flows/:flow/versions'),

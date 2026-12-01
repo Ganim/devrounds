@@ -111,6 +111,11 @@ async function latestFlow(trx: Trx, projectId: string, key: string) {
 
 type FlowRow = NonNullable<Awaited<ReturnType<typeof latestFlow>>>
 
+/** The latest version's document of flow `key`, or null when the project has none (triage reads its input names). */
+export async function latestFlowDocument(trx: Trx, projectId: string, key: string): Promise<FlowDocument | null> {
+  return ((await latestFlow(trx, projectId, key))?.document as FlowDocument | undefined) ?? null
+}
+
 const flowView = (row: FlowRow, created: boolean): FlowView => ({
   key: row.key,
   version: row.version,

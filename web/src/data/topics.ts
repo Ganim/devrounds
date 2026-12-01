@@ -12,7 +12,8 @@ type QueryName = keyof typeof endpoints
 export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   reset: 'all',
   // The pull requests view shows the state of each one's task.
-  plan: ['plan', 'balance', 'events', 'pullRequests', 'pullRequest'],
+  // Triage plans and attachments notify as `plan` too (0049_triage.ts); a triage run as `flow`.
+  plan: ['plan', 'balance', 'events', 'pullRequests', 'pullRequest', 'triageBoard', 'triageItem'],
   // A job's state feeds the job counts of the batch and gate lists.
   // A job type's terminal block and agent feed the sessions page's launch dialog and composer.
   // The flow editor's node catalog offers a job node per job type.
@@ -61,6 +62,9 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'notifications',
     'flows',
     'flowVersions',
+    // A triage run's state shows on its card and in the modal (P5-T29).
+    'triageBoard',
+    'triageItem',
   ],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
   // (0047_notifications.ts) notifies as its pull request.

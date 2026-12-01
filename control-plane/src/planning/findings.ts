@@ -1,3 +1,4 @@
+import type { ItemKind } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, findProject, findTask, run, type Trx } from './resolve.ts'
 import { addLink, addTask, lockSourceKey } from './service.ts'
@@ -23,8 +24,14 @@ export function issueSourceKey(link: IssueLink): string {
   return `${link.kind}:${link.ref}`
 }
 
-// Adds `link` to task `taskKey` unless it already has a link of that kind and ref.
-async function ensureLink(ctx: Ctx, trx: Trx, projectKey: string, taskKey: string, link: IssueLink): Promise<void> {
+/** Adds `link` to task `taskKey` unless it already has a link of that kind and ref (promote takes one, planning/triage.ts). */
+export async function ensureLink(
+  ctx: Ctx,
+  trx: Trx,
+  projectKey: string,
+  taskKey: string,
+  link: IssueLink,
+): Promise<void> {
   const task = await findTask(trx, (await findProject(trx, projectKey)).id, taskKey)
   const has = await trx
     .selectFrom('links')
@@ -44,9 +51,16 @@ function openNumbered(
   ctx: Ctx,
   projectKey: string,
   prefix: string,
-  i: { sourceKey?: string; title: string; description?: string; criteria?: string[]; link?: IssueLink },
+  i: {
+    sourceKey?: string
+    title: string
+    description?: string
+    criteria?: string[]
+    link?: IssueLink
+    itemKind?: ItemKind
+  },
 ): Promise<OpenedTask> {
-  const { link, ...task } = i
+  const { link, itemKind, ...task } = i
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey, { lock: true })
     const holder = i.sourceKey === undefined ? null : await lockSourceKey(trx, project.id, i.sourceKey)
@@ -70,6 +84,15 @@ function openNumbered(
     const key = `${prefix}${String(highest + 1).padStart(4, '0')}`
     const { eventId } = await addTask({ ...ctx, trx }, { projectKey, key, ...task })
     if (link) await ensureLink(ctx, trx, projectKey, key, link)
+    // Only on a new task: an open one keeps the kind it has (triage may have set it since).
+    if (itemKind) {
+      await trx
+        .updateTable('tasks')
+        .set({ item_kind: itemKind })
+        .where('project_id', '=', project.id)
+        .where('key', '=', key)
+        .execute()
+    }
     return { key, created: true, eventId }
   })
 }
@@ -93,7 +116,7 @@ export function openFinding(
 export function openWorkTask(
   ctx: Ctx,
   projectKey: string,
-  i: { title: string; description?: string; criteria?: string[]; link?: IssueLink },
+  i: { title: string; description?: string; criteria?: string[]; link?: IssueLink; itemKind?: ItemKind },
 ): Promise<OpenedTask> {
   return openNumbered(ctx, projectKey, WORK_KEY_PREFIX, {
     ...i,

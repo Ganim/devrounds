@@ -17,6 +17,8 @@ type NullableJson = ColumnType<unknown, string | null | undefined, string | null
 export type MemberKind = 'human' | 'agent'
 export type PhaseState = 'open' | 'delivered'
 export type TaskState = 'todo' | 'in_progress' | 'blocked' | 'done' | 'cancelled'
+// What a task is, as triage classifies it (0049_triage.ts); null when nobody did.
+export type ItemKind = 'bug' | 'idea' | 'feature' | 'chore' | 'question'
 
 export interface TenantsTable {
   id: Generated<string>
@@ -84,6 +86,7 @@ export interface TasksTable {
   started_at: NullableTimestamp
   finished_at: NullableTimestamp
   version: Generated<number>
+  item_kind: Generated<ItemKind | null>
 }
 
 export interface TaskDependenciesTable {
@@ -979,6 +982,40 @@ export interface ArtifactsTable {
   expires_at: NullableTimestamp
 }
 
+export interface TaskPlansTable {
+  id: Generated<string>
+  tenant_id: string
+  task_id: string
+  version: number
+  body: string
+  questions: ColumnType<string[], string, string>
+  answers: ColumnType<string[] | null, string | null, string | null>
+  written_by: string
+  created_at: Timestamp
+  answered_by: string | null
+  answered_at: NullableTimestamp
+  accepted_by: string | null
+  accepted_at: NullableTimestamp
+}
+
+export interface TaskAttachmentsTable {
+  id: Generated<string>
+  tenant_id: string
+  task_id: string
+  name: string
+  media_type: string
+  size: number
+  sha256: Buffer
+  created_by: string
+  created_at: Timestamp
+}
+
+export interface TaskAttachmentContentsTable {
+  tenant_id: string
+  attachment_id: string
+  content: Buffer
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -1040,6 +1077,9 @@ export interface Database {
   notification_reads: NotificationReadsTable
   pull_request_review_posts: PullRequestReviewPostsTable
   artifacts: ArtifactsTable
+  task_plans: TaskPlansTable
+  task_attachments: TaskAttachmentsTable
+  task_attachment_contents: TaskAttachmentContentsTable
 }
 
 export type Member = Selectable<MembersTable>

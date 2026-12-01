@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { PlanView, PullRequestJson, TaskView } from '../../data/contract.ts'
-import { type Remote, useFlow, useFlowBoard, usePullRequests } from '../../data/resources.ts'
+import type { PlanView, PullRequestJson, TaskView, TriageSummaryJson } from '../../data/contract.ts'
+import { type Remote, useFlow, useFlowBoard, usePullRequests, useTriageBoard } from '../../data/resources.ts'
 import {
   Badge,
   Banner,
@@ -30,10 +30,13 @@ import {
   filterCards,
   filterOptions,
   inputNamesOf,
+  kindTone,
   NO_ASSIGNEE,
   placeCards,
   roundFlowOf,
   shipNodes,
+  TRIAGE_FLOW,
+  triageState,
   type WorkCard,
 } from './work.ts'
 import './work.css'
@@ -62,6 +65,12 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
   // Each task's newest run of the flow or its round flow, from one server read (P5-T28).
   const board = useFlowBoard(flow)
   const pulls = usePullRequests(PULLS)
+  // Each triaged task's kind, plan state and triage run (P5-T29): extra chips only, so the board shows without it.
+  const triage = useTriageBoard()
+  const triageOf = new Map((triage.data?.items ?? []).map((s) => [s.task, s]))
+  // The triage flow's run input (`repo`); null when the project has no triage flow (DR201), so nothing offers to ask.
+  const triageDoc = useFlow(TRIAGE_FLOW).data?.document ?? null
+  const triageInputs = triageDoc ? inputNamesOf(triageDoc) : null
   const [dispatching, setDispatching] = useState(false)
   const [starting, setStarting] = useState<string | null>(null)
 
@@ -182,6 +191,7 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
             renderCard={(card) => (
               <CardView
                 card={card}
+                triage={triageOf.get(card.task.key)}
                 href={hrefWith({ task: card.task.key })}
                 selected={card.task.key === selected}
                 onStart={() => setStarting(card.task.key)}
@@ -195,7 +205,9 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
           taskKey={selected}
           task={open?.task ?? tasks.find((t) => t.key === selected) ?? null}
           flow={flow}
+          doc={doc}
           inputs={inputs}
+          triageInputs={triageInputs}
           flows={board.data?.flows ?? [flow]}
           pr={open?.pr ?? null}
           onClose={() => {
@@ -207,12 +219,13 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
         open={dispatching}
         onClose={() => setDispatching(false)}
         title="New task"
-        subtitle={`A T- task of an issue (devrounds task from-issue), started on ${flow}.`}
+        subtitle={`A T- task, of an issue or not (devrounds task new|from-issue): triaged first, or started on ${flow}.`}
       >
         {dispatching ? (
           <DispatchForm
             flow={flow}
             inputs={inputs}
+            triageInputs={triageInputs}
             linkKind={doc?.requires_link ?? 'linear'}
             onOpened={(key) => {
               setDispatching(false)
@@ -237,17 +250,21 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
 
 function CardView({
   card,
+  triage,
   href,
   selected,
   onStart,
 }: {
   card: WorkCard
+  triage: TriageSummaryJson | undefined
   href: string
   selected: boolean
   onStart: () => void
 }) {
   const { task, run, pr, column, note } = card
   const tone = COLUMNS.find((c) => c.key === column)?.tone ?? 'neutral'
+  // The triager's state only matters before delivery starts; later the run's own status says more.
+  const talk = column === 'triage' ? triageState(triage) : null
   return (
     <ListCard
       href={href}
@@ -261,6 +278,17 @@ function CardView({
       }
       meta={
         <span className="work-chips">
+          {triage?.itemKind ? <Badge tone={kindTone(triage.itemKind)}>{triage.itemKind}</Badge> : null}
+          {talk ? (
+            <Badge tone={talk.tone} dot>
+              {talk.label}
+            </Badge>
+          ) : null}
+          {triage && triage.attachments > 0 ? (
+            <Text as="span" small muted>
+              {triage.attachments} {triage.attachments === 1 ? 'file' : 'files'}
+            </Text>
+          ) : null}
           {task.links.map((link) => (
             <Badge key={`${link.kind}:${link.ref}`} tone="info" mono truncate>
               {link.kind} {link.ref}

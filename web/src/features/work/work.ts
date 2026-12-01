@@ -3,8 +3,10 @@ import type {
   FlowDocumentJson,
   FlowRunJson,
   FlowRunSummaryJson,
+  PlanVersionJson,
   PullRequestJson,
   TaskView,
+  TriageSummaryJson,
 } from '../../data/contract.ts'
 import type { Tone } from '../../lib/tones.ts'
 
@@ -15,6 +17,8 @@ import type { Tone } from '../../lib/tones.ts'
 
 /** The flow the board follows unless the URL names another (`?flow=`). */
 export const DEFAULT_FLOW = 'task-to-pr'
+/** The project flow a triage turn runs (planning/triage.ts TRIAGE_FLOW); a project without one triages by hand. */
+export const TRIAGE_FLOW = 'triage'
 /** Work tasks (planning/findings.ts WORK_KEY_PREFIX): the ones the triage column offers to start. */
 export const WORK_PREFIX = 'T-'
 
@@ -272,6 +276,44 @@ const CI: Record<string, { tone: Tone; label: string }> = {
 /** The pull request's CI as a badge (the pull requests view words it the same way). */
 export const ciOf = (pr: PullRequestJson): { tone: Tone; label: string } =>
   CI[pr.ci ?? ''] ?? { tone: 'idle', label: 'no CI' }
+
+/** What a task is (planning/triage.ts ITEM_KINDS), offered by the dispatch form and the triage modal. */
+export const ITEM_KINDS = ['bug', 'idea', 'feature', 'chore', 'question'] as const
+
+const KIND_TONE: Record<string, Tone> = { bug: 'danger', idea: 'info', feature: 'ok', chore: 'idle', question: 'warn' }
+export const kindTone = (kind: string): Tone => KIND_TONE[kind] ?? 'neutral'
+
+/**
+ * Where a triage card's conversation with the triager is, as one badge: the triager working, questions waiting for a
+ * person, a plan ready to promote. Null when nothing happened yet. A running triage run wins: a new version is coming.
+ */
+export function triageState(s: TriageSummaryJson | undefined): { tone: Tone; label: string } | null {
+  if (!s) return null
+  if (s.run?.state === 'running') return { tone: 'info', label: 'triager working' }
+  if (s.run?.state === 'parked') return { tone: 'warn', label: 'triager needs a person' }
+  const plan = s.plan
+  if (!plan) return null
+  if (plan.questions > 0 && !plan.answered)
+    return { tone: 'warn', label: `plan v${plan.version} · ${plan.questions} questions` }
+  return { tone: 'ok', label: `plan v${plan.version}${plan.answered ? ' · answered' : ''}` }
+}
+
+/**
+ * The link kind promote must ask for: the delivery flow's requires_link when the task has no link of that kind (the
+ * start would refuse it, DR322). Null when nothing is missing.
+ */
+export function missingLink(doc: FlowDocumentJson | null, task: TaskView): string | null {
+  const kind = doc?.requires_link
+  return kind && !task.links.some((l) => l.kind === kind) ? kind : null
+}
+
+/** Whether the newest plan waits for answers: it has questions and nobody answered them. */
+export const awaitsAnswers = (plan: PlanVersionJson | undefined): boolean =>
+  plan !== undefined && plan.questions.length > 0 && plan.answers === null
+
+/** An attachment the modal shows as an image (the server serves these inline, everything else as a download). */
+export const isImage = (mediaType: string): boolean =>
+  ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mediaType)
 
 /** An https link the host gave, or null. */
 export const safeHostLink = (url: string | null): string | null => (url?.startsWith('https://') ? url : null)
