@@ -274,6 +274,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['run'],
   },
+  DR356: {
+    text: 'Service {jobType} already has a live run on {machine}: run {run}.',
+    hint: 'The control plane keeps one run of a service job type per machine and starts the next one by itself. Read it with `devrounds run show {run}`. To restart it by hand, stop it with `devrounds run stop {run}`, which turns the service off, then start it again with `devrounds run start {jobType} --cwd <dir> --machine {machine}`.',
+    httpStatus: 409,
+    keys: ['jobType', 'machine', 'run'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

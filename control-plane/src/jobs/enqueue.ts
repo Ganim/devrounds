@@ -11,6 +11,7 @@ import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '
 import { DEFAULT_QUEUE, ensureQueue, type QueueRow } from '../queues/service.ts'
 import { isUuid, loadRunView, type RunView } from '../runs/view.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
+import { claimService, recordServiceStart } from '../scheduler/services.ts'
 import { validate } from '../validate.ts'
 import { BatchInput, type BatchJob } from './batch-file.ts'
 import { findCachedRun } from './cache.ts'
@@ -80,7 +81,9 @@ function cached<T>(load: (key: string) => Promise<T>): (key: string) => Promise<
 
 // Resolves the keys of one job inside the project and checks its args and env against the job type; `path` prefixes
 // the DR101 path (`/jobs/<i>` in a batch). Lookups repeat across the jobs of a batch, so they are cached per call.
-export function resolver(trx: Trx, projectId: string) {
+// A service job type is refused unless `services` (run start only): a batch, gate, flow or schedule would start a
+// second live run beside the one scheduler/services.ts keeps, or one it never restarts.
+export function resolver(trx: Trx, projectId: string, opts: { services?: boolean } = {}) {
   const jobType = cached((key) => findJobType(trx, projectId, key))
   const queue = cached(async (key): Promise<QueueRow & { allowed: Set<string> }> => {
     const row = await ensureQueue(trx, projectId, key)
@@ -106,6 +109,12 @@ export function resolver(trx: Trx, projectId: string) {
 
   return async (i: Omit<EnqueueInput, 'projectKey'>, path = ''): Promise<JobValues> => {
     const type = await jobType(i.jobTypeKey)
+    if (type.service !== null && !opts.services) {
+      fail('DR101', {
+        path: `${path}/jobType`,
+        reason: `job type ${type.key} is a service; start it with run start --machine`,
+      })
+    }
     const args = i.args ?? []
     if (args.length > 0 && !type.args_from_job) {
       fail('DR101', { path: `${path}/args`, reason: `job type ${type.key} does not take job args (args_from_job)` })
@@ -171,11 +180,20 @@ async function firstRunOf(trx: Trx, projectId: string, values: JobValues, eligib
 export function enqueueRun(ctx: Ctx, i: EnqueueInput): Promise<RunView> {
   return run(ctx, async (trx) => {
     const project = await findProject(trx, i.projectKey)
-    const values = await resolver(trx, project.id)(i)
-    const first = await firstRunOf(trx, project.id, values)
+    const values = await resolver(trx, project.id, { services: true })(i)
+    const serviceId = await serviceOf(trx, ctx, project.id, values)
+    // A service run is never a cache hit: it is meant to stay up, not to answer for its inputs.
+    const first = await firstRunOf(trx, project.id, values, serviceId === null)
     const job = await trx
       .insertInto('jobs')
-      .values({ tenant_id: ctx.tenantId, project_id: project.id, created_by: ctx.actor.id, ...values, ...first.job })
+      .values({
+        tenant_id: ctx.tenantId,
+        project_id: project.id,
+        created_by: ctx.actor.id,
+        ...values,
+        ...first.job,
+        service_id: serviceId,
+      })
       .returning('id')
       .executeTakeFirstOrThrow()
     const { id } = await trx
@@ -189,9 +207,25 @@ export function enqueueRun(ctx: Ctx, i: EnqueueInput): Promise<RunView> {
       })
       .returning('id')
       .executeTakeFirstOrThrow()
+    if (serviceId !== null) await recordServiceStart(trx, ctx, serviceId, job.id, id)
     if (first.hit === null) await notifyScheduler(trx, ctx.tenantId)
     return loadRunView(trx, id)
   })
+}
+
+// The service a `run start` of a service job type turns on (scheduler/services.ts), on the machine it must name; null
+// for any other job type.
+async function serviceOf(trx: Trx, ctx: Ctx, projectId: string, values: JobValues): Promise<string | null> {
+  const { service } = await trx
+    .selectFrom('job_types')
+    .select('service')
+    .where('id', '=', values.job_type_id)
+    .executeTakeFirstOrThrow()
+  if (service === null) return null
+  const machineId =
+    values.machine_id ?? fail('DR101', { path: '/machine', reason: 'a service job type runs on a named machine' })
+  const { job_type_id, queue_id, cwd, args, env } = values
+  return claimService(trx, ctx, projectId, { job_type_id, queue_id, machine_id: machineId, cwd, args, env })
 }
 
 // A batch job as insertBatch takes it: its cwd may come from the defaults.

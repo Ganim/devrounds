@@ -362,6 +362,14 @@ Run {run} has no live terminal.
 
 Only a running run of a job type with a `terminal` block has one. Read the run with `devrounds run show {run}`; a parked session comes back with `devrounds session resume <id>`.
 
+## DR356
+
+Service {jobType} already has a live run on {machine}: run {run}.
+
+### Fix
+
+The control plane keeps one run of a service job type per machine and starts the next one by itself. Read it with `devrounds run show {run}`. To restart it by hand, stop it with `devrounds run stop {run}`, which turns the service off, then start it again with `devrounds run start {jobType} --cwd <dir> --machine {machine}`.
+
 ## DR401
 
 Missing or invalid API token.

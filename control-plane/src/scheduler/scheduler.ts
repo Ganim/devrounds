@@ -14,6 +14,7 @@ import { expireOffers } from './expiry.ts'
 import { SCHEDULER_CHANNEL } from './notify.ts'
 import { placeable } from './placeable.ts'
 import { fireDueSchedules } from './schedules.ts'
+import { startDueServices } from './services.ts'
 import { type Listener, listen } from './wake.ts'
 
 // Bounds one machine's share of a tick, so a deep queue cannot hold the tick (and the other tenants) for long; the
@@ -140,6 +141,13 @@ export class Scheduler {
         await fireDueSchedules(this.#o.db, new Date(this.#now()), this.#o.log)
       } catch (err) {
         this.#o.log.error({ err }, 'schedule fire failed')
+      }
+      // Same place for the same reason: a service whose run ended (or whose machine said Hello after a reboot, which
+      // ends its runs as unsupervised) gets its next job before this pass places runs.
+      try {
+        await startDueServices(this.#o.db, new Date(this.#now()), this.#o.log)
+      } catch (err) {
+        this.#o.log.error({ err }, 'service start failed')
       }
       // Same place for the same reason: a wait that leads to a job queues it before this pass places runs.
       try {

@@ -418,8 +418,20 @@ devrounds secret grant linear-api-key --provider linear
 devrounds provider set monitoring/sentry --config organization=<slug>
 devrounds provider list
 devrounds jobtype set roadmap/fixtures/job-types/hub.yaml
+devrounds run start hub --cwd <dir> --machine <name>
 devrounds hub calls --run <run>
 ```
+
+The hub job type is a service (`service: { restart: always }`): `run start --machine` turns it on for that machine,
+and the control plane keeps one live run of it there. When a run ends for any reason but a person's stop (a reboot or
+an executor restart ends it as unsupervised, the week-long timeout fails it), the scheduler tick starts the next one on
+the same machine at once; it waits in the queue while the machine is offline. A run that ends within 300 s of its
+start makes the next start wait `backoff_s` (default 5) doubling up to 300 s, and past `max_restarts` (default 5) of
+those in a row the service turns off and opens a finding (source key `service:<job type>:<machine>`). `devrounds run
+stop` on a service run turns the service off until the next `run start`; a second `run start` while a run is live
+answers DR356. `restart: on-failure` does not restart after a clean exit. A service kills its orphans (`orphan_policy:
+let_finish` answers DR101), and only `run start` starts it: a batch, gate, flow or schedule refuses it. Each start,
+restart, stop and turn-off is a plan event (`service_start`, `service_restart`, `service_stop`, `service_off`).
 
 ## Terminal sessions
 

@@ -8,11 +8,13 @@ import type { Sessions } from '../executor/gateway.ts'
 import { EnvValues, JobArgs, readJobTypeFile } from '../job-types/file.ts'
 import { getJobType, listJobTypes, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
+import { run } from '../planning/resolve.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
 import { readRunLog } from '../runs/log-store.ts'
 import { retryRun } from '../runs/record.ts'
 import { unplacedReasons } from '../scheduler/placeable.ts'
+import { stopServiceOfRun } from '../scheduler/services.ts'
 import { ungrantedJobTypeSecrets } from '../secrets/service.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -181,7 +183,12 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
   app.post('/runs/:id/stop', { schema: { params: RunParams, headers: Headers } }, async (request, reply) => {
     let target: PreparedStop | undefined
     const answer = await mutateIdempotent(db, request, reply, async (ctx) => {
-      target = await prepareStop(ctx, sessions, request.params.id, request.params.key)
+      // One transaction: a person's stop of a service run also turns the service off, or the tick would restart it.
+      target = await run(ctx, async (trx) => {
+        const stop = await prepareStop({ ...ctx, trx }, sessions, request.params.id, request.params.key)
+        await stopServiceOfRun(ctx, trx, request.params.id)
+        return stop
+      })
       return target.view
     })
     if (target?.ended) {

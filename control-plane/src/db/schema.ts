@@ -235,6 +235,8 @@ export interface JobTypesTable {
   hub: NullableJson
   // JobTypeTerminal (job-types/file.ts): its runs are terminal sessions; null: no terminal (0042).
   terminal: NullableJson
+  // JobTypeService (job-types/file.ts): kept running per machine by scheduler/services.ts; null: not a service (0052).
+  service: NullableJson
 }
 
 export interface JobsTable {
@@ -257,6 +259,8 @@ export interface JobsTable {
   env: OptionalJson
   // The schedule whose fire made the job.
   schedule_id: string | null
+  // The service the job is a run of (scheduler/services.ts, 0052).
+  service_id: string | null
   // The caller's key of the job's inputs (jobs/cache.ts); null: never cached.
   cache_key: string | null
   // Record<string, string>, read by prompt templates as {{input.<key>}} (0032).
@@ -279,6 +283,31 @@ export interface SchedulesTable {
   next_due_at: Timestamp
   last_job_id: string | null
   created_by: string
+  updated_at: Timestamp
+}
+
+// One service job type kept running on one machine (scheduler/services.ts, 0052).
+export interface ServicesTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  job_type_id: string
+  machine_id: string
+  cwd: string
+  queue_id: string
+  args: OptionalJson
+  env: OptionalJson
+  enabled: Generated<boolean>
+  started_by: string
+  started_at: Timestamp
+  // Null while enabled; stopped_by is null when the control plane turned it off (stop_reason says why).
+  stopped_by: string | null
+  stopped_at: NullableTimestamp
+  stop_reason: string | null
+  last_job_id: string | null
+  // Starts in a row after a run that ended within SERVICE_HEALTHY_S of its start.
+  restarts: Generated<number>
+  next_start_at: Timestamp
   updated_at: Timestamp
 }
 
@@ -1069,6 +1098,7 @@ export interface Database {
   jobs: JobsTable
   queues: QueuesTable
   schedules: SchedulesTable
+  services: ServicesTable
   queue_job_types: QueueJobTypesTable
   job_batches: JobBatchesTable
   job_dependencies: JobDependenciesTable

@@ -99,6 +99,21 @@ export type JobTypeTerminal = {
   children: { max: number; job_types: string[] }
 }
 
+// A service job type (P4 design §2.B 9, scheduler/services.ts): `run start --machine` turns it on for that machine,
+// and the control plane then keeps one live run of it there, starting a new run whenever one ends, until a person
+// stops a run of it. `always` restarts after any end, `on-failure` not after a clean exit. A run that ends within
+// SERVICE_HEALTHY_S of its start counts toward a crash loop: the next start waits backoff_s × 2^(n − 1) s, and past
+// max_restarts such starts in a row the service turns off and opens a finding instead of looping.
+const ServiceSchema = Type.Object(
+  {
+    restart: Type.Optional(OneOf('always', 'on-failure')),
+    backoff_s: Type.Optional(Type.Integer({ minimum: 1, maximum: 3600 })),
+    max_restarts: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  },
+  { additionalProperties: false },
+)
+export type JobTypeService = { restart: 'always' | 'on-failure'; backoff_s: number; max_restarts: number }
+
 const Environment = Type.Object(
   { provider: Type.String({ minLength: 1, maxLength: 100 }), mode: OneOf(...ENVIRONMENT_MODES) },
   { additionalProperties: false },
@@ -131,6 +146,7 @@ export const JobTypeFileSchema = Type.Object(
     secrets: Type.Optional(Type.Array(JobTypeSecretSchema, { maxItems: 20 })),
     hub: Type.Optional(Type.Union([HubSchema, Type.Null()])),
     terminal: Type.Optional(Type.Union([TerminalSchema, Type.Null()])),
+    service: Type.Optional(Type.Union([ServiceSchema, Type.Null()])),
     // MiB the job type is assumed to need until its key has 3 samples; the learned need takes over after that.
     // null is a def without one (a JobTypeDef is accepted back as a file).
     need_mb: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 1048576 }), Type.Null()])),
@@ -175,6 +191,7 @@ export type JobTypeDef = {
   stall_s: number | null
   hub: JobTypeHub | null
   terminal: JobTypeTerminal | null
+  service: JobTypeService | null
 }
 
 // What a schema cannot say about a hub block: client or server, families that exist, and allow_publish naming
@@ -226,6 +243,11 @@ export function findJobTypeIssue(value: unknown): Issue | null {
     const wrong = Value.Errors(TerminalSchema, terminal).First()
     if (wrong) return { path: `/terminal${wrong.path}`, reason: wrong.message }
   }
+  const service = (value as { service?: unknown } | null)?.service
+  if (typeof service === 'object' && service !== null) {
+    const wrong = Value.Errors(ServiceSchema, service).First()
+    if (wrong) return { path: `/service${wrong.path}`, reason: wrong.message }
+  }
   const first = Value.Errors(JobTypeFileSchema, value).First()
   if (first) return { path: first.path || '/', reason: first.message }
   const file = value as JobTypeFile
@@ -274,6 +296,15 @@ export function findJobTypeIssue(value: unknown): Issue | null {
       return { path: '/environment', reason: 'a terminal session cannot run inside an environment yet' }
     }
   }
+  if (file.service) {
+    // An orphan left to finish keeps running unsupervised (its hub token dead, its port held) while the restart
+    // starts another: two live runs of one service on the machine.
+    if (file.orphan_policy === 'let_finish') {
+      return { path: '/orphan_policy', reason: 'a service restarts its runs, so an orphan is killed' }
+    }
+    // A session parks and resumes by itself (sessions/), which a restart would fight.
+    if (file.terminal) return { path: '/service', reason: 'a terminal session cannot be a service' }
+  }
   const provider = file.environment?.provider
   if (provider !== undefined && !Object.hasOwn(ENVIRONMENT_PROVIDERS, provider)) {
     const known = Object.keys(ENVIRONMENT_PROVIDERS).join(', ')
@@ -311,7 +342,7 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
     // A terminal session has no turn to time out: it lives until closed, parked or its agent exits, so its default is a
     // week instead of an hour (its hub token lives as long). A job type may still set its own.
     timeout_s: file.timeout_s ?? (file.terminal ? TERMINAL_TIMEOUT_S : 3600),
-    orphan_policy: file.orphan_policy ?? (agent ? 'let_finish' : 'kill'),
+    orphan_policy: file.orphan_policy ?? (agent && !file.service ? 'let_finish' : 'kill'),
     classify: file.classify ?? [],
     retry: {
       max_attempts: file.retry?.max_attempts ?? 1,
@@ -344,6 +375,13 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
           rows: file.terminal.rows ?? 32,
           park_after_s: file.terminal.park_after_s ?? 7200,
           children: { max: file.terminal.children?.max ?? 0, job_types: file.terminal.children?.job_types ?? [] },
+        }
+      : null,
+    service: file.service
+      ? {
+          restart: file.service.restart ?? 'always',
+          backoff_s: file.service.backoff_s ?? 5,
+          max_restarts: file.service.max_restarts ?? 5,
         }
       : null,
   }
