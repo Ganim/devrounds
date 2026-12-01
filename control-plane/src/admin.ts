@@ -160,10 +160,10 @@ async function writeAuthSecret(path: string): Promise<string> {
 }
 
 // `devrounds-admin migrate`: ours, then Better Auth's tables (they need the secret, written first when missing).
-export async function migrate(path: string, appRole: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function migrate(path: string, appRole: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const config = await loadConfig(env, path)
   const authSecret = config.authSecret ?? (await writeAuthSecret(path))
-  await migrateToLatest(config.adminDatabaseUrl, { appRole, appPassword: config.appPassword, authSecret })
+  return migrateToLatest(config.adminDatabaseUrl, { appRole, appPassword: config.appPassword, authSecret })
 }
 
 export type LoginAccess = { adminUrl: string; secret: string; port: number }
@@ -316,8 +316,9 @@ export async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (command === 'migrate') {
-    await migrate(configPath(), APP_ROLE)
-    console.log('database is up to date')
+    // Names what this run applied: a bare "up to date" after applying hid which call had migrated the live database (F-0029).
+    const applied = await migrate(configPath(), APP_ROLE)
+    console.log(applied.length > 0 ? `applied ${applied.join(', ')}` : 'database is up to date')
     return 0
   }
   if (command === 'login create') {

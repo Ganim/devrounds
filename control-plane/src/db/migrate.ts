@@ -104,12 +104,14 @@ async function applyAppRole(db: Kysely<Database>, { appRole, appPassword }: Migr
   })
 }
 
-export async function migrateToLatest(adminUrl: string, options: MigrateOptions): Promise<void> {
+/** Migrates to the latest version; returns the names of the migrations this call applied, oldest first. */
+export async function migrateToLatest(adminUrl: string, options: MigrateOptions): Promise<string[]> {
   if (!PLAIN_IDENTIFIER.test(options.appRole)) {
     fail('DR502', { reason: `app role "${options.appRole}" must match ${PLAIN_IDENTIFIER}` })
   }
   const provider: MigrationProvider = { getMigrations: async () => migrations({ appRole: options.appRole }) }
   const admin = createDb(adminUrl)
+  const applied: string[] = []
   try {
     // A session lock on one connection serializes parallel test processes and concurrent admin runs.
     await admin.connection().execute(async (conn) => {
@@ -118,8 +120,9 @@ export async function migrateToLatest(adminUrl: string, options: MigrateOptions)
       try {
         await ensureAppRole(conn, options)
         const migrator = new Migrator({ db: conn, provider, migrationTableSchema: MIGRATION_SCHEMA })
-        const { error } = await migrator.migrateToLatest()
+        const { error, results } = await migrator.migrateToLatest()
         if (error) throw error
+        for (const result of results ?? []) if (result.status === 'Success') applied.push(result.migrationName)
         // After ours: 0016_auth creates the schema its tables go into.
         await migrateAuth(adminUrl, options.appRole, options.authSecret)
       } finally {
@@ -129,4 +132,5 @@ export async function migrateToLatest(adminUrl: string, options: MigrateOptions)
   } finally {
     await admin.destroy()
   }
+  return applied
 }
