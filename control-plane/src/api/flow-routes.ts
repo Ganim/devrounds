@@ -6,6 +6,7 @@ import { DevRoundsError } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import {
   cancelFlowRun,
+  type FlowCancelInput,
   FlowRerunInput,
   FlowResumeInput,
   FlowRunInput,
@@ -89,11 +90,13 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
   // flow run is cancelled.
   app.post(
     '/flow-runs/:id/cancel',
-    { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers } },
+    // The body is optional (the web board sends none), so it is checked by cancelFlowRun, not as the route's schema.
+    { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers, body: Type.Unknown() } },
     async (r, reply) => {
       const stops: PreparedStop[] = []
       const answer = await mutateIdempotent(db, r, reply, async (ctx) => {
-        const cancelled = await cancelFlowRun(ctx, r.params.key, r.params.id)
+        const body = (r.body ?? {}) as FlowCancelInput
+        const cancelled = await cancelFlowRun(ctx, r.params.key, r.params.id, body)
         if (cancelled.liveRuns.length === 0) return cancelled.view
         for (const liveRun of cancelled.liveRuns) {
           try {

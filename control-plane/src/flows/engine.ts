@@ -146,8 +146,8 @@ export async function cancelOpenNodes(
 }
 
 /**
- * Ends running flow run `fr` in `state` with `reason`, and records it on the task. Branches still out (a branch that
- * parked the run while others ran) are cancelled, their jobs stopped.
+ * Ends running flow run `fr` (or a parked one a person cancels) in `state` with `reason`, and records it on the task.
+ * Branches still out (a branch that parked the run while others ran) are cancelled, their jobs stopped.
  */
 export async function endFlowRun(
   trx: Trx,

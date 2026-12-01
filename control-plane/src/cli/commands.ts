@@ -2690,12 +2690,15 @@ export const COMMANDS: Spec[] = [
   },
   {
     path: ['flow', 'cancel'],
-    usage: 'flow cancel <run>   end a running run and stop the run of the job it waits on; an ended run stays as it is',
+    usage:
+      'flow cancel <run> [--reason <text>]   end a running run and stop the run of the job it waits on; a parked ' +
+      'run is dismissed by a human member with --reason; a run that ended otherwise stays as it is',
     args: 1,
-    options: {},
+    options: { reason: str },
     run: async (inv, connect) => {
       const api = await connect()
-      return flowRunResult(await api.send<FlowRunJson>('POST', path('flow-runs', arg(inv, 0, '<run>'), 'cancel')))
+      const body = { reason: text(inv, 'reason') }
+      return flowRunResult(await api.send<FlowRunJson>('POST', path('flow-runs', arg(inv, 0, '<run>'), 'cancel'), body))
     },
   },
   {

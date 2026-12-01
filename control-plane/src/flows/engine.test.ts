@@ -18,6 +18,7 @@ import {
   cancelFlowRun,
   type FlowRunView,
   flowRunView,
+  listFlowRuns,
   putFlow,
   rerunFlowRun,
   resumeFlowRun,
@@ -472,6 +473,45 @@ test('a run parked by max_visits, by a park without a resume edge, or not parked
   const done = await startFlowRun(s.ctx, projectKey, 'done', { task: 'P4-T16' })
   assert.equal(done.state, 'done')
   await assert.rejects(resumeFlowRun(s.ctx, projectKey, done.id, {}), failsWith('DR203', { state: 'done' }))
+})
+
+// Why: a parked run nobody can dismiss stays in the parked list for good (F-0031: four stale pr-round runs), and a
+// cancel that left it resumable would let a later resume act on work a person dropped.
+test('a human cancels a parked run with a reason; it leaves the parked list and no longer resumes', async () => {
+  const s = await setup()
+  const doc: FlowDocument = {
+    key: 'held',
+    start: 'hold',
+    nodes: { hold: { kind: 'park', reason: 'needs a person', next: { resumed: 'end' } }, end: { kind: 'finish' } },
+  }
+  await putFlow(s.ctx, projectKey, doc)
+  const parked = await startFlowRun(s.ctx, projectKey, 'held', { task: 'P4-T16' })
+  assert.equal(parked.state, 'parked')
+
+  const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
+  const reason = 'stale: the pull request was merged'
+  await assert.rejects(cancelFlowRun(agent, projectKey, parked.id, { reason }), failsWith('DR453'))
+  await assert.rejects(cancelFlowRun(s.ctx, projectKey, parked.id), failsWith('DR101', { path: '/reason' }))
+  assert.equal((await s.show(parked.id)).state, 'parked')
+
+  const { view, liveRuns } = await cancelFlowRun(s.ctx, projectKey, parked.id, { reason })
+  assert.deepEqual([view.state, view.reason, liveRuns], ['cancelled', reason, []])
+  assert.deepEqual(await listFlowRuns(s.ctx, projectKey, { state: 'parked' }), [])
+  await assert.rejects(resumeFlowRun(s.ctx, projectKey, parked.id, {}), failsWith('DR203', { state: 'cancelled' }))
+  const end = await s.t.admin
+    .selectFrom('plan_events')
+    .select(['actor_id', 'reason', 'data'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('kind', '=', 'flow_run_end')
+    .orderBy('id', 'desc')
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(end, {
+    actor_id: s.tenant.human.id,
+    reason,
+    data: { flow: 'held', run: parked.id, state: 'cancelled' },
+  })
+  // Cancelling again answers the run as it is.
+  assert.equal((await cancelFlowRun(s.ctx, projectKey, parked.id)).view.reason, reason)
 })
 
 // work then ship, each a job; a red ship has no edge, so it parks the run.

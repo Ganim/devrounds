@@ -300,24 +300,42 @@ export async function startFlowRunIn(
   return id
 }
 
+/** The body of `POST /flow-runs/:id/cancel`, optional: why (the run's reason and the plan event's). */
+export const FlowCancelInput = Type.Object(
+  { reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })) },
+  { additionalProperties: false },
+)
+
+export type FlowCancelInput = Static<typeof FlowCancelInput>
+
 /**
- * Cancels running flow run `id`: its open nodes (one, or one per branch still out of a join or race, and the block)
- * close with outcome cancelled and the run ends cancelled, a plan event of the task. Returns the view and the live runs
- * of the jobs those nodes waited on, which the caller stops after the commit (the route, as `run stop` does); a run
- * that is not stopped ends later and moves nothing. A run that already ended is returned as it is.
+ * Cancels flow run `id`. A running one: its open nodes (one, or one per branch still out of a join or race, and the
+ * block) close with outcome cancelled and the run ends cancelled, a plan event of the task. Returns the view and the
+ * live runs of the jobs those nodes waited on, which the caller stops after the commit (the route, as `run stop`
+ * does); a run that is not stopped ends later and moves nothing. A parked one is dismissed: it waits for a person, so
+ * only a human member cancels it (DR453, as resume and rerun) and says why (DR101 without `reason`); parking already
+ * closed its nodes and freed its source key, so nothing else is held. Cancelled, it no longer resumes (DR203) and is
+ * out of the parked list; a rerun stays possible, as for any cancelled run. A run that already ended otherwise is
+ * returned as it is.
  */
 export async function cancelFlowRun(
   ctx: Ctx,
   projectKey: string,
   id: string,
+  i: FlowCancelInput = {},
 ): Promise<{ view: FlowRunView; liveRuns: string[] }> {
+  validate(FlowCancelInput, i)
   if (!isUuid(id)) fail('DR201', { kind: 'flow run', key: id })
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const fr = await lockFlowRun(trx, id)
     if (!fr || fr.project_id !== project.id) return fail('DR201', { kind: 'flow run', key: id })
     const liveRuns: string[] = []
-    if (fr.state === 'running') {
+    if (fr.state === 'parked') {
+      if (ctx.actor.kind !== 'human') fail('DR453', { action: 'cancel a parked flow run' })
+      if (i.reason === undefined) fail('DR101', { path: '/reason', reason: 'is required to cancel a parked run' })
+      await endFlowRun(trx, fr, 'cancelled', i.reason, ctx.actor.id)
+    } else if (fr.state === 'running') {
       for (const jobId of await cancelOpenNodes(trx, fr, { stop: false })) {
         const last = await trx
           .selectFrom('runs')
@@ -329,7 +347,7 @@ export async function cancelFlowRun(
         if (!['finished', 'failed', 'stopped', 'orphaned', 'skipped'].includes(last.state)) liveRuns.push(last.id)
       }
       // Who cancelled is the plan event's actor.
-      await endFlowRun(trx, fr, 'cancelled', null, ctx.actor.id)
+      await endFlowRun(trx, fr, 'cancelled', i.reason ?? null, ctx.actor.id)
     }
     return { view: await loadFlowRunView(trx, project.id, id), liveRuns }
   })
