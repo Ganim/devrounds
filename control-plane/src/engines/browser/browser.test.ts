@@ -18,7 +18,7 @@ import { createProject } from '../../planning/service.ts'
 import { launcherFor } from '../../providers/playwright/driver.ts'
 import { verifiedBinary } from '../../providers/playwright/install.ts'
 import { kekFromBytes } from '../../secrets/kek.ts'
-import { grantSecret, setSecret } from '../../secrets/service.ts'
+import { grantSecret, resolveRunSecrets, runRedactor, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
@@ -167,7 +167,8 @@ class FakeBrowser implements BrowserDriver {
 }
 
 let t: TestDb
-const vault = new Vault(kekFromBytes(randomBytes(32)))
+const kek = kekFromBytes(randomBytes(32))
+const vault = new Vault(kek)
 let root: string
 let app: ReturnType<typeof buildServer>
 let controlPlane: string
@@ -263,6 +264,46 @@ async function setup(workHub = 'hub: { families: [browser, artifact], max_risk: 
 }
 
 const login = { origin: SITE, username: 'robot', password: PASSWORD }
+
+test('a granted login never enters a run environment, and the run output is redacted of it', async () => {
+  const s = await setup()
+  const account = { origin: SITE, username: 'robot-user-4c1e', password: PASSWORD }
+  await s.setLogin('site-login', account)
+  // The job type grant the hub needs is the subject a run's environment is resolved for.
+  await s.grant('site-login')
+  const jobType = await t.admin
+    .selectFrom('job_types')
+    .select(['id', 'project_id'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('key', '=', 'work')
+    .executeTakeFirstOrThrow()
+  await assert.rejects(
+    withTenant(t.db, s.tenant.tenantId, (trx) =>
+      resolveRunSecrets(trx, vault, s.tenant.tenantId, {
+        runId: s.work.runId,
+        projectId: jobType.project_id,
+        jobTypeId: jobType.id,
+        jobTypeKey: 'work',
+        taskId: null,
+        memberId: s.tenant.human.id,
+        wanted: [{ name: 'site-login', as: 'SITE_LOGIN', environment: 'default' }],
+      }),
+    ),
+    (err: unknown) => (err as DevRoundsError).code === 'DR458',
+  )
+  const uses = await t.admin.selectFrom('secret_uses').select('id').where('run_id', '=', s.work.runId).execute()
+  assert.equal(uses.length, 0)
+
+  // Remembered as dispatch remembers a run without secrets: the login handed over later joins what is redacted.
+  vault.remember(s.work.runId, [])
+  assert.equal((await s.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' })).isError, false)
+  const ctx = { db: t.db, tenantId: s.tenant.tenantId }
+  const line = `user ${account.username} pass ${account.password}`
+  const redacted = 'user [secret:site-login] pass [secret:site-login]'
+  assert.equal((await runRedactor(ctx, vault, s.work.runId))(line), redacted)
+  // A restarted control plane reads it back from the run's use.
+  assert.equal((await runRedactor(ctx, new Vault(kek), s.work.runId))(line), redacted)
+})
 
 test('a login is handed over only with a grant and for its own origin', async () => {
   const s = await setup()
@@ -386,7 +427,7 @@ test('a trace is stored private and leaves no file behind', async () => {
   assert.deepEqual(await readdir(s.workDir), [])
 })
 
-test('a trace and a login never share a context, in either order', async () => {
+test('a trace and a login never share a context, in either order, and a logged-in context takes no screenshot', async () => {
   const tracing = await setup()
   await tracing.setLogin('site-login', login)
   await tracing.grant('site-login')
@@ -404,6 +445,12 @@ test('a trace and a login never share a context, in either order', async () => {
   const start = await loggedIn.call('browser_trace', { action: 'start' })
   assert.equal(start.structuredContent.code, 'DR101')
   assert.match(start.content[0].text, /holds a login/)
+  // A PNG cannot be redacted: no screenshot of a context that holds a login, and nothing uploaded.
+  const shot = await loggedIn.call('browser_screenshot', {})
+  assert.equal(shot.structuredContent.code, 'DR101')
+  assert.match(shot.content[0].text, /holds a login/)
+  const shots = await t.admin.selectFrom('artifacts').select('id').where('run_id', '=', loggedIn.work.runId).execute()
+  assert.equal(shots.length, 0)
 
   // Sent together: one of the two is refused, whichever runs first.
   const racing = await setup()

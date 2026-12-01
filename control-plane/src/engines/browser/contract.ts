@@ -181,7 +181,7 @@ export const BROWSER_TOOLS: readonly BrowserToolDefinition[] = [
     risk: 'write-internal',
     description:
       "Takes a PNG of the current tab (the viewport, or the whole page with full) into the run's private artifact " +
-      'gallery and returns the artifact.',
+      'gallery and returns the artifact. Refused once the run opened a page with a login.',
     input: Type.Object(
       {
         full: Type.Optional(Type.Boolean()),

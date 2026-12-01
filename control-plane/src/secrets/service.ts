@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { sql } from 'kysely'
 import type { GrantSubjectKind, SecretKind } from '../db/schema.ts'
-import { browserLoginProblem } from '../engines/browser/contract.ts'
+import { type BrowserLogin, browserLoginProblem } from '../engines/browser/contract.ts'
 import { fail } from '../errors/error.ts'
 import type { JobTypeSecret } from '../job-types/file.ts'
 import { findJobType } from '../job-types/service.ts'
@@ -554,7 +554,7 @@ export type RunSecretWant = JobTypeSecret & { provider?: string }
  * `{name: env var, secret, value}`, plus the resolved pairs for its redactor; every resolution is a secret_uses row,
  * naming the provider for a provider's. A secret resolves to the project's of that name and environment, else the
  * tenant-wide one (DR201 kind secret when neither exists); without a grant to the job type (or to the provider, for a
- * provider's) it is DR403, and past its `expires_at` DR320, before any value is decrypted. DR505 when the KEK is
+ * provider's) it is DR403, a browser login is DR458, and past its `expires_at` DR320, before any value is decrypted. DR505 when the KEK is
  * missing or another.
  */
 export async function resolveRunSecrets(
@@ -567,6 +567,11 @@ export async function resolveRunSecrets(
   for (const want of input.wanted) {
     const row = await runSecret(trx, input.projectId, want)
     if (!row) fail('DR201', { kind: 'secret', key: want.name })
+    // A login is granted to the same job type subject, for the hub to type into one site (engines/browser/logins.ts).
+    // In the run's environment the agent would read it whole, which is what the hub keeps it from.
+    if (row.kind === 'browser_login') {
+      fail('DR458', { name: want.name, reason: "it goes to the machine's hub only, never into a run's environment" })
+    }
     const subject: GrantSubject =
       want.provider === undefined
         ? { kind: 'job_type', jobTypeId: input.jobTypeId }
@@ -608,6 +613,25 @@ export async function resolveRunSecrets(
 }
 
 /**
+ * What a run's output is searched for once it used `value` of secret `name`: the value, and for a browser login its
+ * username, password and session values, which a page or the agent prints apart from the JSON they are stored in.
+ * Parts under the redactor's shortest form are not searched here; the hub keeps them out of its own answers at any
+ * length (engines/browser/engine.ts).
+ */
+export function redactedValues(name: string, kind: SecretKind, value: string): Resolved[] {
+  if (kind !== 'browser_login' || browserLoginProblem(value) !== null) return [{ name, value }]
+  const login = JSON.parse(value) as BrowserLogin
+  const parts =
+    'state' in login
+      ? [
+          ...login.state.cookies.map((cookie) => cookie.value),
+          ...login.state.origins.flatMap((origin) => origin.localStorage.map((item) => item.value)),
+        ]
+      : [login.username, login.password]
+  return [{ name, value }, ...parts.filter((part) => part !== '').map((part) => ({ name, value: part }))]
+}
+
+/**
  * The redactor of run `runId`'s output: the values resolved for it in this process, else the current versions of the
  * secrets its uses name (a restarted control plane). A secret rotated or removed since its use is no longer readable
  * and is left to the executor's redaction. DR505 when the run used secrets and the KEK is missing: its output must
@@ -628,7 +652,9 @@ export function runRedactor(ctx: TenantCtx, vault: Vault, runId: string): Promis
       .execute()
     const resolved: Resolved[] = []
     for (const row of rows) {
-      resolved.push({ name: row.name, value: (await decrypt(trx, vault, ctx.tenantId, row)).toString('utf8') })
+      resolved.push(
+        ...redactedValues(row.name, row.kind, (await decrypt(trx, vault, ctx.tenantId, row)).toString('utf8')),
+      )
     }
     vault.remember(runId, resolved)
     return redactor(resolved)

@@ -37,7 +37,7 @@ import { DEFAULT_MAX_CHARS, formatSnapshot } from './snapshot.ts'
 //
 // Traces and logins never meet: a trace records screenshots and DOM snapshots, so a login applied while one records
 // (a typed password, a seeded session) would land in the artifact. A login is refused while a trace records, and a
-// trace is refused in a context that holds a login.
+// trace is refused in a context that holds a login. A screenshot is refused there for the same reason.
 
 export const MAX_CONTEXTS = 4
 export const CONTEXT_IDLE_MS = 10 * 60_000
@@ -234,6 +234,14 @@ export class BrowserEngine {
       }
       case 'browser_screenshot': {
         const page = this.#page(caller.run)
+        // Refused, not masked, in a context that holds a login: a PNG cannot be redacted. Masking the filled inputs
+        // would still leave a password the page copies elsewhere, or a cookie it prints, readable in the image.
+        if (this.#runs.get(caller.run)?.loggedIn) {
+          fail('DR101', {
+            path: '/args',
+            reason: "this run's browser holds a login a screenshot could show; use browser_snapshot, which is redacted",
+          })
+        }
         const bytes = await page.screenshot(args.full === true)
         const base = ((args.name as string | undefined) ?? 'screenshot').replace(/\.png$/i, '')
         return caller.link.putArtifact('screenshot', `${base}.png`, bytes)

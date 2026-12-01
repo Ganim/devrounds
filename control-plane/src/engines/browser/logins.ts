@@ -2,7 +2,7 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../../db/schema.ts'
 import { fail } from '../../errors/error.ts'
 import { toolRefusal } from '../../policy/hub.ts'
-import { createRunSecret, grantedSecret, recordSecretUse } from '../../secrets/service.ts'
+import { createRunSecret, grantedSecret, recordSecretUse, redactedValues } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import type { HubCaller } from '../hub/tokens.ts'
@@ -80,6 +80,8 @@ export async function resolveBrowserLogin(
       provider: providerId(),
       tool: 'browser_open',
     })
+    // The run's output is redacted of it as of now, as of a job type secret (secrets/service.ts redactedValues).
+    vault.rememberHandedOver(runId, redactedValues(input.name, 'browser_login', secret.value))
     // The state is cut to the origin once more: a value set by hand may carry cookies of other sites.
     return 'state' in login ? { origin, state: stateForOrigin(login.state, origin) } : login
   })

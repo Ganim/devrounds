@@ -44,6 +44,16 @@ export class Vault {
     this.#store(runId, known?.resolved ?? [], [...(known?.minted ?? []), value])
   }
 
+  /**
+   * Adds values handed to run `runId` after its Offer (a browser login, engines/browser/logins.ts) to what is redacted
+   * from its output, kept across `remember`. Nothing when the run is not remembered: runRedactor then reads them back
+   * from the run's secret_uses.
+   */
+  rememberHandedOver(runId: string, values: readonly Resolved[]): void {
+    const known = this.#runs.get(runId)
+    if (known !== undefined) this.#store(runId, known.resolved, [...known.minted, ...values])
+  }
+
   remembered(runId: string): Redactor | undefined {
     return this.#runs.get(runId)?.redact
   }
