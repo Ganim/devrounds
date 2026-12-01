@@ -1,4 +1,5 @@
-# DevRounds's executor tests (cargo, from executor/ via the package script).
+# DevRounds's executor tests (cargo, from executor/ via the package script, scripts/test-executor.ts). On a stall (a test past
+# libtest's 60 s warning) the script writes the long-running tests and a process snapshot into this run's log.
 # ProgramData: cargo finds the MSVC linker through Visual Studio's setup configuration under C:\ProgramData; without it the link fails.
 # Exit 101 is cargo's own failure exit.
 key: devrounds-test-executor

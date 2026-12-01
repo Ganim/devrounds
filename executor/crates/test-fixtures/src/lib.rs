@@ -49,3 +49,17 @@ fn build() -> PathBuf {
         .join("debug")
         .join(format!("tree-fixture{}", std::env::consts::EXE_SUFFIX))
 }
+
+#[cfg(test)]
+mod tests {
+    /// Sleeps past libtest's 60 s warning so the stall capture of
+    /// scripts/test-executor.ts (P2-T35) can be checked on demand: `pnpm
+    /// test:executor --force-stall`, or a gate run after creating
+    /// `executor/target/force-stall`. Ignored, so the suite never runs it
+    /// otherwise.
+    #[test]
+    #[ignore = "manual check of the stall capture (scripts/test-executor.ts)"]
+    fn forced_stall() {
+        std::thread::sleep(std::time::Duration::from_secs(80));
+    }
+}

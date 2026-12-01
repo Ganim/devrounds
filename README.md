@@ -101,7 +101,7 @@ rustup picks it up only when cargo runs inside `executor/`). Its crates are copi
 
 ```
 cd executor && cargo build --release   # target/release/devrounds-executor.exe
-pnpm test:executor                       # cargo test for the whole workspace
+pnpm test:executor                       # cargo test for the whole workspace; a stall leaves a capture in the log
 pnpm lint:executor                       # rustfmt check + clippy with -D warnings
 ```
 

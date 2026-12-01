@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "node --test \"control-plane/src/**/*.test.ts\" \"web/src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
-    "test:executor": "cd executor && cargo test --workspace",
+    "test:executor": "node scripts/test-executor.ts",
     "lint:executor": "cd executor && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
     "typecheck": "tsc -p control-plane && tsc -p web",
     "lint": "biome check --error-on-warnings .",
