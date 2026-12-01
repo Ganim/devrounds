@@ -1,4 +1,4 @@
-import { Type } from '@sinclair/typebox'
+import { type Static, Type } from '@sinclair/typebox'
 import { sql } from 'kysely'
 import type { FlowRunState } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
@@ -6,7 +6,8 @@ import { latestFlowDocument, startFlowRunIn } from '../flows/service.ts'
 import { requireHuman } from '../machines/pairing.ts'
 import { openWorkTask } from '../planning/findings.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
-import { putScheduleIn, type ScheduleView } from '../scheduler/schedules.ts'
+import { PATROL_SCHEDULE_PREFIX, putScheduleIn, type ScheduleView } from '../scheduler/schedules.ts'
+import { validate } from '../validate.ts'
 import { DEFAULT_PATROL_FLOW, findPatrolIssue, type PatrolDocument, patrolSha } from './document.ts'
 
 // Patrols of one project (P4-T22). A version is stored by anyone (an agent compiles a request into one, the
@@ -24,10 +25,16 @@ export const PatrolPutInput = Type.Object(
   { additionalProperties: false },
 )
 
+// What the person read: the version and its document sha, both as `patrol show` prints them. Arming only that exact
+// document, and only while it is the latest, closes the gap between reading a version and arming it.
 export const PatrolArmInput = Type.Object(
-  { version: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })) },
+  {
+    version: Type.Integer({ minimum: 1, maximum: 2147483647 }),
+    sha: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+  },
   { additionalProperties: false },
 )
+export type PatrolArmInput = Static<typeof PatrolArmInput>
 
 export type PatrolVersionView = {
   key: string
@@ -78,7 +85,7 @@ export type PatrolSummary = {
   lastSweep: { state: FlowRunState; outcome: string | null; startedAt: Date } | null
 }
 
-const scheduleKey = (key: string) => `patrol:${key}`
+const scheduleKey = (key: string) => `${PATROL_SCHEDULE_PREFIX}${key}`
 const taskSourceKey = (key: string) => `patrol:${key}`
 const SWEEPS_SHOWN = 10
 
@@ -119,9 +126,7 @@ export function putPatrol(
   const sha = patrolSha(doc)
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
-    await sql`select pg_advisory_xact_lock(hashtextextended(${`devrounds.patrol:${project.id}:${doc.key}`}, 0))`.execute(
-      trx,
-    )
+    await lockVersions(trx, project.id, doc.key)
     const latest = await versionRow(trx, project.id, doc.key)
     if (latest?.document_sha === sha) return versionView(latest, false)
     const row = await trx
@@ -147,6 +152,11 @@ export function putPatrol(
   })
 }
 
+// Serializes storing and arming the versions of one patrol, so the latest version cannot change under an arm.
+async function lockVersions(trx: Trx, projectId: string, key: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`devrounds.patrol:${projectId}:${key}`}, 0))`.execute(trx)
+}
+
 async function lockPatrol(trx: Trx, projectId: string, key: string) {
   return (
     (await trx
@@ -160,18 +170,26 @@ async function lockPatrol(trx: Trx, projectId: string, key: string) {
 }
 
 /**
- * Arms version `version` of patrol `key` (the latest when omitted): a human's confirmation of what the document says
- * (DR453 for an agent). Its flow, and at level fix and above its act flow, must exist (DR201). Puts the patrol's task
+ * Arms version `i.version` of patrol `key`: a human's confirmation of what the document says (DR453 for an agent).
+ * The version must be the latest and its sha `i.sha` (DR329 otherwise), so a version stored after the person read
+ * one is never armed in its place. Its flow, and at level fix and above its act flow, must exist (DR201). Puts the patrol's task
  * and schedule; arming again with another version replaces the schedule's cadence and keeps the task.
  */
-export async function armPatrol(ctx: Ctx, projectKey: string, key: string, version?: number): Promise<PatrolView> {
+export async function armPatrol(ctx: Ctx, projectKey: string, key: string, i: PatrolArmInput): Promise<PatrolView> {
+  validate(PatrolArmInput, i)
   requireHuman(ctx, 'arm a patrol')
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const patrol = await lockPatrol(trx, project.id, key)
     const row =
-      (await versionRow(trx, project.id, key, version)) ??
-      fail('DR201', { kind: 'patrol version', key: `${key}@${version}` })
+      (await versionRow(trx, project.id, key, i.version)) ??
+      fail('DR201', { kind: 'patrol version', key: `${key}@${i.version}` })
+    // Under the lock putPatrol takes: no version can be stored between this check and the arm.
+    await lockVersions(trx, project.id, key)
+    const latest = (await versionRow(trx, project.id, key)) as VersionRow
+    if (latest.version !== row.version || row.document_sha !== i.sha) {
+      fail('DR329', { patrol: key, version: i.version, latest: latest.version })
+    }
     const doc = row.document as PatrolDocument
     const flow = doc.flow ?? DEFAULT_PATROL_FLOW
     for (const needed of [flow, ...(doc.act ? [doc.act.flow] : [])]) {

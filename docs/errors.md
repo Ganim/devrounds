@@ -328,7 +328,15 @@ Patrol {patrol} is not armed.
 
 ### Fix
 
-Read what its latest version says with `devrounds patrol show {patrol}`, then a person arms it with `devrounds patrol arm {patrol}`; only an armed patrol runs.
+Read what its latest version says with `devrounds patrol show {patrol}`, then a person arms the version and sha it prints with `devrounds patrol arm {patrol} --version <n> --sha <sha>`; only an armed patrol runs.
+
+## DR329
+
+Patrol {patrol} version {version} is not what would be armed: the latest is version {latest}, or the sha differs.
+
+### Fix
+
+A version was stored after you read it, or the sha is not the one shown. Read it again with `devrounds patrol show {patrol}` and arm the version and sha it prints.
 
 ## DR350
 

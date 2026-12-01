@@ -247,13 +247,24 @@ async function fireFlow(
   }
 }
 
+// Schedules a patrol owns (patrols/service.ts): only arming and disarming the patrol put them, so what a person armed
+// is what fires, and fires as that person.
+export const PATROL_SCHEDULE_PREFIX = 'patrol:'
+
 /** Creates the schedule `i.key` of the project, or replaces its definition. Its clock restarts only when the timing
- * changes or it is enabled again, so saving the same schedule twice does not push the next fire out. */
+ * changes or it is enabled again, so saving the same schedule twice does not push the next fire out. Keys starting
+ * with `patrol:` are refused (DR101): they belong to a patrol. */
 export async function putSchedule(
   ctx: Ctx,
   projectKey: string,
   i: { key: string } & ScheduleSettings,
 ): Promise<ScheduleView> {
+  if (typeof i.key === 'string' && i.key.startsWith(PATROL_SCHEDULE_PREFIX)) {
+    fail('DR101', {
+      path: '/key',
+      reason: 'is a patrol schedule: arm or disarm the patrol (devrounds patrol arm|disarm)',
+    })
+  }
   return run(ctx, async (trx) => putScheduleIn(trx, ctx, (await findProject(trx, projectKey)).id, i))
 }
 
@@ -311,6 +322,8 @@ export async function putScheduleIn(
     .updateTable('schedules')
     .set({
       ...row,
+      // Fires run as the schedule's creator, so whoever last defined what it runs becomes that creator.
+      created_by: ctx.actor.id,
       ...(switched && { last_job_id: null, last_flow_run_id: null }),
       updated_at: sql<Date>`now()`,
       ...(restart ? { next_due_at: await nextDue(trx, timing, new Date(), timezone) } : {}),

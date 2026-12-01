@@ -51,21 +51,24 @@ export function SchedulesPage() {
                     </>
                   }
                   trailing={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={s.enabled ? 'pause' : 'play'}
-                      disabled={action.pending}
-                      onClick={() =>
-                        action.toggle(s).then(
-                          (saved) =>
-                            toast({ text: `${saved.key} ${saved.enabled ? 'resumed' : 'paused'}.`, tone: 'ok' }),
-                          () => {},
-                        )
-                      }
-                    >
-                      {s.enabled ? 'Pause' : 'Resume'}
-                    </Button>
+                    // A patrol's schedule changes only by arming or disarming the patrol (the API refuses a put).
+                    s.key.startsWith('patrol:') ? undefined : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        icon={s.enabled ? 'pause' : 'play'}
+                        disabled={action.pending}
+                        onClick={() =>
+                          action.toggle(s).then(
+                            (saved) =>
+                              toast({ text: `${saved.key} ${saved.enabled ? 'resumed' : 'paused'}.`, tone: 'ok' }),
+                            () => {},
+                          )
+                        }
+                      >
+                        {s.enabled ? 'Pause' : 'Resume'}
+                      </Button>
+                    )
                   }
                 />
               </li>

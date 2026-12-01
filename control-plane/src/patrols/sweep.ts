@@ -23,13 +23,19 @@ import {
 // 3. Open a finding per item (planning/findings.ts openFinding): while a task of that source key is open the same task
 //    answers, so a patrol that runs again, or the improvement report on the same regression, never opens a second.
 //    At most budget.max_findings new findings per run; the rest wait for the next run.
-// 4. At level fix and above, start act.flow on each new finding, unless one of its held classes applies (it then waits
-//    for a person) or the patrol already dispatched budget.max_dispatches_per_day today. A finding found again is not
-//    dispatched again: its first dispatch, or the person it waits for, owns it.
+// 4. At level fix and above, start act.flow on each new finding, unless the patrol already dispatched
+//    budget.max_dispatches_per_day today. A finding found again is not dispatched again: its first dispatch, or the
+//    person it waits for, owns it.
 //
-// The dispatched flow gets input `merge` (manual, or auto at fix-and-merge) and `holds` (the held classes in force),
-// so its last step can refuse to merge by itself a change that touches one of them.
+// Held classes gate the merge, which is where a change stops being reviewable. The dispatched flow gets input `merge`:
+// auto only at fix-and-merge and only when no held class applies to the item (patrols/document.ts heldClasses, which
+// fails closed: an item that names no paths, or a class `holds` does not map, is held). Otherwise manual: a person
+// merges the pull request, as at level fix. Input `holds` lists the classes in force for the agent.
+// No DevRounds flow merges by itself yet; the node that does (P4-T17 and later) must check `merge` and the pull
+// request's changed files against heldClasses before merging, because an item's paths are what it is about, not
+// what its fix changed.
 
+// paths: the repository paths the item is about; empty when unknown, which holds every class in force.
 export type SweepItem = { sourceKey: string; title: string; description: string; paths: string[] }
 
 const MAX_DESCRIPTION = 60_000
@@ -47,9 +53,12 @@ async function metricsItems(trx: Trx, fr: FlowRunRow, doc: PatrolDocument, day: 
   if (doc.source.kind !== 'metrics') return []
   const kinds = doc.source.kinds
   const report = await improvementReportIn(trx, fr.tenant_id, fr.project_id, day)
-  return report.findings
-    .filter((f) => kinds === undefined || kinds.includes(f.kind))
-    .map((f) => ({ sourceKey: f.sourceKey, title: f.title, description: f.evidence, paths: [] }))
+  return (
+    report.findings
+      .filter((f) => kinds === undefined || kinds.includes(f.kind))
+      // An indicator names no file, so a metrics item is held for every class in force (heldClasses fails closed).
+      .map((f) => ({ sourceKey: f.sourceKey, title: f.title, description: f.evidence, paths: [] }))
+  )
 }
 
 const firstLine = (text: string) => (text.split('\n').find((line) => line.trim() !== '') ?? '').trim().slice(0, 300)
@@ -95,7 +104,9 @@ async function commentItems(
       sourceKey: `patrol:${key}:${day}`,
       title: `Curate ${rows.length} review comments by ${authors.join(', ')} on ${repo} from ${day}`.slice(0, 500),
       description,
-      paths: [],
+      // The files the comments are on. One comment on no file (a whole-pull-request comment) leaves the item's
+      // scope unknown, and an unknown scope is held.
+      paths: rows.every((r) => r.path !== null) ? [...new Set(rows.map((r) => r.path as string))] : [],
     },
   ]
 }
@@ -168,10 +179,7 @@ export async function sweepPatrol(trx: Trx, fr: FlowRunRow, node: PatrolNode): P
     opened.push(finding.key)
     if (!acts || doc.act === undefined) continue
     const classes = heldClasses(doc, item.paths)
-    if (classes.length > 0) {
-      held.push({ finding: finding.key, classes })
-      continue
-    }
+    if (classes.length > 0) held.push({ finding: finding.key, classes })
     if (dispatches >= maxDispatches) {
       waiting.push(finding.key)
       continue
@@ -180,7 +188,7 @@ export async function sweepPatrol(trx: Trx, fr: FlowRunRow, node: PatrolNode): P
     const input = {
       ...extra,
       patrol: key,
-      merge: doc.level === 'fix-and-merge' ? 'auto' : 'manual',
+      merge: doc.level === 'fix-and-merge' && classes.length === 0 ? 'auto' : 'manual',
       holds: holdsInForce(doc).join(','),
     }
     // A flow that cannot start (its input, a job type gone) leaves the finding open for a person and the sweep goes on.

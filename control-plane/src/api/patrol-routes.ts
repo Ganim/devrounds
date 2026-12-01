@@ -46,7 +46,7 @@ export const patrolRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> =
   )
 
   app.post('/patrols/:patrol/arm', { schema: { params: Params, headers: Headers, body: PatrolArmInput } }, (r, reply) =>
-    mutateIdempotent(db, r, reply, (ctx) => armPatrol(ctx, r.params.key, r.params.patrol, r.body.version)),
+    mutateIdempotent(db, r, reply, (ctx) => armPatrol(ctx, r.params.key, r.params.patrol, r.body)),
   )
 
   app.post('/patrols/:patrol/disarm', { schema: { params: Params, headers: Headers } }, (r, reply) =>

@@ -400,17 +400,21 @@ A patrol is a versioned document (`control-plane/src/patrols/document.ts`; examp
 a source (`metrics`: yesterday's improvement report; `review_comments`: yesterday's pull request review comments of
 some authors on a linked repository, stored from the GitHub webhook), a cadence (`daily_at` or `every_s`), a level
 (`observe` reports, `propose` opens findings, `fix` also starts `act.flow` on each new finding, `fix-and-merge` lets
-that flow merge), held classes (`migrations`, `authz` and `payments` always, mapped to paths by `holds`, unless
+that flow merge a change no held class applies to), held classes (`migrations`, `authz` and `payments` always, mapped to paths by `holds`, unless
 `lift`ed) and a budget (`max_findings` per sweep, `max_dispatches_per_day`). `patrol set` stores a version with the
-request it came from (the `patrol-compiler` agent writes one from a sentence); only a person arms one. Arming puts
-the patrol's task (T-, source key `patrol:<key>`) and a flow schedule `patrol:<key>` that starts flow `patrol` on it;
-a slot missed while the control plane was down fires once. Each sweep opens one finding per source key (an open one
+request it came from (the `patrol-compiler` agent writes one from a sentence); only a person arms one, naming the
+version and sha `patrol show` printed, and only while it is the latest. Arming puts the patrol's task (T-, source key
+`patrol:<key>`) and a flow schedule `patrol:<key>` that starts flow `patrol` on it as the person who armed it;
+`schedule set` refuses `patrol:` keys. A slot missed while the control plane was down fires once. Each sweep opens one finding per source key (an open one
 answers again, so the improvement report and the patrol share findings) and dispatches only new ones.
+Held classes fail closed: an item that names no paths (every metrics item), or a class `holds` does not map, is
+held, and a held item's fix is dispatched with `merge=manual`.
 
 ```
 devrounds flow set roadmap/fixtures/flows/patrol.yaml
 devrounds patrol set roadmap/fixtures/patrols/metrics.yaml --request "<the sentence>"
-devrounds patrol arm metrics          # a person, after devrounds patrol show metrics
+devrounds patrol show metrics         # prints the version, its sha and every field that drives a run
+devrounds patrol arm metrics --version <n> --sha <sha>   # a person; refused if a newer version exists
 devrounds patrol run metrics          # one sweep now
 devrounds patrol list
 devrounds patrol disarm metrics

@@ -22,7 +22,7 @@ export type Level = (typeof LEVELS)[number]
 
 // The classes of change that wait for a human at every level unless the patrol lifts them (`lift`). The document maps
 // each to the repository's paths (`holds`), because only the project knows where its migrations, authorization and
-// payments live.
+// payments live; one it does not map is held for every change (heldClasses fails closed).
 export const ALWAYS_HELD = ['migrations', 'authz', 'payments'] as const
 
 const FINDING_KINDS = [
@@ -195,19 +195,21 @@ function globRegex(glob: string): RegExp {
 }
 
 /**
- * The held classes `paths` fall in: each class of `holds` with a glob matching one of them, unless the patrol lifts
- * it. Paths compare with forward slashes and without case, as a Windows checkout names them.
+ * The held classes a change about `paths` falls in, failing closed: every class in force (holdsInForce) when
+ * `paths` is empty (nothing tells what the change touches), a class in force that `holds` maps to no glob (nothing
+ * tells where it lives), and a mapped class one of whose globs matches a path. Paths compare with forward slashes and
+ * without case, as a Windows checkout names them.
  */
 export function heldClasses(doc: PatrolDocument, paths: readonly string[]): string[] {
-  const lifted = new Set(doc.lift ?? [])
+  const inForce = holdsInForce(doc)
+  if (paths.length === 0) return inForce
   const normal = paths.map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''))
-  const held: string[] = []
-  for (const [name, globs] of Object.entries(doc.holds ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
-    if (lifted.has(name)) continue
+  return inForce.filter((name) => {
+    const globs = doc.holds?.[name] ?? []
+    if (globs.length === 0) return true
     const regexes = globs.map(globRegex)
-    if (normal.some((p) => regexes.some((r) => r.test(p)))) held.push(name)
-  }
-  return held
+    return normal.some((p) => regexes.some((r) => r.test(p)))
+  })
 }
 
 /** The held classes still in force for the patrol (every one of holds, and the always-held ones, minus lift). */

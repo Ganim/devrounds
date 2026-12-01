@@ -246,9 +246,15 @@ export const WORDS: Record<ErrorCode, Words> = {
   },
   DR328: {
     text: 'Patrol {patrol} is not armed.',
-    hint: 'Read what its latest version says with `devrounds patrol show {patrol}`, then a person arms it with `devrounds patrol arm {patrol}`; only an armed patrol runs.',
+    hint: 'Read what its latest version says with `devrounds patrol show {patrol}`, then a person arms the version and sha it prints with `devrounds patrol arm {patrol} --version <n> --sha <sha>`; only an armed patrol runs.',
     httpStatus: 409,
     keys: ['patrol'],
+  },
+  DR329: {
+    text: 'Patrol {patrol} version {version} is not what would be armed: the latest is version {latest}, or the sha differs.',
+    hint: 'A version was stored after you read it, or the sha is not the one shown. Read it again with `devrounds patrol show {patrol}` and arm the version and sha it prints.',
+    httpStatus: 409,
+    keys: ['patrol', 'version', 'latest'],
   },
   DR350: {
     text: 'Machine {machine} is not connected.',

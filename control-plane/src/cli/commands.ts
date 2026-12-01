@@ -47,6 +47,7 @@ import { restrictToOwner } from '../owner-only.ts'
 import {
   DEFAULT_MAX_DISPATCHES,
   DEFAULT_MAX_FINDINGS,
+  DEFAULT_PATROL_FLOW,
   holdsInForce,
   type PatrolDocument,
   parsePatrolFile,
@@ -3055,7 +3056,7 @@ export const COMMANDS: Spec[] = [
       return {
         failures: [],
         body: [fmt`patrol ${p.key} version ${p.version} ${p.created ? 'stored' : 'unchanged'}`, ...patrolDocLines(p)],
-        next: `devrounds patrol arm ${shellArg(p.key)} --version ${p.version}`,
+        next: `devrounds patrol show ${shellArg(p.key)} --version ${p.version}`,
       }
     },
   },
@@ -3098,7 +3099,7 @@ export const COMMANDS: Spec[] = [
         ],
         next:
           p.armedVersion === null
-            ? `devrounds patrol arm ${shellArg(p.key)} --version ${p.version}`
+            ? `devrounds patrol arm ${shellArg(p.key)} --version ${p.version} --sha ${p.sha}`
             : `devrounds patrol run ${shellArg(p.key)}`,
       }
     },
@@ -3129,20 +3130,23 @@ export const COMMANDS: Spec[] = [
   {
     path: ['patrol', 'arm'],
     usage:
-      'patrol arm <key> [--version <n>]   a person confirms the version (the latest when omitted) and it runs on its ' +
-      'cadence; arming another version replaces the one that runs',
+      'patrol arm <key> --version <n> --sha <sha>   a person confirms the version and document sha `patrol show` ' +
+      'printed, and it runs on its cadence; refused when a newer version exists or the sha differs; arming another ' +
+      'version replaces the one that runs',
     args: 1,
-    options: { version: str },
+    options: { version: str, sha: str },
     run: async (inv, connect) => {
       const api = await connect()
       const key = arg(inv, 0, '<key>')
       const p = await api.send<PatrolJson>('POST', path('patrols', key, 'arm'), {
-        version: integer(inv, 'version', 1),
+        version: integer(inv, 'version', 1) ?? fail('DR101', { path: '--version', reason: 'is required' }),
+        sha: text(inv, 'sha') ?? fail('DR101', { path: '--sha', reason: 'is required' }),
       })
       return {
         failures: [],
         body: [
           fmt`patrol ${p.key} armed at version ${p.armedVersion ?? ''} · task ${p.task ?? ''}`,
+          ...patrolDocLines(p),
           ...(p.schedule ? [fmt`schedule ${p.schedule.key} next due ${p.schedule.nextDueAt}`] : []),
         ],
         next: `devrounds patrol run ${shellArg(p.key)}`,
@@ -3665,6 +3669,7 @@ const queueLine = (q: QueueJson) =>
 type PatrolVersionJson = {
   key: string
   version: number
+  sha: string
   created: boolean
   request: string | null
   document: PatrolDocument
@@ -3703,8 +3708,14 @@ const patrolDocLines = (p: PatrolVersionJson): string[] => {
     fmt`title: ${d.title}`,
     fmt`source: ${source}`,
     fmt`cadence: ${d.cadence.daily_at !== undefined ? `daily ${d.cadence.daily_at}` : `every ${d.cadence.every_s} s`}`,
-    fmt`level: ${d.level}${d.act ? ` · fixes through flow ${d.act.flow}` : ''}`,
+    fmt`sha: ${p.sha}`,
+    fmt`sweep flow: ${d.flow ?? DEFAULT_PATROL_FLOW}`,
+    fmt`level: ${d.level}`,
+    ...(d.act
+      ? [fmt`act flow: ${d.act.flow}`, ...Object.entries(d.act.input ?? {}).map(([k, v]) => fmt`act input: ${k}=${v}`)]
+      : []),
     fmt`held for a person: ${holdsInForce(d).join(', ') || 'nothing'}${d.lift?.length ? ` (lifted: ${d.lift.join(', ')})` : ''}`,
+    ...Object.entries(d.holds ?? {}).map(([name, globs]) => fmt`holds ${name}: ${globs.join(', ')}`),
     fmt`budget: ${d.budget?.max_findings ?? DEFAULT_MAX_FINDINGS} new findings per run, ${d.budget?.max_dispatches_per_day ?? DEFAULT_MAX_DISPATCHES} dispatches per day`,
   ]
 }

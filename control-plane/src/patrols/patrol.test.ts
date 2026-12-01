@@ -17,10 +17,10 @@ import { createProject } from '../planning/service.ts'
 import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { putQueue } from '../queues/service.ts'
 import { applyRunEvent } from '../runs/record.ts'
-import { fireDueSchedules } from '../scheduler/schedules.ts'
+import { fireDueSchedules, putSchedule } from '../scheduler/schedules.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { type IsolatedTestDb, isolatedTestDb, type TestTenant } from '../test-support/db.ts'
-import { type PatrolDocument, parsePatrolFile } from './document.ts'
+import { heldClasses, type PatrolDocument, parsePatrolFile } from './document.ts'
 import { armPatrol, getPatrol, listPatrols, putPatrol, runPatrol } from './service.ts'
 
 // Why: a patrol acts on its own every day. A missed slot fired twice, a regression opened twice, a level that lets an
@@ -126,6 +126,12 @@ const findingsOf = (tenantId: string) =>
     .orderBy('key')
     .execute()
 
+// Stores `document` and arms the version stored, as a person does after reading it (version and sha).
+async function putAndArm(ctx: Ctx, projectKey: string, document: unknown, request?: string) {
+  const stored = await putPatrol(ctx, projectKey, { document, ...(request && { request }) })
+  return armPatrol(ctx, projectKey, stored.key, { version: stored.version, sha: stored.sha })
+}
+
 // The patrol node of a finished sweep.
 async function sweep(ctx: Ctx, projectKey: string, flowRun: string) {
   const view: FlowRunView = await flowRunView(ctx, projectKey, flowRun)
@@ -136,8 +142,7 @@ async function sweep(ctx: Ctx, projectKey: string, flowRun: string) {
 
 test('a flow schedule that missed its slots while the control plane was down fires once, never twice', async () => {
   const s = await metricsTenant()
-  await putPatrol(s.ctx, 'devrounds', { document: await patrolFixture('metrics') })
-  const armed = await armPatrol(s.ctx, 'devrounds', 'metrics')
+  const armed = await putAndArm(s.ctx, 'devrounds', await patrolFixture('metrics'))
   assert.equal(armed.armedVersion, 1)
   assert.equal(armed.schedule?.key, 'patrol:metrics')
   // Down for three days: the 06:30 slot was missed three times.
@@ -161,8 +166,7 @@ test('a flow schedule that missed its slots while the control plane was down fir
 test('a metrics regression opens one finding and starts its correction; the next sweep opens and dispatches nothing', async () => {
   const s = await metricsTenant()
   await s.regression()
-  await putPatrol(s.ctx, 'devrounds', { document: await patrolFixture('metrics'), request: 'fix what got worse' })
-  await armPatrol(s.ctx, 'devrounds', 'metrics')
+  await putAndArm(s.ctx, 'devrounds', await patrolFixture('metrics'), 'fix what got worse')
 
   const first = await sweep(s.ctx, 'devrounds', (await runPatrol(s.ctx, 'devrounds', 'metrics')).flowRun)
   assert.equal(first.outcome, 'opened')
@@ -193,25 +197,29 @@ test('a metrics regression opens one finding and starts its correction; the next
   assert.equal(view.versions[0].request, 'fix what got worse')
 })
 
-test('the level gates what a sweep does, and only a person arms a version', async () => {
+const refusedWith = (code: string) => (err: unknown) => err instanceof DevRoundsError && err.code === code
+
+test('the level gates what a sweep does, and only a person arms the exact version they read', async () => {
   const s = await metricsTenant()
   await s.regression()
   const doc = await patrolFixture('metrics')
   const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
 
   // An agent stores a version (the patrol compiler does) but cannot arm it.
-  await putPatrol(agent, 'devrounds', { document: { ...doc, level: 'observe' } })
-  await assert.rejects(
-    armPatrol(agent, 'devrounds', 'metrics'),
-    (err) => err instanceof DevRoundsError && err.code === 'DR453',
-  )
-  await assert.rejects(
-    runPatrol(s.ctx, 'devrounds', 'metrics'),
-    (err) => err instanceof DevRoundsError && err.code === 'DR328',
-  )
+  const v1 = await putPatrol(agent, 'devrounds', { document: { ...doc, level: 'observe' } })
+  await assert.rejects(armPatrol(agent, 'devrounds', 'metrics', { version: 1, sha: v1.sha }), refusedWith('DR453'))
+  await assert.rejects(runPatrol(s.ctx, 'devrounds', 'metrics'), refusedWith('DR328'))
+
+  // A version stored after the person read version 1 is not armed in its place, and version 1 is no longer armable;
+  // a sha that is not the version's is refused too.
+  const v2 = await putPatrol(agent, 'devrounds', { document: { ...doc, level: 'fix-and-merge' } })
+  assert.equal(v2.version, 2)
+  await assert.rejects(armPatrol(s.ctx, 'devrounds', 'metrics', { version: 1, sha: v1.sha }), refusedWith('DR329'))
+  await assert.rejects(armPatrol(s.ctx, 'devrounds', 'metrics', { version: 2, sha: v1.sha }), refusedWith('DR329'))
+  assert.equal((await getPatrol(s.ctx, 'devrounds', 'metrics')).armedVersion, null)
 
   // observe reports what it found and opens nothing.
-  await armPatrol(s.ctx, 'devrounds', 'metrics')
+  await putAndArm(s.ctx, 'devrounds', { ...doc, level: 'observe' })
   const observed = await sweep(s.ctx, 'devrounds', (await runPatrol(s.ctx, 'devrounds', 'metrics')).flowRun)
   assert.equal(observed.outcome, 'observed')
   assert.equal(observed.data.found, 1)
@@ -219,8 +227,7 @@ test('the level gates what a sweep does, and only a person arms a version', asyn
 
   // propose opens the finding and starts no fix.
   const { act: _act, ...proposeDoc } = doc
-  await putPatrol(s.ctx, 'devrounds', { document: { ...proposeDoc, level: 'propose' } })
-  await armPatrol(s.ctx, 'devrounds', 'metrics')
+  await putAndArm(s.ctx, 'devrounds', { ...proposeDoc, level: 'propose' })
   const proposed = await sweep(s.ctx, 'devrounds', (await runPatrol(s.ctx, 'devrounds', 'metrics')).flowRun)
   assert.equal(proposed.outcome, 'opened')
   assert.deepEqual(proposed.data.opened, ['F-0001'])
@@ -230,8 +237,64 @@ test('the level gates what a sweep does, and only a person arms a version', asyn
   // fix without act is refused when stored.
   await assert.rejects(
     async () => putPatrol(s.ctx, 'devrounds', { document: { ...proposeDoc, level: 'fix' } }),
-    (err) => err instanceof DevRoundsError && err.code === 'DR101',
+    refusedWith('DR101'),
   )
+})
+
+test('fix-and-merge never passes merge=auto for a change whose paths are unknown (held classes fail closed)', async () => {
+  const s = await metricsTenant()
+  await s.regression()
+  await putAndArm(s.ctx, 'devrounds', { ...(await patrolFixture('metrics')), level: 'fix-and-merge' })
+  const swept = await sweep(s.ctx, 'devrounds', (await runPatrol(s.ctx, 'devrounds', 'metrics')).flowRun)
+  // An indicator names no file: every class in force holds it, so a person merges its fix.
+  assert.deepEqual(swept.data.held, [{ finding: 'F-0001', classes: ['authz', 'migrations', 'payments'] }])
+  const [correction] = await flowRunsOf(s.tenant.tenantId, 'correction')
+  assert.equal((correction.input as Record<string, string>).merge, 'manual')
+})
+
+test('heldClasses holds unknown paths and unmapped classes, and lets a known path outside every class through', () => {
+  const base: PatrolDocument = {
+    key: 'p',
+    title: 'p',
+    source: { kind: 'metrics' },
+    cadence: { daily_at: '06:00' },
+    level: 'fix-and-merge',
+    act: { flow: 'correction' },
+  }
+  const mapped = {
+    ...base,
+    holds: { migrations: ['db/migrations/**'], authz: ['src/auth/**'], payments: ['src/payments/**'] },
+  }
+  assert.deepEqual(heldClasses(mapped, []), ['authz', 'migrations', 'payments'])
+  assert.deepEqual(heldClasses(mapped, ['web/src/App.tsx']), [])
+  assert.deepEqual(heldClasses(mapped, ['web/src/App.tsx', 'db\\migrations\\0001.ts']), ['migrations'])
+  // payments is not mapped: nothing tells where it lives, so it holds every change until lifted.
+  const partial = { ...base, holds: { migrations: ['db/migrations/**'], authz: ['src/auth/**'] } }
+  assert.deepEqual(heldClasses(partial, ['web/src/App.tsx']), ['payments'])
+  assert.deepEqual(heldClasses({ ...partial, lift: ['payments'] }, ['web/src/App.tsx']), [])
+})
+
+test('a patrol schedule changes only through its patrol, and a schedule fires as whoever last defined it', async () => {
+  const s = await metricsTenant()
+  await putAndArm(s.ctx, 'devrounds', await patrolFixture('metrics'))
+  const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
+  const hijack = { key: 'patrol:metrics', jobType: 'devrounds-test', cwd: 'C:\\src\\dr', everyS: 3600 }
+  await assert.rejects(putSchedule(agent, 'devrounds', hijack), refusedWith('DR101'))
+  await assert.rejects(putSchedule(s.ctx, 'devrounds', { ...hijack, key: 'patrol:new' }), refusedWith('DR101'))
+
+  // Another schedule redefined by the agent now fires as the agent, never as the person who first created it.
+  await putSchedule(s.ctx, 'devrounds', { key: 'nightly', jobType: 'devrounds-test', cwd: 'C:\\src\\dr', everyS: 3600 })
+  await putSchedule(agent, 'devrounds', { key: 'nightly', jobType: 'devrounds-test', cwd: 'C:\\other', everyS: 3600 })
+  const rows = await t.admin
+    .selectFrom('schedules')
+    .select(['key', 'created_by'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .orderBy('key')
+    .execute()
+  assert.deepEqual(rows, [
+    { key: 'nightly', created_by: s.tenant.agent.id },
+    { key: 'patrol:metrics', created_by: s.tenant.human.id },
+  ])
 })
 
 test("the Kody patrol turns yesterday's bot comments into one finding whose curation opens a pull request", async () => {
@@ -269,8 +332,7 @@ test("the Kody patrol turns yesterday's bot comments into one finding whose cura
   await comment(1003, 'someone', noon(1), 'Looks good.')
   await comment(1004, 'kody-ai[bot]', noon(0), 'Today, read tomorrow.')
 
-  await putPatrol(ctx, 'clickmax', { document: await patrolFixture('kody-curation') })
-  await armPatrol(ctx, 'clickmax', 'kody-curation')
+  await putAndArm(ctx, 'clickmax', await patrolFixture('kody-curation'))
   const swept = await sweep(ctx, 'clickmax', (await runPatrol(ctx, 'clickmax', 'kody-curation')).flowRun)
   assert.equal(swept.outcome, 'opened')
   assert.deepEqual(await findingsOf(tenant.tenantId), [
@@ -326,8 +388,7 @@ test("the Kody patrol turns yesterday's bot comments into one finding whose cura
     getPatrol(other.ctx, 'clickmax', 'kody-curation'),
     (err) => err instanceof DevRoundsError && err.code === 'DR201',
   )
-  await putPatrol(other.ctx, 'clickmax', { document: await patrolFixture('kody-curation') })
-  await armPatrol(other.ctx, 'clickmax', 'kody-curation')
+  await putAndArm(other.ctx, 'clickmax', await patrolFixture('kody-curation'))
   const quiet = await sweep(other.ctx, 'clickmax', (await runPatrol(other.ctx, 'clickmax', 'kody-curation')).flowRun)
   assert.equal(quiet.outcome, 'quiet')
   assert.deepEqual(await findingsOf(other.tenant.tenantId), [])

@@ -5,7 +5,8 @@
 # (pull_request_review_comment), so the repository must be linked to project clickmax (`devrounds vcs repo link`).
 # Store and arm it with
 #   devrounds patrol set roadmap/fixtures/patrols/kody-curation.yaml --request "every day update the kody checklist with the bot's comments"
-#   devrounds patrol arm kody-curation
+#   devrounds patrol show kody-curation   # then a person arms the version and sha it prints:
+#   devrounds patrol arm kody-curation --version <n> --sha <sha>
 key: kody-curation
 title: Kody review rules from yesterday's bot comments
 source:
