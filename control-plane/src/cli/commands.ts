@@ -555,6 +555,7 @@ type FlowRunJson = {
     node: string
     kind: string
     visit: number
+    branch: string | null
     outcome: string | null
     data: Record<string, unknown>
     run: { id: string; state: string } | null
@@ -571,26 +572,30 @@ function flowRunLine(r: FlowRunJson): string {
   return fmt`${r.id} ${r.flow}@${r.version} ${r.state} · task ${r.task}${source}${at}${why}`
 }
 
-// One node visit; a waiting job names its run, a waiting wait its wake time, a park what it asks.
+// One node visit; a waiting job names its run, a waiting wait its wake time, a park what it asks, a branch node its
+// join or race branch.
 function flowNodeLine(n: NonNullable<FlowRunJson['nodes']>[number]): string {
   const run = n.run === null ? '' : fmt` · run ${n.run.id} ${n.run.state}`
   const wake = n.endedAt === null && n.wakeAt !== null ? fmt` · wakes ${n.wakeAt}` : ''
   const ask = n.kind === 'park' && n.data.ask_schema ? fmt` · asks ${JSON.stringify(n.data.ask_schema)}` : ''
-  return fmt`${n.node}#${n.visit} ${n.kind} ${n.outcome ?? 'waiting'}${run}${wake}${ask}`
+  const branch = n.branch ? fmt` · branch ${n.branch}` : ''
+  return fmt`${n.node}#${n.visit} ${n.kind} ${n.outcome ?? 'waiting'}${branch}${run}${wake}${ask}`
 }
 
 function flowRunResult(r: FlowRunJson): Result {
   const id = shellArg(r.id)
-  const waiting = r.nodes?.at(-1)
+  const last = r.nodes?.at(-1)
+  // A run inside a join or race waits on one node per branch; the first open job is where to look.
+  const waitingJob = r.nodes?.find((n) => n.endedAt === null && n.run)
   return {
     failures: r.state === 'parked' ? [fmt`parked: ${r.reason}`] : [],
     body: [flowRunLine(r), ...(r.nodes ?? []).map(flowNodeLine)],
     next:
       r.state === 'running'
-        ? waiting?.run
-          ? `devrounds run show ${shellArg(waiting.run.id)} --wait`
+        ? waitingJob?.run
+          ? `devrounds run show ${shellArg(waitingJob.run.id)} --wait`
           : `devrounds flow show ${id}`
-        : r.state === 'parked' && waiting?.kind === 'park'
+        : r.state === 'parked' && last?.kind === 'park'
           ? `devrounds flow resume ${id} --answer <json object>`
           : r.state === 'parked' || r.state === 'cancelled'
             ? `devrounds flow rerun ${id} --from <node>`

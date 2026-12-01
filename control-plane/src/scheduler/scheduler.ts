@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { wakeDueFlowWaits } from '../flows/engine.ts'
+import { stopCancelledFlowJobs } from '../flows/stops.ts'
 import { claimedOffer, runEvents } from '../runs/dispatch.ts'
 import { Vault } from '../secrets/vault.ts'
 import { parkIdleSessions } from '../sessions/park.ts'
@@ -144,6 +145,12 @@ export class Scheduler {
         await wakeDueFlowWaits(this.#o.db, new Date(this.#now()), this.#o.log)
       } catch (err) {
         this.#o.log.error({ err }, 'flow wait wake failed')
+      }
+      // After the wake, so the job of a race branch a wait just beat is stopped (a queued one before this pass places it).
+      try {
+        await stopCancelledFlowJobs(this.#o.db, this.#o.sessions, this.#o.log)
+      } catch (err) {
+        this.#o.log.error({ err }, 'cancelled flow job stop failed')
       }
       // A parked session's run stops, which frees memory this pass may place a run in.
       try {

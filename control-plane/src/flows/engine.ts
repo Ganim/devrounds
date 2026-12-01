@@ -6,12 +6,14 @@ import type { Trx } from '../planning/resolve.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import { branchLabel, type FlowDocument, type FlowNode, type JobNode, render } from './document.ts'
+import { type BlockNode, branchLabel, type FlowDocument, type FlowNode, type JobNode, render } from './document.ts'
 
 // The flow engine (P4 design §2.G 32). A flow run moves only inside the transaction of what moved it: its start, the
-// end of the job its node waits on (jobs/outcome.ts endJob), the scheduler tick that wakes a due wait, a cancel. Each
-// takes the flow run's row lock first, so two of them never move one run at once. Between two of them a run waits on
-// exactly one open node run (a job or a wait); branch, park and finish are passed in the same transaction.
+// end of the job its node waits on (jobs/outcome.ts endJob), the scheduler tick that wakes a due wait, a cancel, a
+// resume or a rerun. Each takes the flow run's row lock first, so two of them never move one run at once. Between two
+// of them a run waits on open node runs: one job or wait, or inside an open join or race (P4-T20) one per branch still
+// out; branch, park and finish are passed in the same transaction. A node run in a branch names its join or race
+// (parent_id) and the branch (branch); an edge back to that join or race ends the branch (arrive).
 //
 // Every job a node makes is a job of the run's task, created by whoever started the run.
 
@@ -35,9 +37,12 @@ export type FlowRunRow = {
 
 export type Last = { outcome: string | null; data: Record<string, unknown> }
 
+// The open join or race node run a branch belongs to.
+type Parent = { id: string; node: string }
+
 // Where a node is entered from: the node run whose outcome led to it (null for the start). Kept on the new node run
-// as prev_id, so a rerun finds what a node was entered with.
-export type At = { prev: string | null }
+// as prev_id, so a rerun finds what a node was entered with. `parent` and `branch` place it inside a branch.
+export type At = { prev: string | null; parent?: Parent | null; branch?: string | null }
 
 /** The flow run `id` locked for no key update, with its document and task key; undefined when there is none. */
 export async function lockFlowRun(trx: Trx, id: string, opts: { skipLocked?: boolean } = {}) {
@@ -97,7 +102,39 @@ export async function flowEvent(
     .execute()
 }
 
-/** Ends running flow run `fr` in `state` with `reason`, and records it on the task. */
+/**
+ * Closes the open node runs of flow run `fr` with outcome cancelled: every one, or those of the branches of join or
+ * race node run `parent`. A closed job node whose job may still run is marked `stop: pending` in its data, and the
+ * scheduler is woken: its tick stops that job's live run after this commits (flows/stops.ts), as nothing that moves a
+ * run here can reach an executor. A wait just closes. Returns the jobs of the closed job nodes.
+ */
+export async function cancelOpenNodes(
+  trx: Trx,
+  fr: FlowRunRow,
+  o: { parent?: string; stop: boolean },
+): Promise<string[]> {
+  let query = trx
+    .updateTable('flow_node_runs')
+    .set({
+      outcome: 'cancelled',
+      ended_at: sql<Date>`now()`,
+      ...(o.stop && {
+        data: sql<string>`case when job_id is null then data else data || '{"stop":"pending"}'::jsonb end`,
+      }),
+    })
+    .where('flow_run_id', '=', fr.id)
+    .where('ended_at', 'is', null)
+  if (o.parent !== undefined) query = query.where('parent_id', '=', o.parent)
+  const rows = await query.returning('job_id').execute()
+  const jobs = rows.flatMap((r) => (r.job_id === null ? [] : [r.job_id]))
+  if (o.stop && jobs.length > 0) await notifyScheduler(trx, fr.tenant_id)
+  return jobs
+}
+
+/**
+ * Ends running flow run `fr` in `state` with `reason`, and records it on the task. Branches still out (a branch that
+ * parked the run while others ran) are cancelled, their jobs stopped.
+ */
 export async function endFlowRun(
   trx: Trx,
   fr: FlowRunRow,
@@ -105,6 +142,7 @@ export async function endFlowRun(
   reason: string | null,
   actorId = fr.created_by,
 ): Promise<void> {
+  await cancelOpenNodes(trx, fr, { stop: true })
   await trx
     .updateTable('flow_runs')
     .set({ state, reason, ended_at: sql<Date>`now()` })
@@ -204,13 +242,17 @@ export async function entryOf(
  * Enters node `nodeId` of running flow run `fr` (locked by the caller), `last` being the result of the node before
  * it, and passes nodes until one waits or the run ends. A node entered once more than its max_visits parks the run;
  * so does a label with no edge, and a job node whose job cannot be queued (its job type gone, a queue that refuses
- * it): the run stops for a person with the reason, and whatever moved it (a run event) still commits.
+ * it): the run stops for a person with the reason, and whatever moved it (a run event) still commits. Inside a branch
+ * (`at.parent`), an edge back to the branch's join or race ends the branch there instead (arrive).
  */
 export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: Last, at: At): Promise<void> {
+  const parent = at.parent ?? null
+  const branch = at.branch ?? null
   let id = nodeId
   let result = last
   let prev = at.prev
   for (let step = 0; step < MAX_STEPS; step++) {
+    if (parent !== null && id === parent.node) return arrive(trx, fr, parent, branch as string, result)
     const node = fr.document.nodes[id]
     const { visits, visit, seq } = await countsOf(trx, fr, id)
     const maxVisits = 'max_visits' in node ? node.max_visits : undefined
@@ -226,6 +268,8 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
       seq,
       rerun: fr.reruns,
       prev_id: prev,
+      parent_id: parent?.id ?? null,
+      branch,
     }
     const ended = async (outcome: string, data: object = {}) => {
       const done = await trx
@@ -273,13 +317,60 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         const target = edge(node, label)
         if (target === undefined) return endFlowRun(trx, fr, 'parked', `node ${id} has no edge for outcome ${label}`)
         id = target
+        break
+      }
+      case 'join':
+      case 'race': {
+        // Open while its branches run; each branch is entered with what entered the block.
+        const block = await trx.insertInto('flow_node_runs').values(row).returning('id').executeTakeFirstOrThrow()
+        return openBranches(trx, fr, { id: block.id, node: id }, node, result)
       }
     }
   }
   return endFlowRun(trx, fr, 'parked', `the flow passed ${MAX_STEPS} nodes without waiting`)
 }
 
-// Ends open node run `nodeRun` with `outcome` and `data`, and follows its edge.
+// Runs each branch of open join or race node run `parent` from its first node, in label order. A race won while
+// opening (a branch that comes back at once) opens no more, nor does a branch that ends the run.
+async function openBranches(trx: Trx, fr: FlowRunRow, parent: Parent, node: BlockNode, entry: Last): Promise<void> {
+  for (const [branch, first] of Object.entries(node.branches).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    await proceed(trx, fr, first, entry, { prev: parent.id, parent, branch })
+    if (fr.state !== 'running') return
+    const block = await trx
+      .selectFrom('flow_node_runs')
+      .select('ended_at')
+      .where('id', '=', parent.id)
+      .executeTakeFirstOrThrow()
+    if (block.ended_at !== null) return
+  }
+}
+
+// Branch `branch` of open join or race node run `parent` came back with `result`. A race leaves with the branch's
+// label at the first, cancelling the branches still out; a join records the branch's label in its data and leaves
+// with done once every branch came back.
+async function arrive(trx: Trx, fr: FlowRunRow, parent: Parent, branch: string, result: Last): Promise<void> {
+  const node = fr.document.nodes[parent.node] as BlockNode
+  if (node.kind === 'race') {
+    await cancelOpenNodes(trx, fr, { parent: parent.id, stop: true })
+    return leave(trx, fr, parent, branch, { ...result.data, outcome: result.outcome })
+  }
+  const block = await trx
+    .selectFrom('flow_node_runs')
+    .select('data')
+    .where('id', '=', parent.id)
+    .executeTakeFirstOrThrow()
+  const arrived = { ...(block.data as Record<string, unknown>), [branch]: result.outcome }
+  if (Object.keys(node.branches).every((label) => Object.hasOwn(arrived, label))) {
+    return leave(trx, fr, parent, 'done', arrived)
+  }
+  await trx
+    .updateTable('flow_node_runs')
+    .set({ data: JSON.stringify(arrived) })
+    .where('id', '=', parent.id)
+    .execute()
+}
+
+// Ends open node run `nodeRun` with `outcome` and `data`, and follows its edge, in the branch the node run is in.
 async function leave(
   trx: Trx,
   fr: FlowRunRow,
@@ -287,16 +378,25 @@ async function leave(
   outcome: string,
   data: Record<string, unknown>,
 ): Promise<void> {
-  await trx
+  const left = await trx
     .updateTable('flow_node_runs')
     .set({ outcome, data: JSON.stringify(data), ended_at: sql<Date>`now()` })
     .where('id', '=', nodeRun.id)
-    .execute()
+    .returning(['parent_id', 'branch'])
+    .executeTakeFirstOrThrow()
   const target = edge(fr.document.nodes[nodeRun.node], outcome)
   if (target === undefined) {
     return endFlowRun(trx, fr, 'parked', `node ${nodeRun.node} has no edge for outcome ${outcome}`)
   }
-  return proceed(trx, fr, target, { outcome, data }, { prev: nodeRun.id })
+  const parent =
+    left.parent_id === null
+      ? null
+      : await trx
+          .selectFrom('flow_node_runs')
+          .select(['id', 'node'])
+          .where('id', '=', left.parent_id)
+          .executeTakeFirstOrThrow()
+  return proceed(trx, fr, target, { outcome, data }, { prev: nodeRun.id, parent, branch: left.branch })
 }
 
 /**
@@ -314,7 +414,7 @@ export async function settleFlowJob(trx: Trx, jobId: string, state: JobState): P
   if (!open) return
   const fr = await lockFlowRun(trx, open.flow_run_id)
   if (fr?.state !== 'running') return
-  // Read again under the lock: a cancel that committed first closed it.
+  // Read again under the lock: a cancel (or a race another branch won) that committed first closed it.
   const nodeRun = await trx
     .selectFrom('flow_node_runs')
     .select(['id', 'node'])
@@ -340,7 +440,8 @@ export async function settleFlowJob(trx: Trx, jobId: string, state: JobState): P
  * Wakes every wait node due at `now`, each flow run in its own transaction, and returns how many moved. The
  * scheduler runs it in every tick, so a wait ends within a poll of its time. The rows come from due_flow_waits
  * (0029) across tenants; each run is locked with skip locked and checked again inside its tenant, so two ticks at
- * once (or a tick of another serve) wake a wait once.
+ * once (or a tick of another serve) wake a wait once. Waits of one run due together leave oldest first; one that an
+ * earlier one closed (a race it lost), or any after the run ended, is skipped.
  */
 export async function wakeDueFlowWaits(db: Kysely<Database>, now: Date, log: SchedulerLog): Promise<number> {
   const { rows } = await sql<{ tenant_id: string; flow_run_id: string }>`
@@ -351,16 +452,27 @@ export async function wakeDueFlowWaits(db: Kysely<Database>, now: Date, log: Sch
       const moved = await withTenant(db, row.tenant_id, async (trx) => {
         const fr = await lockFlowRun(trx, row.flow_run_id, { skipLocked: true })
         if (fr?.state !== 'running') return false
-        const nodeRun = await trx
+        const due = await trx
           .selectFrom('flow_node_runs')
           .select(['id', 'node'])
           .where('flow_run_id', '=', fr.id)
           .where('ended_at', 'is', null)
           .where('wake_at', '<=', now)
-          .executeTakeFirst()
-        if (!nodeRun) return false
-        await leave(trx, fr, nodeRun, 'done', {})
-        return true
+          .orderBy('seq')
+          .execute()
+        let any = false
+        for (const nodeRun of due) {
+          if (fr.state !== 'running') break
+          const still = await trx
+            .selectFrom('flow_node_runs')
+            .select('ended_at')
+            .where('id', '=', nodeRun.id)
+            .executeTakeFirstOrThrow()
+          if (still.ended_at !== null) continue
+          await leave(trx, fr, nodeRun, 'done', {})
+          any = true
+        }
+        return any
       })
       if (moved) woken++
     } catch (err) {

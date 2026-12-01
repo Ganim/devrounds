@@ -120,10 +120,47 @@ const ParkNode = Type.Object(
 
 const FinishNode = Type.Object({ kind: Type.Literal('finish') }, { additionalProperties: false })
 
-const NODE_SCHEMAS = { job: JobNode, wait: WaitNode, branch: BranchNode, park: ParkNode, finish: FinishNode } as const
+// join and race (P4-T20) open one branch per entry of `branches` at once: a path from the branch's first node that
+// comes back by an edge to the join or race itself (so a branch is the nodes reachable from its first node before
+// that edge). join leaves with `done` once every branch came back, its data { <branch label>: the label the branch's
+// last node left with }. race leaves with the label of the first branch to come back, its data that branch's last
+// data plus `outcome` (the label its last node left with); the other branches are cancelled at once: a job's live run
+// is stopped (flows/stops.ts), a wait is dropped. A branch that parks parks the whole run and cancels the others.
+// Branches do not nest, share no node and hold no finish (findFlowIssue), so each node belongs to at most one branch.
+const Branches = Type.Record(Label, NodeId, { additionalProperties: false, minProperties: 2, maxProperties: 20 })
+
+const JoinNode = Type.Object(
+  {
+    kind: Type.Literal('join'),
+    branches: Branches,
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false },
+)
+
+const RaceNode = Type.Object(
+  {
+    kind: Type.Literal('race'),
+    branches: Branches,
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false },
+)
+
+const NODE_SCHEMAS = {
+  job: JobNode,
+  wait: WaitNode,
+  branch: BranchNode,
+  park: ParkNode,
+  finish: FinishNode,
+  join: JoinNode,
+  race: RaceNode,
+} as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
-const FlowNode = Type.Union([JobNode, WaitNode, BranchNode, ParkNode, FinishNode])
+const FlowNode = Type.Union([JobNode, WaitNode, BranchNode, ParkNode, FinishNode, JoinNode, RaceNode])
 
 export const FlowDocument = Type.Object(
   {
@@ -139,6 +176,11 @@ export type FlowNode = Static<typeof FlowNode>
 export type JobNode = Static<typeof JobNode>
 export type BranchNode = Static<typeof BranchNode>
 export type ParkNode = Static<typeof ParkNode>
+export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
+
+export function isBlock(node: FlowNode): node is BlockNode {
+  return node.kind === 'join' || node.kind === 'race'
+}
 
 /**
  * The TypeBox schema of an answer to `ask` (no ask: an empty answer). Every field not in `required` is optional and
@@ -188,10 +230,110 @@ function edgesOf(node: FlowNode): [label: string, target: string][] {
   return 'next' in node && node.next ? Object.entries(node.next) : []
 }
 
+export type BranchOwner = { block: string; branch: string }
+
+// The nodes reachable from `from` along `edges`, `from` included.
+function reach(from: string, edges: (id: string) => string[]): Set<string> {
+  const seen = new Set<string>([from])
+  const todo = [from]
+  for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+    for (const target of edges(id)) {
+      if (!seen.has(target)) {
+        seen.add(target)
+        todo.push(target)
+      }
+    }
+  }
+  return seen
+}
+
+// Each branch's nodes: from its first node along every edge, stopping at the edges back to its join or race.
+function branchSets(
+  doc: FlowDocument,
+): { owner: BranchOwner; first: string; nodes: Set<string>; comesBack: boolean }[] {
+  const sets = []
+  for (const [block, node] of Object.entries(doc.nodes).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (!isBlock(node)) continue
+    for (const [branch, first] of Object.entries(node.branches).sort(([a], [b]) => (a < b ? -1 : 1))) {
+      let comesBack = false
+      const nodes = reach(first, (id) =>
+        edgesOf(doc.nodes[id]).flatMap(([, target]) => {
+          if (target !== block) return [target]
+          comesBack = true
+          return []
+        }),
+      )
+      sets.push({ owner: { block, branch }, first, nodes, comesBack })
+    }
+  }
+  return sets
+}
+
+/** The join or race branch each node belongs to; a node of no branch is not in it. Expects a valid document. */
+export function branchOwners(doc: FlowDocument): Map<string, BranchOwner> {
+  const owners = new Map<string, BranchOwner>()
+  for (const { owner, nodes } of branchSets(doc)) for (const id of nodes) owners.set(id, owner)
+  return owners
+}
+
+// The first problem of the document's joins and races, or null. A branch must come back to its block (or the block
+// could never leave), must not nest another block, finish or hold the start, and no node may belong to two branches
+// or to a branch and the path outside it: the engine reads a node's branch from where it was entered, so one node in
+// two places would leave a branch it never opened.
+function blockIssue(doc: FlowDocument): Issue | null {
+  const owners = new Map<string, BranchOwner>()
+  const sets = branchSets(doc)
+  for (const { owner, first, nodes, comesBack } of sets) {
+    const at = `/nodes/${owner.block}/branches/${owner.branch}`
+    const where = `branch ${owner.branch} of ${owner.block}`
+    if (first === owner.block) return { path: at, reason: `cannot be ${owner.block} itself` }
+    if (!comesBack) return { path: at, reason: `never comes back to ${owner.block}: no node of the branch leads to it` }
+    for (const id of [...nodes].sort()) {
+      const node = doc.nodes[id]
+      if (isBlock(node)) return { path: `/nodes/${id}/kind`, reason: `${node.kind} cannot be inside ${where}` }
+      if (node.kind === 'finish') {
+        return { path: `/nodes/${id}/kind`, reason: `finish cannot be inside ${where}; finish after ${owner.block}` }
+      }
+      if (node.kind === 'park' && node.next) {
+        return {
+          path: `/nodes/${id}/next`,
+          reason: `a park inside ${where} cannot resume; come back to ${owner.block} and park after it`,
+        }
+      }
+      if (id === doc.start) return { path: '/start', reason: `cannot be inside ${where}` }
+      const other = owners.get(id)
+      if (other) {
+        return {
+          path: `/nodes/${id}`,
+          reason: `is in ${where} and in branch ${other.branch} of ${other.block}`,
+        }
+      }
+      owners.set(id, owner)
+    }
+  }
+  if (sets.length === 0) return null
+  // The path outside the branches: a join or race leads on by its next edges only.
+  const outside = reach(doc.start, (id) => edgesOf(doc.nodes[id]).map(([, target]) => target))
+  for (const id of [...outside].sort()) {
+    const owner = owners.get(id)
+    if (owner) return { path: `/nodes/${id}`, reason: `is in branch ${owner.branch} of ${owner.block} and outside it` }
+  }
+  return null
+}
+
 // A cycle among the nodes without max_visits, as `a → b → a`, or null. Every cycle of the graph must pass through a
-// node with max_visits, which is the same as the graph without those nodes having none.
+// node with max_visits, which is the same as the graph without those nodes having none. A join or race leads to its
+// branches' first nodes too, and a branch's edge back to its block ends the branch rather than looping.
 function unboundedCycle(doc: FlowDocument): string[] | null {
   const bounded = (id: string) => (doc.nodes[id] as { max_visits?: number }).max_visits !== undefined
+  const owners = branchOwners(doc)
+  const targets = (id: string): string[] => {
+    const node = doc.nodes[id]
+    const next = edgesOf(node)
+      .map(([, target]) => target)
+      .filter((target) => owners.get(id)?.block !== target)
+    return isBlock(node) ? [...next, ...Object.values(node.branches)] : next
+  }
   const state = new Map<string, 'open' | 'done'>()
   const stack: string[] = []
   const visit = (id: string): string[] | null => {
@@ -199,7 +341,7 @@ function unboundedCycle(doc: FlowDocument): string[] | null {
     if (state.get(id) === 'open') return [...stack.slice(stack.indexOf(id)), id]
     state.set(id, 'open')
     stack.push(id)
-    for (const [, target] of edgesOf(doc.nodes[id])) {
+    for (const target of targets(id)) {
       const cycle = visit(target)
       if (cycle) return cycle
     }
@@ -237,6 +379,16 @@ export function findFlowIssue(value: unknown): Issue | null {
     for (const [label, target] of edgesOf(node)) {
       if (!(target in doc.nodes)) return { path: `/nodes/${id}/next/${label}`, reason: `names no node (${target})` }
     }
+    if (isBlock(node)) {
+      const firsts = new Map<string, string>()
+      for (const [branch, first] of Object.entries(node.branches)) {
+        const path = `/nodes/${id}/branches/${branch}`
+        if (!(first in doc.nodes)) return { path, reason: `names no node (${first})` }
+        const twin = firsts.get(first)
+        if (twin !== undefined) return { path, reason: `starts at ${first}, as branch ${twin} does` }
+        firsts.set(first, branch)
+      }
+    }
     for (const [path, text] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
         if (!INPUT_REF.test(expr)) return { path, reason: `template {{${expr}}} must be {{input.<name>}}` }
@@ -250,6 +402,8 @@ export function findFlowIssue(value: unknown): Issue | null {
       }
     }
   }
+  const block = blockIssue(doc)
+  if (block) return block
   const cycle = unboundedCycle(doc)
   if (cycle) {
     return {

@@ -7,8 +7,16 @@ import { findJobType } from '../job-types/service.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { isUuid } from '../runs/view.ts'
 import { validate } from '../validate.ts'
-import { type AskSchema, askType, type FlowDocument, findFlowIssue, flowSha, inputNames } from './document.ts'
-import { edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
+import {
+  type AskSchema,
+  askType,
+  branchOwners,
+  type FlowDocument,
+  findFlowIssue,
+  flowSha,
+  inputNames,
+} from './document.ts'
+import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 
@@ -47,6 +55,8 @@ export type FlowNodeRunView = {
   visit: number
   // The rerun that made it (0 before any rerun).
   rerun: number
+  // The label of the join or race branch it ran in; null outside any.
+  branch: string | null
   // Null while the node waits.
   outcome: string | null
   data: Record<string, unknown>
@@ -71,7 +81,7 @@ export type FlowRunView = {
   endedAt: Date | null
   // A person's reruns of it so far.
   reruns: number
-  // Oldest first; the open one (if any) is last.
+  // Oldest first (by when each began); open ones have no endedAt.
   nodes: FlowNodeRunView[]
   // Visits per node, for the graph.
   visits: Record<string, number>
@@ -267,44 +277,37 @@ export async function startFlowRun(
 }
 
 /**
- * Cancels running flow run `id`: its open node closes with outcome cancelled and the run ends cancelled, a plan event
- * of the task. Returns the view and the live run of the job the node waited on, which the caller stops after the
- * commit (the route, as `run stop` does); a run that is not stopped ends later and moves nothing. A run that already
- * ended is returned as it is.
+ * Cancels running flow run `id`: its open nodes (one, or one per branch still out of a join or race, and the block)
+ * close with outcome cancelled and the run ends cancelled, a plan event of the task. Returns the view and the live runs
+ * of the jobs those nodes waited on, which the caller stops after the commit (the route, as `run stop` does); a run
+ * that is not stopped ends later and moves nothing. A run that already ended is returned as it is.
  */
 export async function cancelFlowRun(
   ctx: Ctx,
   projectKey: string,
   id: string,
-): Promise<{ view: FlowRunView; liveRun: string | null }> {
+): Promise<{ view: FlowRunView; liveRuns: string[] }> {
   if (!isUuid(id)) fail('DR201', { kind: 'flow run', key: id })
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const fr = await lockFlowRun(trx, id)
     if (!fr || fr.project_id !== project.id) return fail('DR201', { kind: 'flow run', key: id })
-    let liveRun: string | null = null
+    const liveRuns: string[] = []
     if (fr.state === 'running') {
-      const open = await trx
-        .updateTable('flow_node_runs')
-        .set({ outcome: 'cancelled', ended_at: sql<Date>`now()` })
-        .where('flow_run_id', '=', id)
-        .where('ended_at', 'is', null)
-        .returning('job_id')
-        .executeTakeFirst()
-      if (open?.job_id) {
+      for (const jobId of await cancelOpenNodes(trx, fr, { stop: false })) {
         const last = await trx
           .selectFrom('runs')
           .select(['id', 'state'])
-          .where('job_id', '=', open.job_id)
+          .where('job_id', '=', jobId)
           .orderBy('attempt', 'desc')
           .limit(1)
           .executeTakeFirstOrThrow()
-        if (!['finished', 'failed', 'stopped', 'orphaned', 'skipped'].includes(last.state)) liveRun = last.id
+        if (!['finished', 'failed', 'stopped', 'orphaned', 'skipped'].includes(last.state)) liveRuns.push(last.id)
       }
       // Who cancelled is the plan event's actor.
       await endFlowRun(trx, fr, 'cancelled', null, ctx.actor.id)
     }
-    return { view: await loadFlowRunView(trx, project.id, id), liveRun }
+    return { view: await loadFlowRunView(trx, project.id, id), liveRuns }
   })
 }
 
@@ -391,12 +394,7 @@ export type FlowRerunInput = Static<typeof FlowRerunInput>
  * so the live-run lock applies (DR314). The node runs so far stay as the run's journal; the new ones carry the rerun
  * number, and max_visits counts only those. The rerun is a plan event of the task, with the reason given.
  */
-export async function rerunFlowRun(
-  ctx: Ctx,
-  projectKey: string,
-  id: string,
-  i: FlowRerunInput,
-): Promise<FlowRunView> {
+export async function rerunFlowRun(ctx: Ctx, projectKey: string, id: string, i: FlowRerunInput): Promise<FlowRunView> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: 'rerun a flow run' })
   validate(FlowRerunInput, i)
   if (!isUuid(id)) fail('DR201', { kind: 'flow run', key: id })
@@ -412,6 +410,9 @@ export async function rerunFlowRun(
     if (!Object.hasOwn(fr.document.nodes, i.from)) {
       fail('DR101', { path: '/from', reason: `names no node of ${fr.flow_key} version ${flow.version}` })
     }
+    // A branch node's entry belongs to a join or race that is closed now; the block reruns all its branches.
+    const owner = branchOwners(fr.document).get(i.from)
+    if (owner) refuse(`it is inside branch ${owner.branch} of ${owner.block}; rerun from ${owner.block}`)
     const entry = (await entryOf(trx, fr, i.from)) ?? refuse('the run never reached it')
     for (const node of Object.values(fr.document.nodes)) {
       if (node.kind === 'job') await findJobType(trx, project.id, node.job_type)
@@ -504,6 +505,7 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
       'n.kind',
       'n.visit',
       'n.rerun',
+      'n.branch',
       'n.outcome',
       'n.data',
       'n.job_id',
@@ -526,6 +528,7 @@ async function loadFlowRunView(trx: Trx, projectId: string, id: string): Promise
       kind: n.kind,
       visit: n.visit,
       rerun: n.rerun,
+      branch: n.branch,
       outcome: n.outcome,
       data: n.data as Record<string, unknown>,
       job: n.job_id,
@@ -550,9 +553,11 @@ export function listFlowRuns(
       .select((eb) =>
         eb
           .selectFrom('flow_node_runs as n')
-          .select('n.node')
+          // One per branch still out of a join or race; the block itself names none.
+          .select(sql<string>`string_agg(n.node, ',' order by n.seq)`.as('nodes'))
           .whereRef('n.flow_run_id', '=', 'r.id')
           .where('n.ended_at', 'is', null)
+          .where('n.kind', 'not in', ['join', 'race'])
           .as('open_node'),
       )
       .orderBy('r.started_at', 'desc')

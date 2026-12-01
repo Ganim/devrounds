@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'kysely'
 import { DevRoundsError } from '../errors/error.ts'
+import { Sessions } from '../executor/gateway.ts'
 import type { RunEvent } from '../executor/protocol.ts'
 import { putJobType } from '../job-types/service.ts'
 import type { Ctx } from '../planning/resolve.ts'
@@ -21,6 +22,7 @@ import {
   resumeFlowRun,
   startFlowRun,
 } from './service.ts'
+import { stopCancelledFlowJobs } from './stops.ts'
 
 const projectKey = 'devrounds'
 const log = { warn() {}, error() {} }
@@ -246,18 +248,18 @@ test('one live flow run per (flow, source key): a second start is DR314 until th
   })
   await assert.rejects(start('linear:FLOWS-1'), failsWith('DR314'))
 
-  const { view, liveRun } = await cancelFlowRun(s.ctx, projectKey, first.id)
+  const { view, liveRuns } = await cancelFlowRun(s.ctx, projectKey, first.id)
   assert.equal(view.state, 'cancelled')
-  assert.equal(liveRun, s.waitingRun(first))
+  assert.deepEqual(liveRuns, [s.waitingRun(first)])
   assert.deepEqual(trail(view), ['build#1:cancelled'])
   const again = await start('linear:FLOWS-1')
   assert.equal(again.version, 2)
 
   // The cancelled run's job ending later moves nothing.
-  await s.end(liveRun as string, 1)
+  await s.end(liveRuns[0], 1)
   assert.deepEqual(trail(await s.show(first.id)), ['build#1:cancelled'])
   // Cancelling again answers the run as it is.
-  assert.equal((await cancelFlowRun(s.ctx, projectKey, first.id)).liveRun, null)
+  assert.deepEqual((await cancelFlowRun(s.ctx, projectKey, first.id)).liveRuns, [])
 })
 
 test('the task source key is the default source key', async () => {
@@ -425,8 +427,15 @@ const SHIP = (version: string): FlowDocument => ({
   key: 'ship',
   start: 'work',
   nodes: {
-    work: { kind: 'job', job_type: 'check', cwd: 'C:\src', args: ['work'], next: { done: 'ship' } },
-    ship: { kind: 'job', job_type: 'check', cwd: 'C:\src', args: ['ship', version], max_visits: 1, next: { done: 'end' } },
+    work: { kind: 'job', job_type: 'check', cwd: 'C:src', args: ['work'], next: { done: 'ship' } },
+    ship: {
+      kind: 'job',
+      job_type: 'check',
+      cwd: 'C:src',
+      args: ['ship', version],
+      max_visits: 1,
+      next: { done: 'end' },
+    },
     end: { kind: 'finish' },
   },
 })
@@ -444,8 +453,7 @@ test('a failed ship node reruns on the version the run started on, without repea
   // A later version is not what the run reruns on.
   await putFlow(s.ctx, projectKey, SHIP('v2'))
 
-  const rerun = (from: string, ctx = s.ctx) =>
-    rerunFlowRun(ctx, projectKey, view.id, { from, reason: 'ship flaked' })
+  const rerun = (from: string, ctx = s.ctx) => rerunFlowRun(ctx, projectKey, view.id, { from, reason: 'ship flaked' })
   await assert.rejects(rerun('nowhere'), failsWith('DR101', { path: '/from' }))
   await assert.rejects(rerun('end'), failsWith('DR318', { node: 'end', reason: 'the run never reached it' }))
   const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
@@ -459,7 +467,10 @@ test('a failed ship node reruns on the version the run started on, without repea
     view.nodes.map((n) => n.rerun),
     [0, 0, 1],
   )
-  await assert.rejects(rerun('ship'), failsWith('DR318', { reason: 'it is running; only a parked or cancelled run reruns' }))
+  await assert.rejects(
+    rerun('ship'),
+    failsWith('DR318', { reason: 'it is running; only a parked or cancelled run reruns' }),
+  )
   await s.end(s.waitingRun(view), 0)
   view = await s.show(view.id)
   assert.equal(view.state, 'done')
@@ -498,4 +509,113 @@ test('a failed ship node reruns on the version the run started on, without repea
       data: { flow: 'ship', version: 1, run: view.id, node: 'ship', rerun: 1 },
     },
   ])
+})
+
+// The run of the latest visit of job node `node`.
+const runOf = (view: FlowRunView, node: string) => view.nodes.findLast((n) => n.node === node)?.run?.id as string
+
+test('a race between a wait and a timeout takes whichever ends first and cancels the other', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'race',
+    start: 'r',
+    nodes: {
+      r: { kind: 'race', branches: { event: 'ev', timeout: 'to' }, next: { event: 'end', timeout: 'late' } },
+      ev: { kind: 'wait', duration_s: 60, next: { done: 'r' } },
+      to: { kind: 'wait', duration_s: 600, next: { done: 'r' } },
+      late: { kind: 'park', reason: 'timed out' },
+      end: { kind: 'finish' },
+    },
+  })
+  let view = await startFlowRun(s.ctx, projectKey, 'race', { task: 'P4-T16' })
+  assert.deepEqual(trail(view), ['r#1:open', 'ev#1:open', 'to#1:open'])
+  assert.deepEqual(
+    view.nodes.map((n) => n.branch),
+    [null, 'event', 'timeout'],
+  )
+  assert.ok((await s.wake()) >= 1)
+  view = await s.show(view.id)
+  assert.equal(view.state, 'done')
+  assert.deepEqual(trail(view), ['r#1:event', 'ev#1:done', 'to#1:cancelled', 'end#1:done'])
+  assert.deepEqual(view.nodes[0].data, { outcome: 'done' })
+  // The dropped timeout never fires.
+  await wakeDueFlowWaits(s.t.db, new Date(Date.now() + 601_000), log)
+  assert.deepEqual(trail(await s.show(view.id)), ['r#1:event', 'ev#1:done', 'to#1:cancelled', 'end#1:done'])
+})
+
+test('a race between a job and a timeout: the job winning drops the wait, the wait winning stops the job', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'deadline',
+    start: 'r',
+    nodes: {
+      r: { kind: 'race', branches: { work: 'build', timeout: 'to' }, next: { work: 'end', timeout: 'late' } },
+      build: { kind: 'job', job_type: 'check', cwd: 'C:src', next: { default: 'r' } },
+      to: { kind: 'wait', duration_s: 60, next: { done: 'r' } },
+      late: { kind: 'park', reason: 'too slow' },
+      end: { kind: 'finish' },
+    },
+  })
+  const fast = await startFlowRun(s.ctx, projectKey, 'deadline', { task: 'P4-T16' })
+  await s.end(runOf(fast, 'build'), 0)
+  let view = await s.show(fast.id)
+  assert.deepEqual(trail(view), ['r#1:work', 'to#1:cancelled', 'build#1:done', 'end#1:done'])
+  assert.deepEqual(view.nodes[0].data, {
+    run: runOf(fast, 'build'),
+    exit_code: 0,
+    failure_class: null,
+    outcome: 'done',
+  })
+
+  const slow = await startFlowRun(s.ctx, projectKey, 'deadline', { task: 'P4-T16' })
+  await s.wake()
+  view = await s.show(slow.id)
+  assert.deepEqual([view.state, view.reason], ['parked', 'too slow'])
+  assert.deepEqual(trail(view), ['r#1:timeout', 'to#1:done', 'build#1:cancelled', 'late#1:parked'])
+  assert.deepEqual(view.nodes[2].data, { stop: 'pending' })
+  // The scheduler's tick stops the cancelled job's run: still queued here, so at once.
+  await stopCancelledFlowJobs(s.t.db, new Sessions(), log)
+  view = await s.show(slow.id)
+  assert.deepEqual(view.nodes[2].data, { stop: 'sent' })
+  assert.equal(view.nodes[2].run?.state, 'stopped')
+})
+
+test('a join waits for every branch; a branch that parks cancels the others; a rerun reopens the join', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'join',
+    start: 'j',
+    nodes: {
+      j: { kind: 'join', branches: { a: 'ja', b: 'jb' }, next: { done: 'end' } },
+      ja: { kind: 'job', job_type: 'check', cwd: 'C:a', next: { done: 'j' } },
+      jb: { kind: 'job', job_type: 'check', cwd: 'C:\b', next: { done: 'j', failed: 'j' } },
+      end: { kind: 'finish' },
+    },
+  })
+  const both = await startFlowRun(s.ctx, projectKey, 'join', { task: 'P4-T16' })
+  await s.end(runOf(both, 'ja'), 0)
+  let view = await s.show(both.id)
+  assert.deepEqual([view.state, view.nodes[0].data], ['running', { a: 'done' }])
+  await s.end(runOf(both, 'jb'), 1)
+  view = await s.show(both.id)
+  assert.deepEqual(trail(view), ['j#1:done', 'ja#1:done', 'jb#1:failed', 'end#1:done'])
+  assert.deepEqual(view.nodes[0].data, { a: 'done', b: 'failed' })
+
+  // ja has no edge for failed: the run parks and jb's job is cancelled, to be stopped.
+  const red = await startFlowRun(s.ctx, projectKey, 'join', { task: 'P4-T16' })
+  await s.end(runOf(red, 'ja'), 1)
+  view = await s.show(red.id)
+  assert.deepEqual([view.state, view.reason], ['parked', 'node ja has no edge for outcome failed'])
+  assert.deepEqual(trail(view), ['j#1:cancelled', 'ja#1:failed', 'jb#1:cancelled'])
+  assert.deepEqual(view.nodes[2].data, { stop: 'pending' })
+
+  await assert.rejects(
+    rerunFlowRun(s.ctx, projectKey, red.id, { from: 'ja' }),
+    failsWith('DR318', { reason: 'it is inside branch a of j; rerun from j' }),
+  )
+  view = await rerunFlowRun(s.ctx, projectKey, red.id, { from: 'j' })
+  assert.deepEqual(trail(view).slice(3), ['j#2:open', 'ja#2:open', 'jb#2:open'])
+  // A cancel stops every branch's job.
+  const { liveRuns } = await cancelFlowRun(s.ctx, projectKey, red.id)
+  assert.deepEqual(liveRuns.sort(), [runOf(view, 'ja'), runOf(view, 'jb')].sort())
 })

@@ -55,3 +55,86 @@ test('a flow file points a problem at its line', () => {
       err.data.line === 8,
   )
 })
+
+test('a join or race needs two branches that each come back to it and stay inside it', () => {
+  const wait = (next: Record<string, string>, extra: object = {}) => ({ kind: 'wait', duration_s: 5, next, ...extra })
+  const race = (branches: Record<string, string>, next: Record<string, string> = { default: 'end' }) => ({
+    kind: 'race',
+    branches,
+    next,
+  })
+  const end = { kind: 'finish' }
+  // fast and slow each come back to r; r leads on to end.
+  const valid = doc({ r: race({ fast: 'f', slow: 's' }), f: wait({ done: 'r' }), s: wait({ done: 'r' }), end }, 'r')
+  assert.equal(findFlowIssue(valid), null)
+  const join = doc(
+    { j: { ...race({ a: 'f', b: 's' }), kind: 'join' }, f: wait({ done: 'j' }), s: wait({ done: 'j' }), end },
+    'j',
+  )
+  assert.equal(findFlowIssue(join), null)
+
+  const cases: [unknown, string, string][] = [
+    [
+      doc({ j: { kind: 'join', branches: { a: 'f' } }, f: wait({ done: 'j' }) }, 'j'),
+      '/nodes/j/branches',
+      'at least 2',
+    ],
+    [
+      doc({ r: race({ a: 'f', b: 'nowhere' }), f: wait({ done: 'r' }), end }, 'r'),
+      '/nodes/r/branches/b',
+      'names no node',
+    ],
+    [doc({ r: race({ a: 'f', b: 'f' }), f: wait({ done: 'r' }), end }, 'r'), '/nodes/r/branches/b', 'as branch a does'],
+    [doc({ r: race({ a: 'f', b: 'r' }), f: wait({ done: 'r' }), end }, 'r'), '/nodes/r/branches/b', 'itself'],
+    [
+      doc({ r: race({ a: 'f', b: 's' }), f: wait({ done: 'r' }), s: wait({ done: 'end' }), end }, 'r'),
+      '/nodes/r/branches/b',
+      'never comes back',
+    ],
+    [
+      doc({ r: race({ a: 'f', b: 's' }), f: wait({ done: 'r' }), s: wait({ done: 'r', failed: 'end' }), end }, 'r'),
+      '/nodes/end/kind',
+      'finish cannot be inside branch b of r',
+    ],
+    [
+      doc({ r: race({ a: 'f', b: 's' }), f: wait({ done: 'r' }), s: wait({ done: 'f' }), end }, 'r'),
+      '/nodes/f',
+      'is in branch b of r and in branch a of r',
+    ],
+    [
+      doc(
+        {
+          r: race({ a: 'f', b: 'p' }),
+          f: wait({ done: 'r' }),
+          p: { kind: 'park', reason: 'x', next: { resumed: 'r' } },
+          end,
+        },
+        'r',
+      ),
+      '/nodes/p/next',
+      'cannot resume',
+    ],
+  ]
+  for (const [value, path, reason] of cases) {
+    const issue = findFlowIssue(value)
+    assert.equal(issue?.path, path, JSON.stringify(value))
+    assert.ok(issue?.reason.includes(reason), `${issue?.reason} should say ${reason}`)
+  }
+  // A node both inside a branch and on the path after the block.
+  const shared = doc(
+    { r: race({ a: 'f', b: 's' }, { default: 'f' }), f: wait({ done: 'r' }), s: wait({ done: 'r' }) },
+    'r',
+  )
+  assert.match(findFlowIssue(shared)?.reason ?? '', /^is in branch a of r and outside it$/)
+  // Coming back to the block is not a loop; leading into it again from outside is, and needs max_visits.
+  const loop = doc(
+    {
+      r: race({ a: 'f', b: 's' }, { default: 'w' }),
+      f: wait({ done: 'r' }),
+      s: wait({ done: 'r' }),
+      w: wait({ done: 'r' }),
+    },
+    'r',
+  )
+  assert.equal(findFlowIssue(loop)?.path, '/nodes/r/max_visits')
+})
