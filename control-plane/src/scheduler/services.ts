@@ -176,7 +176,7 @@ export async function stopServiceOfRun(ctx: Ctx, trx: Trx, runId: string): Promi
 }
 
 /**
- * Starts the next job of every due service (due_services, 0052: enabled, past its backoff, last job no longer open),
+ * Starts the next job of every due service (due_services, 0051: enabled, past its backoff, last job no longer open),
  * each in its own transaction, and returns how many started. The scheduler runs it in every tick, which a run's end
  * (its NOTIFY), an executor's Hello and the poll all wake, so a service whose run ended starts again within one poll.
  * Each row is locked with skip locked and checked again inside its tenant, so two ticks at once start one job.

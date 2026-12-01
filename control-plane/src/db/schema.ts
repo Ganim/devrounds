@@ -235,7 +235,7 @@ export interface JobTypesTable {
   hub: NullableJson
   // JobTypeTerminal (job-types/file.ts): its runs are terminal sessions; null: no terminal (0042).
   terminal: NullableJson
-  // JobTypeService (job-types/file.ts): kept running per machine by scheduler/services.ts; null: not a service (0052).
+  // JobTypeService (job-types/file.ts): kept running per machine by scheduler/services.ts; null: not a service (0051).
   service: NullableJson
 }
 
@@ -259,7 +259,7 @@ export interface JobsTable {
   env: OptionalJson
   // The schedule whose fire made the job.
   schedule_id: string | null
-  // The service the job is a run of (scheduler/services.ts, 0052).
+  // The service the job is a run of (scheduler/services.ts, 0051).
   service_id: string | null
   // The caller's key of the job's inputs (jobs/cache.ts); null: never cached.
   cache_key: string | null
@@ -286,7 +286,7 @@ export interface SchedulesTable {
   updated_at: Timestamp
 }
 
-// One service job type kept running on one machine (scheduler/services.ts, 0052).
+// One service job type kept running on one machine (scheduler/services.ts, 0051).
 export interface ServicesTable {
   id: Generated<string>
   tenant_id: string

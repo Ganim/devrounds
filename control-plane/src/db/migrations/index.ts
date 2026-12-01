@@ -49,7 +49,7 @@ import { notifications } from './0047_notifications.ts'
 import { artifacts } from './0048_artifacts.ts'
 import { triage } from './0049_triage.ts'
 import { measurements } from './0050_measurements.ts'
-import { services } from './0052_services.ts'
+import { services } from './0051_services.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -107,6 +107,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0048_artifacts': artifacts(options),
     '0049_triage': triage,
     '0050_measurements': measurements,
-    '0052_services': services(options),
+    '0051_services': services(options),
   }
 }

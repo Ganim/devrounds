@@ -7,8 +7,7 @@ import type { MigrationOptions } from './index.ts'
 // A services row is one service job type kept running on one machine: `run start --machine` creates or re-enables it,
 // the scheduler tick starts a new job of it whenever its last job is no longer open, and a person's stop of one of its
 // runs disables it (stopped_by). The control plane disables it too (stopped_by null, stop_reason) on a crash loop, a
-// clean exit under on-failure, a revoked machine or a job type that is no longer a service. Numbered 0052: 0050 and
-// 0051 were left to the lanes developed alongside.
+// clean exit under on-failure, a revoked machine or a job type that is no longer a service.
 const STATEMENTS = [
   'alter table job_types add column service jsonb',
   `create table services (
