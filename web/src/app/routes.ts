@@ -8,6 +8,7 @@ export type RouteName =
   | 'board'
   | 'task'
   | 'work'
+  | 'flows'
   | 'pulls'
   | 'pull'
   | 'balance'
@@ -65,6 +66,8 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   // P5-T18: tasks by where their task-to-pr run is. The open task is a modal (`?task=<key>`), not the aside: the
   // board-task view needs three columns (P5 design §3 call 9, desktop details never in a drawer).
   work: { pattern: '/work', title: 'Work', nav: { label: 'Work', group: 'plan', phone: 'more' } },
+  // P5-T03: the open flow (`?flow=`), its mode and run stay in the query; the editor needs the whole main column.
+  flows: { pattern: '/flows', title: 'Flows', nav: { label: 'Flows', group: 'plan', phone: 'more' } },
   // P5-T19. A pull request's id is its row id; the state and repository filters stay in the query.
   pulls: {
     pattern: '/pulls',

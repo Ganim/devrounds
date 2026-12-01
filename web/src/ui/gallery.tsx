@@ -17,6 +17,7 @@ import {
   ErrorBox,
   Field,
   Graph,
+  GraphEditor,
   Icon,
   IconButton,
   Input,
@@ -455,6 +456,29 @@ function Samples() {
               { from: 'P5-T06', to: 'P5-T08' },
               { from: 'P4-T03', to: 'P5-T08' },
               { from: 'P5-T08', to: 'P5-T09' },
+            ]}
+          />
+        </div>
+      </Section>
+      <Section title="Graph editor (lazy)">
+        <div className="g-stack g-graph-editor">
+          <GraphEditor
+            label="Sample flow"
+            editable={false}
+            selected={{ kind: 'node', id: 'build' }}
+            onSelect={() => {}}
+            positions={{}}
+            fitKey="sample"
+            nodes={[
+              { id: 'build', title: 'build', detail: 'job · check', tone: 'ok', badge: 'start' },
+              { id: 'wait', title: 'wait', detail: 'wait · 60 s', tone: 'info', live: true },
+              { id: 'stop', title: 'stop', detail: 'park', dim: true },
+              { id: 'end', title: 'end', detail: 'finish', dim: true, flagged: true },
+            ]}
+            edges={[
+              { id: 'a', from: 'build', to: 'wait', label: 'done', lit: true },
+              { id: 'b', from: 'build', to: 'stop', label: 'failed', dim: true },
+              { id: 'c', from: 'wait', to: 'end', label: 'done', dashed: true, live: true },
             ]}
           />
         </div>

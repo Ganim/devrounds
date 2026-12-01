@@ -5,6 +5,14 @@ import type { Database } from '../db/schema.ts'
 import { DevRoundsError } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import {
+  applyFlow,
+  FlowApplyInput,
+  FlowRollbackInput,
+  listFlowVersions,
+  planFlow,
+  rollbackFlow,
+} from '../flows/editor.ts'
+import {
   cancelFlowRun,
   type FlowCancelInput,
   FlowRerunInput,
@@ -53,6 +61,30 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       },
     },
     (r) => getFlow(memberCtx(db, r), r.params.key, r.params.flow, r.query.version),
+  )
+
+  // The web flow editor (flows/editor.ts). Plan writes nothing, so it takes no Idempotency-Key; apply and rollback are a
+  // human member's and replay by key as every write does.
+  app.post(
+    '/flows/:flow/plan',
+    { schema: { params: Type.Object({ key: Key, flow: Key }), body: Type.Unknown() } },
+    (r) => planFlow(memberCtx(db, r), r.params.key, r.params.flow, r.body),
+  )
+
+  app.post(
+    '/flows/:flow/apply',
+    { schema: { params: Type.Object({ key: Key, flow: Key }), headers: Headers, body: FlowApplyInput } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => applyFlow(ctx, r.params.key, r.params.flow, r.body)),
+  )
+
+  app.post(
+    '/flows/:flow/rollback',
+    { schema: { params: Type.Object({ key: Key, flow: Key }), headers: Headers, body: FlowRollbackInput } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => rollbackFlow(ctx, r.params.key, r.params.flow, r.body)),
+  )
+
+  app.get('/flows/:flow/versions', { schema: { params: Type.Object({ key: Key, flow: Key }) } }, (r) =>
+    listFlowVersions(memberCtx(db, r), r.params.key, r.params.flow),
   )
 
   app.post(

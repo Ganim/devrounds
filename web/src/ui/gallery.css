@@ -36,6 +36,10 @@
   gap: var(--space-4);
   width: 100%;
 }
+/* The graph editor fills its box, so the sample gives it a height. */
+.g-graph-editor {
+  height: 300px;
+}
 .g-pop {
   max-width: 220px;
   padding: var(--space-4);

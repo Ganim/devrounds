@@ -220,6 +220,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['pullRequest', 'reason'],
   },
+  DR325: {
+    text: 'Flow {flow} is at version {latest}, not {base}, the version this change was planned on.',
+    hint: 'Someone saved the flow since: reload it (`devrounds flow list` shows the latest version), look at what changed, then plan and apply again.',
+    httpStatus: 409,
+    keys: ['flow', 'base', 'latest'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

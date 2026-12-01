@@ -109,6 +109,14 @@ export const useFlowBoard = (flow: string) =>
 export const useTaskFlowRuns = (task: string) =>
   useEndpoint('flowRuns', {}, new URLSearchParams({ task, limit: String(TASK_RUNS_LIMIT) }))
 export const useFlowRun = (id: string) => useEndpoint('flowRun', { id })
+// The flow editor (P5-T03): the project's flows, a flow's versions and runs (its observe mode's run picker, newest
+// first), and the job types its palette offers.
+const FLOW_RUNS_LIMIT = 50
+export const useFlows = () => useEndpoint('flows')
+export const useFlowVersions = (flow: string) => useEndpoint('flowVersions', { flow })
+export const useFlowRunsOf = (flow: string) =>
+  useEndpoint('flowRuns', {}, new URLSearchParams({ flow, limit: String(FLOW_RUNS_LIMIT) }))
+export const useJobTypes = () => useEndpoint('jobTypes')
 
 // Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
 // verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.

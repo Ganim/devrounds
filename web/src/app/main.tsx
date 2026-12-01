@@ -11,6 +11,7 @@ import { ConventionsPage } from '../features/conventions/ConventionsPage.tsx'
 import { EnvironmentsPage } from '../features/environments/EnvironmentsPage.tsx'
 import { WorktreePanel } from '../features/environments/WorktreePanel.tsx'
 import { FindingsPage } from '../features/findings/FindingsPage.tsx'
+import { FlowsPage } from '../features/flows/FlowsPage.tsx'
 import { GatePage } from '../features/gates/GatePage.tsx'
 import { GatesPage } from '../features/gates/GatesPage.tsx'
 import { HistoryPage } from '../features/history/HistoryPage.tsx'
@@ -68,6 +69,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   ),
   task: ({ params }, plan) => <TaskPanel taskKey={params.task} plan={plan} />,
   work: ({ query }, plan) => <WorkBoardPage plan={plan} filters={query} />,
+  flows: ({ query }) => <FlowsPage filters={query} />,
   pulls: ({ query }) => <PullRequestsPage filters={query} selected={selectedId('pull')} />,
   pull: ({ params }) => <PullRequestPanel pullId={params.id} />,
   balance: () => <BalancePage />,

@@ -6,7 +6,7 @@ import { JobInput } from '../engines/agent-runtime/contract.ts'
 import { fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { EnvValues, JobArgs, readJobTypeFile } from '../job-types/file.ts'
-import { getJobType, putJobType } from '../job-types/service.ts'
+import { getJobType, listJobTypes, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
@@ -47,6 +47,10 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
         const def = await putJobType(ctx, request.params.key, file)
         return { ...def, ungranted: await ungrantedJobTypeSecrets(ctx, request.params.key, def.key, def.secrets) }
       }),
+  )
+
+  app.get('/job-types', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
+    listJobTypes(memberCtx(db, request), request.params.key),
   )
 
   app.get('/job-types/:jobType', { schema: { params: JobTypeParams } }, (request) =>

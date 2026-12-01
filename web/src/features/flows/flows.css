@@ -1,0 +1,267 @@
+/* The Flows screen (P5-T03): layout only; colors are the semantic tokens of ui/tokens.css, so both themes follow. An
+   open flow fills the main column below its title: the canvas takes the free space, the palette and the inspector sit
+   beside it on a wide screen and under it on a phone. */
+.flows-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.flows-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.flows-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.flows-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.flows-bar__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-right: auto;
+}
+.flows-bar__title h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flows-back {
+  display: inline-grid;
+  place-items: center;
+  width: var(--touch);
+  height: var(--touch);
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+}
+.flows-back:hover {
+  background: var(--surface-2);
+}
+.flows-bar__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.flows-body {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 320px;
+  gap: var(--space-3);
+  height: calc(var(--vvh, 100dvh) - 230px);
+  min-height: 420px;
+}
+.flows-body--observe {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+.flows-canvas {
+  min-width: 0;
+  min-height: 0;
+}
+.flows-palette,
+.flows-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-4);
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  overflow: auto;
+}
+.flows-label {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.flows-palette__items {
+  display: grid;
+  gap: var(--space-1);
+}
+.flows-palette__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--space-1) var(--space-3);
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.flows-palette__item:hover {
+  border-color: var(--border-strong);
+}
+.flows-palette__item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.flows-palette__item > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flows-plan-state {
+  display: grid;
+  gap: var(--space-2);
+}
+.flows-panel-head,
+.flows-plan-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.flows-panel-actions,
+.flows-chips {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.flows-panel-actions {
+  justify-content: space-between;
+}
+.flows-inline {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.flows-inline > input {
+  flex: 1;
+  min-width: 0;
+}
+.flows-edges,
+.flows-versions,
+.flows-steps,
+.flows-changes {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flows-edge-link {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.flows-edge-link:hover {
+  background: var(--surface-2);
+}
+
+.flows-changes {
+  max-height: 50vh;
+  overflow: auto;
+}
+.flows-change {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-1) var(--space-3);
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+.flows-change--add {
+  border-left-color: var(--state-ok);
+}
+.flows-change--remove {
+  border-left-color: var(--state-danger);
+}
+.flows-change--change {
+  border-left-color: var(--state-warn);
+}
+.flows-change__op {
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.flows-change__before,
+.flows-change__after {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.flows-change__before {
+  color: var(--danger-text);
+  text-decoration: line-through;
+}
+.flows-change__after {
+  color: var(--text);
+}
+
+.flows-version,
+.flows-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  border-bottom: var(--hair) solid var(--border);
+}
+.flows-version > :nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.flows-run-bar {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.flows-run-bar > select {
+  flex: 1;
+  min-width: 0;
+  max-width: 560px;
+}
+
+/* A phone stacks the canvas over the panels; the canvas keeps a usable height and the panels scroll with the page. */
+@media (max-width: 899px) {
+  .flows-body,
+  .flows-body--observe {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .flows-canvas {
+    order: -1;
+    height: 60vh;
+    min-height: 320px;
+  }
+  .flows-palette,
+  .flows-side {
+    overflow: visible;
+  }
+  .flows-palette__items {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+}

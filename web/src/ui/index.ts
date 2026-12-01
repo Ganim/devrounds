@@ -4,6 +4,13 @@ export { Icon, type IconName } from './icons.tsx'
 export { ComposerShell } from './patterns/ComposerShell.tsx'
 export { type DragSource, type DropTarget, landingIndex } from './patterns/drag.ts'
 export { Graph, type GraphEdge, type GraphNode } from './patterns/Graph.tsx'
+export {
+  type EditorEdge,
+  type EditorNode,
+  type EditorSelection,
+  GraphEditor,
+  type XY,
+} from './patterns/GraphEditor.tsx'
 export { Kanban, type KanbanColumn } from './patterns/Kanban.tsx'
 export { type KeyValue, KeyValues } from './patterns/KeyValues.tsx'
 export { ListCard } from './patterns/ListCard.tsx'

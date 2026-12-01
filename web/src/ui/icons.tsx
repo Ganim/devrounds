@@ -284,6 +284,20 @@ const ICONS = {
       <path d="M6 9v12" />
     </>
   ),
+  // The flow editor (P5-T03): the nav entry, rolling a flow back.
+  workflow: (
+    <>
+      <rect width="8" height="8" x="3" y="3" rx="2" />
+      <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+      <rect width="8" height="8" x="13" y="13" rx="2" />
+    </>
+  ),
+  'undo-2': (
+    <>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+    </>
+  ),
   plug: (
     <>
       <path d="M12 22v-5" />

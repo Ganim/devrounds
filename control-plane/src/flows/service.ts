@@ -118,9 +118,16 @@ const flowView = (row: FlowRow, created: boolean): FlowView => ({
 /**
  * Stores `document` as the next version of its flow, or returns the latest version when the document is the same
  * (by sha, so key order does not matter). Puts of one flow are serialized by an advisory lock, so two at once make
- * one version; the unique (project, key, version) is the guarantee behind it.
+ * one version; the unique (project, key, version) is the guarantee behind it. With `baseVersion` (the web editor's
+ * apply and rollback, flows/editor.ts) the latest version must still be that one (null: no version yet), read under
+ * the lock, or DR325: a change planned against an older version would silently undo whatever was saved since.
  */
-export async function putFlow(ctx: Ctx, projectKey: string, document: unknown): Promise<FlowView> {
+export async function putFlow(
+  ctx: Ctx,
+  projectKey: string,
+  document: unknown,
+  o: { baseVersion?: number | null } = {},
+): Promise<FlowView> {
   const issue = findFlowIssue(document)
   if (issue) fail('DR101', issue)
   const doc = document as FlowDocument
@@ -131,6 +138,9 @@ export async function putFlow(ctx: Ctx, projectKey: string, document: unknown): 
       trx,
     )
     const latest = await latestFlow(trx, project.id, doc.key)
+    if (o.baseVersion !== undefined && (latest?.version ?? null) !== o.baseVersion) {
+      fail('DR325', { flow: doc.key, base: o.baseVersion ?? 'none', latest: latest?.version ?? 'none' })
+    }
     if (latest?.document_sha === sha) return flowView(latest, false)
     const row = await trx
       .insertInto('flows')

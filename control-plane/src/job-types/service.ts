@@ -163,3 +163,19 @@ export function getJobType(ctx: TenantCtx, projectKey: string, key: string): Pro
     return toDef(await findJobType(trx, project.id, key))
   })
 }
+
+export type JobTypeSummary = { key: string; program: string; agent: boolean; argsFromJob: boolean }
+
+/** The project's job types by key, as the web flow editor's palette offers them (a job node per job type). */
+export function listJobTypes(ctx: TenantCtx, projectKey: string): Promise<JobTypeSummary[]> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const rows = await trx
+      .selectFrom('job_types')
+      .select(['key', 'program', 'agent', 'args_from_job'])
+      .where('project_id', '=', project.id)
+      .orderBy('key')
+      .execute()
+    return rows.map((r) => ({ key: r.key, program: r.program, agent: r.agent !== null, argsFromJob: r.args_from_job }))
+  })
+}

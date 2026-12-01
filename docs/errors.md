@@ -290,6 +290,14 @@ Pull request {pullRequest} cannot ask for review now: {reason}.
 
 Only an open pull request with a known head asks for review, once per head. Push a new commit to ask again, or wait for the request in flight to finish.
 
+## DR325
+
+Flow {flow} is at version {latest}, not {base}, the version this change was planned on.
+
+### Fix
+
+Someone saved the flow since: reload it (`devrounds flow list` shows the latest version), look at what changed, then plan and apply again.
+
 ## DR350
 
 Machine {machine} is not connected.

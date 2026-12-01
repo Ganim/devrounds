@@ -21,6 +21,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   roadmap: 'map',
   board: 'kanban',
   work: 'play',
+  flows: 'workflow',
   pulls: 'git-pull-request',
   balance: 'scale',
   history: 'history',

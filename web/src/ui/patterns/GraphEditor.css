@@ -1,0 +1,124 @@
+/* The editable graph: it fills the box its page gives it (the page sets the height). */
+.dr-graph-editor {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  overflow: hidden;
+  /* React Flow's own variables, pointed at tokens so the canvas follows the theme. */
+  --xy-edge-stroke-default: var(--text-dim);
+  --xy-edge-stroke-selected-default: var(--accent);
+  --xy-edge-label-background-color-default: var(--panel);
+  --xy-edge-label-color-default: var(--text-2);
+  --xy-background-pattern-dots-color-default: var(--border-strong);
+  --xy-attribution-background-color-default: transparent;
+  --xy-handle-background-color-default: var(--text-dim);
+  --xy-handle-border-color-default: var(--panel);
+  --xy-connectionline-stroke-default: var(--accent);
+}
+.dr-graph-editor > .dr-spinner-wrap {
+  margin: var(--space-6);
+}
+.dr-graph-editor__frame {
+  height: 100%;
+  outline: none;
+}
+.dr-graph-editor .react-flow__node-editor {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.dr-graph-editor__node {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-1) var(--space-3);
+  border: var(--hair) solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  transition: opacity var(--dur-fast);
+}
+.dr-graph-editor__node--solid {
+  background: var(--tone);
+  color: var(--on-state);
+}
+.dr-graph-editor__node--soft {
+  background: color-mix(in srgb, var(--tone) 14%, var(--panel));
+  color: var(--text);
+}
+.dr-graph-editor__node--ghost {
+  background: var(--panel);
+  border-style: dashed;
+  color: var(--text-muted);
+}
+.dr-graph-editor__node.is-dim {
+  opacity: 0.45;
+}
+.dr-graph-editor__node.is-flagged {
+  border: 2px solid var(--state-danger);
+}
+.dr-graph-editor__node.is-selected {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.dr-graph-editor__node.is-live {
+  animation: dr-graph-editor-pulse 1.6s ease-in-out infinite;
+}
+@keyframes dr-graph-editor-pulse {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 35%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dr-graph-editor__node.is-live {
+    animation: none;
+  }
+}
+.dr-graph-editor__title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dr-graph-editor__detail {
+  overflow: hidden;
+  opacity: 0.8;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dr-graph-editor__badge {
+  position: absolute;
+  top: -8px;
+  right: 6px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--panel);
+  border: var(--hair) solid var(--border-strong);
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 14px;
+}
+.dr-graph-editor .react-flow__edge.is-dashed path.react-flow__edge-path {
+  stroke-dasharray: 5 4;
+}
+.dr-graph-editor .react-flow__edge.is-lit path.react-flow__edge-path {
+  stroke: var(--state-ok);
+  stroke-width: 2;
+}
+.dr-graph-editor .react-flow__edge.is-dim {
+  opacity: 0.4;
+}
+.dr-graph-editor .react-flow__edge-textbg {
+  fill: var(--panel);
+}
+.dr-graph-editor .react-flow__edge-text {
+  fill: var(--text-2);
+  font-size: 10px;
+}
