@@ -11,7 +11,8 @@ type QueryName = keyof typeof endpoints
  */
 export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   reset: 'all',
-  plan: ['plan', 'balance', 'events'],
+  // The pull requests view shows the state of each one's task.
+  plan: ['plan', 'balance', 'events', 'pullRequests', 'pullRequest'],
   // A job's state feeds the job counts of the batch and gate lists.
   job: ['jobs', 'queues', 'batches', 'batch', 'gates'],
   // A check's run is listed in its gate and batch.
@@ -37,7 +38,10 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   machine: ['machines', 'indicatorsNow'],
   gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
-  flow: [],
+  // A pull request lists its flow runs.
+  flow: ['pullRequests', 'pullRequest'],
+  // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts).
+  pull: ['pullRequests', 'pullRequest'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
   vault: ['secrets', 'secretUses', 'providers'],

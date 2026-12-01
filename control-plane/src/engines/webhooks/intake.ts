@@ -158,6 +158,9 @@ async function applyPull(
         ...(update.headSha === undefined ? {} : { head_sha: update.headSha }),
         ...(update.baseRef === undefined ? {} : { base_ref: update.baseRef }),
         ...(update.mergeable === undefined ? {} : { mergeable: update.mergeable }),
+        ...(update.behind === undefined ? {} : { behind: update.behind }),
+        ...(update.labels === undefined ? {} : { labels: update.labels }),
+        ...(update.url === undefined ? {} : { url: update.url }),
         ...(update.sourceUpdatedAt === undefined ? {} : { source_updated_at: update.sourceUpdatedAt }),
       }
     : {}
@@ -171,8 +174,11 @@ async function applyPull(
       else suites[id] = result
     }
   }
+  // A new head is how a branch takes its base, so a stored "behind" no longer holds until the host says again.
+  const moved = before !== undefined && head !== before.head_sha && state.behind === undefined
   const values = {
     ...state,
+    ...(moved ? { behind: null } : {}),
     ...(update.review === undefined ? {} : { review: update.review }),
     ci_suites: JSON.stringify(suites),
     ci: ciOf(suites),

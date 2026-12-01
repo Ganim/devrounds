@@ -1,13 +1,15 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
-import type { Database, PullRequestState } from '../db/schema.ts'
+import type { Database } from '../db/schema.ts'
 import { pollUserLogin, startUserLogin } from '../engines/credentials/service.ts'
 import {
   appView,
+  getPullRequest,
   linkRepo,
   listDeliveries,
   listPullRequests,
+  type PullRequestFilter,
   RepoLinkInput,
   repoViews,
   webhookStatus,
@@ -129,7 +131,8 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
         params: Type.Object({ key: Key }),
         querystring: Type.Object(
           {
-            state: Type.Optional(Type.Union(['open', 'closed', 'merged'].map((s) => Type.Literal(s)))),
+            state: Type.Optional(Type.Union(['open', 'closed', 'merged', 'all'].map((s) => Type.Literal(s)))),
+            repo: Type.Optional(Key),
             limit: Limit,
           },
           { additionalProperties: false },
@@ -138,9 +141,14 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
     },
     async (r) => ({
       pullRequests: await listPullRequests(memberCtx(db, r), r.params.key, {
-        state: r.query.state as PullRequestState | undefined,
+        state: r.query.state as PullRequestFilter['state'],
+        repo: r.query.repo,
         limit: r.query.limit ?? 50,
       }),
     }),
   )
+
+  app.get('/pull-requests/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, async (r) => ({
+    pullRequest: await getPullRequest(memberCtx(db, r), r.params.key, r.params.id),
+  }))
 }

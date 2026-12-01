@@ -4,6 +4,7 @@ import { buildServer } from '../../control-plane/src/api/server.ts'
 import type { SessionAuth } from '../../control-plane/src/auth/session.ts'
 import { WATCHED } from '../../control-plane/src/db/migrations/0035_live_notify.ts'
 import { WATCHED as WATCHED_VAULT_AND_HUB } from '../../control-plane/src/db/migrations/0039_hub_member_reads.ts'
+import { WATCHED as WATCHED_PULLS } from '../../control-plane/src/db/migrations/0043_pull_request_view.ts'
 import { endpoints, PROJECT_PREFIX } from './data/contract.ts'
 import { TOPIC_QUERIES } from './data/topics.ts'
 
@@ -57,7 +58,7 @@ test('every endpoint of data/contract.ts has a route on the server', async () =>
 // Why: a topic the server sends and data/topics.ts does not map refreshes nothing, and the page it feeds goes stale
 // without an error.
 test('every live topic the database sends has an entry in data/topics.ts', () => {
-  const topics = [...WATCHED, ...WATCHED_VAULT_AND_HUB].map(([, topic]) => topic)
+  const topics = [...WATCHED, ...WATCHED_VAULT_AND_HUB, ...WATCHED_PULLS].map(([, topic]) => topic)
   const missing = [...new Set(topics)].filter((topic) => !(topic in TOPIC_QUERIES))
   assert.deepEqual(missing, [], 'map the topic to the queries that show it in data/topics.ts')
 })

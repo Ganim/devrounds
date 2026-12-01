@@ -28,6 +28,8 @@ import { BoardPage } from '../features/planning/BoardPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
 import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
 import { TaskPanel } from '../features/planning/TaskPanel.tsx'
+import { PullRequestPanel } from '../features/pulls/PullRequestPanel.tsx'
+import { PullRequestsPage } from '../features/pulls/PullRequestsPage.tsx'
 import { QueuesPage } from '../features/queues/QueuesPage.tsx'
 import { RunPage } from '../features/runs/RunPage.tsx'
 import { RunsPage } from '../features/runs/RunsPage.tsx'
@@ -59,6 +61,8 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
     <BoardPage plan={plan} filters={query} selected={matchRoute(location.hash).params.task} />
   ),
   task: ({ params }, plan) => <TaskPanel taskKey={params.task} plan={plan} />,
+  pulls: ({ query }) => <PullRequestsPage filters={query} selected={selectedId('pull')} />,
+  pull: ({ params }) => <PullRequestPanel pullId={params.id} />,
   balance: () => <BalancePage />,
   history: () => <HistoryPage />,
   conventions: () => <ConventionsPage />,

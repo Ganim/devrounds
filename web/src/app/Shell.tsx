@@ -19,6 +19,7 @@ const lastQuery = new Map<RouteName, string>()
 const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   roadmap: 'map',
   board: 'kanban',
+  pulls: 'git-pull-request',
   balance: 'scale',
   history: 'history',
   conventions: 'book-check',

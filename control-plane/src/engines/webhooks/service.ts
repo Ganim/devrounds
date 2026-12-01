@@ -1,8 +1,9 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { type Kysely, sql } from 'kysely'
-import type { Database, DeliveryOrigin, PullRequestState } from '../../db/schema.ts'
+import type { Database, DeliveryOrigin, FlowRunState, PullRequestState, TaskState } from '../../db/schema.ts'
 import { fail } from '../../errors/error.ts'
-import { type Ctx, findProject, run, type TenantCtx } from '../../planning/resolve.ts'
+import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../../planning/resolve.ts'
+import { isUuid } from '../../runs/view.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { validate } from '../../validate.ts'
 import { providerSettings } from '../hub/settings.ts'
@@ -251,7 +252,16 @@ export function repoViews(ctx: TenantCtx): Promise<RepoView[]> {
   })
 }
 
+export type PullRequestFlowRun = {
+  id: string
+  flow: string
+  state: FlowRunState
+  startedAt: string
+  endedAt: string | null
+}
+
 export type PullRequestView = {
+  id: string
   provider: string
   repo: string
   number: number
@@ -260,32 +270,72 @@ export type PullRequestView = {
   draft: boolean | null
   headRef: string | null
   headSha: string | null
+  baseRef: string | null
   ci: string | null
+  // The current head's check suites by result; ci is their aggregate.
+  checks: { success: number; failure: number; pending: number }
   review: string | null
   mergeable: boolean | null
+  behind: boolean | null
+  labels: string[]
+  url: string | null
   task: string | null
+  taskTitle: string | null
+  taskState: TaskState | null
+  // The flow runs of this pull request (source key `<provider>:<repo>#<number>`, as a trigger starts them) and of its
+  // task, newest first, at most FLOW_RUNS_SHOWN.
+  flowRuns: PullRequestFlowRun[]
+  // The stored event that last changed the row.
+  lastEvent: { event: string; action: string | null; origin: DeliveryOrigin } | null
+  sourceUpdatedAt: string | null
   lastEventAt: string
 }
 
-/** The project's pull requests by state (default open), most recently changed first: the PR panel's data. */
-export function listPullRequests(
-  ctx: TenantCtx,
-  projectKey: string,
-  opts: { state?: PullRequestState; limit: number },
-): Promise<PullRequestView[]> {
-  return run(ctx, async (trx) => {
-    const project = await findProject(trx, projectKey)
-    const rows = await trx
-      .selectFrom('pull_requests as pr')
-      .leftJoin('tasks as t', 't.id', 'pr.task_id')
-      .selectAll('pr')
-      .select('t.key as task')
-      .where('pr.project_id', '=', project.id)
-      .where('pr.state', '=', opts.state ?? 'open')
-      .orderBy('pr.last_event_at', 'desc')
-      .limit(opts.limit)
-      .execute()
-    return rows.map((r) => ({
+export type PullRequestFilter = { state?: PullRequestState | 'all'; repo?: string; limit: number }
+
+const FLOW_RUNS_SHOWN = 5
+
+/** A pull request's trigger subject (triggers.ts routeEvent): the source key of the flow runs a trigger starts for it. */
+const subjectOf = (pr: { provider: string; repo: string; number: number }) => `${pr.provider}:${pr.repo}#${pr.number}`
+
+function pullRequestRows(trx: Trx, projectId: string) {
+  return trx
+    .selectFrom('pull_requests as pr')
+    .leftJoin('tasks as t', 't.id', 'pr.task_id')
+    .leftJoin('webhook_deliveries as d', 'd.id', 'pr.last_delivery_id')
+    .selectAll('pr')
+    .select(['t.key as task', 't.title as task_title', 't.state as task_state'])
+    .select(['d.event as last_event', 'd.action as last_action', 'd.origin as last_origin'])
+    .where('pr.project_id', '=', projectId)
+}
+
+type PullRequestRow = Awaited<ReturnType<ReturnType<typeof pullRequestRows>['execute']>>[number]
+
+async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRow[]): Promise<PullRequestView[]> {
+  const subjects = rows.map(subjectOf)
+  const taskIds = [...new Set(rows.flatMap((r) => (r.task_id === null ? [] : [r.task_id])))]
+  const runs =
+    rows.length === 0
+      ? []
+      : await trx
+          .selectFrom('flow_runs')
+          .select(['id', 'flow_key', 'state', 'task_id', 'source_key', 'started_at', 'ended_at'])
+          .where('project_id', '=', projectId)
+          .where((eb) =>
+            eb.or([eb('source_key', 'in', subjects), ...(taskIds.length > 0 ? [eb('task_id', 'in', taskIds)] : [])]),
+          )
+          .orderBy('started_at', 'desc')
+          .orderBy('id', 'desc')
+          // Bounded: a task with a long history must not slow the list down, and a row shows only its newest runs.
+          .limit(rows.length * FLOW_RUNS_SHOWN * 4)
+          .execute()
+  const iso = (at: Date | string | null) => (at === null ? null : new Date(at).toISOString())
+  return rows.map((r) => {
+    const subject = subjectOf(r)
+    const suites = Object.values((r.ci_suites ?? {}) as Record<string, string>)
+    const count = (result: string) => suites.filter((s) => s === result).length
+    return {
+      id: r.id,
       provider: r.provider,
       repo: r.repo,
       number: r.number,
@@ -294,12 +344,70 @@ export function listPullRequests(
       draft: r.draft,
       headRef: r.head_ref,
       headSha: r.head_sha,
+      baseRef: r.base_ref,
       ci: r.ci,
+      checks: { success: count('success'), failure: count('failure'), pending: count('pending') },
       review: r.review,
       mergeable: r.mergeable,
+      behind: r.behind,
+      labels: r.labels,
+      url: r.url,
       task: r.task,
+      taskTitle: r.task_title,
+      taskState: r.task_state,
+      flowRuns: runs
+        .filter((f) => f.source_key === subject || (r.task_id !== null && f.task_id === r.task_id))
+        .slice(0, FLOW_RUNS_SHOWN)
+        .map((f) => ({
+          id: f.id,
+          flow: f.flow_key,
+          state: f.state,
+          startedAt: new Date(f.started_at).toISOString(),
+          endedAt: iso(f.ended_at),
+        })),
+      lastEvent:
+        r.last_event === null || r.last_origin === null
+          ? null
+          : { event: r.last_event, action: r.last_action, origin: r.last_origin },
+      sourceUpdatedAt: iso(r.source_updated_at),
       lastEventAt: new Date(r.last_event_at).toISOString(),
-    }))
+    }
+  })
+}
+
+/**
+ * The project's pull requests by state (default open, `all` for any) and repository, most recently changed first: the
+ * PR panel's data.
+ */
+export function listPullRequests(
+  ctx: TenantCtx,
+  projectKey: string,
+  opts: PullRequestFilter,
+): Promise<PullRequestView[]> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const state = opts.state ?? 'open'
+    const rows = await pullRequestRows(trx, project.id)
+      .$if(state !== 'all', (q) => q.where('pr.state', '=', state as PullRequestState))
+      .$if(opts.repo !== undefined, (q) => q.where('pr.repo', '=', opts.repo as string))
+      .orderBy('pr.last_event_at', 'desc')
+      .orderBy('pr.id', 'desc')
+      .limit(opts.limit)
+      .execute()
+    return pullRequestViews(trx, project.id, rows)
+  })
+}
+
+/** Pull request `id` of the project, whatever its state (DR201 when the project has none by that id). */
+export function getPullRequest(ctx: TenantCtx, projectKey: string, id: string): Promise<PullRequestView> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = isUuid(id)
+      ? await pullRequestRows(trx, project.id).where('pr.id', '=', id).executeTakeFirst()
+      : undefined
+    if (!row) fail('DR201', { kind: 'pull request', key: id })
+    const [view] = await pullRequestViews(trx, project.id, [row])
+    return view
   })
 }
 

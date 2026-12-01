@@ -1,0 +1,22 @@
+/* Layout of the pull requests list and panel only; colors and surfaces come from the primitives. */
+.pulls-facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: 45%;
+}
+/* On a phone a row keeps its first two facts (the worst one is also the status dot); the panel shows them all. */
+@media (max-width: 599px) {
+  .pulls-facts > :nth-child(n + 3) {
+    display: none;
+  }
+}
+.pulls-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.pulls-wrap {
+  overflow-wrap: anywhere;
+}

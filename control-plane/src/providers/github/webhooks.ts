@@ -17,7 +17,8 @@ import { rest } from './rest.ts'
 // `X-GitHub-Delivery`, unique per delivery and kept on a redelivery, which is what makes dedup safe.
 //
 // What each subscribed event (app.ts APP_EVENTS) tells:
-// - pull_request: the pull request's state (merged is a closed one with merged true), head, draft, mergeable.
+// - pull_request: the pull request's state (merged is a closed one with merged true), head, draft, mergeable, whether
+//   it is behind its base, labels and page.
 // - pull_request_review (submitted): approved or changes_requested; a plain comment review changes nothing.
 // - pull_request_review_comment, pull_request_review_thread: only that the pull request moved (fields thread, action).
 // - check_suite: one suite's result for its head sha, for each pull request GitHub lists on it. cancelled and stale are
@@ -71,6 +72,18 @@ function pullOf(pr: Json): PullUpdate {
   if (str(head.sha) !== undefined) update.headSha = str(head.sha)
   if (str(base.ref) !== undefined) update.baseRef = str(base.ref)
   if ('mergeable' in pr) update.mergeable = typeof pr.mergeable === 'boolean' ? pr.mergeable : null
+  // `behind` only when the base's protection asks the branch to be up to date; `unknown` (not computed yet, the usual
+  // value right after a push) tells nothing. The list of open pull requests the reconciliation reads omits the field.
+  const mergeState = str(pr.mergeable_state)
+  if (mergeState !== undefined && mergeState !== 'unknown') update.behind = mergeState === 'behind'
+  if (Array.isArray(pr.labels)) {
+    update.labels = pr.labels
+      .map((label) => str(obj(label).name))
+      .filter((name): name is string => name !== undefined && name.length <= 100)
+      .slice(0, 100)
+  }
+  const url = str(pr.html_url)
+  if (url?.startsWith('https://') && url.length <= 2000) update.url = url
   if (str(pr.updated_at) !== undefined) update.sourceUpdatedAt = str(pr.updated_at)
   return update
 }

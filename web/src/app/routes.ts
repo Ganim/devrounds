@@ -7,6 +7,8 @@ export type RouteName =
   | 'phase'
   | 'board'
   | 'task'
+  | 'pulls'
+  | 'pull'
   | 'balance'
   | 'history'
   | 'conventions'
@@ -54,6 +56,13 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   // The board's filters (`?phase=`) stay in the query, so a task open beside it keeps them.
   board: { pattern: '/board', title: 'Board', nav: { label: 'Board', group: 'plan', phone: 'more' } },
   task: { pattern: '/board/:task', title: 'Task', master: 'board' },
+  // P5-T19. A pull request's id is its row id; the state and repository filters stay in the query.
+  pulls: {
+    pattern: '/pulls',
+    title: 'Pull requests',
+    nav: { label: 'Pull requests', group: 'plan', phone: 'more' },
+  },
+  pull: { pattern: '/pulls/:id', title: 'Pull request', master: 'pulls' },
   balance: { pattern: '/balance', title: 'Balance', nav: { label: 'Balance', group: 'plan', phone: 'more' } },
   history: { pattern: '/history', title: 'History', nav: { label: 'History', group: 'plan', phone: 'more' } },
   conventions: {
