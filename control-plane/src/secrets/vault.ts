@@ -6,7 +6,7 @@ import { type Redactor, type Resolved, redactor } from './redact.ts'
 // database (service.ts runRedactor) when their output arrives.
 const REMEMBERED_RUNS = 4096
 
-type Remembered = { resolved: readonly Resolved[]; minted: Resolved[]; redact: Redactor }
+type Remembered = { resolved: readonly Resolved[]; minted: Resolved[]; handed: Resolved[]; redact: Redactor }
 
 /**
  * The control plane's vault: the KEK read once at start (main.ts), or none until `devrounds-admin kek init` or
@@ -17,6 +17,7 @@ type Remembered = { resolved: readonly Resolved[]; minted: Resolved[]; redact: R
 export class Vault {
   readonly #kek: Kek | null
   readonly #runs = new Map<string, Remembered>()
+  readonly #pendingHandedOver = new Map<string, Resolved[]>()
 
   constructor(kek: Kek | null) {
     this.#kek = kek
@@ -32,7 +33,8 @@ export class Vault {
 
   /** Remembers what run `runId` was given; values resolved again (a re-sent Offer) replace the earlier set. */
   remember(runId: string, resolved: readonly Resolved[]): void {
-    this.#store(runId, resolved, this.#runs.get(runId)?.minted ?? [])
+    const known = this.#runs.get(runId)
+    this.#store(runId, resolved, known?.minted ?? [], known?.handed ?? [])
   }
 
   /**
@@ -41,29 +43,44 @@ export class Vault {
    */
   rememberMinted(runId: string, value: Resolved): void {
     const known = this.#runs.get(runId)
-    this.#store(runId, known?.resolved ?? [], [...(known?.minted ?? []), value])
+    this.#store(runId, known?.resolved ?? [], [...(known?.minted ?? []), value], known?.handed ?? [])
   }
 
   /**
    * Adds values handed to run `runId` after its Offer (a browser login, engines/browser/logins.ts) to what is redacted
-   * from its output, kept across `remember`. Nothing when the run is not remembered: runRedactor then reads them back
-   * from the run's secret_uses.
+   * from its output, kept across `remember`. A run not remembered yet keeps them in #pendingHandedOver until it is:
+   * the secret_use row behind them commits only after this call, so a runRedactor reading the database meanwhile
+   * would remember the run without them, and every later segment would print the login unredacted.
    */
   rememberHandedOver(runId: string, values: readonly Resolved[]): void {
     const known = this.#runs.get(runId)
-    if (known !== undefined) this.#store(runId, known.resolved, [...known.minted, ...values])
+    if (known !== undefined) {
+      this.#store(runId, known.resolved, known.minted, [...known.handed, ...values])
+      return
+    }
+    const pending = [...(this.#pendingHandedOver.get(runId) ?? []), ...values]
+    this.#pendingHandedOver.delete(runId)
+    this.#pendingHandedOver.set(runId, pending)
+    evictOldest(this.#pendingHandedOver)
   }
 
   remembered(runId: string): Redactor | undefined {
     return this.#runs.get(runId)?.redact
   }
 
-  #store(runId: string, resolved: readonly Resolved[], minted: Resolved[]): void {
+  #store(runId: string, resolved: readonly Resolved[], minted: Resolved[], handed: Resolved[]): void {
+    // Pending values move into the run's entry, so both live and are evicted together.
+    const all = [...handed, ...(this.#pendingHandedOver.get(runId) ?? [])]
+    this.#pendingHandedOver.delete(runId)
     this.#runs.delete(runId)
-    this.#runs.set(runId, { resolved, minted, redact: redactor([...resolved, ...minted]) })
-    if (this.#runs.size > REMEMBERED_RUNS) {
-      const oldest = this.#runs.keys().next().value
-      if (oldest !== undefined) this.#runs.delete(oldest)
-    }
+    this.#runs.set(runId, { resolved, minted, handed: all, redact: redactor([...resolved, ...minted, ...all]) })
+    evictOldest(this.#runs)
   }
+}
+
+// Past the cap the oldest run goes; its values are then read back from its secret_uses (service.ts runRedactor).
+function evictOldest(map: Map<string, unknown>): void {
+  if (map.size <= REMEMBERED_RUNS) return
+  const oldest = map.keys().next().value
+  if (oldest !== undefined) map.delete(oldest)
 }

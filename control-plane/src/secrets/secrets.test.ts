@@ -147,3 +147,17 @@ test("an agent runtime's secret needs a grant to its provider, not to the job ty
   const uses = await admin.selectFrom('secret_uses').select('provider').where('run_id', '=', runId).execute()
   assert.deepEqual(uses, [{ provider: 'claude-code' }])
 })
+
+// A login handed over while the run is not remembered yet must survive the database read that remembers it.
+test('a value handed over before the run is remembered is still redacted', () => {
+  const vault = new Vault(null)
+  const runId = '00000000-0000-4000-8000-000000000001'
+  vault.rememberHandedOver(runId, [{ name: 'login-example', value: 'hunter2-is-the-password' }])
+  vault.remember(runId, [{ name: 'api-key', value: 'sk-0123456789abcdef' }])
+  const redact = vault.remembered(runId)
+  assert.ok(redact)
+  assert.equal(
+    redact('pw hunter2-is-the-password key sk-0123456789abcdef'),
+    'pw [secret:login-example] key [secret:api-key]',
+  )
+})

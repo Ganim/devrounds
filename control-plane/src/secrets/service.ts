@@ -657,7 +657,8 @@ export function runRedactor(ctx: TenantCtx, vault: Vault, runId: string): Promis
       )
     }
     vault.remember(runId, resolved)
-    return redactor(resolved)
+    // The remembered one also holds the values handed over after the Offer (vault.ts rememberHandedOver).
+    return vault.remembered(runId) ?? redactor(resolved)
   })
 }
 
