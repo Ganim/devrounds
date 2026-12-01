@@ -816,10 +816,17 @@ type LoginAnswerJson =
   | { status: 'done'; provider: string; account: string | null; secret: string; expiresAt: string | null }
 type SecretUseJson = { version: number; at: string; run: string | null; task: string | null; provider: string | null }
 
-const secretScopeOptions = { env: str } as const
-// `--project` names the secret's project; without it the secret is tenant-wide. `--env` defaults to `default`.
-function secretScope(inv: Invocation): { project?: string; environment?: string } {
-  return { project: text(inv, 'project'), environment: text(inv, 'env') }
+const secretScopeOptions = { env: str, scope: str } as const
+// `--scope project` names the secret of the CLI's project, tenant-wide without it; `--env` defaults to `default`.
+// The scope has its own option because `--project` already means the project every command uses (the same as
+// DEVROUNDS_PROJECT): when it also scoped the secret, `secret grant <name> --project <key>` looked for a project
+// secret and answered DR201 for a tenant-wide one that the same command under DEVROUNDS_PROJECT granted (F-0030).
+function secretScope(inv: Invocation, api: Api): { project?: string; environment?: string } {
+  const scope = text(inv, 'scope') ?? 'tenant'
+  if (scope !== 'tenant' && scope !== 'project') {
+    fail('DR101', { path: '--scope', reason: `is ${scope}; give tenant or project` })
+  }
+  return { project: scope === 'project' ? api.project : undefined, environment: text(inv, 'env') }
 }
 
 function secretLabel(name: string, scope: { project?: string; environment?: string }): string {
@@ -856,9 +863,9 @@ function secretWrite(verb: 'set' | 'rotate'): Spec {
     path: ['secret', verb],
     usage:
       verb === 'set'
-        ? 'secret set <name> [--project <key>] [--env <e>] --from-stdin|--from-file <path>   create or replace a ' +
-          'secret (human members only); tenant-wide without --project; the value is never shown again'
-        : 'secret rotate <name> [--project <key>] [--env <e>] --from-stdin|--from-file <path>   replace the value ' +
+        ? 'secret set <name> [--scope tenant|project] [--env <e>] --from-stdin|--from-file <path>   create or replace ' +
+          'a secret (human members only); tenant-wide unless --scope project; the value is never shown again'
+        : 'secret rotate <name> [--scope tenant|project] [--env <e>] --from-stdin|--from-file <path>   replace the value ' +
           'of an existing secret with a new version (human members only)',
     args: 1,
     options: { ...secretScopeOptions, 'from-stdin': { type: 'boolean' }, 'from-file': str },
@@ -866,7 +873,7 @@ function secretWrite(verb: 'set' | 'rotate'): Spec {
       const name = arg(inv, 0, '<name>')
       const value = await secretValue(inv, deps)
       const api = await connect()
-      const scope = secretScope(inv)
+      const scope = secretScope(inv, api)
       const route = verb === 'set' ? path(name) : path(name, 'rotate')
       // Exempt from Idempotency-Key on the server, so a lost answer is not resent: `secret list` shows the version.
       const saved = await api
@@ -878,7 +885,7 @@ function secretWrite(verb: 'set' | 'rotate'): Spec {
         next:
           saved.grants.length > 0
             ? 'devrounds secret list'
-            : `devrounds secret grant ${shellArg(name)} --job-type <key>`,
+            : `devrounds secret grant ${shellArg(name)} --job-type <key>${scope.project === undefined ? '' : ' --scope project'}`,
       }
     },
   }
@@ -888,13 +895,17 @@ const secretCommands: Spec[] = [
   secretWrite('set'),
   {
     path: ['secret', 'list'],
-    usage: 'secret list [--project <key>] [--cursor <n>]   names, versions, grants and last use; never values',
+    usage:
+      'secret list [--cursor <n>]   every secret of the tenant, tenant-wide and per project, with versions, ' +
+      'grants and last use; never values',
     args: 0,
     pages: true,
     options: {},
-    run: async (inv, connect) => {
+    run: async (_inv, connect) => {
       const api = await connect()
-      const secrets = await api.secrets().get<SecretViewJson[]>('/', { project: text(inv, 'project') })
+      // Every scope: what a run of a project resolves is its own secret or the tenant-wide one, so filtering by
+      // the CLI's project would hide the tenant-wide half.
+      const secrets = await api.secrets().get<SecretViewJson[]>('/')
       // A provider-kept value past its end is refused at dispatch (DR320), so it is listed first as a failure.
       const failures = secrets
         .filter((s) => s.expiresAt != null && Date.parse(s.expiresAt) <= Date.now())
@@ -924,13 +935,14 @@ const secretCommands: Spec[] = [
   {
     path: ['secret', 'rm'],
     usage:
-      'secret rm <name> [--project <key>] [--env <e>]   delete a secret; its value is overwritten (human members only)',
+      'secret rm <name> [--scope tenant|project] [--env <e>]   delete a secret; its value is overwritten (human ' +
+      'members only)',
     args: 1,
     options: secretScopeOptions,
     run: async (inv, connect) => {
       const api = await connect()
       const name = arg(inv, 0, '<name>')
-      const scope = secretScope(inv)
+      const scope = secretScope(inv, api)
       const query = new URLSearchParams(Object.entries(scope).filter((e): e is [string, string] => e[1] !== undefined))
       await api.secrets().send('DELETE', `${path(name)}${query.size > 0 ? `?${query}` : ''}`)
       return { failures: [], body: [`removed ${secretLabel(name, scope)}`], next: 'devrounds secret list' }
@@ -940,15 +952,15 @@ const secretCommands: Spec[] = [
     (verb): Spec => ({
       path: ['secret', verb],
       usage:
-        `secret ${verb} <name> --job-type <key>|--member <name>|--provider <id> [--project <key>] [--env <e>]   ` +
+        `secret ${verb} <name> --job-type <key>|--member <name>|--provider <id> [--scope tenant|project] [--env <e>]   ` +
         (verb === 'grant' ? 'let the subject use the secret' : 'take that use away') +
-        ' (human members only); a job type is looked up in the configured project',
+        ' (human members only); a job type is looked up in the project (--project or the configured one)',
       args: 1,
       options: { ...secretScopeOptions, 'job-type': str, member: str, provider: str },
       run: async (inv, connect) => {
         const api = await connect()
         const name = arg(inv, 0, '<name>')
-        const scope = secretScope(inv)
+        const scope = secretScope(inv, api)
         const jobType = text(inv, 'job-type')
         const body = {
           ...scope,
@@ -967,7 +979,9 @@ const secretCommands: Spec[] = [
   ),
   {
     path: ['secret', 'uses'],
-    usage: 'secret uses <name> [--project <key>] [--env <e>] [--limit <n>] [--cursor <n>]   who used it, newest first',
+    usage:
+      'secret uses <name> [--scope tenant|project] [--env <e>] [--limit <n>] [--cursor <n>]   who used it, newest ' +
+      'first',
     args: 1,
     pages: true,
     options: { ...secretScopeOptions, limit: str },
@@ -976,7 +990,7 @@ const secretCommands: Spec[] = [
       const name = arg(inv, 0, '<name>')
       const limit = integer(inv, 'limit', 1)
       const uses = await api.secrets().get<SecretUseJson[]>(path(name, 'uses'), {
-        ...secretScope(inv),
+        ...secretScope(inv, api),
         limit: limit === undefined ? undefined : String(limit),
       })
       const body = uses.map(
