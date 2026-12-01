@@ -10,6 +10,7 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useNodesState,
   useReactFlow,
 } from '@xyflow/react'
@@ -121,12 +122,13 @@ function Canvas({
   )
   // Framed once per fitKey, so an edit never jumps the view.
   const framed = useRef<string | null>(null)
+  // Fitting before the nodes are measured frames nothing and leaves the graph cut at the edges.
+  const measured = useNodesInitialized()
   useEffect(() => {
-    if (framed.current === fitKey) return
+    if (!measured || framed.current === fitKey) return
     framed.current = fitKey
-    // After the nodes of the new key are on the canvas.
-    setTimeout(() => void flow.fitView({ padding: 0.15, maxZoom: 1.1, duration: 0 }), 40)
-  }, [fitKey, flow])
+    void flow.fitView({ padding: '10%', maxZoom: 1.1, duration: 0 })
+  }, [fitKey, flow, measured])
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!editable || !selected || !onDelete) return

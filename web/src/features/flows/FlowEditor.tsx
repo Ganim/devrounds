@@ -152,7 +152,11 @@ export function FlowEditor({ flowKey, filters }: { flowKey: string; filters: URL
     <Segmented<Mode>
       label="Mode"
       value={mode}
-      onChange={(next) => go({ mode: next === 'observe' ? 'observe' : null })}
+      onChange={(next) => {
+        // A node picked in one mode means nothing in the other (build edits it, observe filters the run's steps).
+        setSelected(null)
+        go({ mode: next === 'observe' ? 'observe' : null })
+      }}
       options={[
         { value: 'build', label: 'Build' },
         { value: 'observe', label: 'Observe' },
