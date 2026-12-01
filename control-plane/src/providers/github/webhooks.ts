@@ -5,6 +5,7 @@ import type {
   InstallationUpdate,
   KnownPull,
   PullUpdate,
+  ReviewComment,
   SourceEvent,
   WebhookSource,
 } from '../../engines/webhooks/contract.ts'
@@ -20,7 +21,8 @@ import { rest } from './rest.ts'
 // - pull_request: the pull request's state (merged is a closed one with merged true), head, draft, mergeable, whether
 //   it is behind its base, labels and page.
 // - pull_request_review (submitted): approved or changes_requested; a plain comment review changes nothing.
-// - pull_request_review_comment, pull_request_review_thread: only that the pull request moved (fields thread, action).
+// - pull_request_review_comment, pull_request_review_thread: that the pull request moved (fields thread, action); a
+//   created or edited review comment is also read whole (author, body, path), for a patrol's review_comments source.
 // - check_suite: one suite's result for its head sha, for each pull request GitHub lists on it. cancelled and stale are
 //   superseded runs and forget the suite instead of failing the pull request. GitHub lists only pull requests whose
 //   head is in the same repository; one from a fork gets its CI from the reconciliation.
@@ -118,6 +120,23 @@ function installationOf(event: string, action: string | null, body: Json): Insta
   return update
 }
 
+// A pull_request_review_comment's comment; undefined when a field the engine keys on is missing.
+function reviewCommentOf(comment: Json, number: unknown): ReviewComment | undefined {
+  const author = str(obj(comment.user).login)
+  const createdAt = str(comment.created_at)
+  if (typeof comment.id !== 'number' || typeof number !== 'number' || author === undefined || createdAt === undefined) {
+    return undefined
+  }
+  return {
+    id: String(comment.id),
+    number,
+    author,
+    body: str(comment.body) ?? '',
+    path: str(comment.path) ?? null,
+    createdAt,
+  }
+}
+
 function parse(headers: Record<string, string>, raw: unknown): SourceEvent {
   const body = obj(raw)
   const event = headers['x-github-event'] ?? 'unknown'
@@ -127,11 +146,16 @@ function parse(headers: Record<string, string>, raw: unknown): SourceEvent {
   const sender = str(obj(body.sender).login)
   if (sender !== undefined) fields.sender = sender
   const pulls: PullUpdate[] = []
+  const comments: ReviewComment[] = []
   switch (event) {
     case 'pull_request':
     case 'pull_request_review_comment':
     case 'pull_request_review_thread':
       if (typeof obj(body.pull_request).number === 'number') pulls.push(pullOf(obj(body.pull_request)))
+      if (event === 'pull_request_review_comment' && (action === 'created' || action === 'edited')) {
+        const comment = reviewCommentOf(obj(body.comment), obj(body.pull_request).number)
+        if (comment) comments.push(comment)
+      }
       break
     case 'pull_request_review': {
       const pull = pullOf(obj(body.pull_request))
@@ -178,6 +202,7 @@ function parse(headers: Record<string, string>, raw: unknown): SourceEvent {
     action,
     repo,
     pulls: pulls.filter((pull) => Number.isInteger(pull.number) && pull.number > 0),
+    ...(comments.length > 0 ? { comments } : {}),
     ...(installation ? { installation } : {}),
     fields,
   }

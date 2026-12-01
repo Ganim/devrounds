@@ -33,8 +33,9 @@ export function SchedulesPage() {
                   }
                   meta={
                     <>
-                      {s.jobType} · {timingText(s.every, s.dailyAt)}
-                      {s.dailyAt ? ` (${s.timeZone})` : ''} · queue {s.queue} · {s.machine ?? 'any machine'}
+                      {s.flow === null ? s.jobType : `flow ${s.flow} on ${s.task}`} · {timingText(s.every, s.dailyAt)}
+                      {s.dailyAt ? ` (${s.timeZone})` : ''}
+                      {s.flow === null ? ` · queue ${s.queue} · ${s.machine ?? 'any machine'}` : ''}
                       {s.enabled ? ` · next ${when(s.nextDueAt)}` : ''}
                       {s.lastJob ? (
                         <>

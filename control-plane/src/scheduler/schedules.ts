@@ -1,9 +1,10 @@
 import { type Static, Type } from '@sinclair/typebox'
-import { type Kysely, sql } from 'kysely'
-import type { Database, JobState } from '../db/schema.ts'
-import { fail } from '../errors/error.ts'
+import { type Kysely, type Selectable, sql } from 'kysely'
+import type { Database, FlowRunState, JobState, SchedulesTable } from '../db/schema.ts'
+import { DevRoundsError, explain, fail } from '../errors/error.ts'
+import { FlowRunInput, latestFlowDocument, startFlowRunIn } from '../flows/service.ts'
 import { resolver } from '../jobs/enqueue.ts'
-import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { validate } from '../validate.ts'
 import { notifyScheduler } from './notify.ts'
@@ -14,11 +15,15 @@ const INT_MAX = 2147483647
 const MIN_EVERY_S = 60
 
 /** What `PUT /schedules/:schedule` takes. It replaces the whole definition: an omitted `queue` is `default`, an omitted
- * `machine` is any machine, an omitted `enabled` is true. Exactly one of `everyS` and `dailyAt`. */
+ * `machine` is any machine, an omitted `enabled` is true. Exactly one of `everyS` and `dailyAt`. It fires either a job
+ * (`jobType` in `cwd`, on `queue` and `machine`) or a run of flow `flow` for task `task` with `input` (P4-T22). */
 export const ScheduleSettings = Type.Object(
   {
-    jobType: Type.String({ minLength: 1, maxLength: 200 }),
-    cwd: Type.String({ minLength: 1, maxLength: 1000 }),
+    jobType: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+    cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+    flow: Type.Optional(Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' })),
+    task: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+    input: FlowRunInput.properties.input,
     queue: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     machine: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     everyS: Type.Optional(Type.Integer({ minimum: MIN_EVERY_S, maximum: INT_MAX })),
@@ -33,12 +38,17 @@ export type ScheduleSettings = Static<typeof ScheduleSettings>
 
 export type ScheduleView = {
   key: string
-  jobType: string
+  // Null on a flow schedule.
+  jobType: string | null
   // The definition PUT /schedules/:schedule replaces, so a caller can send it back with one field changed (the web
-  // view's pause and resume). `machine` null: any machine.
-  cwd: string
-  queue: string
+  // view's pause and resume). `machine` null: any machine. A flow schedule has no cwd, queue or machine.
+  cwd: string | null
+  queue: string | null
   machine: string | null
+  // A flow schedule's flow, the task its runs are for and their input; null on a job schedule.
+  flow: string | null
+  task: string | null
+  input: Record<string, string> | null
   every: number | null
   // HH:MM in the tenant time zone.
   dailyAt: string | null
@@ -46,6 +56,7 @@ export type ScheduleView = {
   nextDueAt: Date
   timeZone: string
   lastJob: { id: string; state: JobState } | null
+  lastFlowRun: { id: string; state: FlowRunState } | null
 }
 
 type Timing = { every_s: number | null; daily_at: string | null }
@@ -77,7 +88,8 @@ async function tenantTimezone(trx: Trx, tenantId: string): Promise<string> {
 }
 
 /**
- * Fires every enabled schedule due at `now`, each in its own transaction, and returns how many made a job. The
+ * Fires every enabled schedule due at `now`, each in its own transaction, and returns how many made a job or started
+ * a flow run (fireFlow). The
  * scheduler runs it in every tick. A schedule whose previous job is still open fires nothing (the clock moves on, so
  * runs never pile up behind a slow one). The next fire is counted from `now`, not from the missed time, so a schedule
  * missed several times while serve was down fires once.
@@ -112,6 +124,7 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
     .executeTakeFirst()
   if (!schedule) return false
   const nextDueAt = await nextDue(trx, schedule, now, await tenantTimezone(trx, tenantId))
+  if (schedule.flow_key !== null) return fireFlow(trx, tenantId, schedule, nextDueAt, log)
   const previous =
     schedule.last_job_id === null
       ? undefined
@@ -142,10 +155,11 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
     .values({
       tenant_id: tenantId,
       project_id: schedule.project_id,
-      job_type_id: schedule.job_type_id,
-      queue_id: schedule.queue_id,
+      // A job schedule has all three (the target check of 0052).
+      job_type_id: schedule.job_type_id as string,
+      queue_id: schedule.queue_id as string,
       machine_id: schedule.machine_id,
-      cwd: schedule.cwd,
+      cwd: schedule.cwd as string,
       created_by: schedule.created_by,
       schedule_id: scheduleId,
     })
@@ -157,7 +171,7 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
       tenant_id: tenantId,
       project_id: schedule.project_id,
       job_id: job.id,
-      job_type_id: schedule.job_type_id,
+      job_type_id: schedule.job_type_id as string,
     })
     .execute()
   await trx
@@ -169,11 +183,85 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
   return true
 }
 
+type ScheduleRow = Selectable<SchedulesTable>
+
+/**
+ * A flow schedule's fire: a run of its flow for its task, started in this transaction (so it moves until its first
+ * wait, as `flow run` does), as the schedule's creator. While the run the previous fire started is still running it
+ * starts nothing, as a job schedule waits on its open job. A start the flow refuses (DR314: a run of that flow and
+ * source key started some other way is running; a flow or job type deleted since) is rolled back and logged, and the
+ * clock moves on either way, so one bad fire never repeats on every tick.
+ */
+async function fireFlow(
+  trx: Trx,
+  tenantId: string,
+  schedule: ScheduleRow,
+  nextDueAt: Date,
+  log: SchedulerLog,
+): Promise<boolean> {
+  const moveClock = (lastFlowRun?: string) =>
+    trx
+      .updateTable('schedules')
+      .set({ next_due_at: nextDueAt, ...(lastFlowRun && { last_flow_run_id: lastFlowRun }) })
+      .where('id', '=', schedule.id)
+      .execute()
+  const previous =
+    schedule.last_flow_run_id === null
+      ? undefined
+      : await trx.selectFrom('flow_runs').select('state').where('id', '=', schedule.last_flow_run_id).executeTakeFirst()
+  if (previous?.state === 'running') {
+    await moveClock()
+    log.warn({ schedule: schedule.id, flowRun: schedule.last_flow_run_id }, 'schedule skipped; its flow run is running')
+    return false
+  }
+  const task = await trx
+    .selectFrom('tasks')
+    .select('key')
+    .where('id', '=', schedule.task_id as string)
+    .executeTakeFirstOrThrow()
+  await sql`savepoint schedule_flow`.execute(trx)
+  try {
+    const id = await startFlowRunIn(
+      trx,
+      tenantId,
+      schedule.created_by,
+      schedule.project_id,
+      schedule.flow_key as string,
+      {
+        task: task.key,
+        input: (schedule.input ?? {}) as Record<string, string>,
+      },
+    )
+    await sql`release savepoint schedule_flow`.execute(trx)
+    await moveClock(id)
+    return true
+  } catch (err) {
+    if (!(err instanceof DevRoundsError)) throw err
+    await sql`rollback to savepoint schedule_flow`.execute(trx)
+    await moveClock()
+    log.warn(
+      { schedule: schedule.id, code: err.code, reason: explain(err.code, err.data).text },
+      'schedule skipped; its flow did not start',
+    )
+    return false
+  }
+}
+
 /** Creates the schedule `i.key` of the project, or replaces its definition. Its clock restarts only when the timing
  * changes or it is enabled again, so saving the same schedule twice does not push the next fire out. */
 export async function putSchedule(
   ctx: Ctx,
   projectKey: string,
+  i: { key: string } & ScheduleSettings,
+): Promise<ScheduleView> {
+  return run(ctx, async (trx) => putScheduleIn(trx, ctx, (await findProject(trx, projectKey)).id, i))
+}
+
+/** putSchedule inside `trx` for a project already resolved (a patrol's arm puts its schedule this way). */
+export async function putScheduleIn(
+  trx: Trx,
+  ctx: Ctx,
+  projectId: string,
   i: { key: string } & ScheduleSettings,
 ): Promise<ScheduleView> {
   const { key, ...settings } = i
@@ -182,64 +270,99 @@ export async function putSchedule(
   if ((settings.everyS === undefined) === (settings.dailyAt === undefined)) {
     fail('DR101', { path: '/everyS', reason: 'give exactly one of everyS and dailyAt' })
   }
-  return run(ctx, async (trx) => {
-    const project = await findProject(trx, projectKey)
-    const values = await resolver(
-      trx,
-      project.id,
-    )({
-      jobTypeKey: settings.jobType,
-      cwd: settings.cwd,
-      queueKey: settings.queue,
-      machineName: settings.machine,
+  if ((settings.jobType === undefined) === (settings.flow === undefined)) {
+    fail('DR101', { path: '/jobType', reason: 'give exactly one of jobType and flow' })
+  }
+  const target =
+    settings.flow === undefined
+      ? await jobTarget(trx, projectId, settings)
+      : await flowTarget(trx, projectId, settings.flow, settings)
+  const timing: Timing = { every_s: settings.everyS ?? null, daily_at: settings.dailyAt ?? null }
+  const enabled = settings.enabled ?? true
+  const row = { ...target, ...timing, enabled }
+  const timezone = await tenantTimezone(trx, ctx.tenantId)
+  await trx
+    .insertInto('schedules')
+    .values({
+      tenant_id: ctx.tenantId,
+      project_id: projectId,
+      key,
+      created_by: ctx.actor.id,
+      next_due_at: await nextDue(trx, timing, new Date(), timezone),
+      ...row,
     })
-    const timing: Timing = { every_s: settings.everyS ?? null, daily_at: settings.dailyAt ?? null }
-    const enabled = settings.enabled ?? true
-    const row = {
-      job_type_id: values.job_type_id,
-      queue_id: values.queue_id,
-      machine_id: values.machine_id,
-      cwd: values.cwd,
-      ...timing,
-      enabled,
-    }
-    const timezone = await tenantTimezone(trx, ctx.tenantId)
-    await trx
-      .insertInto('schedules')
-      .values({
-        tenant_id: ctx.tenantId,
-        project_id: project.id,
-        key,
-        created_by: ctx.actor.id,
-        next_due_at: await nextDue(trx, timing, new Date(), timezone),
-        ...row,
-      })
-      .onConflict((oc) => oc.columns(['project_id', 'key']).doNothing())
-      .execute()
-    // Locked so two puts of one schedule cannot interleave.
-    const current = await trx
-      .selectFrom('schedules')
-      .select(['id', 'every_s', 'daily_at', 'enabled'])
-      .where('project_id', '=', project.id)
-      .where('key', '=', key)
-      .forNoKeyUpdate()
-      .executeTakeFirstOrThrow()
-    const restart =
-      current.every_s !== timing.every_s ||
-      (current.daily_at?.slice(0, 5) ?? null) !== timing.daily_at ||
-      (enabled && !current.enabled)
-    await trx
-      .updateTable('schedules')
-      .set({
-        ...row,
-        updated_at: sql<Date>`now()`,
-        ...(restart ? { next_due_at: await nextDue(trx, timing, new Date(), timezone) } : {}),
-      })
-      .where('id', '=', current.id)
-      .execute()
-    const [view] = await scheduleViews(trx, project.id, key)
-    return view
+    .onConflict((oc) => oc.columns(['project_id', 'key']).doNothing())
+    .execute()
+  // Locked so two puts of one schedule cannot interleave.
+  const current = await trx
+    .selectFrom('schedules')
+    .select(['id', 'every_s', 'daily_at', 'enabled', 'flow_key'])
+    .where('project_id', '=', projectId)
+    .where('key', '=', key)
+    .forNoKeyUpdate()
+    .executeTakeFirstOrThrow()
+  const restart =
+    current.every_s !== timing.every_s ||
+    (current.daily_at?.slice(0, 5) ?? null) !== timing.daily_at ||
+    (enabled && !current.enabled)
+  // A schedule switched between a job and a flow forgets what its previous fire made (the target check of 0052).
+  const switched = (current.flow_key === null) !== (target.flow_key === null)
+  await trx
+    .updateTable('schedules')
+    .set({
+      ...row,
+      ...(switched && { last_job_id: null, last_flow_run_id: null }),
+      updated_at: sql<Date>`now()`,
+      ...(restart ? { next_due_at: await nextDue(trx, timing, new Date(), timezone) } : {}),
+    })
+    .where('id', '=', current.id)
+    .execute()
+  const [view] = await scheduleViews(trx, projectId, key)
+  return view
+}
+
+async function jobTarget(trx: Trx, projectId: string, settings: ScheduleSettings) {
+  for (const name of ['task', 'input'] as const) {
+    if (settings[name] !== undefined) fail('DR101', { path: `/${name}`, reason: 'is for a flow schedule' })
+  }
+  const values = await resolver(
+    trx,
+    projectId,
+  )({
+    jobTypeKey: settings.jobType as string,
+    cwd: settings.cwd ?? fail('DR101', { path: '/cwd', reason: 'is required with jobType' }),
+    queueKey: settings.queue,
+    machineName: settings.machine,
   })
+  return {
+    job_type_id: values.job_type_id,
+    queue_id: values.queue_id,
+    machine_id: values.machine_id,
+    cwd: values.cwd,
+    flow_key: null,
+    task_id: null,
+    input: null,
+  }
+}
+
+// The flow must exist now, as a job schedule's job type must; the input its templates need is checked by each fire
+// (startFlowRunIn), against the version that is latest then.
+async function flowTarget(trx: Trx, projectId: string, flow: string, settings: ScheduleSettings) {
+  for (const name of ['cwd', 'queue', 'machine'] as const) {
+    if (settings[name] !== undefined) fail('DR101', { path: `/${name}`, reason: 'is for a job schedule' })
+  }
+  if ((await latestFlowDocument(trx, projectId, flow)) === null) fail('DR201', { kind: 'flow', key: flow })
+  const taskKey = settings.task ?? fail('DR101', { path: '/task', reason: 'is required with flow' })
+  const task = await findTask(trx, projectId, taskKey)
+  return {
+    job_type_id: null,
+    queue_id: null,
+    machine_id: null,
+    cwd: null,
+    flow_key: flow,
+    task_id: task.id,
+    input: JSON.stringify(settings.input ?? {}),
+  }
 }
 
 /** The project's schedules by key. */
@@ -250,17 +373,24 @@ export function listSchedules(ctx: TenantCtx, projectKey: string): Promise<Sched
 async function scheduleViews(trx: Trx, projectId: string, onlyKey?: string): Promise<ScheduleView[]> {
   let query = trx
     .selectFrom('schedules as s')
-    .innerJoin('job_types as jt', 'jt.id', 's.job_type_id')
     .innerJoin('tenants as t', 't.id', 's.tenant_id')
-    .innerJoin('queues as q', 'q.id', 's.queue_id')
+    .leftJoin('job_types as jt', 'jt.id', 's.job_type_id')
+    .leftJoin('queues as q', 'q.id', 's.queue_id')
     .leftJoin('machines as m', 'm.id', 's.machine_id')
     .leftJoin('jobs as j', 'j.id', 's.last_job_id')
+    .leftJoin('tasks as k', 'k.id', 's.task_id')
+    .leftJoin('flow_runs as fr', 'fr.id', 's.last_flow_run_id')
     .select([
       's.key',
       'jt.key as job_type',
       's.cwd',
       'q.key as queue',
       'm.name as machine',
+      's.flow_key',
+      'k.key as task',
+      's.input',
+      'fr.id as flow_run_id',
+      'fr.state as flow_run_state',
       's.every_s',
       's.daily_at',
       's.enabled',
@@ -278,11 +408,18 @@ async function scheduleViews(trx: Trx, projectId: string, onlyKey?: string): Pro
     cwd: row.cwd,
     queue: row.queue,
     machine: row.machine,
+    flow: row.flow_key,
+    task: row.task,
+    input: (row.input as Record<string, string> | null) ?? null,
     every: row.every_s,
     dailyAt: row.daily_at === null ? null : row.daily_at.slice(0, 5),
     enabled: row.enabled,
     nextDueAt: row.next_due_at,
     timeZone: row.timezone,
     lastJob: row.job_id === null || row.job_state === null ? null : { id: row.job_id, state: row.job_state },
+    lastFlowRun:
+      row.flow_run_id === null || row.flow_run_state === null
+        ? null
+        : { id: row.flow_run_id, state: row.flow_run_state },
   }))
 }

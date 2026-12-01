@@ -11,7 +11,7 @@ import { routeEvent } from './triggers.ts'
 //
 // Order inside: the delivery row first (its unique key is the dedup; a duplicate stops here and changes nothing), then
 // the installation, then each pull request it concerns (only for a repository a human linked to a project), then the
-// triggers of that project. A delivery whose signature failed is stored without its body and goes no further.
+// review comments it carries (an edit replaces the body), then the triggers of that project. A delivery whose signature failed is stored without its body and goes no further.
 
 export type Incoming = {
   provider: string
@@ -69,6 +69,21 @@ export async function ingest(db: Kysely<Database>, trx: Trx, tenantId: string, i
   const pulls: PullRow[] = []
   for (const update of event.pulls) {
     pulls.push(await applyPull(trx, tenantId, link.project_id, incoming.provider, event.repo, update, inserted.id))
+  }
+  for (const c of event.comments ?? []) {
+    const values = { author: c.author, body: c.body, path: c.path, number: c.number, commented_at: c.createdAt }
+    await trx
+      .insertInto('review_comments')
+      .values({
+        tenant_id: tenantId,
+        project_id: link.project_id,
+        provider: incoming.provider,
+        repo: event.repo,
+        comment_id: c.id,
+        ...values,
+      })
+      .onConflict((oc) => oc.columns(['tenant_id', 'provider', 'repo', 'comment_id']).doUpdateSet(values))
+      .execute()
   }
   const fires = await routeEvent(trx, tenantId, {
     db,

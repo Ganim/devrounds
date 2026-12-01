@@ -72,6 +72,18 @@ export type PullUpdate = {
   mergeCommitSha?: string
 }
 
+/** One inline review comment on a pull request, as the code host last told it. */
+export type ReviewComment = {
+  // The host's id of the comment, stable across edits.
+  id: string
+  number: number
+  author: string
+  body: string
+  path: string | null
+  // When the host says it was written (ISO 8601).
+  createdAt: string
+}
+
 /** What an installation of the code host's app looks like after this event. */
 export type InstallationUpdate = {
   installationId: number
@@ -92,6 +104,8 @@ export type SourceEvent = {
   // `owner/name`, when the event belongs to one repository.
   repo: string | null
   pulls: PullUpdate[]
+  // Inline review comments the event created or edited (a patrol's review_comments source reads them, P4-T22).
+  comments?: ReviewComment[]
   installation?: InstallationUpdate
   // Flat string fields a trigger filters on and a flow gets as input (with the pull request's own, intake.ts).
   fields: Record<string, string>

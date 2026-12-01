@@ -322,6 +322,14 @@ Secret {name} already exists.
 
 A run never writes over a secret a human set. Save under another name, or ask a human member to rotate {name} with `devrounds secret set {name}`.
 
+## DR328
+
+Patrol {patrol} is not armed.
+
+### Fix
+
+Read what its latest version says with `devrounds patrol show {patrol}`, then a person arms it with `devrounds patrol arm {patrol}`; only an armed patrol runs.
+
 ## DR350
 
 Machine {machine} is not connected.

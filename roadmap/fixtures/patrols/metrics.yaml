@@ -1,0 +1,25 @@
+# The metrics patrol of project devrounds (P4-T22): every morning, yesterday's indicators against the 7 days before
+# (runs/improvement.ts). Each regression is one finding keyed as the improvement report keys it, so the report and the
+# patrol never open two tasks for one regression, and the correction loop (roadmap/fixtures/flows/correction.yaml)
+# fixes it, measures the merged fix and reverts it when the indicator did not go down. Needs the flows patrol,
+# correction and revert and the job types devrounds-fix and devrounds-revert. Store and arm it with
+#   devrounds patrol set roadmap/fixtures/patrols/metrics.yaml --request "every morning look at yesterday's metrics and fix what got worse"
+#   devrounds patrol arm metrics
+key: metrics
+title: Yesterday's DevRounds indicators
+source:
+  kind: metrics
+cadence:
+  daily_at: "06:30"
+level: fix
+act:
+  flow: correction
+  input:
+    repo: Ganim/devrounds
+    repo_path: C:/Users/Guilherme/Code/devrounds
+holds:
+  migrations: ["control-plane/src/db/migrations/**"]
+  authz: ["control-plane/src/auth/**", "control-plane/src/policy/**", "control-plane/src/tenancy/**"]
+budget:
+  max_findings: 3
+  max_dispatches_per_day: 2

@@ -29,6 +29,7 @@ import { machineRoutes } from './machine-routes.ts'
 import { mailCalendarConsentRoutes, mailCalendarRoutes } from './mail-calendar-routes.ts'
 import { messagingRoutes } from './messaging-routes.ts'
 import { notificationRoutes, pushRoutes } from './notification-routes.ts'
+import { patrolRoutes } from './patrol-routes.ts'
 import { prefRoutes } from './pref-routes.ts'
 import { providerRoutes } from './provider-routes.ts'
 import { reportRoutes } from './report-routes.ts'
@@ -155,6 +156,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(agentRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(sessionRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, vault })
   app.register(jobRoutes, { prefix: '/api/projects/:key', db: opts.db })
+  app.register(patrolRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(gateRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
   app.register(flowRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
   app.register(triageRoutes, { prefix: '/api/projects/:key', db: opts.db })

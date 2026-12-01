@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { sql } from 'kysely'
 import type { FailureClass } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
-import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
+import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 
 // Thresholds of the daily report (plan §6 and Ruling 11). The day is compared with the 7 local days before it.
 export const BASELINE_DAYS = 7
@@ -80,71 +80,71 @@ const percent = (share: number) => `${Math.round(share * 100)} %`
  * baseline (fewer than 3 samples before) and its `run` step is gone: nothing of it is compared until steps build up.
  */
 export async function improvementReport(ctx: TenantCtx, projectKey: string, day?: string): Promise<ImprovementReport> {
+  return run(ctx, async (trx) => improvementReportIn(trx, ctx.tenantId, (await findProject(trx, projectKey)).id, day))
+}
+
+/** improvementReport inside `trx` for a project already resolved (a metrics patrol, patrols/sweep.ts). */
+export async function improvementReportIn(
+  trx: Trx,
+  tenantId: string,
+  projectId: string,
+  day?: string,
+): Promise<ImprovementReport> {
   if (day !== undefined) checkDay(day)
-  return run(ctx, async (trx) => {
-    const project = await findProject(trx, projectKey)
-    const tenant = await trx
-      .selectFrom('tenants')
-      .select('timezone')
-      .where('id', '=', ctx.tenantId)
-      .executeTakeFirstOrThrow()
-    const tz = tenant.timezone
-    const theDay =
-      day ??
-      (
-        await sql<{ day: string }>`select to_char((now() at time zone ${tz})::date - 1, 'YYYY-MM-DD') as day`.execute(
-          trx,
-        )
-      ).rows[0].day
-    // From local midnight BASELINE_DAYS before the day to local midnight after it.
-    const ended = sql`
-      ended as (
-        select r.id, r.state, r.cause, r.failure_class, r.started_at, r.finished_at, jt.key as job_type,
-          (r.finished_at at time zone ${tz})::date = ${theDay}::date as on_day
-        from runs r join job_types jt on jt.id = r.job_type_id
-        where r.project_id = ${project.id}
-          and r.finished_at >= ((${theDay}::date - ${BASELINE_DAYS}::int)::timestamp at time zone ${tz})
-          and r.finished_at < ((${theDay}::date + 1)::timestamp at time zone ${tz})
-          and r.cached_from_run_id is null
-          and r.state <> 'skipped'
-      )`
-    const ms = (from: string, to: string) => sql`(extract(epoch from ${sql.ref(to)} - ${sql.ref(from)}) * 1000)::float8`
-    const p50 = (side: unknown) =>
-      sql`percentile_cont(0.5::float8) within group (order by ms) filter (where on_day = ${side})`
-    const steps = await sql<StepRow>`
-      with ${ended},
-      stepped as (select distinct e.job_type from ended e join run_steps s on s.run_id = e.id),
-      samples as (
-        select e.job_type, s.name as step, e.on_day, ${ms('s.started_at', 's.finished_at')} as ms
-        from ended e join run_steps s on s.run_id = e.id
-        where s.outcome = 'finished' and s.finished_at is not null
-        union all
-        select e.job_type, 'run', e.on_day, ${ms('e.started_at', 'e.finished_at')}
-        from ended e
-        where e.state = 'finished' and e.started_at is not null
-          and e.job_type not in (select job_type from stepped)
-      )
-      select job_type, step,
-        ${p50(true)} as day_p50, count(*) filter (where on_day) as day_runs,
-        ${p50(false)} as base_p50, count(*) filter (where not on_day) as base_runs
-      from samples
-      group by job_type, step
-      order by job_type, step`.execute(trx)
-    // One query for both counts: failed runs per class, and retries (failure_class null on those rows).
-    const counts = await sql<CountRow>`
-      with ${ended}
-      select job_type, failure_class,
-        count(*) filter (where on_day) as day_n, count(*) filter (where not on_day) as base_n
-      from ended where state = 'failed' and failure_class is not null
-      group by job_type, failure_class
+  const tenant = await trx.selectFrom('tenants').select('timezone').where('id', '=', tenantId).executeTakeFirstOrThrow()
+  const tz = tenant.timezone
+  const theDay =
+    day ??
+    (await sql<{ day: string }>`select to_char((now() at time zone ${tz})::date - 1, 'YYYY-MM-DD') as day`.execute(trx))
+      .rows[0].day
+  // From local midnight BASELINE_DAYS before the day to local midnight after it.
+  const ended = sql`
+    ended as (
+      select r.id, r.state, r.cause, r.failure_class, r.started_at, r.finished_at, jt.key as job_type,
+        (r.finished_at at time zone ${tz})::date = ${theDay}::date as on_day
+      from runs r join job_types jt on jt.id = r.job_type_id
+      where r.project_id = ${projectId}
+        and r.finished_at >= ((${theDay}::date - ${BASELINE_DAYS}::int)::timestamp at time zone ${tz})
+        and r.finished_at < ((${theDay}::date + 1)::timestamp at time zone ${tz})
+        and r.cached_from_run_id is null
+        and r.state <> 'skipped'
+    )`
+  const ms = (from: string, to: string) => sql`(extract(epoch from ${sql.ref(to)} - ${sql.ref(from)}) * 1000)::float8`
+  const p50 = (side: unknown) =>
+    sql`percentile_cont(0.5::float8) within group (order by ms) filter (where on_day = ${side})`
+  const steps = await sql<StepRow>`
+    with ${ended},
+    stepped as (select distinct e.job_type from ended e join run_steps s on s.run_id = e.id),
+    samples as (
+      select e.job_type, s.name as step, e.on_day, ${ms('s.started_at', 's.finished_at')} as ms
+      from ended e join run_steps s on s.run_id = e.id
+      where s.outcome = 'finished' and s.finished_at is not null
       union all
-      select job_type, null,
-        count(*) filter (where on_day), count(*) filter (where not on_day)
-      from ended where cause = 'retry'
-      group by job_type
-      order by job_type, failure_class`.execute(trx)
-    return build(theDay, tz, steps.rows, counts.rows)
-  })
+      select e.job_type, 'run', e.on_day, ${ms('e.started_at', 'e.finished_at')}
+      from ended e
+      where e.state = 'finished' and e.started_at is not null
+        and e.job_type not in (select job_type from stepped)
+    )
+    select job_type, step,
+      ${p50(true)} as day_p50, count(*) filter (where on_day) as day_runs,
+      ${p50(false)} as base_p50, count(*) filter (where not on_day) as base_runs
+    from samples
+    group by job_type, step
+    order by job_type, step`.execute(trx)
+  // One query for both counts: failed runs per class, and retries (failure_class null on those rows).
+  const counts = await sql<CountRow>`
+    with ${ended}
+    select job_type, failure_class,
+      count(*) filter (where on_day) as day_n, count(*) filter (where not on_day) as base_n
+    from ended where state = 'failed' and failure_class is not null
+    group by job_type, failure_class
+    union all
+    select job_type, null,
+      count(*) filter (where on_day), count(*) filter (where not on_day)
+    from ended where cause = 'retry'
+    group by job_type
+    order by job_type, failure_class`.execute(trx)
+  return build(theDay, tz, steps.rows, counts.rows)
 }
 
 function build(day: string, timeZone: string, steps: StepRow[], counts: CountRow[]): ImprovementReport {

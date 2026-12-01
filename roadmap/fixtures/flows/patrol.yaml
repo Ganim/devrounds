@@ -1,0 +1,15 @@
+# The patrol flow (P4-T22): one sweep of an armed patrol. Arming a patrol (`devrounds patrol arm <key>`) puts a flow
+# schedule that starts this flow on the patrol's task with input patrol=<key>; `devrounds patrol run <key>` starts one
+# now. The patrol node reads the armed version's source for yesterday, opens one finding per source key (an open one is
+# answered again, never doubled) and, at level fix and above, starts the version's act flow on each new finding.
+# Its data says what it did: opened, seen, held, waiting, dispatched, failed. Store it with
+#   devrounds flow set roadmap/fixtures/flows/patrol.yaml
+key: patrol
+start: sweep
+nodes:
+  sweep:
+    kind: patrol
+    patrol: "{{input.patrol}}"
+    next: { observed: finish, opened: finish, quiet: finish }
+  finish:
+    kind: finish

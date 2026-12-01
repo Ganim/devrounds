@@ -10,6 +10,9 @@ export const FINDING_KEY_PREFIX = 'F-'
 // an issue of an outside tracker or to none. Flows run on it (`flow run --task T-0001`); a flow that needs the issue
 // says so with `requires_link` (flows/document.ts).
 export const WORK_KEY_PREFIX = 'T-'
+// The criterion a finding opens with (the improvement report's and a patrol's): the correction loop checks it with the
+// measurement as evidence (flows/correction.ts).
+export const FINDING_CRITERION = 'explained or fixed, with evidence'
 
 export type OpenedTask = { key: string; created: boolean; eventId: string | null }
 export type OpenedFinding = OpenedTask
@@ -116,7 +119,15 @@ export function openFinding(
 export function openWorkTask(
   ctx: Ctx,
   projectKey: string,
-  i: { title: string; description?: string; criteria?: string[]; link?: IssueLink; itemKind?: ItemKind },
+  i: {
+    title: string
+    description?: string
+    criteria?: string[]
+    link?: IssueLink
+    itemKind?: ItemKind
+    // Without a link: the key that names the work (a patrol's task, `patrol:<key>`), answered again while it is open.
+    sourceKey?: string
+  },
 ): Promise<OpenedTask> {
   return openNumbered(ctx, projectKey, WORK_KEY_PREFIX, {
     ...i,

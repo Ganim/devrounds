@@ -1,0 +1,26 @@
+# The Kody curation patrol of project clickmax (P4-T22): every morning, yesterday's inline review comments of the
+# review bot on the Clickmax pull requests become one finding (source key patrol:kody-curation:<day>), and the
+# kody-curation flow (roadmap/fixtures/flows/kody-curation.yaml) has an agent fold them into the curation document,
+# .claude/kody-mirror/checklist.md, through a pull request a person merges. The comments come from the GitHub webhook
+# (pull_request_review_comment), so the repository must be linked to project clickmax (`devrounds vcs repo link`).
+# Store and arm it with
+#   devrounds patrol set roadmap/fixtures/patrols/kody-curation.yaml --request "every day update the kody checklist with the bot's comments"
+#   devrounds patrol arm kody-curation
+key: kody-curation
+title: Kody review rules from yesterday's bot comments
+source:
+  kind: review_comments
+  repo: bilhon-technologies/monorepo
+  authors: ["kody-ai[bot]"]
+cadence:
+  daily_at: "07:00"
+level: fix
+act:
+  flow: kody-curation
+  input:
+    repo: bilhon-technologies/monorepo
+    repo_path: C:/Users/Guilherme/Code/Clickmax/monorepo
+    doc: .claude/kody-mirror/checklist.md
+budget:
+  max_findings: 1
+  max_dispatches_per_day: 1

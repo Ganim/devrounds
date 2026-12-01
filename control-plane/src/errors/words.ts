@@ -244,6 +244,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['name'],
   },
+  DR328: {
+    text: 'Patrol {patrol} is not armed.',
+    hint: 'Read what its latest version says with `devrounds patrol show {patrol}`, then a person arms it with `devrounds patrol arm {patrol}`; only an armed patrol runs.',
+    httpStatus: 409,
+    keys: ['patrol'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

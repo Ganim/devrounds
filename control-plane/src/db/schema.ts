@@ -3,7 +3,7 @@ import type { ColumnType, Generated, GeneratedAlways, Selectable } from 'kysely'
 // Mirrors migrations/0001_core.ts, 0004_machines.ts, 0005_runs.ts, 0006_log_segments.ts, 0008_runs_orphaned_at.ts,
 // 0009_runs_trace_span_id.ts, 0010_queues.ts, 0011_claim_run.ts, 0014_schedules.ts, 0018_job_env.ts, 0019_placement.ts,
 // 0020_result_cache.ts, 0021_gates.ts, 0022_task_source_key.ts, 0024_convention_sets.ts, 0025_convention_checks.ts,
-// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts, 0044_flow_rerun.ts, 0045_flow_branches.ts, 0046_flow_checkouts.ts and 0047_notifications.ts (0002,
+// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts, 0044_flow_rerun.ts, 0045_flow_branches.ts, 0046_flow_checkouts.ts, 0047_notifications.ts and 0052_patrols.ts (0002,
 // 0003, 0007, 0023, 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
@@ -272,10 +272,15 @@ export interface SchedulesTable {
   tenant_id: string
   project_id: string
   key: string
-  job_type_id: string
-  cwd: string
-  queue_id: string
+  // A job schedule sets job_type_id, cwd and queue_id; a flow schedule (0052) sets flow_key, task_id and input instead.
+  job_type_id: string | null
+  cwd: string | null
+  queue_id: string | null
   machine_id: string | null
+  flow_key: string | null
+  task_id: string | null
+  input: NullableJson
+  last_flow_run_id: string | null
   every_s: number | null
   // pg returns time as HH:MM:SS.
   daily_at: string | null
@@ -370,6 +375,7 @@ export type FlowNodeKind =
   | 'cleanup'
   | 'measure'
   | 'revert'
+  | 'patrol'
 
 export interface FlowsTable {
   id: Generated<string>
@@ -925,6 +931,48 @@ export interface MeasurementsTable {
   measured_at: Timestamp
 }
 
+// Patrols (0052_patrols.ts, patrols/service.ts).
+export interface PatrolVersionsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  key: string
+  version: number
+  document: Json
+  document_sha: string
+  request: string | null
+  created_by: string
+  created_at: Timestamp
+}
+
+export interface PatrolsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  key: string
+  armed_version_id: string | null
+  task_id: string | null
+  schedule_id: string | null
+  armed_by: string | null
+  armed_at: NullableTimestamp
+  updated_at: Timestamp
+}
+
+export interface ReviewCommentsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  provider: string
+  repo: string
+  number: number
+  comment_id: string
+  author: string
+  body: string
+  path: string | null
+  commented_at: Timestamp
+  received_at: Timestamp
+}
+
 export interface TriggersTable {
   id: Generated<string>
   tenant_id: string
@@ -1145,6 +1193,9 @@ export interface Database {
   task_attachments: TaskAttachmentsTable
   task_attachment_contents: TaskAttachmentContentsTable
   measurements: MeasurementsTable
+  patrol_versions: PatrolVersionsTable
+  patrols: PatrolsTable
+  review_comments: ReviewCommentsTable
 }
 
 export type Member = Selectable<MembersTable>

@@ -44,6 +44,13 @@ import type { CheckIndicatorRow, GateIndicatorRow } from '../gates/indicators.ts
 import { parseJobTypeFile } from '../job-types/file.ts'
 import { parseBatchFile } from '../jobs/batch-file.ts'
 import { restrictToOwner } from '../owner-only.ts'
+import {
+  DEFAULT_MAX_DISPATCHES,
+  DEFAULT_MAX_FINDINGS,
+  holdsInForce,
+  type PatrolDocument,
+  parsePatrolFile,
+} from '../patrols/document.ts'
 import type { ImportResult } from '../planning/import.ts'
 import type { EventView, PlanView } from '../planning/view.ts'
 import type { ImprovementReport } from '../runs/improvement.ts'
@@ -457,6 +464,7 @@ function dependency(scope: 'phase' | 'task', verb: 'add' | 'rm'): Spec {
 }
 
 // The criterion of every task the improvement report opens: the agent working it says why it happened or fixes it.
+// planning/findings.ts FINDING_CRITERION is the same text, for the findings a patrol opens; the CLI does not load it.
 const FINDING_CRITERION = 'explained or fixed, with evidence'
 
 // The criterion of a task `conventions verify --open-tasks` opens: the repo holds the evidence again, or a new version
@@ -2756,12 +2764,17 @@ export const COMMANDS: Spec[] = [
   {
     path: ['schedule', 'set'],
     usage:
-      'schedule set <key> --job-type <jt> --cwd <path> (--daily HH:MM | --every <seconds>) [--queue <key>] ' +
-      '[--machine <name>] [--disable]   create or replace a schedule; --daily is the tenant time zone, --every >= 60',
+      'schedule set <key> (--job-type <jt> --cwd <path> [--queue <key>] [--machine <name>] | --flow <flow> --task <key> ' +
+      '[--input <name=value>]...) (--daily HH:MM | --every <seconds>) [--disable]   create or replace a schedule of a ' +
+      'job or of a flow run for the task; --daily is the tenant time zone, --every >= 60; a fire missed while serve ' +
+      'was down runs once, and nothing fires while the previous job is open or the previous flow run is running',
     args: 1,
     options: {
       'job-type': str,
       cwd: str,
+      flow: str,
+      task: str,
+      input: many,
       daily: str,
       every: str,
       queue: str,
@@ -2771,9 +2784,16 @@ export const COMMANDS: Spec[] = [
     run: async (inv, connect) => {
       const api = await connect()
       const key = arg(inv, 0, '<key>')
+      const flow = text(inv, 'flow')
       const body = {
-        jobType: text(inv, 'job-type') ?? fail('DR101', { path: '--job-type', reason: 'is required' }),
-        cwd: text(inv, 'cwd') ?? fail('DR101', { path: '--cwd', reason: 'is required' }),
+        jobType:
+          flow === undefined
+            ? (text(inv, 'job-type') ?? fail('DR101', { path: '--job-type', reason: 'is required (or --flow)' }))
+            : text(inv, 'job-type'),
+        cwd: text(inv, 'cwd'),
+        flow,
+        task: text(inv, 'task'),
+        input: pairs(inv, 'input'),
         queue: text(inv, 'queue'),
         machine: text(inv, 'machine'),
         everyS: integer(inv, 'every', 1),
@@ -3011,6 +3031,152 @@ export const COMMANDS: Spec[] = [
         body:
           flows.length > 0 ? flows.map((f) => fmt`${f.key} version ${f.version} · ${f.running} running`) : ['no flows'],
         next: flows.length > 0 ? 'devrounds flow runs' : 'devrounds flow set <file.yaml>',
+      }
+    },
+  },
+  {
+    path: ['patrol', 'set'],
+    usage:
+      'patrol set <file.yaml> [--request <text>]   store the patrol document as its next version (the same document ' +
+      'returns the latest); --request is the sentence it was compiled from. A version runs only once a person arms it',
+    args: 1,
+    options: { request: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const file = arg(inv, 0, '<file.yaml>')
+      const yaml = await readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) =>
+        fail('DR101', { path: file, reason: `cannot be read (${err.code ?? err.message})` }),
+      )
+      // Parsed here so a problem points at its line in the file; the server checks the document again.
+      const p = await api.send<PatrolVersionJson>('POST', '/patrols', {
+        document: parsePatrolFile(yaml),
+        request: text(inv, 'request'),
+      })
+      return {
+        failures: [],
+        body: [fmt`patrol ${p.key} version ${p.version} ${p.created ? 'stored' : 'unchanged'}`, ...patrolDocLines(p)],
+        next: `devrounds patrol arm ${shellArg(p.key)} --version ${p.version}`,
+      }
+    },
+  },
+  {
+    path: ['patrol', 'show'],
+    usage:
+      'patrol show <key> [--version <n>] [--json]   what the version says (the latest when omitted), which version is ' +
+      'armed, the next run, the last sweeps and the findings they opened with their pull requests',
+    args: 1,
+    options: { version: str, json: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<key>')
+      const version = integer(inv, 'version', 1)
+      const p = await api.get<PatrolJson>(path('patrols', key), { version: version?.toString() })
+      if (inv.values.json === true) {
+        return { failures: [], body: JSON.stringify(p, null, 2).split('\n'), next: `devrounds patrol list` }
+      }
+      const failed = p.sweeps.filter((s) => s.state === 'parked')
+      return {
+        failures: failed.map((s) => fmt`sweep ${s.flowRun} parked: devrounds flow show ${s.flowRun}`),
+        body: [
+          fmt`patrol ${p.key} version ${p.version} of ${p.versions.length} · armed ${p.armedVersion === null ? 'no' : `version ${p.armedVersion}`}`,
+          ...(p.request === null ? [] : [fmt`request: ${p.request}`]),
+          ...patrolDocLines(p),
+          p.schedule === null
+            ? 'schedule: none'
+            : fmt`schedule ${p.schedule.key} · ${p.schedule.enabled ? `next due ${p.schedule.nextDueAt}` : 'disabled'} · task ${p.task ?? ''}`,
+          ...p.sweeps.map((s) => {
+            const d = s.data as { day?: string; opened?: string[]; seen?: string[]; dispatched?: unknown[] }
+            return fmt`sweep ${s.flowRun} ${s.state} ${s.outcome ?? 'running'} · day ${d.day ?? '?'} · opened ${d.opened?.length ?? 0} · seen ${d.seen?.length ?? 0} · dispatched ${d.dispatched?.length ?? 0}`
+          }),
+          ...p.findings.map(
+            (f) =>
+              fmt`finding ${f.task} ${f.state} · ${f.title}` +
+              (f.pullRequests.length > 0
+                ? fmt` · ${f.pullRequests.map((pr) => `${pr.repo}#${pr.number} ${pr.state}`).join(', ')}`
+                : ''),
+          ),
+        ],
+        next:
+          p.armedVersion === null
+            ? `devrounds patrol arm ${shellArg(p.key)} --version ${p.version}`
+            : `devrounds patrol run ${shellArg(p.key)}`,
+      }
+    },
+  },
+  {
+    path: ['patrol', 'list'],
+    usage: 'patrol list   every patrol: latest and armed version, level, source, next run and last sweep',
+    args: 0,
+    pages: true,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const patrols = await api.get<PatrolSummaryJson[]>('/patrols')
+      return {
+        failures: [],
+        body:
+          patrols.length > 0
+            ? patrols.map(
+                (p) =>
+                  fmt`${p.key} version ${p.version} · armed ${p.armedVersion ?? 'no'} · ${p.level} · ${p.source} · ` +
+                  fmt`next ${p.nextDueAt ?? 'none'} · last sweep ${p.lastSweep ? `${p.lastSweep.state} ${p.lastSweep.outcome ?? ''}` : 'none'}`,
+              )
+            : ['no patrols'],
+        next: patrols.length > 0 ? 'devrounds patrol show <key>' : 'devrounds patrol set <file.yaml>',
+      }
+    },
+  },
+  {
+    path: ['patrol', 'arm'],
+    usage:
+      'patrol arm <key> [--version <n>]   a person confirms the version (the latest when omitted) and it runs on its ' +
+      'cadence; arming another version replaces the one that runs',
+    args: 1,
+    options: { version: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<key>')
+      const p = await api.send<PatrolJson>('POST', path('patrols', key, 'arm'), {
+        version: integer(inv, 'version', 1),
+      })
+      return {
+        failures: [],
+        body: [
+          fmt`patrol ${p.key} armed at version ${p.armedVersion ?? ''} · task ${p.task ?? ''}`,
+          ...(p.schedule ? [fmt`schedule ${p.schedule.key} next due ${p.schedule.nextDueAt}`] : []),
+        ],
+        next: `devrounds patrol run ${shellArg(p.key)}`,
+      }
+    },
+  },
+  {
+    path: ['patrol', 'disarm'],
+    usage: 'patrol disarm <key>   stop its schedule; every version, its task and its findings stay',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const p = await api.send<PatrolJson>('POST', path('patrols', arg(inv, 0, '<key>'), 'disarm'), {})
+      return {
+        failures: [],
+        body: [fmt`patrol ${p.key} disarmed`],
+        next: `devrounds patrol arm ${shellArg(p.key)}`,
+      }
+    },
+  },
+  {
+    path: ['patrol', 'run'],
+    usage: 'patrol run <key>   sweep the armed patrol now (DR314 while a sweep of it runs)',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<key>')
+      const r = await api.send<{ flowRun: string }>('POST', path('patrols', key, 'runs'), {})
+      return {
+        failures: [],
+        body: [fmt`patrol ${key} sweep ${r.flowRun} started`],
+        next: `devrounds flow show ${r.flowRun}`,
       }
     },
   },
@@ -3495,16 +3661,67 @@ const queueLine = (q: QueueJson) =>
   fmt`job types ${q.jobTypes?.length ? q.jobTypes.join(', ') : 'any'} · depth ${q.depth} · in flight ${q.inFlight} · ` +
   fmt`oldest queued ${q.oldestQueuedAt}`
 
+// Patrols (patrols/service.ts) as JSON.
+type PatrolVersionJson = {
+  key: string
+  version: number
+  created: boolean
+  request: string | null
+  document: PatrolDocument
+}
+type PatrolJson = PatrolVersionJson & {
+  armedVersion: number | null
+  versions: { version: number }[]
+  task: string | null
+  schedule: { key: string; enabled: boolean; nextDueAt: string } | null
+  sweeps: { flowRun: string; state: string; outcome: string | null; data: Record<string, unknown> }[]
+  findings: {
+    task: string
+    state: string
+    title: string
+    pullRequests: { repo: string; number: number; state: string }[]
+  }[]
+}
+type PatrolSummaryJson = {
+  key: string
+  version: number
+  armedVersion: number | null
+  level: string
+  source: string
+  nextDueAt: string | null
+  lastSweep: { state: string; outcome: string | null } | null
+}
+
+// What a patrol document says, in the words its arming confirms.
+const patrolDocLines = (p: PatrolVersionJson): string[] => {
+  const d = p.document
+  const source =
+    d.source.kind === 'metrics'
+      ? `yesterday's indicators${d.source.kinds ? ` (${d.source.kinds.join(', ')})` : ''}`
+      : `yesterday's review comments by ${d.source.authors.join(', ')} on ${d.source.repo}`
+  return [
+    fmt`title: ${d.title}`,
+    fmt`source: ${source}`,
+    fmt`cadence: ${d.cadence.daily_at !== undefined ? `daily ${d.cadence.daily_at}` : `every ${d.cadence.every_s} s`}`,
+    fmt`level: ${d.level}${d.act ? ` · fixes through flow ${d.act.flow}` : ''}`,
+    fmt`held for a person: ${holdsInForce(d).join(', ') || 'nothing'}${d.lift?.length ? ` (lifted: ${d.lift.join(', ')})` : ''}`,
+    fmt`budget: ${d.budget?.max_findings ?? DEFAULT_MAX_FINDINGS} new findings per run, ${d.budget?.max_dispatches_per_day ?? DEFAULT_MAX_DISPATCHES} dispatches per day`,
+  ]
+}
+
 // GET /schedules (scheduler/schedules.ts ScheduleView) as JSON.
 type ScheduleJson = {
   key: string
-  jobType: string
+  jobType: string | null
+  flow: string | null
+  task: string | null
   every: number | null
   dailyAt: string | null
   enabled: boolean
   nextDueAt: string
   timeZone: string
   lastJob: { id: string; state: string } | null
+  lastFlowRun: { id: string; state: string } | null
 }
 
 const scheduleLine = (s: ScheduleJson) => {
@@ -3513,9 +3730,14 @@ const scheduleLine = (s: ScheduleJson) => {
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(new Date(s.nextDueAt))
+  const target = s.flow === null ? (s.jobType ?? '') : `flow ${s.flow} for ${s.task ?? ''}`
+  const last =
+    s.flow === null
+      ? `last job ${s.lastJob?.id ?? 'none'} ${s.lastJob?.state ?? ''}`
+      : `last flow run ${s.lastFlowRun?.id ?? 'none'} ${s.lastFlowRun?.state ?? ''}`
   return (
-    fmt`${s.key}  ${s.jobType} · ${s.dailyAt === null ? `every ${s.every} s` : `daily ${s.dailyAt}`} · ` +
-    fmt`${s.enabled ? `next due ${next} ${s.timeZone}` : 'disabled'} · last job ${s.lastJob?.id ?? 'none'} ${s.lastJob?.state ?? ''}`
+    fmt`${s.key}  ${target} · ${s.dailyAt === null ? `every ${s.every} s` : `daily ${s.dailyAt}`} · ` +
+    fmt`${s.enabled ? `next due ${next} ${s.timeZone}` : 'disabled'} · ${last}`
   ).trimEnd()
 }
 

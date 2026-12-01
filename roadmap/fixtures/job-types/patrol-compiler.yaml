@@ -1,0 +1,52 @@
+# The patrol compiler (P4-T22): turns a sentence ("every morning look at yesterday's metrics and fix what got worse")
+# into a patrol document (control-plane/src/patrols/document.ts) and stores it as a new version through the API,
+# keeping the sentence as the version's request. It never arms: arming is a person's act (DR453), after reading
+# `devrounds patrol show <key>`. The patrol screen (P5-T27) starts this job with input request and reads the reported
+# patrol and version back. DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent member's token) and DEVROUNDS_PROJECT are user
+# variables on the machine. Store it with
+#   devrounds jobtype set roadmap/fixtures/job-types/patrol-compiler.yaml
+# and start one with
+#   devrounds run start patrol-compiler --cwd <devrounds checkout> --queue agents --input request="every day update the kody checklist"
+key: patrol-compiler
+agent:
+  runtime: claude-code
+  model: sonnet
+  permission_mode: auto
+  prompt: |
+    Compile this request into a DevRounds patrol document: {{input.request}}
+
+    1. Read the schema and its rules in control-plane/src/patrols/document.ts, the examples in
+       roadmap/fixtures/patrols/, and the patrols and flows the project has: `devrounds patrol list`, `devrounds flow list`.
+    2. Write the YAML to a file in a scratch folder of your own (never inside a repository). Choose a short key (the
+       same key as an existing patrol stores a new version of it). Take the level from the request: observe when it
+       only asks to watch, propose when it asks to open findings, fix when it asks to fix; fix-and-merge only when it
+       says to merge without review. Hold migrations, authz and payments paths unless the request lifts them.
+    3. Store it: devrounds patrol set <file> --request "{{input.request}}"
+       Fix what it rejects and store again. Never run `devrounds patrol arm`.
+    4. Report it: devrounds run result --json '{"label":"compiled","data":{"patrol":"<key>","version":<version>}}'
+       When the request cannot be a patrol (no source DevRounds reads, no cadence), report
+       {"label":"unclear","data":{"reason":"<what is missing>"}} instead.
+  result:
+    kind: reported
+    done: [compiled]
+    park: [unclear]
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    HOME,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    CLAUDE_CONFIG_DIR,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+  ]
+need_mb: 1200
+stall_s: 600
+timeout_s: 1800

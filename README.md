@@ -394,6 +394,28 @@ devrounds flow set roadmap/fixtures/flows/correction.yaml
 devrounds flow run correction --task F-NNNN --input repo=<owner/name> --input repo_path=<main checkout>
 ```
 
+#### Patrols
+
+A patrol is a versioned document (`control-plane/src/patrols/document.ts`; examples in `roadmap/fixtures/patrols/`):
+a source (`metrics`: yesterday's improvement report; `review_comments`: yesterday's pull request review comments of
+some authors on a linked repository, stored from the GitHub webhook), a cadence (`daily_at` or `every_s`), a level
+(`observe` reports, `propose` opens findings, `fix` also starts `act.flow` on each new finding, `fix-and-merge` lets
+that flow merge), held classes (`migrations`, `authz` and `payments` always, mapped to paths by `holds`, unless
+`lift`ed) and a budget (`max_findings` per sweep, `max_dispatches_per_day`). `patrol set` stores a version with the
+request it came from (the `patrol-compiler` agent writes one from a sentence); only a person arms one. Arming puts
+the patrol's task (T-, source key `patrol:<key>`) and a flow schedule `patrol:<key>` that starts flow `patrol` on it;
+a slot missed while the control plane was down fires once. Each sweep opens one finding per source key (an open one
+answers again, so the improvement report and the patrol share findings) and dispatches only new ones.
+
+```
+devrounds flow set roadmap/fixtures/flows/patrol.yaml
+devrounds patrol set roadmap/fixtures/patrols/metrics.yaml --request "<the sentence>"
+devrounds patrol arm metrics          # a person, after devrounds patrol show metrics
+devrounds patrol run metrics          # one sweep now
+devrounds patrol list
+devrounds patrol disarm metrics
+```
+
 ## Integration hub
 
 Agent runs call tracker, code host and error monitoring tools over MCP through one hub per machine

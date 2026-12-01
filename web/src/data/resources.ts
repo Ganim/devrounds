@@ -170,9 +170,10 @@ export function useScheduleToggle() {
         method: 'PUT',
         action: s.enabled ? 'schedule.resume' : 'schedule.pause',
         body: {
-          jobType: s.jobType,
-          cwd: s.cwd,
-          queue: s.queue,
+          // A flow schedule (a patrol's) goes back with its flow target, a job schedule with its job target.
+          ...(s.flow === null
+            ? { jobType: s.jobType ?? undefined, cwd: s.cwd ?? undefined, queue: s.queue ?? undefined }
+            : { flow: s.flow, task: s.task ?? undefined, input: s.input ?? undefined }),
           ...(s.machine === null ? {} : { machine: s.machine }),
           ...(s.every === null ? {} : { everyS: s.every }),
           ...(s.dailyAt === null ? {} : { dailyAt: s.dailyAt }),

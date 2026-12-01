@@ -1,0 +1,205 @@
+import { sql } from 'kysely'
+import { DevRoundsError, explain } from '../errors/error.ts'
+import { type Passed, projectKeyOf, runCtx } from '../flows/correction.ts'
+import { type PatrolNode, render } from '../flows/document.ts'
+import type { FlowRunRow } from '../flows/engine.ts'
+import { startFlowRunIn } from '../flows/service.ts'
+import { FINDING_CRITERION, openFinding } from '../planning/findings.ts'
+import type { Trx } from '../planning/resolve.ts'
+import { improvementReportIn } from '../runs/improvement.ts'
+import {
+  DEFAULT_MAX_DISPATCHES,
+  DEFAULT_MAX_FINDINGS,
+  heldClasses,
+  holdsInForce,
+  type PatrolDocument,
+} from './document.ts'
+
+// The patrol node (P4-T22, flows/document.ts PatrolNode). One sweep, in the transaction that moves the patrol's run:
+//
+// 1. Read the source of the armed version for yesterday, the tenant's local day (both sources are about a finished
+//    day, so a run late in the morning and a rerun at noon read the same thing).
+// 2. One item per thing found, each with its source key. Observe stops here: the node run's data is the report.
+// 3. Open a finding per item (planning/findings.ts openFinding): while a task of that source key is open the same task
+//    answers, so a patrol that runs again, or the improvement report on the same regression, never opens a second.
+//    At most budget.max_findings new findings per run; the rest wait for the next run.
+// 4. At level fix and above, start act.flow on each new finding, unless one of its held classes applies (it then waits
+//    for a person) or the patrol already dispatched budget.max_dispatches_per_day today. A finding found again is not
+//    dispatched again: its first dispatch, or the person it waits for, owns it.
+//
+// The dispatched flow gets input `merge` (manual, or auto at fix-and-merge) and `holds` (the held classes in force),
+// so its last step can refuse to merge by itself a change that touches one of them.
+
+export type SweepItem = { sourceKey: string; title: string; description: string; paths: string[] }
+
+const MAX_DESCRIPTION = 60_000
+// Comments past this many stay in the database and are counted in the finding; the agent reads them there if needed.
+const MAX_COMMENTS_LISTED = 200
+
+async function yesterday(trx: Trx, tenantId: string): Promise<{ day: string; timeZone: string }> {
+  const { rows } = await sql<{ day: string; tz: string }>`
+    select to_char((now() at time zone t.timezone)::date - 1, 'YYYY-MM-DD') as day, t.timezone as tz
+    from tenants t where t.id = ${tenantId}`.execute(trx)
+  return { day: rows[0].day, timeZone: rows[0].tz }
+}
+
+async function metricsItems(trx: Trx, fr: FlowRunRow, doc: PatrolDocument, day: string): Promise<SweepItem[]> {
+  if (doc.source.kind !== 'metrics') return []
+  const kinds = doc.source.kinds
+  const report = await improvementReportIn(trx, fr.tenant_id, fr.project_id, day)
+  return report.findings
+    .filter((f) => kinds === undefined || kinds.includes(f.kind))
+    .map((f) => ({ sourceKey: f.sourceKey, title: f.title, description: f.evidence, paths: [] }))
+}
+
+const firstLine = (text: string) => (text.split('\n').find((line) => line.trim() !== '') ?? '').trim().slice(0, 300)
+
+async function commentItems(
+  trx: Trx,
+  fr: FlowRunRow,
+  doc: PatrolDocument,
+  key: string,
+  day: string,
+  timeZone: string,
+): Promise<SweepItem[]> {
+  if (doc.source.kind !== 'review_comments') return []
+  const { repo, authors } = doc.source
+  const rows = await trx
+    .selectFrom('review_comments')
+    .select(['number', 'comment_id', 'author', 'path', 'body'])
+    .where('project_id', '=', fr.project_id)
+    .where('repo', '=', repo)
+    .where('author', 'in', authors)
+    .where('commented_at', '>=', sql<Date>`(${day}::date)::timestamp at time zone ${timeZone}::text`)
+    .where('commented_at', '<', sql<Date>`(${day}::date + 1)::timestamp at time zone ${timeZone}::text`)
+    .orderBy('commented_at')
+    .orderBy('comment_id')
+    .execute()
+  if (rows.length === 0) return []
+  const pulls = new Set(rows.map((r) => r.number))
+  const lines = rows
+    .slice(0, MAX_COMMENTS_LISTED)
+    .map((r) => `- ${repo}#${r.number} ${r.path ?? '(no path)'} · comment ${r.comment_id}: ${firstLine(r.body)}`)
+  const more = rows.length > MAX_COMMENTS_LISTED ? [`- and ${rows.length - MAX_COMMENTS_LISTED} more`] : []
+  const description = [
+    `${rows.length} review comments by ${authors.join(', ')} on ${pulls.size} pull requests of ${repo} on ${day} ` +
+      `(${timeZone}). Opened by patrol ${key}.`,
+    '',
+    ...lines,
+    ...more,
+  ]
+    .join('\n')
+    .slice(0, MAX_DESCRIPTION)
+  return [
+    {
+      sourceKey: `patrol:${key}:${day}`,
+      title: `Curate ${rows.length} review comments by ${authors.join(', ')} on ${repo} from ${day}`.slice(0, 500),
+      description,
+      paths: [],
+    },
+  ]
+}
+
+// Dispatches the patrol's run task made today (local day), from what its earlier patrol nodes recorded.
+async function dispatchedToday(trx: Trx, fr: FlowRunRow): Promise<number> {
+  const { rows } = await sql<{ n: string | null }>`
+    select sum(jsonb_array_length(coalesce(n.data -> 'dispatched', '[]'::jsonb))) as n
+    from flow_node_runs n
+    join flow_runs r on r.id = n.flow_run_id
+    join tenants t on t.id = r.tenant_id
+    where r.task_id = ${fr.task_id} and n.kind = 'patrol' and n.ended_at is not null
+      and (n.ended_at at time zone t.timezone)::date = (now() at time zone t.timezone)::date`.execute(trx)
+  return Number(rows[0]?.n ?? 0)
+}
+
+type Dispatch = { finding: string; run: string; state: 'started' | 'running' }
+
+/** The patrol node: one sweep of the armed version of patrol `node.patrol` (rendered with the run's input). */
+export async function sweepPatrol(trx: Trx, fr: FlowRunRow, node: PatrolNode): Promise<Passed> {
+  const key = render(node.patrol, fr.input)
+  const armed = await trx
+    .selectFrom('patrols as p')
+    .innerJoin('patrol_versions as v', 'v.id', 'p.armed_version_id')
+    .select(['v.version', 'v.document'])
+    .where('p.project_id', '=', fr.project_id)
+    .where('p.key', '=', key)
+    .executeTakeFirst()
+  if (!armed) return { error: `patrol ${JSON.stringify(key)} is not armed`, data: { patrol: key } }
+  const doc = armed.document as PatrolDocument
+  const { day, timeZone } = await yesterday(trx, fr.tenant_id)
+  const items =
+    doc.source.kind === 'metrics'
+      ? await metricsItems(trx, fr, doc, day)
+      : await commentItems(trx, fr, doc, key, day, timeZone)
+  const base = { patrol: key, version: armed.version, level: doc.level, day, found: items.length }
+  if (doc.level === 'observe') {
+    const data = { ...base, items: items.slice(0, 50).map((i) => ({ source_key: i.sourceKey, title: i.title })) }
+    return { label: items.length > 0 ? 'observed' : 'quiet', data }
+  }
+
+  const ctx = await runCtx(trx, fr)
+  const projectKey = await projectKeyOf(trx, fr)
+  const maxFindings = doc.budget?.max_findings ?? DEFAULT_MAX_FINDINGS
+  const maxDispatches = doc.budget?.max_dispatches_per_day ?? DEFAULT_MAX_DISPATCHES
+  const acts = doc.level === 'fix' || doc.level === 'fix-and-merge'
+  let dispatches = acts ? await dispatchedToday(trx, fr) : 0
+  const opened: string[] = []
+  const seen: string[] = []
+  const held: { finding: string; classes: string[] }[] = []
+  const waiting: string[] = []
+  const dispatched: Dispatch[] = []
+  const failed: { finding: string; error: string }[] = []
+  let deferred = 0
+  for (const item of items) {
+    if (opened.length >= maxFindings) {
+      deferred++
+      continue
+    }
+    const finding = await openFinding(ctx, projectKey, {
+      sourceKey: item.sourceKey,
+      title: item.title.slice(0, 500),
+      description: `${item.description}\n\nOpened by patrol ${key} (version ${armed.version}) for ${day}.`,
+      criteria: [FINDING_CRITERION],
+    })
+    if (!finding.created) {
+      seen.push(finding.key)
+      continue
+    }
+    opened.push(finding.key)
+    if (!acts || doc.act === undefined) continue
+    const classes = heldClasses(doc, item.paths)
+    if (classes.length > 0) {
+      held.push({ finding: finding.key, classes })
+      continue
+    }
+    if (dispatches >= maxDispatches) {
+      waiting.push(finding.key)
+      continue
+    }
+    const extra = Object.fromEntries(Object.entries(doc.act.input ?? {}).map(([k, v]) => [k, render(v, fr.input)]))
+    const input = {
+      ...extra,
+      patrol: key,
+      merge: doc.level === 'fix-and-merge' ? 'auto' : 'manual',
+      holds: holdsInForce(doc).join(','),
+    }
+    // A flow that cannot start (its input, a job type gone) leaves the finding open for a person and the sweep goes on.
+    await sql`savepoint patrol_dispatch`.execute(trx)
+    try {
+      const run = await startFlowRunIn(trx, fr.tenant_id, fr.created_by, fr.project_id, doc.act.flow, {
+        task: finding.key,
+        input,
+      })
+      await sql`release savepoint patrol_dispatch`.execute(trx)
+      dispatched.push({ finding: finding.key, run, state: 'started' })
+      dispatches++
+    } catch (err) {
+      if (!(err instanceof DevRoundsError)) throw err
+      await sql`rollback to savepoint patrol_dispatch`.execute(trx)
+      if (err.code === 'DR314') dispatched.push({ finding: finding.key, run: String(err.data.run), state: 'running' })
+      else failed.push({ finding: finding.key, error: `${err.code} ${explain(err.code, err.data).text}` })
+    }
+  }
+  const data = { ...base, opened, seen, held, waiting, dispatched, failed, deferred }
+  return { label: opened.length > 0 ? 'opened' : 'quiet', data }
+}

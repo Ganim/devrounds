@@ -87,7 +87,7 @@ async function indicatorOf(trx: Trx, fr: FlowRunRow, node: MeasureNode): Promise
 }
 
 // A context acting as the run's creator inside the transaction that moves the run.
-async function runCtx(trx: Trx, fr: FlowRunRow): Promise<Ctx> {
+export async function runCtx(trx: Trx, fr: FlowRunRow): Promise<Ctx> {
   const actor = await trx
     .selectFrom('members')
     .select(['id', 'kind'])
@@ -96,7 +96,7 @@ async function runCtx(trx: Trx, fr: FlowRunRow): Promise<Ctx> {
   return { db: trx, trx, tenantId: fr.tenant_id, actor }
 }
 
-async function projectKeyOf(trx: Trx, fr: FlowRunRow): Promise<string> {
+export async function projectKeyOf(trx: Trx, fr: Pick<FlowRunRow, 'project_id'>): Promise<string> {
   const p = await trx.selectFrom('projects').select('key').where('id', '=', fr.project_id).executeTakeFirstOrThrow()
   return p.key
 }

@@ -1,0 +1,60 @@
+# The curation agent of the Kody patrol (P4-T22; roadmap/fixtures/flows/kody-curation.yaml and
+# roadmap/fixtures/patrols/kody-curation.yaml): it reads one day of the review bot's comments, gathered into a finding
+# by the patrol, and folds the rules they teach into the curation document through a pull request. It judges each
+# comment itself (a new rule, a known one, or noise); that judgement is the triage of this source.
+# DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent member's token) and DEVROUNDS_PROJECT (clickmax) are user variables on the
+# machine. GH_TOKEN: vault secret github-user (`devrounds vcs login`), so `gh pr create` authors the PR "via DevRounds";
+# git push uses the machine's SSH key and commits are signed with its key. Store it with
+#   devrounds jobtype set roadmap/fixtures/job-types/kody-curate.yaml
+key: kody-curate
+agent:
+  runtime: claude-code
+  model: sonnet
+  permission_mode: auto
+  prompt: |
+    You curate review rules for finding {{input.task}}: {{input.title}}
+    The finding's description lists the review bot's comments of one day on {{input.repo}}, each with its pull
+    request, file and text. The curation document is {{input.doc}}: the rules the review bot enforces, so authors and
+    agents meet them before review.
+
+    1. Read the finding: `devrounds triage show {{input.task}}`. Read AGENTS.md and the document.
+    2. Judge each comment: a rule the document lacks, a sharper wording of one it has, or noise (a false positive, a
+       one-off, a style point the linter already checks). Only the first two change the document.
+    3. When nothing changes, report {"label":"no_change","data":{"reason":"<why>"}} and stop.
+    4. Otherwise work in a worktree of your own, from the latest trunk:
+         git fetch origin trunk
+         git worktree add WorkTree/{{input.task}} -b devrounds/kody-curation-{{input.task}} origin/trunk
+       Edit only {{input.doc}}; keep its structure, one rule per entry, each naming a comment it came from.
+       Paths held from unattended change: {{input.holds}}. The document is under none of them; never touch them.
+    5. Commit (signed, never --no-gpg-sign; English; no Co-Authored-By), push the branch and open the pull request
+       with `gh pr create --base trunk`, following the repository's pull request conventions; its body names
+       {{input.task}}, the comments each rule came from, and the agent and model that wrote it. Merge policy: {{input.merge}}
+       (manual: never merge it yourself).
+    6. Report it: devrounds run result --json '{"label":"pr_opened","data":{"pr":<number>,"worktree":"<path>","branch":"<branch>"}}'
+  result:
+    kind: reported
+    done: [pr_opened, no_change]
+    park: []
+secrets:
+  - { name: github-user, as: GH_TOKEN }
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    HOME,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    CLAUDE_CONFIG_DIR,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+    SSH_AUTH_SOCK,
+  ]
+need_mb: 1500
+stall_s: 900
+timeout_s: 7200

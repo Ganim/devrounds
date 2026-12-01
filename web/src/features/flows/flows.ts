@@ -82,6 +82,8 @@ function bodyOf(kind: Kind, jobType: string, jt: CatalogJobTypeJson | undefined)
       return { kind }
     case 'revert':
       return { kind, flow: 'revert' }
+    case 'patrol':
+      return { kind, patrol: '{{input.patrol}}' }
     default:
       return { kind: 'finish' }
   }
@@ -258,6 +260,7 @@ const KIND_TONE: Record<string, Tone> = {
   pull_request: 'info',
   measure: 'info',
   revert: 'info',
+  patrol: 'info',
   wait: 'idle',
   park: 'warn',
   finish: 'ok',

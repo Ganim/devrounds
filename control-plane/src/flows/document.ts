@@ -362,6 +362,27 @@ const RevertNode = Type.Object(
   },
 )
 
+// A patrol's sweep (P4-T22, patrols/sweep.ts): reads the source of the armed version of patrol `patrol` (a template,
+// `{{input.patrol}}` as the patrol's schedule starts it), opens one finding per source key (an open one is answered
+// again, never doubled) and dispatches new findings within the patrol's permission level. Leaves with observed (level
+// observe, something found), opened (at least one new finding) or quiet; what it did is the node run's data.
+const PatrolNode = Type.Object(
+  {
+    kind: Type.Literal('patrol'),
+    patrol: Type.String({
+      minLength: 1,
+      maxLength: 200,
+      description: 'The patrol key; {{input.patrol}} when its schedule starts the run.',
+    }),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  {
+    additionalProperties: false,
+    description: "Sweeps a patrol's source, opens deduplicated findings and dispatches fixes within its level.",
+  },
+)
+
 /** Each node kind's schema: what findFlowIssue checks a node against, and what the node catalog lists. */
 export const NODE_SCHEMAS = {
   job: JobNode,
@@ -375,6 +396,7 @@ export const NODE_SCHEMAS = {
   cleanup: CleanupNode,
   measure: MeasureNode,
   revert: RevertNode,
+  patrol: PatrolNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
@@ -392,6 +414,7 @@ export const KIND_OUTCOMES: Record<NodeKind, readonly string[]> = {
   cleanup: [...JOB_OUTCOMES, 'none', 'busy'],
   measure: ['none', 'open', 'closed', 'pending', 'improved', 'not_improved', 'insufficient'],
   revert: ['started', 'running'],
+  patrol: ['observed', 'opened', 'quiet'],
 }
 
 /**
@@ -428,6 +451,7 @@ const FlowNode = Type.Union([
   CleanupNode,
   MeasureNode,
   RevertNode,
+  PatrolNode,
 ])
 
 export const FlowDocument = Type.Object(
@@ -451,6 +475,7 @@ export type PullRequestNode = Static<typeof PullRequestNode>
 export type CleanupNode = Static<typeof CleanupNode>
 export type MeasureNode = Static<typeof MeasureNode>
 export type RevertNode = Static<typeof RevertNode>
+export type PatrolNode = Static<typeof PatrolNode>
 export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
 
 export function isBlock(node: FlowNode): node is BlockNode {
@@ -520,6 +545,7 @@ export const TEMPLATE_FIELDS: Partial<Record<NodeKind, Record<string, TemplateUs
   measure: { indicator: { data: false, title: false } },
   // The flow it starts may put its input in an argv, so the title never goes there.
   revert: { input: { data: false, title: false } },
+  patrol: { patrol: { data: false, title: false } },
 }
 
 type Templated = [path: string, text: string, readsData: boolean, freeText: boolean]

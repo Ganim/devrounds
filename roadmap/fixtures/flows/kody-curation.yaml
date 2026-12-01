@@ -1,0 +1,29 @@
+# The Kody curation flow (P4-T22): one day of review bot comments, gathered by the kody-curation patrol into one
+# finding, folded into the curation document through a pull request. The agent (kody-curate) reports pr_opened with
+# the pull request, which is linked to the finding; no_change (every comment already covered) ends the run. A person
+# merges the pull request (the patrol's level is fix; input merge says auto only at fix-and-merge). Store it with
+#   devrounds flow set roadmap/fixtures/flows/kody-curation.yaml
+key: kody-curation
+start: curate
+nodes:
+  curate:
+    kind: job
+    job_type: kody-curate
+    cwd: "{{input.repo_path}}"
+    queue: agents
+    input:
+      task: "{{task.key}}"
+      title: "{{task.title}}"
+      repo: "{{input.repo}}"
+      doc: "{{input.doc}}"
+      merge: "{{input.merge}}"
+      holds: "{{input.holds}}"
+    next: { pr_opened: link, no_change: finish }
+  link:
+    kind: pull_request
+    provider: github
+    repo: "{{input.repo}}"
+    number: "{{data.pr}}"
+    next: { linked: finish }
+  finish:
+    kind: finish

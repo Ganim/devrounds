@@ -4,6 +4,7 @@ import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { pullFields, pullSubject, safeInput } from '../engines/webhooks/fields.ts'
 import { DevRoundsError, explain } from '../errors/error.ts'
 import { resolver } from '../jobs/enqueue.ts'
+import { sweepPatrol } from '../patrols/sweep.ts'
 import type { Trx } from '../planning/resolve.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
@@ -463,8 +464,14 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         break
       }
       case 'measure':
-      case 'revert': {
-        const done = node.kind === 'measure' ? await measureFinding(trx, fr, node) : await revertChange(trx, fr, node)
+      case 'revert':
+      case 'patrol': {
+        const done =
+          node.kind === 'measure'
+            ? await measureFinding(trx, fr, node)
+            : node.kind === 'revert'
+              ? await revertChange(trx, fr, node)
+              : await sweepPatrol(trx, fr, node)
         if ('error' in done) {
           await ended('failed', done.data)
           return endFlowRun(trx, fr, 'parked', `node ${id}: ${done.error}`)
