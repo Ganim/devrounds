@@ -1,0 +1,57 @@
+# The fix of the correction loop (P4-T14; roadmap/fixtures/flows/correction.yaml): an agent works one DevRounds finding
+# (an F- task whose source key names an indicator, runs/measure.ts) in a worktree of its own, passes the repo gate and
+# opens a pull request, then reports `pr_opened` with its number. The loop links the pull request to the finding,
+# waits for its merge and measures the indicator; a change that did not lower it is reverted (devrounds-revert).
+# DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent member's token) and DEVROUNDS_PROJECT are user variables on the machine.
+# GH_TOKEN: vault secret github-user (`devrounds vcs login`), so `gh pr create` authors the PR "via DevRounds"; git
+# push uses the machine's SSH key and commits are signed with its key (accepted P4 exceptions). Store it with
+#   devrounds jobtype set roadmap/fixtures/job-types/devrounds-fix.yaml
+key: devrounds-fix
+agent:
+  runtime: claude-code
+  model: sonnet
+  permission_mode: auto
+  prompt: |
+    You fix DevRounds finding {{input.task}}: {{input.title}}
+    The finding names what it should lower by its source key; after your change merges, DevRounds measures it for
+    some days and reverts the change if it did not go down. Change only what lowers it.
+
+    1. Read the finding: `devrounds triage show {{input.task}}` (its description holds the evidence) and
+       `devrounds indicators` for the job types it names. Read AGENTS.md and follow it.
+    2. Work in a worktree of your own, from the latest main:
+         git fetch origin main
+         git worktree add ../devrounds-worktrees/{{input.task}} -b fix/{{input.task}} origin/main
+    3. Make the change there. Run the repo gate on it and fix what it reports until it passes:
+         devrounds gate run roadmap/fixtures/gates/devrounds.yaml --cwd <worktree> --wait
+    4. Commit (signed, never --no-gpg-sign; English; the message ends with "({{input.task}})"), push the branch and
+       open the pull request with `gh pr create --base main`, its body naming {{input.task}} and the evidence.
+    5. Report it: devrounds run result --json '{"label":"pr_opened","data":{"pr":<number>,"worktree":"<path>","branch":"fix/{{input.task}}"}}'
+       When there is nothing to change (the cause is outside the repository, or the finding was noise), report
+       {"label":"no_change","data":{"reason":"<why>"}} instead and open no pull request.
+  result:
+    kind: reported
+    done: [pr_opened]
+    park: [no_change]
+secrets:
+  - { name: github-user, as: GH_TOKEN }
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    HOME,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    CLAUDE_CONFIG_DIR,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+    SSH_AUTH_SOCK,
+  ]
+need_mb: 1500
+stall_s: 900
+timeout_s: 14400

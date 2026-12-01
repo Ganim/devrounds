@@ -8,6 +8,7 @@ import type { Trx } from '../planning/resolve.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import { withTenant } from '../tenancy/scope.ts'
+import { measureFinding, revertChange } from './correction.ts'
 import {
   type BlockNode,
   branchLabel,
@@ -98,7 +99,13 @@ export async function flowEvent(
   trx: Trx,
   fr: Pick<FlowRunRow, 'tenant_id' | 'project_id' | 'task_id'>,
   actorId: string,
-  kind: 'flow_run_start' | 'flow_run_end' | 'flow_run_resume' | 'flow_run_rerun',
+  kind:
+    | 'flow_run_start'
+    | 'flow_run_end'
+    | 'flow_run_resume'
+    | 'flow_run_rerun'
+    | 'finding_measured'
+    | 'finding_revert',
   data: object,
   reason: string | null = null,
 ): Promise<void> {
@@ -453,6 +460,16 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         const picked = await pickCheckout(trx, fr, node)
         if ('job' in picked) return queue(picked.job, picked.data)
         passed = picked
+        break
+      }
+      case 'measure':
+      case 'revert': {
+        const done = node.kind === 'measure' ? await measureFinding(trx, fr, node) : await revertChange(trx, fr, node)
+        if ('error' in done) {
+          await ended('failed', done.data)
+          return endFlowRun(trx, fr, 'parked', `node ${id}: ${done.error}`)
+        }
+        passed = done
         break
       }
     }

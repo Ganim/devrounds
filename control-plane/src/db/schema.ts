@@ -329,7 +329,18 @@ export interface GatesTable {
 }
 
 export type FlowRunState = 'running' | 'done' | 'parked' | 'cancelled'
-export type FlowNodeKind = 'job' | 'wait' | 'branch' | 'park' | 'finish' | 'join' | 'race' | 'pull_request' | 'cleanup'
+export type FlowNodeKind =
+  | 'job'
+  | 'wait'
+  | 'branch'
+  | 'park'
+  | 'finish'
+  | 'join'
+  | 'race'
+  | 'pull_request'
+  | 'cleanup'
+  | 'measure'
+  | 'revert'
 
 export interface FlowsTable {
   id: Generated<string>
@@ -860,6 +871,29 @@ export interface PullRequestsTable {
   labels: ColumnType<string[], string[] | undefined, string[]>
   behind: boolean | null
   url: string | null
+  // As the code host reported the merge (0051); null when it did not.
+  merged_at: NullableTimestamp
+  merge_commit_sha: string | null
+}
+
+export type MeasurementVerdict = 'improved' | 'not_improved' | 'insufficient'
+
+export interface MeasurementsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  task_id: string
+  flow_run_id: string
+  pull_request_id: string
+  indicator: string
+  threshold_pct: number
+  merged_at: Timestamp
+  merge_commit_sha: string | null
+  before: Json
+  after: Json
+  verdict: MeasurementVerdict
+  revert_task_id: string | null
+  measured_at: Timestamp
 }
 
 export interface TriggersTable {
@@ -1080,6 +1114,7 @@ export interface Database {
   task_plans: TaskPlansTable
   task_attachments: TaskAttachmentsTable
   task_attachment_contents: TaskAttachmentContentsTable
+  measurements: MeasurementsTable
 }
 
 export type Member = Selectable<MembersTable>

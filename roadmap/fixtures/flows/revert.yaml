@@ -1,0 +1,27 @@
+# The revert of the correction loop (P4-T14): started by correction.yaml's revert node on the revert task it opened,
+# with input commit, repo, number, finding, indicator and repo_path. An agent (devrounds-revert) reverts the merge
+# commit in a worktree and opens the pull request, which is linked to the revert task. Store it with
+#   devrounds flow set roadmap/fixtures/flows/revert.yaml
+key: revert
+start: revert
+nodes:
+  revert:
+    kind: job
+    job_type: devrounds-revert
+    cwd: "{{input.repo_path}}"
+    queue: agents
+    input:
+      task: "{{task.key}}"
+      commit: "{{input.commit}}"
+      number: "{{input.number}}"
+      finding: "{{input.finding}}"
+      indicator: "{{input.indicator}}"
+    next: { pr_opened: link }
+  link:
+    kind: pull_request
+    provider: github
+    repo: "{{input.repo}}"
+    number: "{{data.pr}}"
+    next: { linked: finish }
+  finish:
+    kind: finish

@@ -4,6 +4,7 @@ import { type ConventionsDef, withDefaults } from '../conventions/file.ts'
 import type { ConventionIndicators } from '../conventions/results.ts'
 import { rulesFor } from '../conventions/select.ts'
 import type { VersionView } from '../conventions/service.ts'
+import type { MeasurementView } from '../flows/correction.ts'
 import type { GateView } from '../gates/service.ts'
 import { isBlockerOpen, type TaskState } from '../planning/rules.ts'
 import type { CriterionView, PhaseView, PlanView, TaskView } from '../planning/view.ts'
@@ -225,6 +226,31 @@ export function improvementShow(r: ImprovementReport): { failures: string[]; bod
         (x) => fmt`retries ${x.jobType} ${x.retries}, daily mean before ${x.baselineDailyMean.toFixed(1)}`,
       ),
     ],
+  }
+}
+
+// GET /findings/:task/measurement (flows/correction.ts MeasurementView), dates as ISO strings.
+export type MeasurementJson = Omit<MeasurementView, 'mergedAt' | 'measuredAt'> & {
+  mergedAt: string
+  measuredAt: string
+}
+
+/**
+ * `report measurement <task>`: a not_improved change is a failure (it is being reverted); every measurement is a body
+ * line with the indicator before and after the merge, the verdict and the revert task.
+ */
+export function measurementShow(task: string, ms: MeasurementJson[]): AgentOutput {
+  const side = (w: MeasurementJson['before']) => fmt`${w.value === null ? 'none' : +w.value.toFixed(3)} (${w.samples})`
+  const line = (m: MeasurementJson) =>
+    fmt`${m.pullRequest.repo}#${m.pullRequest.number} ${m.verdict} · ${m.indicator} · before ${side(m.before)} · ` +
+    fmt`after ${side(m.after)} · threshold ${m.thresholdPct} % · merged ${m.mergedAt}` +
+    (m.revertTask === null ? '' : fmt` · revert ${m.revertTask}`)
+  const bad = ms.filter((m) => m.verdict === 'not_improved')
+  return {
+    failures: bad.map(line),
+    body: ms.length === 0 ? [fmt`${task} has no measurement yet`] : ms.filter((m) => !bad.includes(m)).map(line),
+    // The verdicts, reverts and closes are plan events of the task.
+    next: 'devrounds events',
   }
 }
 

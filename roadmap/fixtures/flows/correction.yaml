@@ -1,0 +1,58 @@
+# The correction loop (P4-T14, P4 design §2.H 40): one DevRounds finding goes fix -> merge -> measure -> verdict. The
+# finding is an F- task whose source key names its indicator (runs/measure.ts: the improvement report's keys); start it
+# with
+#   devrounds flow run correction --task F-NNNN --input repo=Ganim/devrounds --input repo_path=<main checkout>
+# fix: an agent (devrounds-fix) fixes it in a worktree and opens a pull request, which is linked to the finding.
+# measure: while the pull request is open (or the window after its merge is not complete) the run rechecks every hour;
+# once 3 local days or 20 samples passed since the merge, it compares the median (a share, for rates) with the 7 days
+# before. improved closes the finding with the numbers as evidence. not_improved opens the revert task and starts the
+# revert flow on it (roadmap/fixtures/flows/revert.yaml). Each verdict and revert is a plan event of the finding.
+# A pull request closed without merging, a run with no pull request, or too few samples on a side park the run for a
+# person. Store it after revert.yaml (its revert node starts that flow):
+#   devrounds flow set roadmap/fixtures/flows/revert.yaml
+#   devrounds flow set roadmap/fixtures/flows/correction.yaml
+key: correction
+start: fix
+nodes:
+  fix:
+    kind: job
+    job_type: devrounds-fix
+    cwd: "{{input.repo_path}}"
+    queue: agents
+    input: { task: "{{task.key}}", title: "{{task.title}}" }
+    next: { pr_opened: link }
+  link:
+    kind: pull_request
+    provider: github
+    repo: "{{input.repo}}"
+    number: "{{data.pr}}"
+    next: { linked: measure }
+  measure:
+    kind: measure
+    next:
+      open: recheck
+      pending: recheck
+      improved: finish
+      not_improved: revert
+      closed: unmerged
+      none: unmerged
+      insufficient: unmeasured
+  # 720 hourly checks: 30 days for the merge and the window together, then the run parks.
+  recheck:
+    kind: wait
+    duration_s: 3600
+    max_visits: 720
+    next: { done: measure }
+  revert:
+    kind: revert
+    flow: revert
+    input: { repo_path: "{{input.repo_path}}" }
+    next: { started: finish, running: finish }
+  unmerged:
+    kind: park
+    reason: "The fix of {{task.key}} has no merged pull request to measure; it closed without merging or was never linked."
+  unmeasured:
+    kind: park
+    reason: "Too few samples to judge the fix of {{task.key}}; read devrounds report measurement {{task.key}}."
+  finish:
+    kind: finish

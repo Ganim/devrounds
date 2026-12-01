@@ -289,6 +289,79 @@ const PullRequestNode = Type.Object(
   },
 )
 
+// The correction loop (P4-T14, flows/correction.ts). A measure node reads the pull request linked to the run's task
+// that no earlier run measured (a merged one first): none, open or closed (unmerged) while there is nothing to
+// measure; once merged, pending until the after window is complete, then the verdict improved, not_improved or
+// insufficient, written to measurements and as a plan event on the task. `indicator` (a template) names it from the
+// registry (runs/measure.ts); empty, it is the task's source key, which is how a finding of the improvement report or
+// of a patrol declares what it should lower. An improved finding is closed with the measurement as its reason.
+const MeasureNode = Type.Object(
+  {
+    kind: Type.Literal('measure'),
+    indicator: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 300,
+        description: "The indicator to measure (runs/measure.ts); the task's source key when empty.",
+      }),
+    ),
+    threshold_pct: Type.Optional(
+      Type.Integer({ minimum: 1, maximum: 100, description: 'How many percent lower it must get; 10 when empty.' }),
+    ),
+    min_days: Type.Optional(
+      Type.Integer({
+        minimum: 1,
+        maximum: 30,
+        description: 'Local days after the merge that complete it; 3 when empty.',
+      }),
+    ),
+    min_samples: Type.Optional(
+      Type.Integer({
+        minimum: 1,
+        maximum: 10000,
+        description: 'Samples after the merge that complete it sooner; 20 when empty.',
+      }),
+    ),
+    baseline_days: Type.Optional(
+      Type.Integer({ minimum: 1, maximum: 90, description: 'Days before the merge it compares with; 7 when empty.' }),
+    ),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  {
+    additionalProperties: false,
+    description: "Measures the indicator around the merge of the task's pull request; leaves with the verdict.",
+  },
+)
+
+// After a not_improved measure of this run: opens the revert task of the measured pull request (an F- task with
+// source key `revert:<task>:<repo>#<number>`), records it on the measurement and in the plan, and starts `flow` on it
+// with input { commit, repo, number, finding, indicator } plus `input` (templates of the run's input, e.g. the checkout
+// the revert job runs in). Leaves with started, or running when that flow already runs for the revert task.
+const RevertNode = Type.Object(
+  {
+    kind: Type.Literal('revert'),
+    flow: Type.String({
+      pattern: '^[a-z][a-z0-9-]{0,99}$',
+      references: 'flow',
+      description: 'The flow that reverts the merge commit and opens its pull request.',
+    }),
+    input: Type.Optional(
+      Type.Record(FieldName, Type.String({ maxLength: 4096 }), {
+        additionalProperties: false,
+        maxProperties: 40,
+        description: "More input of that flow, from this run's input.",
+      }),
+    ),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  {
+    additionalProperties: false,
+    description: 'Opens the revert task of a change that did not improve its indicator and starts its flow.',
+  },
+)
+
 /** Each node kind's schema: what findFlowIssue checks a node against, and what the node catalog lists. */
 export const NODE_SCHEMAS = {
   job: JobNode,
@@ -300,6 +373,8 @@ export const NODE_SCHEMAS = {
   race: RaceNode,
   pull_request: PullRequestNode,
   cleanup: CleanupNode,
+  measure: MeasureNode,
+  revert: RevertNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
@@ -315,6 +390,8 @@ export const KIND_OUTCOMES: Record<NodeKind, readonly string[]> = {
   race: [],
   pull_request: ['linked', 'started', 'running'],
   cleanup: [...JOB_OUTCOMES, 'none', 'busy'],
+  measure: ['none', 'open', 'closed', 'pending', 'improved', 'not_improved', 'insufficient'],
+  revert: ['started', 'running'],
 }
 
 /**
@@ -349,6 +426,8 @@ const FlowNode = Type.Union([
   RaceNode,
   PullRequestNode,
   CleanupNode,
+  MeasureNode,
+  RevertNode,
 ])
 
 export const FlowDocument = Type.Object(
@@ -370,6 +449,8 @@ export type BranchNode = Static<typeof BranchNode>
 export type ParkNode = Static<typeof ParkNode>
 export type PullRequestNode = Static<typeof PullRequestNode>
 export type CleanupNode = Static<typeof CleanupNode>
+export type MeasureNode = Static<typeof MeasureNode>
+export type RevertNode = Static<typeof RevertNode>
 export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
 
 export function isBlock(node: FlowNode): node is BlockNode {
@@ -436,6 +517,9 @@ export const TEMPLATE_FIELDS: Partial<Record<NodeKind, Record<string, TemplateUs
   park: { reason: { data: false, title: true } },
   pull_request: { repo: { data: true, title: false }, number: { data: true, title: false } },
   cleanup: { cwd: { data: false, title: false }, branch: { data: false, title: false } },
+  measure: { indicator: { data: false, title: false } },
+  // The flow it starts may put its input in an argv, so the title never goes there.
+  revert: { input: { data: false, title: false } },
 }
 
 type Templated = [path: string, text: string, readsData: boolean, freeText: boolean]

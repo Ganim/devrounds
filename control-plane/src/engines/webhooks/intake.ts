@@ -163,6 +163,8 @@ async function applyPull(
         ...(update.labels === undefined ? {} : { labels: update.labels }),
         ...(update.url === undefined ? {} : { url: update.url }),
         ...(update.sourceUpdatedAt === undefined ? {} : { source_updated_at: update.sourceUpdatedAt }),
+        ...(update.mergedAt === undefined ? {} : { merged_at: update.mergedAt }),
+        ...(update.mergeCommitSha === undefined ? {} : { merge_commit_sha: update.mergeCommitSha }),
       }
     : {}
   const head = state.head_sha ?? before?.head_sha ?? null

@@ -85,6 +85,13 @@ function pullOf(pr: Json): PullUpdate {
   const url = str(pr.html_url)
   if (url?.startsWith('https://') && url.length <= 2000) update.url = url
   if (str(pr.updated_at) !== undefined) update.sourceUpdatedAt = str(pr.updated_at)
+  // GitHub sets merge_commit_sha on open pull requests too (a test merge); only a merged one's is the commit on base.
+  if (update.state === 'merged') {
+    const mergedAt = str(pr.merged_at)
+    if (mergedAt !== undefined && !Number.isNaN(Date.parse(mergedAt))) update.mergedAt = mergedAt
+    const sha = str(pr.merge_commit_sha)
+    if (sha !== undefined && /^[0-9a-f]{40}$/.test(sha)) update.mergeCommitSha = sha
+  }
   return update
 }
 

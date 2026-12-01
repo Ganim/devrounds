@@ -78,6 +78,10 @@ function bodyOf(kind: Kind, jobType: string, jt: CatalogJobTypeJson | undefined)
       return { kind, branches: {} }
     case 'pull_request':
       return { kind, provider: '', repo: '{{input.repo}}', number: '{{data.number}}' }
+    case 'measure':
+      return { kind }
+    case 'revert':
+      return { kind, flow: 'revert' }
     default:
       return { kind: 'finish' }
   }
@@ -252,6 +256,8 @@ const KIND_TONE: Record<string, Tone> = {
   job: 'info',
   cleanup: 'info',
   pull_request: 'info',
+  measure: 'info',
+  revert: 'info',
   wait: 'idle',
   park: 'warn',
   finish: 'ok',

@@ -343,17 +343,35 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
   await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(8, 'c8') })
   await loop().pullOnce()
   // Then, with every delivery lost: #7 merged, #8's CI failed.
-  s.host.open = [pullJson(8, 'c8')]
-  s.host.pulls[7] = pullJson(7, 'c7', { state: 'closed', merged: true, updated_at: '2026-11-28T11:00:00Z' })
+  // GitHub also gives an open pull request a (test) merge_commit_sha: only a merged one's is kept, for the correction
+  // loop's revert (flows/correction.ts).
+  s.host.open = [pullJson(8, 'c8', { merge_commit_sha: 'b'.repeat(40) })]
+  s.host.pulls[7] = pullJson(7, 'c7', {
+    state: 'closed',
+    merged: true,
+    merged_at: '2026-11-28T10:59:00Z',
+    merge_commit_sha: 'a'.repeat(40),
+    updated_at: '2026-11-28T11:00:00Z',
+  })
   s.host.suites.c8 = [{ id: 81, status: 'completed', conclusion: 'failure' }]
   await loop().reconcileOnce()
 
   const prs = await s.inTenant((trx) =>
-    trx.selectFrom('pull_requests').select(['number', 'state', 'ci']).orderBy('number').execute(),
+    trx
+      .selectFrom('pull_requests')
+      .select(['number', 'state', 'ci', 'merged_at', 'merge_commit_sha'])
+      .orderBy('number')
+      .execute(),
   )
   assert.deepEqual(prs, [
-    { number: 7, state: 'merged', ci: null },
-    { number: 8, state: 'open', ci: 'failure' },
+    {
+      number: 7,
+      state: 'merged',
+      ci: null,
+      merged_at: new Date('2026-11-28T10:59:00Z'),
+      merge_commit_sha: 'a'.repeat(40),
+    },
+    { number: 8, state: 'open', ci: 'failure', merged_at: null, merge_commit_sha: null },
   ])
   const fires = await s.inTenant((trx) => trx.selectFrom('trigger_fires').select(['outcome', 'subject']).execute())
   assert.deepEqual(fires, [{ outcome: 'started', subject: `github:${REPO}#8` }])

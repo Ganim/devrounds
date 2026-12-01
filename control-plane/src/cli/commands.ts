@@ -64,6 +64,8 @@ import {
   type GateJson,
   gateShow,
   improvementShow,
+  type MeasurementJson,
+  measurementShow,
   planShow,
   renderAgent,
   shellArg,
@@ -2362,6 +2364,20 @@ export const COMMANDS: Spec[] = [
         return { failures: [...refused, ...failures], body, next, exitCode }
       }
       return { failures, body, next: report.findings.length > 0 ? 'devrounds plan show' : 'devrounds indicators' }
+    },
+  },
+  {
+    path: ['report', 'measurement'],
+    usage:
+      'report measurement <task>   the correction loop on a finding: each measured change with its indicator ' +
+      'before and after the merge, the verdict and the revert task; not improved first',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const task = arg(inv, 0, '<task>')
+      const r = await api.get<{ measurements: MeasurementJson[] }>(path('findings', task, 'measurement'))
+      return measurementShow(task, r.measurements)
     },
   },
   {

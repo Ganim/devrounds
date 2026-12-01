@@ -66,6 +66,10 @@ export type PullUpdate = {
   suites?: { sha: string; results: Record<string, PullRequestCi | null>; replace?: boolean }
   // The host's own last-change time of the pull request; an older one never overwrites a newer state.
   sourceUpdatedAt?: string
+  // When it merged and its merge commit (40 hex), on a merged pull request: what the correction loop measures from
+  // and reverts (flows/correction.ts).
+  mergedAt?: string
+  mergeCommitSha?: string
 }
 
 /** What an installation of the code host's app looks like after this event. */

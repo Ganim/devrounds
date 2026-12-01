@@ -1,0 +1,58 @@
+# The revert of the correction loop (P4-T14; roadmap/fixtures/flows/revert.yaml): a merged fix whose indicator did not
+# go down by the threshold is reverted. The revert node of flows/correction.yaml opens the revert task (an F- task,
+# source key revert:<finding>:<repo>#<number>) and starts the revert flow on it with the merge commit DevRounds
+# recorded from the code host (40 hex, checked by the migration), so the commit that reaches the agent never comes
+# from another agent's report. The agent reverts it in a worktree, passes the gate and opens the pull request; a person
+# merges it or closes it (the measurement may be noise). Same variables and secret as devrounds-fix. Store it with
+#   devrounds jobtype set roadmap/fixtures/job-types/devrounds-revert.yaml
+key: devrounds-revert
+agent:
+  runtime: claude-code
+  model: sonnet
+  permission_mode: auto
+  prompt: |
+    You revert merge commit {{input.commit}} (pull request #{{input.number}}) for DevRounds task {{input.task}}.
+    It was the fix of finding {{input.finding}}, and DevRounds measured that it did not lower {{input.indicator}}
+    (`devrounds report measurement {{input.finding}}` shows the numbers).
+
+    1. Work in a worktree of your own, from the latest main:
+         git fetch origin main
+         git worktree add ../devrounds-worktrees/{{input.task}} -b revert/{{input.task}} origin/main
+    2. Revert the commit there: `git revert --no-edit -m 1 {{input.commit}}` for a merge commit (two parents),
+       `git revert --no-edit {{input.commit}}` for a squash or rebase merge (one parent). Resolve conflicts with
+       later commits so that only the change of #{{input.number}} goes away. Change nothing else.
+    3. Run the repo gate on the worktree until it passes:
+         devrounds gate run roadmap/fixtures/gates/devrounds.yaml --cwd <worktree> --wait
+    4. Amend the message so it ends with "({{input.task}})" (signed, never --no-gpg-sign), push the branch and open
+       the pull request with `gh pr create --base main`, its body naming {{input.finding}}, #{{input.number}} and the
+       measurement.
+    5. Report it: devrounds run result --json '{"label":"pr_opened","data":{"pr":<number>,"worktree":"<path>","branch":"revert/{{input.task}}"}}'
+       When the commit cannot be reverted cleanly without changing other work, report
+       {"label":"blocked","data":{"reason":"<why>"}} and open no pull request.
+  result:
+    kind: reported
+    done: [pr_opened]
+    park: [blocked]
+secrets:
+  - { name: github-user, as: GH_TOKEN }
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    HOME,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    CLAUDE_CONFIG_DIR,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+    SSH_AUTH_SOCK,
+  ]
+need_mb: 1500
+stall_s: 900
+timeout_s: 7200

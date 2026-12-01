@@ -370,6 +370,30 @@ devrounds jobtype set roadmap/fixtures/job-types/improvement-report.yaml
 devrounds schedule set improvement-report --job-type improvement-report --cwd <repo> --daily 06:00
 ```
 
+#### Correction loop
+
+A finding is corrected by flow `correction` (`roadmap/fixtures/flows/correction.yaml`): an agent (`devrounds-fix`)
+fixes it in a worktree and opens a pull request, which is linked to the F- task; a `measure` node rechecks every hour
+until the pull request merged and the window after the merge is complete, then compares the indicator with the 7
+days before the merge. The finding's source key is its indicator, so every key in the table above can be corrected
+(registry and rules in `control-plane/src/runs/measure.ts`; all are lower-is-better). The window is complete after 3
+local days or 20 samples; fewer than 3 samples on either side is `insufficient`. `improved` means at most 90 % of
+before (node field `threshold_pct`, default 10): the finding's open criteria are checked with the numbers as `note:`
+evidence and it is closed. `not_improved` leads to a `revert` node, which opens the revert task (F-, source key
+`revert:<finding>:<repo>#<number>`), records it on the measurement and starts flow `revert` on it with the merge
+commit the code host reported; an agent (`devrounds-revert`) reverts it and opens a pull request a person merges or
+closes. Each verdict (`finding_measured`) and revert (`finding_revert`) is a plan event of the finding.
+`devrounds report measurement <task>` (`GET /findings/:task/measurement`) prints each measured change, not improved
+first.
+
+```
+devrounds jobtype set roadmap/fixtures/job-types/devrounds-fix.yaml
+devrounds jobtype set roadmap/fixtures/job-types/devrounds-revert.yaml
+devrounds flow set roadmap/fixtures/flows/revert.yaml
+devrounds flow set roadmap/fixtures/flows/correction.yaml
+devrounds flow run correction --task F-NNNN --input repo=<owner/name> --input repo_path=<main checkout>
+```
+
 ## Integration hub
 
 Agent runs call tracker, code host and error monitoring tools over MCP through one hub per machine

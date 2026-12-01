@@ -48,6 +48,7 @@ import { flowCheckouts } from './0046_flow_checkouts.ts'
 import { notifications } from './0047_notifications.ts'
 import { artifacts } from './0048_artifacts.ts'
 import { triage } from './0049_triage.ts'
+import { measurements } from './0051_measurements.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -104,5 +105,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0047_notifications': notifications(options),
     '0048_artifacts': artifacts(options),
     '0049_triage': triage,
+    '0051_measurements': measurements,
   }
 }
