@@ -22,6 +22,9 @@ export type RunView = {
   // For a job type with an environment: the lane its executor read just before the run started; null otherwise, and
   // until the run starts.
   environment: RunEnvironment | null
+  // The terminal session (sessions/service.ts) this run is the current run of; the web view attaches to its terminal
+  // (GET /sessions/:id/pty). Null for a run that is no session's, or whose session went on in a resumed run.
+  terminalSession: string | null
   timeline: {
     queuedAt: Date
     offeredAt: Date | null
@@ -122,12 +125,13 @@ export async function loadRunView(trx: Trx, runId: string, projectKey?: string):
     .leftJoin('machines as m', 'm.id', 'r.machine_id')
     .leftJoin('tasks as t', 't.id', 'j.task_id')
     .selectAll('r')
-    .select([
+    .select((eb) => [
       'jt.key as job_type_key',
       'm.name as machine_name',
       'q.key as queue_key',
       't.key as task_key',
       'jt.agent as job_type_agent',
+      eb.selectFrom('sessions as s').select('s.id').whereRef('s.run_id', '=', 'r.id').as('terminal_session'),
     ])
     .where('r.id', '=', runId)
     .$if(projectId !== undefined, (query) => query.where('r.project_id', '=', projectId as string))
@@ -160,6 +164,7 @@ export async function loadRunView(trx: Trx, runId: string, projectKey?: string):
     task: row.task_key,
     cachedFrom: row.cached_from_run_id,
     environment: row.environment as RunEnvironment | null,
+    terminalSession: row.terminal_session,
     timeline: {
       queuedAt: row.queued_at,
       offeredAt: row.offered_at,

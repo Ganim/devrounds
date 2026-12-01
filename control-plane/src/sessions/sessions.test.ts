@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
+import { WebSocket } from 'ws'
 import { buildServer } from '../api/server.ts'
 import { createToken } from '../auth/tokens.ts'
 import { mintHubToken } from '../engines/hub/tokens.ts'
@@ -254,4 +255,107 @@ test('a running session with no hook since its run started shows stalled until o
   assert.equal(await show(), 'stalled')
   assert.equal((await call(runToken, 'POST', '/sessions/report', { event: 'start' })).body.state, 'working')
   assert.equal(await show(), 'working')
+})
+
+// The terminal WebSocket the web view attaches through (P5-T17, api/session-routes.ts): a member of the session's
+// tenant watches from the snapshot on, only a human types, and a member of another tenant gets DR201, as if the session
+// did not exist. Over a socket, since the auth and the close codes are the contract the page reads.
+test('a terminal attach relays to members of the tenant, takes input from a human only and is DR201 elsewhere', async () => {
+  const { open, running, humanToken, agentToken, machineId } = await setup()
+  const opened = await open(humanToken)
+  const runId = opened.body.run.id
+  await running(runId)
+  const sent: ControlPlaneMessage[] = []
+  // A connected machine that takes every message.
+  const gateway = new (class extends Sessions {
+    override send(_machine: string, message: ControlPlaneMessage) {
+      sent.push(message)
+      return true
+    }
+  })()
+  const ptyApp = buildServer({ db: t.db, logger: false, sessions: gateway })
+  // A real socket: the route's close handler (detach, audit) runs on the TCP close, which injectWS never delivers.
+  const base = (await ptyApp.listen({ port: 0, host: '127.0.0.1' })).replace('http', 'ws')
+  try {
+    const attach = (token: string) => {
+      const frames: (string | Buffer)[] = []
+      const waiting: (() => void)[] = []
+      const ws = new WebSocket(`${base}/api/projects/alpha/sessions/${opened.body.id}/pty?cols=100&rows=30`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+      const closed = new Promise((resolve) => ws.on('close', (code, reason) => resolve({ code, reason: `${reason}` })))
+      ws.on('message', (data: Buffer, binary) => {
+        frames.push(binary ? data : data.toString('utf8'))
+        for (const wake of waiting.splice(0)) wake()
+      })
+      const socket = new Promise<WebSocket>((resolve, reject) => {
+        ws.once('open', () => resolve(ws))
+        ws.once('error', reject)
+      })
+      const next = async () => {
+        while (frames.length === 0) await new Promise<void>((resolve) => waiting.push(resolve))
+        const frame = frames.shift() as string | Buffer
+        return typeof frame === 'string' ? JSON.parse(frame) : frame
+      }
+      return { socket, next, closed: () => closed }
+    }
+    // Bounded: the relay and the audit run after the frame that triggers them, on the server's own turn.
+    const eventually = async (check: () => boolean | Promise<boolean>) => {
+      for (let i = 0; i < 200 && !(await check()); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.ok(await check())
+    }
+
+    const human = attach(humanToken)
+    const humanSocket = await human.socket
+    assert.deepEqual(await human.next(), { type: 'attached', session: opened.body.id, run: runId, canWrite: true })
+    assert.deepEqual(sent, [{ type: 'PtyOpen', run: runId, cols: 100, rows: 30 }])
+    const data = Buffer.from('$ ready').toString('base64')
+    gateway.terminals.output(machineId, { type: 'PtyOutput', run: runId, offset: 0, data, snapshot: true })
+    assert.deepEqual(await human.next(), { type: 'reset' })
+    assert.equal(`${await human.next()}`, '$ ready')
+    humanSocket.send(Buffer.from('ls\r'))
+    humanSocket.send(JSON.stringify({ type: 'resize', cols: 90, rows: 20 }))
+    await eventually(() => sent.some((m) => m.type === 'PtyResize'))
+    assert.deepEqual(sent.slice(1), [
+      { type: 'PtyInput', run: runId, data: Buffer.from('ls\r').toString('base64') },
+      { type: 'PtyResize', run: runId, cols: 90, rows: 20 },
+    ])
+
+    // An agent member watches the same relay from what is kept, and its input is refused once and dropped.
+    const agent = attach(agentToken)
+    const agentSocket = await agent.socket
+    assert.equal((await agent.next()).canWrite, false)
+    assert.deepEqual(await agent.next(), { type: 'reset' })
+    assert.equal(`${await agent.next()}`, '$ ready')
+    agentSocket.send(Buffer.from('rm -rf\r'))
+    assert.deepEqual(await agent.next(), { type: 'error', code: 'DR456' })
+    agentSocket.close()
+
+    // A human of another tenant, with a project of the same key: not found, never refused.
+    const other = await t.newTenant()
+    const otherHuman: Ctx = { db: t.db, tenantId: other.tenantId, actor: { id: other.human.id, kind: 'human' } }
+    await createProject(otherHuman, { key: 'alpha', name: 'Alpha' })
+    const stranger = attach(await createToken(t.admin, other.tenantId, 'stranger', 'human'))
+    await stranger.socket
+    assert.deepEqual(await stranger.closed(), { code: 4201, reason: 'DR201' })
+
+    // The last viewer leaving closes the relay; the attach is audited with what it typed.
+    humanSocket.close()
+    await eventually(() => sent.some((m) => m.type === 'PtyClose'))
+    const audit = () =>
+      t.admin
+        .selectFrom('session_attaches')
+        .select(['can_write', 'input_bytes', 'resizes'])
+        .where('session_id', '=', opened.body.id)
+        .where('ended_at', 'is not', null)
+        .orderBy('can_write', 'desc')
+        .execute()
+    await eventually(async () => (await audit()).length === 2)
+    assert.deepEqual(await audit(), [
+      { can_write: true, input_bytes: '3', resizes: 1 },
+      { can_write: false, input_bytes: '0', resizes: 0 },
+    ])
+  } finally {
+    await ptyApp.close()
+  }
 })
