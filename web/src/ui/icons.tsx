@@ -319,6 +319,12 @@ const ICONS = {
       <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
     </>
   ),
+  terminal: (
+    <>
+      <path d="M12 19h8" />
+      <path d="m4 17 6-6-6-6" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>
 
 export type IconName = keyof typeof ICONS

@@ -160,7 +160,7 @@ function initials(name: string): string {
 
 function detailTitle(name: RouteName, params: Record<string, string>): string {
   if (name === 'run') return `Run ${shortId(params.id ?? '')}`
-  if (name === 'gate' || name === 'batch' || name === 'session')
+  if (name === 'gate' || name === 'batch' || name === 'session' || name === 'terminal')
     return `${ROUTES[name].title} ${shortId(params.id ?? '')}`
   return [ROUTES[name].title, ...Object.values(params)].join(' ')
 }

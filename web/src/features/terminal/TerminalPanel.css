@@ -1,0 +1,35 @@
+/* Layout of the terminal panel; the screen's colors are the --term-* tokens, read by TerminalScreen.tsx. */
+.term-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  min-height: 320px;
+}
+.term-panel__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.term-panel__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.term-panel__screen {
+  flex: 1;
+  min-height: 240px;
+  display: grid;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  /* Strong: in dark the console is about as dark as the panel around it. */
+  border: var(--hair) solid var(--border-strong);
+  background: var(--term-bg);
+}
+/* The host xterm measures to fit its rows and columns: it fills the padded box exactly. */
+.term-screen__xterm {
+  min-width: 0;
+  min-height: 0;
+  font-family: var(--font-mono);
+}

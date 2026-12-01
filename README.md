@@ -388,6 +388,11 @@ Any member watches. Instructions, answers, typing into the terminal and closing 
 parent session's run for a child session (DR456). Inside a session, `devrounds session open` opens a child within
 `terminal.children`.
 
+The web view attaches from any browser: a live session run's detail (`#/runs/<run>`) has a Terminal button that opens
+`#/terminal/<session>`, an xterm.js screen relayed by the control plane (`GET /sessions/:id/pty`, a WebSocket) from the
+run's pty-host, redacted with the run's secrets. A human member types and resizes; any other member watches read-only;
+Detach or leaving the panel closes the attach. A member of another tenant gets DR201.
+
 ```
 devrounds jobtype set roadmap/fixtures/job-types/terminal.yaml
 devrounds session open terminal --cwd <repo> --input prompt="<first prompt>" [--visible]

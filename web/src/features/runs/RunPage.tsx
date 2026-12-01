@@ -39,7 +39,23 @@ export function RunPage({ runId }: { runId: string }) {
                     <Mono>{r.id}</Mono>
                   </>
                 }
-                actions={<RunActions runId={r.id} ended={ENDED.includes(r.state)} />}
+                actions={
+                  <>
+                    {/* A terminal session's live run: its console opens in the terminal panel (P5-T17). */}
+                    {r.terminalSession && r.state === 'running' ? (
+                      <Button
+                        size="sm"
+                        icon="terminal"
+                        onClick={() => {
+                          location.hash = `#/terminal/${r.terminalSession}`
+                        }}
+                      >
+                        Terminal
+                      </Button>
+                    ) : null}
+                    <RunActions runId={r.id} ended={ENDED.includes(r.state)} />
+                  </>
+                }
               />
               {r.cachedFrom ? (
                 <Text muted>

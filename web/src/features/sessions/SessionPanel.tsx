@@ -111,6 +111,17 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
         meta={<Mono>{s.cwd}</Mono>}
       />
       <Toolbar label="Session actions">
+        {s.state !== 'ended' && s.state !== 'parked' ? (
+          <Button
+            size="sm"
+            icon="terminal"
+            onClick={() => {
+              location.hash = `#/terminal/${s.id}`
+            }}
+          >
+            Terminal
+          </Button>
+        ) : null}
         <Button
           size="sm"
           icon="layers"

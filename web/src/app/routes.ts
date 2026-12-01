@@ -20,6 +20,7 @@ export type RouteName =
   | 'run'
   | 'sessions'
   | 'session'
+  | 'terminal'
   | 'findings'
   | 'gates'
   | 'gate'
@@ -90,6 +91,8 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   // Terminal sessions (P5-T16): agents in hidden terminals, with the composer that steers them.
   sessions: { pattern: '/sessions', title: 'Sessions', nav: { label: 'Sessions', group: 'operate', phone: 'more' } },
   session: { pattern: '/sessions/:id', title: 'Session', master: 'sessions' },
+  // A terminal session's console, by session id (P5-T17), beside the sessions list.
+  terminal: { pattern: '/terminal/:id', title: 'Terminal', master: 'sessions' },
   // P5-T13 ops pages; on a phone they sit in "More".
   gates: { pattern: '/gates', title: 'Gates', nav: { label: 'Gates', group: 'operate', phone: 'more' } },
   gate: { pattern: '/gates/:id', title: 'Gate', master: 'gates' },

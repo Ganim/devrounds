@@ -157,6 +157,8 @@ export const endpoints = {
   runLogs: get<LogPageJson>('/runs/:id/logs'),
   // Server-Sent Events, read by data/live.ts with an EventSource, never fetched as JSON.
   live: get<never>('/live'),
+  // A session's terminal (api/session-routes.ts, P4-T08 relay): a WebSocket opened by data/terminal.ts.
+  sessionPty: get<never>('/sessions/:id/pty'),
   pref: get<PrefJson>('/prefs/:name'),
   setPref: put<PrefJson>('/prefs/:name'),
   // `devrounds run start`: the environments panel starts a job type pinned to a worktree's machine and cwd (P5-T20).

@@ -188,4 +188,10 @@
 [data-theme] {
   --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
   --accent-glow: 0 6px 18px color-mix(in srgb, var(--accent) 35%, transparent);
+  /* A session's terminal (features/terminal): dark in both themes like the log, since agent TUIs pick their colors
+     for a dark console. xterm.js reads these as plain colors, so no color-mix() here. */
+  --term-bg: var(--log-bg);
+  --term-text: var(--log-text);
+  --term-cursor: var(--log-text);
+  --term-selection: var(--white-a14);
 }

@@ -37,9 +37,10 @@ import { SchedulesPage } from '../features/schedules/SchedulesPage.tsx'
 import { SessionPanel } from '../features/sessions/SessionPanel.tsx'
 import { SessionsPage } from '../features/sessions/SessionsPage.tsx'
 import { SystemPage } from '../features/system/SystemPage.tsx'
+import { TerminalPanel } from '../features/terminal/TerminalPanel.tsx'
 import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
-import { matchRoute, type Route, type RouteName } from './routes.ts'
+import { hrefOf, matchRoute, type Route, type RouteName } from './routes.ts'
 import { Shell } from './Shell.tsx'
 import { useTheme } from './theme.ts'
 import { publishViewport } from './viewport.ts'
@@ -76,8 +77,16 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   jobs: () => <JobsPage />,
   runs: ({ query }) => <RunsPage filters={query} />,
   run: ({ params }) => <RunPage runId={params.id} />,
-  sessions: () => <SessionsPage selected={selectedId('session')} />,
+  sessions: () => <SessionsPage selected={selectedId('session') ?? selectedId('terminal')} />,
   session: ({ params }) => <SessionPanel sessionId={params.id} />,
+  terminal: ({ params }) => (
+    <TerminalPanel
+      sessionId={params.id}
+      onDetach={() => {
+        location.hash = hrefOf('session', { id: params.id })
+      }}
+    />
+  ),
   findings: (_, plan) => <FindingsPage plan={plan} />,
   // A list beside its open detail gets the route of the list only; the selected id comes from the hash.
   gates: ({ query }) => <GatesPage filters={query} selected={selectedId('gate')} />,
