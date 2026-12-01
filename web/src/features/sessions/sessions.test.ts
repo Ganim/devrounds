@@ -46,7 +46,15 @@ test('children sit under their parent; a child whose parent is filtered out stan
 })
 
 test('the model shown is the last one asked for, else the job type default', () => {
-  const jobType = { key: 'pair', runtime: 'x', model: 'base', commands: [], models: [], modelCommand: 'model' }
+  const jobType = {
+    key: 'pair',
+    runtime: 'x',
+    model: 'base',
+    inputs: [],
+    commands: [],
+    models: [],
+    modelCommand: 'model',
+  }
   const detail = (bodies: string[]) =>
     ({ instructions: bodies.map((body) => ({ body })) }) as unknown as Parameters<typeof currentModel>[0]
   assert.equal(currentModel(detail(['hello']), jobType), 'base')

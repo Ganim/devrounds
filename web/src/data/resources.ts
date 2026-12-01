@@ -185,7 +185,14 @@ const sessionKeys = () => [projectKeyOf('sessions'), projectKeyOf('sessionDetail
  * instruction queued right after it opens (the model picker's `/model <id>`: a session cannot open on another model
  * than its job type's, so the switch runs once the first turn ends).
  */
-export type OpenSessionInput = { jobType: string; cwd: string; machine?: string; task?: string; afterOpen?: string }
+export type OpenSessionInput = {
+  jobType: string
+  cwd: string
+  input?: Record<string, string>
+  machine?: string
+  task?: string
+  afterOpen?: string
+}
 
 export function useOpenSession() {
   const action = useWrite<OpenSessionInput, SessionJson, never>({

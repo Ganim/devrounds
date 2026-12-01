@@ -17,6 +17,16 @@ export function badPlaceholder(template: string): string | null {
   return null
 }
 
+/** The `{{input.<key>}}` keys `template` reads, once each in order: what a launcher must ask for before it enqueues. */
+export function promptInputs(template: string): string[] {
+  const keys = new Set<string>()
+  for (const match of template.matchAll(PLACEHOLDER)) {
+    const input = INPUT.exec(match[1])
+    if (input) keys.add(input[1])
+  }
+  return [...keys]
+}
+
 /**
  * `template` with every placeholder filled from `values`; DR101 at `path` for a value the job lacks or a prompt past
  * PROMPT_MAX. Enqueue renders it once to refuse such a job before it queues; dispatch renders it again for the Offer.

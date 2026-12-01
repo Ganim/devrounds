@@ -1,6 +1,7 @@
 import { sql } from 'kysely'
 import type { RunState, SessionMode, SessionState } from '../db/schema.ts'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
+import { promptInputs } from '../engines/agent-runtime/prompt.ts'
 import type { RunCaller } from '../engines/hub/tokens.ts'
 import { findAgentRuntime } from '../engines/registry.ts'
 import { fail } from '../errors/error.ts'
@@ -503,6 +504,8 @@ export function sessionJobTypes(ctx: TenantCtx, projectKey: string) {
         key: row.key,
         runtime: agent?.runtime ?? null,
         model: agent?.model ?? null,
+        // The launch dialog asks for these; without them enqueue refuses the session (DR101 at /input).
+        inputs: agent ? promptInputs(agent.prompt) : [],
         commands: catalog?.commands ?? [],
         models: catalog?.models ?? [],
         modelCommand: catalog?.modelCommand ?? null,

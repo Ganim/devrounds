@@ -1,6 +1,18 @@
 import { useState } from 'react'
 import { useMachines, useOpenSession, useSessionJobTypes } from '../../data/resources.ts'
-import { Button, Dialog, ErrorBox, Field, Input, Mono, Select, Stack, Text, useToast } from '../../ui/index.ts'
+import {
+  Button,
+  Dialog,
+  ErrorBox,
+  Field,
+  Input,
+  Mono,
+  Select,
+  Stack,
+  Text,
+  Textarea,
+  useToast,
+} from '../../ui/index.ts'
 import { ModelDialog } from './ModelDialog.tsx'
 import { modelInstruction } from './sessions.ts'
 
@@ -21,7 +33,11 @@ export function OpenSessionDialog({ open, onClose }: { open: boolean; onClose: (
   const [task, setTask] = useState('')
   const [model, setModel] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
+  // Values for the {{input.<key>}} placeholders of the job type's prompt; `prompt` is the session's first instruction.
+  const [inputs, setInputs] = useState<Record<string, string>>({})
   const jobType = types.find((t) => t.key === jobTypeKey) ?? types[0]
+  const inputKeys = jobType?.inputs ?? []
+  const inputsMissing = inputKeys.some((key) => (inputs[key] ?? '').trim() === '')
   const chosen = model ?? jobType?.model ?? null
   const switchTo = model !== null && model !== jobType?.model ? modelInstruction(jobType, model) : null
 
@@ -35,6 +51,9 @@ export function OpenSessionDialog({ open, onClose }: { open: boolean; onClose: (
       const opened = await opener.open({
         jobType: jobType.key,
         cwd: cwd.trim(),
+        ...(inputKeys.length > 0
+          ? { input: Object.fromEntries(inputKeys.map((key) => [key, inputs[key] ?? ''])) }
+          : {}),
         ...(machine ? { machine } : {}),
         ...(task.trim() ? { task: task.trim() } : {}),
         ...(switchTo ? { afterOpen: switchTo } : {}),
@@ -61,7 +80,7 @@ export function OpenSessionDialog({ open, onClose }: { open: boolean; onClose: (
             <Button
               variant="primary"
               icon="square-terminal"
-              disabled={!jobType || cwd.trim() === '' || opener.pending}
+              disabled={!jobType || cwd.trim() === '' || inputsMissing || opener.pending}
               onClick={submit}
             >
               Open
@@ -102,6 +121,23 @@ export function OpenSessionDialog({ open, onClose }: { open: boolean; onClose: (
                 />
               )}
             </Field>
+            {inputKeys.map((key) => (
+              <Field
+                key={key}
+                label={key === 'prompt' ? 'First instruction' : key}
+                hint={key === 'prompt' ? 'What the agent starts on.' : `The prompt reads {{input.${key}}}.`}
+              >
+                {({ id, describedBy }) => (
+                  <Textarea
+                    id={id}
+                    aria-describedby={describedBy}
+                    rows={key === 'prompt' ? 3 : 1}
+                    value={inputs[key] ?? ''}
+                    onChange={(event) => setInputs((current) => ({ ...current, [key]: event.target.value }))}
+                  />
+                )}
+              </Field>
+            ))}
             <Field label="Machine">
               {({ id }) => (
                 <Select
