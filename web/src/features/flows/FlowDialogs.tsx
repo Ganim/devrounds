@@ -170,7 +170,7 @@ export function PlanReport({ plan, stale }: { plan: FlowPlanJson | null; stale: 
         </Banner>
       ) : null}
       {plan.warnings.map((w) => (
-        <Banner key={w.path} tone="warn">
+        <Banner key={`${w.path} ${w.reason}`} tone="warn">
           <Mono>{w.path}</Mono> {w.reason}
         </Banner>
       ))}

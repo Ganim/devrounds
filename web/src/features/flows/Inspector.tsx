@@ -42,7 +42,13 @@ export function Inspector(props: Props) {
   const edge = selected?.kind === 'edge' ? findEdge(doc, selected.id) : undefined
   return (
     <Stack gap="md">
-      <PlanState plan={props.plan} stale={props.planStale} onSelect={props.onSelect} doc={doc} />
+      <PlanState
+        plan={props.plan}
+        stale={props.planStale}
+        onSelect={props.onSelect}
+        doc={doc}
+        listWarnings={selected === null || selected === undefined}
+      />
       {node && selected ? (
         <NodePanel key={selected.id} id={selected.id} node={node} {...props} />
       ) : edge ? (
@@ -80,10 +86,12 @@ function PlanState({
   stale,
   doc,
   onSelect,
+  listWarnings,
 }: {
   plan: FlowPlanJson | null
   stale: boolean
   doc: Doc
+  listWarnings: boolean
   onSelect: (selection: EditorSelection) => void
 }) {
   if (!plan) return <Text muted>Checking…</Text>
@@ -103,16 +111,19 @@ function PlanState({
       )}
       {plan.warnings.length > 0 ? (
         <Text small muted>
-          {plan.warnings.length} warning{plan.warnings.length === 1 ? '' : 's'}: apply still stores the flow, but a run
-          would park at each.
+          {plan.warnings.length} warning{plan.warnings.length === 1 ? '' : 's'}: apply still stores the flow; each says
+          what a run would do there.
         </Text>
       ) : null}
-      {plan.warnings.map((w) => (
-        <Banner key={`${w.path} ${w.reason}`} tone="warn">
-          <Mono>{w.path}</Mono> {w.reason}
-          <ShowButton path={w.path} doc={doc} onSelect={onSelect} />
-        </Banner>
-      ))}
+      {/* With a selection the panel below lists that node's own warnings; all of them here would push it off screen. */}
+      {listWarnings
+        ? plan.warnings.map((w) => (
+            <Banner key={`${w.path} ${w.reason}`} tone="warn">
+              <Mono>{w.path}</Mono> {w.reason}
+              <ShowButton path={w.path} doc={doc} onSelect={onSelect} />
+            </Banner>
+          ))
+        : null}
       {stale ? (
         <Text small muted>
           Checking the latest edit…
