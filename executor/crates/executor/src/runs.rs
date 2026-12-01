@@ -1035,6 +1035,13 @@ async fn follow(
             biased;
             report = unit.wait_report() => break (FinishReason::Exited, report),
             () = &mut timeout => {
+                // A leader that exited before the timer, its report still
+                // waiting for members outliving it (up to the exit grace) or
+                // for a supervisor starved by load, ended in time: its exit
+                // is the outcome, not a timeout with exit code 0 (P4-T26).
+                if unit.leader_exited() {
+                    break (FinishReason::Exited, unit.wait_report().await);
+                }
                 break (FinishReason::Timeout, unit.stop_with_report(StopPolicy::default()).await);
             }
             () = stop_asked(&mut stopped) => {

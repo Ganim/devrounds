@@ -92,7 +92,8 @@ executor\target\release\devrounds-executor service install          # scheduled 
 `service install` needs a paired home (`~/.devrounds/executor`, or `DEVROUNDS_EXECUTOR_HOME` set as a user variable so
 the task sees it). It copies the binary to `<home>\bin`, so later builds neither fail on a locked file nor change the
 running service; run it again to install a new build. The task starts `supervise` under a hidden console at logon (and
-every 5 minutes if it is gone); `supervise` keeps `run` going with the control plane's restart backoff (1 s doubling to
+every 5 minutes if it is gone), at normal priority like both scheduled tasks (a task defaults to below normal, and under
+load the executor then saw a run exit minutes late); `supervise` keeps `run` going with the control plane's restart backoff (1 s doubling to
 30 s, reset after 5 min up) and writes `<home>\logs\executor-YYYY-MM-DD.log` (UTC days, rolling to `.1`, `.2`, ...
 past 10 MB, 14 days kept). One `supervise` runs per home; a second one exits at once. `run` exits when its supervisor
 does; runs keep going and the next `run` reports them as orphans. `service uninstall` stops and removes the task and the

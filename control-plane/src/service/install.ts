@@ -65,8 +65,10 @@ export function registerScript(t: ServiceTarget): string {
       `-WorkingDirectory ${ps(t.workdir)}`,
     `$logon = New-ScheduledTaskTrigger -AtLogOn -User ${user}`,
     '$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)',
+    // -Priority 4 is the normal priority class. A task's default, 7, is below normal: under a load at normal priority
+    // serve's loops and run ingestion got a few slices a second and recorded a finished run minutes late (P4-T26).
     '$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) ' +
-      '-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable',
+      '-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -Priority 4',
     `$principal = New-ScheduledTaskPrincipal -UserId ${user} -LogonType Interactive -RunLevel Limited`,
     `Register-ScheduledTask -TaskName ${ps(TASK_NAME)} -Action $action -Trigger $logon,$repeat ` +
       '-Settings $settings -Principal $principal -Force | Out-Null',

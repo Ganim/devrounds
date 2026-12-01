@@ -739,6 +739,15 @@ impl WindowsUnit {
         self.inner.exit.borrow().clone()
     }
 
+    /// Whether the leader has exited on its own, read on its own handle, so
+    /// true before [`WindowsUnit::wait_report`] resolves: the report waits for
+    /// the members outliving the leader and the sweep, and for a supervisor
+    /// that load keeps from running.
+    pub fn leader_exited(&self) -> bool {
+        !self.inner.terminated.load(Ordering::Acquire)
+            && matches!(self.inner.leader.exit_code(), Ok(Some(_)))
+    }
+
     /// Waits for the leader's exit, the grace for members outliving it and
     /// the final sweep.
     pub async fn wait_report(&self) -> Result<ExitReport, Error> {

@@ -397,6 +397,36 @@ async fn timeout_stops_the_tree_and_reports_timeout() {
     .expect("bounded");
 }
 
+/// P4-T26: the leader exits before the timer and its report is not out yet
+/// when the timer fires, here held by a child inside the exit grace, as load
+/// held it in the gate run that read "timeout, exit code 0".
+#[tokio::test]
+async fn a_leader_that_exited_before_the_timeout_is_not_a_timeout() {
+    let program = fixture();
+    tokio::time::timeout(LIMIT, async {
+        let h = harness(AdmissionConfig::default()).await;
+        // The leader exits at once; its child runs 8 s, past the 2 s timeout
+        // and within the 10 s exit grace.
+        h.runs.handle(offer(
+            "run-late",
+            program,
+            &["--children", "1", "--run-ms", "0", "--linger-ms", "8000"],
+            h.home.path(),
+            2,
+        ));
+        let events = until_finished(&h.store, "run-late").await;
+        let RunEvent::RunFinished {
+            reason, exit_code, ..
+        } = finished(&events)
+        else {
+            unreachable!()
+        };
+        assert_eq!((reason, exit_code), (FinishReason::Exited, Some(0)));
+    })
+    .await
+    .expect("bounded");
+}
+
 #[tokio::test]
 async fn silence_past_stall_s_stops_the_run_as_stalled() {
     let program = fixture();

@@ -153,8 +153,13 @@ pub fn register_script(target: &ServiceTarget) -> String {
         format!("$logon = New-ScheduledTaskTrigger -AtLogOn -User {user}"),
         "$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)"
             .to_owned(),
+        // -Priority 4 is the normal priority class, which runs inherit. A
+        // task's default, 7, is below normal: under a load at normal priority
+        // the executor's threads got a few slices a second, so a run's exit
+        // was seen and recorded minutes late, and the run itself crawled
+        // (P4-T26).
         "$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) \
-         -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable"
+         -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -Priority 4"
             .to_owned(),
         format!(
             "$principal = New-ScheduledTaskPrincipal -UserId {user} -LogonType Interactive -RunLevel Limited"
@@ -440,6 +445,7 @@ mod tests {
             "-RepetitionInterval (New-TimeSpan -Minutes 5)",
             "-MultipleInstances IgnoreNew",
             "-ExecutionTimeLimit ([TimeSpan]::Zero)",
+            "-StartWhenAvailable -Priority 4",
             "-LogonType Interactive -RunLevel Limited",
             "Register-ScheduledTask -TaskName 'DevRoundsExecutor'",
             "Start-ScheduledTask -TaskName 'DevRoundsExecutor'",
