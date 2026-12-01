@@ -37,6 +37,10 @@ export function ReviewRequest({ pr }: { pr: PullRequestJson }) {
 
   const posts = requests.data?.posts ?? []
   const current = posts.find((p) => p.current)
+  // Names come from the chat list the Messages screen and the dialog already poll (one shared cached query), so the
+  // section never adds a chat call of its own per render. Read only when there is an id to name and chat is ready.
+  const named = useConversations(messaging.data?.ready === true && (target.value !== null || posts.length > 0))
+  const labels = new Map((named.data?.conversations ?? []).map((c) => [c.id, c.label]))
   const why =
     pr.state !== 'open'
       ? `It is ${pr.state}.`
@@ -67,7 +71,7 @@ export function ReviewRequest({ pr }: { pr: PullRequestJson }) {
       meta={
         target.value ? (
           <>
-            Posts RFR to <Mono>{target.value.conversation}</Mono> as you, once per head.
+            Posts RFR to <Conversation id={target.value.conversation} labels={labels} /> as you, once per head.
           </>
         ) : (
           'Posts RFR to a chat conversation as you, once per head.'
@@ -113,7 +117,7 @@ export function ReviewRequest({ pr }: { pr: PullRequestJson }) {
         ) : (
           posts.map((p) => (
             <Text key={`${p.headSha}-${p.postedAt}`} small muted={!p.current}>
-              <Mono>{p.headSha.slice(0, 7)}</Mono> to <Mono>{p.conversation}</Mono>{' '}
+              <Mono>{p.headSha.slice(0, 7)}</Mono> to <Conversation id={p.conversation} labels={labels} />{' '}
               {p.postedAt ? <Time at={p.postedAt} /> : null}
               {p.url && safeHostLink(p.url) ? (
                 <>
@@ -141,6 +145,12 @@ export function ReviewRequest({ pr }: { pr: PullRequestJson }) {
       ) : null}
     </Section>
   )
+}
+
+/** A chat conversation by its name (), or its id until the list answers or when it is not listed. */
+function Conversation({ id, labels }: { id: string; labels: Map<string, string> }) {
+  const label = labels.get(id)
+  return label ? <strong title={id}>{label}</strong> : <Mono>{id}</Mono>
 }
 
 function TargetDialog({
