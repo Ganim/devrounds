@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -79,8 +79,15 @@ after(async () => {
 })
 
 // A tenant with project `alpha`, the fake S3 configured with its keys in the vault, a hub run and an agent run of job
-// type `work` on one machine, and the hub process holding the hub run's token.
-async function setup(workHub = 'hub: { families: [artifact], max_risk: write-internal }') {
+// type `work` on one machine working in its own directory, and the hub process holding the hub run's token. `work` may
+// publish unlisted artifacts unless `workHub` says otherwise. `.devrounds` inside the workspace stands for the
+// DevRounds home the hub must never read from.
+async function setup(
+  workHub = 'hub: { families: [artifact], max_risk: write-internal, allow_publish: [artifact_put] }',
+) {
+  const workspace = await mkdtemp(join(files, 'ws-'))
+  const home = join(workspace, '.devrounds')
+  await mkdir(home)
   const tenant = await t.newTenant()
   const human: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
   await createProject(human, { key: 'alpha', name: 'Alpha' })
@@ -107,7 +114,7 @@ async function setup(workHub = 'hub: { families: [artifact], max_risk: write-int
     '::1',
   )
   const start = async (key: string) => {
-    const run = await enqueueRun(human, { projectKey: 'alpha', jobTypeKey: key, cwd: 'C:\\work' })
+    const run = await enqueueRun(human, { projectKey: 'alpha', jobTypeKey: key, cwd: workspace })
     await t.admin
       .updateTable('runs')
       .set({ state: 'running', machine_id: machineId })
@@ -121,7 +128,7 @@ async function setup(workHub = 'hub: { families: [artifact], max_risk: write-int
   }
   const hubRun = await start('hub')
   const work = await start('work')
-  const hub = createHubServer({ controlPlane, token: hubRun.token })
+  const hub = createHubServer({ controlPlane, token: hubRun.token, artifactDirs: [], deniedDirs: [home] })
   const hubUrl = await listen(hub)
   after(() => hub.close())
   let id = 0
@@ -133,15 +140,17 @@ async function setup(workHub = 'hub: { families: [artifact], max_risk: write-int
     })
     return (await res.json()) as { result?: Record<string, unknown> }
   }
-  // Writes `bytes` to a file on "the machine" and uploads it with artifact_put.
-  const put = async (name: string, args: Record<string, unknown>, bytes: Buffer = PNG) => {
-    const path = join(files, `${randomBytes(6).toString('hex')}-${name}`)
-    await writeFile(path, bytes)
-    const answer = (await rpc('tools/call', { name: 'artifact_put', arguments: { path, name, ...args } })).result as {
+  // Uploads the file at `path` with artifact_put.
+  const putAt = async (path: string, args: Record<string, unknown>) =>
+    (await rpc('tools/call', { name: 'artifact_put', arguments: { path, ...args } })).result as {
       isError: boolean
       structuredContent: Record<string, unknown>
     }
-    return answer
+  // Writes `bytes` to a file in the run's workspace and uploads it.
+  const put = async (name: string, args: Record<string, unknown>, bytes: Buffer = PNG) => {
+    const path = join(workspace, `${randomBytes(6).toString('hex')}-${name}`)
+    await writeFile(path, bytes)
+    return putAt(path, { name, ...args })
   }
   const rows = () =>
     t.admin.selectFrom('artifacts').selectAll().where('tenant_id', '=', tenant.tenantId).orderBy('created_at').execute()
@@ -152,7 +161,12 @@ async function setup(workHub = 'hub: { families: [artifact], max_risk: write-int
       url: `/api/projects/alpha/artifacts/${artifactId}`,
       headers: { authorization: `Bearer ${bearer}` },
     })
-  return { tenant, work, rpc, put, rows, read, token }
+  return { tenant, work, workspace, home, rpc, put, putAt, rows, read, token }
+}
+
+const toolSchema = async (rpc: Awaited<ReturnType<typeof setup>>['rpc']) => {
+  const tools = (await rpc('tools/list', {})).result?.tools as { name: string; inputSchema: { properties: object } }[]
+  return tools.find((tool) => tool.name === 'artifact_put')
 }
 
 test('HAR and traces are always private: the tool refuses them unlisted, and so does the table', async () => {
@@ -278,4 +292,96 @@ test("an upload needs the run's live tokens and a job type that lists the artifa
   await t.admin.updateTable('runs').set({ state: 'finished' }).where('id', '=', work.runId).execute()
   assert.equal((await put('shot.png', { kind: 'screenshot' })).structuredContent.code, 'DR454')
   assert.deepEqual(await rows(), [])
+})
+
+test("the hub reads only the run's own files: not outside its workspace, not through a junction, not DevRounds' home", async () => {
+  const { workspace, home, put, putAt, rows } = await setup()
+  const outside = await mkdtemp(join(files, 'out-'))
+  await writeFile(join(outside, 'secret.png'), PNG)
+  await writeFile(join(home, 'config.png'), PNG)
+  // A junction needs no privilege on Windows; on POSIX the type is ignored and it is a directory symlink.
+  await symlink(outside, join(workspace, 'link'), 'junction')
+  const refusals = [
+    [join(outside, 'secret.png'), /outside the run's working directory/],
+    [join(workspace, 'link', 'secret.png'), /outside the run's working directory/],
+    [join(home, 'config.png'), /DevRounds' own directory/],
+    ['secret.png', /absolute path/],
+    [join(workspace, 'missing.png'), /cannot be read/],
+  ] as const
+  for (const [path, reason] of refusals) {
+    const refused = await putAt(path, { kind: 'screenshot', visibility: 'unlisted' })
+    assert.equal(refused.structuredContent.code, 'DR101', path)
+    assert.match(String((refused.structuredContent.data as { reason: string }).reason), reason, path)
+  }
+  assert.deepEqual(await rows(), [])
+  assert.equal((await put('inside.png', { kind: 'screenshot' })).isError, false)
+})
+
+test('only bytes that are an image can be unlisted, and the stored type comes from the bytes, not the name', async () => {
+  const { put, rows, read } = await setup()
+  const page = Buffer.from('<html><script>fetch("/api/secrets")</script></html>')
+  // A page named as a picture is no screenshot.
+  assert.equal(
+    (await put('page.png', { kind: 'screenshot', visibility: 'unlisted' }, page)).structuredContent.code,
+    'DR101',
+  )
+  // A text diff can quote a secret from the change: private only.
+  const text = await put('change.diff', { kind: 'diff', visibility: 'unlisted' }, Buffer.from('+password=hunter2\n'))
+  assert.equal(text.structuredContent.code, 'DR106', JSON.stringify(text))
+  assert.equal(seen.filter((s) => /page\.png|change\.diff/.test(s.path)).length, 0)
+  // An image diff may be unlisted, whatever its name says.
+  assert.equal((await put('visual.diff', { kind: 'diff', visibility: 'unlisted' })).isError, false)
+  // Private, a page named .png is kept as a download.
+  assert.equal((await put('fake.png', { kind: 'file' }, page)).isError, false)
+  const [imageDiff, fake] = await rows()
+  assert.equal(imageDiff?.content_type, 'image/png')
+  assert.equal(fake?.content_type, 'application/octet-stream')
+  const served = await read(fake?.id ?? '')
+  assert.match(String(served.headers['content-disposition']), /^attachment/)
+  // Defense in depth: the table holds no unlisted artifact that is not an image.
+  await assert.rejects(
+    t.admin
+      .updateTable('artifacts')
+      .set({ content_type: 'text/plain' })
+      .where('id', '=', imageDiff?.id ?? '')
+      .execute(),
+    /violates check constraint/,
+  )
+})
+
+test('an unlisted upload publishes: it needs hub.allow_publish, and tools/list offers it only then', async () => {
+  const internal = await setup('hub: { families: [artifact], max_risk: write-internal }')
+  const shown = await toolSchema(internal.rpc)
+  assert.ok(shown && !('visibility' in shown.inputSchema.properties), JSON.stringify(shown))
+  const refused = await internal.put('shot.png', { kind: 'screenshot', visibility: 'unlisted' })
+  assert.equal(refused.structuredContent.code, 'DR455', JSON.stringify(refused))
+  assert.equal((await internal.put('shot.png', { kind: 'screenshot' })).isError, false)
+  const audit = (tenantId: string) =>
+    t.admin
+      .selectFrom('hub_calls')
+      .select(['risk', 'outcome'])
+      .where('tenant_id', '=', tenantId)
+      .where('tool', '=', 'artifact_put')
+      .orderBy('at')
+      .execute()
+  assert.deepEqual(
+    (await audit(internal.tenant.tenantId)).map((row) => [row.risk, row.outcome]),
+    [
+      ['publish-external', 'refused'],
+      ['write-internal', 'ok'],
+    ],
+  )
+  assert.deepEqual(
+    (await internal.rows()).map((row) => row.visibility),
+    ['private'],
+  )
+
+  const publishing = await setup()
+  const offered = await toolSchema(publishing.rpc)
+  assert.ok(offered && 'visibility' in offered.inputSchema.properties)
+  assert.equal((await publishing.put('shot.png', { kind: 'screenshot', visibility: 'unlisted' })).isError, false)
+  assert.deepEqual(
+    (await audit(publishing.tenant.tenantId)).map((row) => [row.risk, row.outcome]),
+    [['publish-external', 'ok']],
+  )
 })

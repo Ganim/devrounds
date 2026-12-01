@@ -1,14 +1,14 @@
-import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { basename, isAbsolute } from 'node:path'
+import { basename } from 'node:path'
 import { Value } from '@sinclair/typebox/value'
 import pkg from '../../package.json' with { type: 'json' }
 import { RUN_TOKEN_HEADER } from '../api/hub-routes.ts'
 import { bearer } from '../auth/tokens.ts'
 import type { ListedTool } from '../engines/hub/calls.ts'
-import { ARTIFACT_TOOL, type ArtifactPutArgs, ArtifactPutInput, MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
+import { ARTIFACT_TOOL, type ArtifactPutArgs, ArtifactPutInput } from '../engines/storage/tool.ts'
 import { ERROR_CODES, type ErrorCode } from '../errors/codes.ts'
 import { DevRoundsError, explain } from '../errors/error.ts'
+import { ARTIFACT_DIR, deniedDirs, readArtifactFile } from './artifact-path.ts'
 
 // The machine's hub process (P4 design §2.B 9-11): an MCP server on 127.0.0.1 speaking streamable HTTP with JSON
 // answers only (no SSE: no tool streams yet). A run's agent runtime reaches it with `Authorization: Bearer <run hub
@@ -36,6 +36,10 @@ export type HubServerOptions = {
   machineTools?: MachineTools
   // How long one forwarded request may take; a provider call is capped at 30 s per request on the other side.
   timeoutMs?: number
+  // artifact_put reads only under the run's working directory and these (ARTIFACT_DIR by default), never under the
+  // denied ones (artifact-path.ts deniedDirs by default); tests pass their own.
+  artifactDirs?: string[]
+  deniedDirs?: string[]
 }
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -93,6 +97,8 @@ const knownCode = (code: unknown): code is ErrorCode =>
 export function createHubServer(opts: HubServerOptions): Server {
   const base = opts.controlPlane.replace(/\/+$/, '')
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const artifactDirs = opts.artifactDirs ?? [ARTIFACT_DIR]
+  const denied = opts.deniedDirs ?? deniedDirs()
 
   // One request to the control plane's hub routes. A DevRounds error answer comes back as CallFailure; a transport
   // failure is DR558.
@@ -148,25 +154,22 @@ export function createHubServer(opts: HubServerOptions): Server {
     return { ok: false, failure: failureOf(new DevRoundsError(parsed.code, data)) }
   }
 
-  // artifact_put (engines/storage/tool.ts), the one machine tool this process serves: it reads the file the run names
-  // and sends the bytes with both tokens. The control plane checks the tokens and the job type's policy, applies the
-  // visibility rules, stores the bytes and audits the call; no storage credential is ever here.
+  // artifact_put (engines/storage/tool.ts), the one machine tool this process serves: it reads the file the run names,
+  // only inside the run's working directory (artifact-path.ts), and sends the bytes with both tokens. The control
+  // plane checks the tokens and the job type's policy, applies the visibility rules, stores the bytes and audits the
+  // call; no storage credential is ever here.
   async function putArtifact(runToken: string, input: Record<string, unknown>): Promise<unknown> {
     const wrong = Value.Errors(ArtifactPutInput, input).First()
     if (wrong)
       return toolError(failureOf(new DevRoundsError('DR101', { path: `/args${wrong.path}`, reason: wrong.message })))
     const args = input as ArtifactPutArgs
-    const bad = (reason: string) => toolError(failureOf(new DevRoundsError('DR101', { path: '/args/path', reason })))
-    if (!isAbsolute(args.path)) return bad('must be an absolute path on this machine')
-    let bytes: Buffer
-    try {
-      const info = await stat(args.path)
-      if (!info.isFile()) return bad('is not a file')
-      if (info.size > MAX_ARTIFACT_BYTES) return bad(`is larger than ${MAX_ARTIFACT_BYTES} bytes`)
-      bytes = await readFile(args.path)
-    } catch (err) {
-      return bad(`cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'})`)
-    }
+    // Asked first: a caller the control plane refuses (DR454) learns nothing about the machine's files.
+    const workspace = await send(runToken, '/api/artifacts/workspace')
+    if (!workspace.ok) return toolError(workspace.failure)
+    const { cwd } = workspace.value as { cwd: string }
+    const read = await readArtifactFile(args.path, [cwd, ...artifactDirs], denied)
+    if (!read.ok) return toolError(failureOf(new DevRoundsError('DR101', { path: '/args/path', reason: read.reason })))
+    const { bytes } = read
     const query = new URLSearchParams({ kind: args.kind, name: args.name ?? basename(args.path) })
     if (args.visibility) query.set('visibility', args.visibility)
     const answer = await send(runToken, `/api/artifacts?${query}`, { bytes })

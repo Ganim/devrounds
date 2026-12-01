@@ -4,7 +4,7 @@ import type { Kysely } from 'kysely'
 import { bearer } from '../auth/tokens.ts'
 import type { Database } from '../db/schema.ts'
 import { type HubCaller, resolveHubCaller } from '../engines/hub/tokens.ts'
-import { isInline, listArtifacts, putArtifact, readArtifact } from '../engines/storage/artifacts.ts'
+import { isInline, listArtifacts, putArtifact, readArtifact, runWorkspace } from '../engines/storage/artifacts.ts'
 import { ARTIFACT_KINDS, MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { RUN_TOKEN_HEADER } from './hub-routes.ts'
@@ -15,9 +15,11 @@ import { authenticateMembers, memberCtx } from './members.ts'
 //   token>` plus RUN_TOKEN_HEADER with the run's, both live on one machine (DR454), as for a hub tool call. The file is
 //   the raw body; kind, name and visibility are the query. No Idempotency-Key, as POST /api/hub/calls takes none: the
 //   caller is a run, and a retried upload is a second artifact the agent chose to make, audited like the first.
+//   GET /api/artifacts/workspace tells the hub the run's working directory, the only tree it uploads from.
 // - members read the gallery and the bytes under their project (GET /api/projects/:key/artifacts[/:id]), with a token
-//   or the web view's session cookie, which an <img> or <video> sends. Bytes go out with the type the name gave them
-//   and never as a page: `nosniff`, a sandboxing CSP, and a download for anything a browser should not show inline.
+//   or the web view's session cookie, which an <img> or <video> sends. Bytes go out with the type stored at upload (an
+//   image's from its magic bytes) and never as a page: `nosniff`, a sandboxing CSP, and a download for anything a
+//   browser should not show inline.
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 
@@ -36,20 +38,25 @@ export const artifactUploadRoutes: FastifyPluginAsyncTypebox<{
     (_req, body, done) => done(null, body),
   )
 
+  // Before the body is read: a caller without valid tokens gets DR454, never a DR101 about its file.
+  app.addHook('onRequest', async (request) => {
+    const runToken = request.headers[RUN_TOKEN_HEADER]
+    const caller = await resolveHubCaller(
+      db,
+      bearer(request.headers.authorization),
+      typeof runToken === 'string' ? runToken : undefined,
+    )
+    callers.set(request, caller)
+  })
+  const callerOf = async (request: object) => callers.get(request) ?? resolveHubCaller(db, undefined, undefined)
+
+  // Where the run's files are, for the hub to refuse a path outside them before it reads anything.
+  app.get('/workspace', async (request) => runWorkspace(db, await callerOf(request)))
+
   app.post(
     '/',
     {
       bodyLimit: MAX_ARTIFACT_BYTES,
-      // Before the body is read: a caller without valid tokens gets DR454, never a DR101 about its file.
-      onRequest: async (request) => {
-        const runToken = request.headers[RUN_TOKEN_HEADER]
-        const caller = await resolveHubCaller(
-          db,
-          bearer(request.headers.authorization),
-          typeof runToken === 'string' ? runToken : undefined,
-        )
-        callers.set(request, caller)
-      },
       schema: {
         querystring: Type.Object(
           {
@@ -63,8 +70,7 @@ export const artifactUploadRoutes: FastifyPluginAsyncTypebox<{
     },
     async (request) => {
       const bytes = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0)
-      const caller = callers.get(request) ?? (await resolveHubCaller(db, undefined, undefined))
-      return putArtifact(db, vault, artifactsRoot, caller, { ...request.query, bytes })
+      return putArtifact(db, vault, artifactsRoot, await callerOf(request), { ...request.query, bytes })
     },
   )
 }

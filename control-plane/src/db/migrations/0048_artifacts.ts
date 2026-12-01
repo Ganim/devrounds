@@ -9,8 +9,8 @@ import type { MigrationOptions } from './index.ts'
 // an object store, public to whoever has its exact URL, under a key with a 128-bit random prefix.
 //
 // The checks repeat the engine's rules so no writer can store what the criterion forbids: only screenshots and diffs
-// may be unlisted (HAR files and traces carry cookies and tokens), an unlisted artifact has its URL and expires within
-// 15 days. `expires_at` null is kept until removed by hand (a baseline, which P4-T06 supersedes); the hourly sweep
+// may be unlisted (HAR files and traces carry cookies and tokens), and only as an image (its type proven by its magic
+// bytes at upload), an unlisted artifact has its URL and expires within 15 days. `expires_at` null is kept until removed by hand (a baseline, which P4-T06 supersedes); the hourly sweep
 // deletes the object, then the row, of every artifact past it.
 const TABLE = `create table artifacts (
   id uuid primary key default gen_random_uuid(),
@@ -36,6 +36,7 @@ const TABLE = `create table artifacts (
   foreign key (tenant_id, task_id) references tasks (tenant_id, id),
   foreign key (tenant_id, created_by) references members (tenant_id, id),
   check (visibility = 'private' or kind in ('screenshot', 'diff')),
+  check (visibility = 'private' or content_type in ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
   check ((visibility = 'unlisted') = (url is not null)),
   check (visibility = 'private' or expires_at <= created_at + interval '15 days')
 )`

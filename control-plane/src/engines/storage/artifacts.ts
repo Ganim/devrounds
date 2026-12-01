@@ -18,7 +18,13 @@ import { type ProviderSettings, providerSettings } from '../hub/settings.ts'
 import type { HubCaller } from '../hub/tokens.ts'
 import { findStorageProvider, storageProvidersFor } from '../registry.ts'
 import type { BytesAnswer, BytesRequest, StorageIo, StorageProvider } from './contract.ts'
-import { ARTIFACT_KINDS, ARTIFACT_TOOL, ARTIFACT_VISIBILITIES, MAX_ARTIFACT_BYTES } from './tool.ts'
+import {
+  ARTIFACT_KINDS,
+  ARTIFACT_PUBLISH_TOOL,
+  ARTIFACT_TOOL,
+  ARTIFACT_VISIBILITIES,
+  MAX_ARTIFACT_BYTES,
+} from './tool.ts'
 
 // Artifacts (P4-T07, P4 design §2.E 27; table in migrations/0048_artifacts.ts). A run uploads through its machine's
 // hub (tool.ts); the control plane decides everything here: whether the run may (its job type's hub block names the
@@ -62,11 +68,34 @@ const CONTENT_TYPES: Record<string, string> = {
 const OCTET = 'application/octet-stream'
 // What a browser may show in place (the gallery viewer); every other type is sent as an attachment.
 const INLINE = /^(image\/(png|jpeg|webp|gif)|video\/(webm|mp4)|text\/plain)$/
-// What an unlisted object may be: an image, or a text diff.
-const UNLISTED_TYPES = /^(image\/(png|jpeg|webp|gif)|text\/plain)$/
+const IMAGE_TYPES = 'a PNG, JPEG, WebP or GIF image'
 
 export const contentTypeOf = (name: string): string =>
   CONTENT_TYPES[/\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''] ?? OCTET
+
+const startsWith = (bytes: Buffer, at: number, magic: string | number[]) =>
+  bytes.subarray(at, at + magic.length).equals(Buffer.from(magic as string))
+
+/**
+ * The image type `bytes` are by their magic bytes, or null: never the name's word for it. What may be unlisted and how
+ * an image is served come from here, so a page or a script named `.png` is not an image.
+ */
+export function imageTypeOf(bytes: Buffer): string | null {
+  if (startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png'
+  if (startsWith(bytes, 0, [0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (startsWith(bytes, 0, 'GIF87a') || startsWith(bytes, 0, 'GIF89a')) return 'image/gif'
+  if (startsWith(bytes, 0, 'RIFF') && startsWith(bytes, 8, 'WEBP')) return 'image/webp'
+  return null
+}
+
+/**
+ * The content type an artifact is stored and served with: the image type its bytes prove, otherwise the name's, except
+ * that a name claiming an image whose bytes are not one is served as a download.
+ */
+export function storedType(name: string, bytes: Buffer): string {
+  const fromName = contentTypeOf(name)
+  return imageTypeOf(bytes) ?? (fromName.startsWith('image/') ? OCTET : fromName)
+}
 
 export const isInline = (contentType: string): boolean => INLINE.test(contentType)
 
@@ -80,18 +109,21 @@ export function artifactName(given: string): string {
   return cleaned
 }
 
-/** Why `kind` may not be stored with `visibility` (DR106), or null. The table's checks repeat the first rule. */
+/**
+ * Why `kind` may not be stored with `visibility` (DR106), or null. `imageType` is imageTypeOf the bytes: an unlisted
+ * artifact is a picture whatever it says it is, so a text diff, which can quote a secret from the change, stays
+ * private. The table's checks repeat the kind and type rules.
+ */
 export function visibilityRefusal(
   kind: ArtifactKind,
   visibility: ArtifactVisibility,
-  contentType: string,
+  imageType: string | null,
 ): string | null {
   if (visibility === 'private') return null
   if (kind === 'har' || kind === 'trace')
     return 'HAR files and traces carry cookies and tokens, so they are always private'
   if (!UNLISTED_KINDS.includes(kind)) return `only ${UNLISTED_KINDS.join(' and ')} artifacts may be unlisted`
-  if (!UNLISTED_TYPES.test(contentType))
-    return 'an unlisted artifact must be a PNG, JPEG, WebP or GIF image or a text diff'
+  if (imageType === null) return `an unlisted artifact must be ${IMAGE_TYPES} by its bytes, and these are not one`
   return null
 }
 
@@ -235,6 +267,23 @@ export type ArtifactView = {
   expiresAt: string | null
 }
 
+/**
+ * The working directory of the caller's run (its job's cwd, as the executor started it): the hub uploads only files
+ * under it or under the machine's artifact directory (hub/artifact-path.ts). DR454 for a caller with no run.
+ */
+export async function runWorkspace(db: Kysely<Database>, caller: HubCaller): Promise<{ cwd: string }> {
+  const { runId } = caller
+  if (runId === null) return fail('DR454')
+  return withTenant(db, caller.tenantId, (trx) =>
+    trx
+      .selectFrom('runs as r')
+      .innerJoin('jobs as j', 'j.id', 'r.job_id')
+      .select('j.cwd')
+      .where('r.id', '=', runId)
+      .executeTakeFirstOrThrow(),
+  )
+}
+
 export type PutInput = { kind: string; name: string; visibility?: string; bytes: Buffer }
 
 /**
@@ -254,29 +303,37 @@ export async function putArtifact(
   const requests: ProviderRequest[] = []
   const resolved: Resolved[] = []
   let providerId: string | null = null
+  // The audit's risk: publish-external once the call asked for unlisted, refused or not.
+  let tool: typeof ARTIFACT_TOOL | typeof ARTIFACT_PUBLISH_TOOL = ARTIFACT_TOOL
   let view: ArtifactView | undefined
   let error: DevRoundsError | undefined
   let raw: unknown
   try {
     if (caller.runId === null || caller.projectId === null) return fail('DR454')
-    const refusal = toolRefusal(caller.scope, ARTIFACT_TOOL)
-    if (refusal !== null) fail('DR455', { tool: ARTIFACT_TOOL.name, reason: refusal })
-    const kind = input.kind as ArtifactKind
-    if (!ARTIFACT_KINDS.includes(kind)) {
-      fail('DR101', { path: '/kind', reason: `must be one of ${ARTIFACT_KINDS.join(', ')}` })
-    }
     const visibility = (input.visibility ?? 'private') as ArtifactVisibility
     if (!ARTIFACT_VISIBILITIES.includes(visibility)) {
       fail('DR101', { path: '/visibility', reason: 'must be private or unlisted' })
+    }
+    // An unlisted object is public: that call is publish-external and needs the job type's hub.allow_publish.
+    tool = visibility === 'unlisted' ? ARTIFACT_PUBLISH_TOOL : ARTIFACT_TOOL
+    const refusal = toolRefusal(caller.scope, tool)
+    if (refusal !== null) fail('DR455', { tool: tool.name, reason: refusal })
+    const kind = input.kind as ArtifactKind
+    if (!ARTIFACT_KINDS.includes(kind)) {
+      fail('DR101', { path: '/kind', reason: `must be one of ${ARTIFACT_KINDS.join(', ')}` })
     }
     if (input.bytes.length === 0) fail('DR101', { path: '/', reason: 'is an empty file' })
     if (input.bytes.length > MAX_ARTIFACT_BYTES) {
       fail('DR101', { path: '/', reason: `is larger than ${MAX_ARTIFACT_BYTES} bytes` })
     }
     const name = artifactName(input.name)
-    const contentType = contentTypeOf(name)
-    const refused = visibilityRefusal(kind, visibility, contentType)
+    const imageType = imageTypeOf(input.bytes)
+    if (kind === 'screenshot' && imageType === null) {
+      fail('DR101', { path: '/', reason: `is not ${IMAGE_TYPES}, which a screenshot must be` })
+    }
+    const refused = visibilityRefusal(kind, visibility, imageType)
     if (refused !== null) fail('DR106', { kind, visibility, reason: refused })
+    const contentType = storedType(name, input.bytes)
     const { runId, projectId } = caller
     const picked = await withTenant(db, caller.tenantId, (trx) => pick(trx, visibility, projectId))
     const { provider, settings } = picked
@@ -343,8 +400,8 @@ export async function putArtifact(
   }
   await audit(db, caller, {
     provider: providerId,
-    tool: ARTIFACT_TOOL.name,
-    risk: ARTIFACT_TOOL.risk,
+    tool: tool.name,
+    risk: tool.risk,
     error: error ?? null,
     durationMs: Math.round(performance.now() - started),
     argsDigest: argsDigest({

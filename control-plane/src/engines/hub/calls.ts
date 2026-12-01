@@ -10,7 +10,7 @@ import { resolveProviderSecret } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { findHubTool, listHubProviders } from '../registry.ts'
-import { ARTIFACT_TOOL } from '../storage/tool.ts'
+import { ARTIFACT_PUBLISH_TOOL, ARTIFACT_TOOL } from '../storage/tool.ts'
 import type { HubIo, ProviderRequest, ToolView } from './contract.ts'
 import { type ArgDigest, argsDigest } from './digest.ts'
 import { httpFor } from './http.ts'
@@ -41,8 +41,10 @@ export function listToolsFor(caller: HubCaller): ListedTool[] {
     }
   }
   // The machine tool the hub serves itself (hub/server.ts); listed here so the job type's policy decides both.
+  // The `unlisted` choice only when a human allowed this job type to publish it.
   if (caller.runId !== null && toolRefusal(caller.scope, ARTIFACT_TOOL) === null) {
-    const { name, risk, description, input } = ARTIFACT_TOOL
+    const shown = toolRefusal(caller.scope, ARTIFACT_PUBLISH_TOOL) === null ? ARTIFACT_PUBLISH_TOOL : ARTIFACT_TOOL
+    const { name, risk, description, input } = shown
     listed.push({ name, risk, description, inputSchema: JSON.parse(JSON.stringify(input)) })
   }
   return listed
