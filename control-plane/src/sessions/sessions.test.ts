@@ -12,7 +12,7 @@ import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machine
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import { type TestDb, testDb } from '../test-support/db.ts'
+import { isolatedTestDb, type TestDb } from '../test-support/db.ts'
 import { launchPrompt } from './launch.ts'
 import { parkIdleSessions } from './park.ts'
 import { canSteer, FIRST_HOOK_S } from './service.ts'
@@ -21,11 +21,13 @@ import { canSteer, FIRST_HOOK_S } from './service.ts'
 // run), and the instruction path through the agent's hooks: queued while the agent works, handed out once by the
 // Stop hook, and the session reported waiting when none is left. Over HTTP, so the run-token auth is covered too.
 
+// parkIdleSessions sweeps every tenant: in the shared test database another file's scheduler tick could park this
+// file's back-dated session first (or this file could park another's), so this file has a database of its own.
 let t: TestDb
 let app: ReturnType<typeof buildServer>
 
 before(async () => {
-  t = await testDb()
+  t = await isolatedTestDb('sessions')
   app = buildServer({ db: t.db, logger: false })
 })
 
