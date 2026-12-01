@@ -100,7 +100,7 @@ function SourcePanel({ source, onClose }: { source: DockSourceJson; onClose: () 
               <span className="dock-actions">
                 {call ? (
                   <a className="dock-call" href={call} target="_blank" rel="noreferrer" title="Join the call">
-                    <Icon name="phone" /> Join
+                    <Icon name={source.id === 'calendar' ? 'video' : 'phone'} /> Join
                   </a>
                 ) : null}
                 <IconButton

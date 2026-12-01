@@ -9,7 +9,15 @@ export const SOURCES: { id: DockSourceJson['id']; label: string; icon: IconName;
   { id: 'questions', label: 'Agent questions', icon: 'message-circle', hint: 'An agent session waiting on an answer.' },
 ]
 
-export const iconOf = (source: string): IconName => SOURCES.find((s) => s.id === source)?.icon ?? 'bell'
+// Sources shown in the dock only, never pushed to a device (control-plane notifications/push.ts PUSH_SOURCES), so the
+// Notifications page offers no switch for them.
+const DOCK_ONLY: { id: DockSourceJson['id']; icon: IconName }[] = [
+  { id: 'mail', icon: 'mail' },
+  { id: 'calendar', icon: 'calendar' },
+]
+
+export const iconOf = (source: string): IconName =>
+  [...SOURCES, ...DOCK_ONLY].find((s) => s.id === source)?.icon ?? 'bell'
 
 /** The member pref (per project) listing the sources pushed to their devices; unset means every source. */
 export const PUSH_PREF = 'push.sources'

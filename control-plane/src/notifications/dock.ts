@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import { changeThread, dockReady, readCalendarFeed, readMailFeed } from '../engines/mail-calendar/service.ts'
 import { markRead as markChatRead, messagingStatus, readFeed } from '../engines/messaging/service.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type Trx } from '../planning/resolve.ts'
@@ -13,6 +14,11 @@ import type { PushSource } from './push.ts'
 // - messages: the chat feed (engines/messaging readFeed), unread direct messages and mentions. Its count and read
 //   state are the chat service's own, so reading there empties the bubble here, and reading here (a human's click)
 //   moves the read state there.
+// - mail: the unread conversations of the connected mailbox's main inbox (engines/mail-calendar readMailFeed). Like
+//   messages, its read state is the mail service's own: reading an item here marks the conversation read there.
+// - calendar: the connected calendar's timed events going on or starting before the end of the tenant's day, each
+//   with the join link of its video room. "Read" is the member's dismissal, keyed by the event and its start, so a
+//   moved event comes back.
 // - flow-runs: the project's flow runs parked for a person.
 // - questions: the project's agent sessions waiting on an answer to a question.
 // The last two are the control plane's own state: a run stays parked until someone acts on it, so "read" is the
@@ -20,7 +26,8 @@ import type { PushSource } from './push.ts'
 // that parks again comes back.
 //
 // A source that fails keeps its bubble with `error` set (the popover says why) instead of vanishing; a source that is
-// not configured (no chat credential) has no bubble at all.
+// not configured (no chat credential, no connected mail account) has no bubble at all. Only messages and the local
+// sources are pushed to devices (push.ts PUSH_SOURCES); mail and calendar show in the dock alone.
 
 export type DockItem = {
   id: string
@@ -38,7 +45,15 @@ export type DockItem = {
   more: number
 }
 
-export type DockSource = { id: PushSource; label: string; count: number; items: DockItem[]; error: string | null }
+export type DockSourceId = PushSource | 'mail' | 'calendar'
+
+export type DockSource<Id extends DockSourceId = DockSourceId> = {
+  id: Id
+  label: string
+  count: number
+  items: DockItem[]
+  error: string | null
+}
 
 export type Dock = { sources: DockSource[] }
 
@@ -46,6 +61,9 @@ const MAX_ITEMS = 30
 const ITEM_ID = /^[0-9a-f-]{36}@\d{1,15}$/
 // A chat item id: `<conversation>:<message>`, each checked by the provider when marked read.
 const CHAT_ITEM = /^([^:\s]{1,100}):([^:\s]{1,100})$/
+// A mail item is the conversation's id (checked again by the provider); a calendar one `<event id>@<start epoch ms>`.
+const MAIL_ITEM = /^[^:@\s]{1,100}$/
+const EVENT_ITEM = /^[A-Za-z0-9_-]{1,180}@\d{1,15}$/
 
 const errorText = (err: unknown) => (err instanceof DevRoundsError ? explain(err.code, err.data).text : 'it failed')
 
@@ -115,7 +133,11 @@ const LOCAL_SOURCES: { id: 'flow-runs' | 'questions'; label: string; read: typeo
  * The control plane's own sources for member `memberId`: every item not dismissed. `count` is what is left, so it
  * never counts an item the member read (and a read item never shows).
  */
-export async function localSources(trx: Trx, projectId: string, memberId: string): Promise<DockSource[]> {
+export async function localSources(
+  trx: Trx,
+  projectId: string,
+  memberId: string,
+): Promise<DockSource<'flow-runs' | 'questions'>[]> {
   const reads = await trx
     .selectFrom('notification_reads')
     .select(['source', 'item'])
@@ -123,7 +145,7 @@ export async function localSources(trx: Trx, projectId: string, memberId: string
     .where('project_id', '=', projectId)
     .execute()
   const read = new Set(reads.map((r) => `${r.source}|${r.item}`))
-  const sources: DockSource[] = []
+  const sources: DockSource<'flow-runs' | 'questions'>[] = []
   for (const source of LOCAL_SOURCES) {
     const items = (await source.read(trx, projectId)).filter((item) => !read.has(`${source.id}|${item.id}`))
     sources.push({ id: source.id, label: source.label, count: items.length, items, error: null })
@@ -159,13 +181,93 @@ async function chatSource(db: Kysely<Database>, vault: Vault, ctx: Ctx): Promise
   }
 }
 
+/** The mail source: the unread conversations of the main inbox, each opening on the Mail screen. */
+async function mailSource(db: Kysely<Database>, vault: Vault, ctx: Ctx): Promise<DockSource> {
+  try {
+    const feed = await readMailFeed(db, vault, ctx)
+    return {
+      id: 'mail',
+      label: 'Mail',
+      count: feed.count,
+      items: feed.threads.map((t) => ({
+        id: t.id,
+        title: t.subject,
+        subtitle: t.snippet === '' ? null : t.snippet,
+        at: new Date(t.at).toISOString(),
+        url: `#/mail?${new URLSearchParams({ t: t.id })}`,
+        callUrl: null,
+        author: t.from,
+        image: null,
+        more: 0,
+      })),
+      error: null,
+    }
+  } catch (err) {
+    return { id: 'mail', label: 'Mail', count: 0, items: [], error: errorText(err) }
+  }
+}
+
+const eventItem = (id: string, start: number) => `${id}@${start}`
+
+/** The items of `source` the member dismissed in the project. */
+function dismissed(ctx: Ctx, projectKey: string, source: string): Promise<Set<string>> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const rows = await trx
+      .selectFrom('notification_reads')
+      .select('item')
+      .where('member_id', '=', ctx.actor.id)
+      .where('project_id', '=', project.id)
+      .where('source', '=', source)
+      .execute()
+    return new Set(rows.map((r) => r.item))
+  })
+}
+
+/** The calendar source: the day's coming events the member has not dismissed, soonest first. */
+async function calendarSource(db: Kysely<Database>, vault: Vault, ctx: Ctx, projectKey: string): Promise<DockSource> {
+  try {
+    const [feed, read] = await Promise.all([readCalendarFeed(db, vault, ctx), dismissed(ctx, projectKey, 'calendar')])
+    const items = feed.events
+      .map(
+        (e): DockItem => ({
+          id: eventItem(e.id, e.start),
+          title: e.title,
+          subtitle: e.location ?? e.organizer,
+          at: new Date(e.start).toISOString(),
+          url: `#/calendar?${new URLSearchParams({ at: String(e.start), e: e.id })}`,
+          callUrl: e.meetUrl,
+          author: null,
+          image: null,
+          more: 0,
+        }),
+      )
+      .filter((item) => !read.has(item.id))
+    return { id: 'calendar', label: 'Calendar', count: items.length, items, error: null }
+  } catch (err) {
+    return { id: 'calendar', label: 'Calendar', count: 0, items: [], error: errorText(err) }
+  }
+}
+
+/** Mail and calendar, or none while no account is connected (no bubbles). */
+async function mailCalendarSources(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  projectKey: string,
+): Promise<DockSource[]> {
+  if (!(await dockReady(ctx))) return []
+  return Promise.all([mailSource(db, vault, ctx), calendarSource(db, vault, ctx, projectKey)])
+}
+
 /** The dock of the calling member in project `projectKey`: every source with something, chat first (cx-env order). */
 export async function readDock(db: Kysely<Database>, vault: Vault, ctx: Ctx, projectKey: string): Promise<Dock> {
-  const [chat, local] = await Promise.all([
+  const [chat, mailCalendar, local] = await Promise.all([
     chatSource(db, vault, ctx),
+    mailCalendarSources(db, vault, ctx, projectKey),
     run(ctx, async (trx) => localSources(trx, (await findProject(trx, projectKey)).id, ctx.actor.id)),
   ])
-  const sources = [...(chat ? [chat] : []), ...local].filter((s) => s.count > 0 || s.error !== null)
+  const sources = [...(chat ? [chat] : []), ...mailCalendar, ...local].filter((s) => s.count > 0 || s.error !== null)
   return { sources }
 }
 
@@ -193,11 +295,11 @@ async function dismiss(ctx: Ctx, projectKey: string, source: string, items: stri
   })
 }
 
-function checkSource(source: string): PushSource {
-  if (source !== 'messages' && source !== 'flow-runs' && source !== 'questions') {
-    fail('DR101', { path: '/source', reason: 'is not a dock source' })
-  }
-  return source
+const DOCK_SOURCES: readonly string[] = ['messages', 'mail', 'calendar', 'flow-runs', 'questions']
+
+function checkSource(source: string): DockSourceId {
+  if (!DOCK_SOURCES.includes(source)) fail('DR101', { path: '/source', reason: 'is not a dock source' })
+  return source as DockSourceId
 }
 
 /** Marks one item read: at the chat service for a message, as the member's dismissal otherwise. Human only. */
@@ -210,9 +312,20 @@ export async function markItemRead(
   item: string,
 ): Promise<{ ok: true }> {
   requireHuman(ctx, 'mark a notification read')
-  if (checkSource(source) === 'messages') {
+  const id = checkSource(source)
+  if (id === 'messages') {
     const chat = CHAT_ITEM.exec(item) ?? fail('DR101', { path: '/item', reason: 'is not a message of the dock' })
     await markChatRead(db, vault, ctx, { conversation: chat[1], message: chat[2] })
+    return { ok: true }
+  }
+  if (id === 'mail') {
+    if (!MAIL_ITEM.test(item)) fail('DR101', { path: '/item', reason: 'is not a mail of the dock' })
+    await changeThread(db, vault, ctx, { id: item, change: 'read' })
+    return { ok: true }
+  }
+  if (id === 'calendar') {
+    if (!EVENT_ITEM.test(item)) fail('DR101', { path: '/item', reason: 'is not an event of the dock' })
+    await dismiss(ctx, projectKey, id, [item])
     return { ok: true }
   }
   if (!ITEM_ID.test(item)) fail('DR101', { path: '/item', reason: 'is not an item of the dock' })
@@ -241,6 +354,22 @@ export async function markSourceRead(
       if (!seen || item.at > seen.at) newest.set(item.conversation, { message: item.message, at: item.at })
     }
     for (const [conversation, { message }] of newest) await markChatRead(db, vault, ctx, { conversation, message })
+    return { ok: true }
+  }
+  if (id === 'mail') {
+    // The conversations the dock listed, as for messages; unread beyond its page stays.
+    const feed = await readMailFeed(db, vault, ctx)
+    for (const thread of feed.threads) await changeThread(db, vault, ctx, { id: thread.id, change: 'read' })
+    return { ok: true }
+  }
+  if (id === 'calendar') {
+    const feed = await readCalendarFeed(db, vault, ctx)
+    await dismiss(
+      ctx,
+      projectKey,
+      id,
+      feed.events.map((e) => eventItem(e.id, e.start)),
+    )
     return { ok: true }
   }
   const items = await run(ctx, async (trx) => {

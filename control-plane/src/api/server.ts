@@ -25,6 +25,7 @@ import { hubRoutes } from './hub-routes.ts'
 import { jobRoutes } from './job-routes.ts'
 import { liveRoutes } from './live-routes.ts'
 import { machineRoutes } from './machine-routes.ts'
+import { mailCalendarConsentRoutes, mailCalendarRoutes } from './mail-calendar-routes.ts'
 import { messagingRoutes } from './messaging-routes.ts'
 import { notificationRoutes, pushRoutes } from './notification-routes.ts'
 import { prefRoutes } from './pref-routes.ts'
@@ -169,6 +170,8 @@ export function buildServer(opts: ServerOptions) {
   app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
   app.register(speechRoutes, { prefix: '/api/speech', db: opts.db, vault })
   app.register(messagingRoutes, { prefix: '/api/messaging', db: opts.db, vault })
+  app.register(mailCalendarRoutes, { prefix: '/api/mail-calendar', db: opts.db, vault })
+  app.register(mailCalendarConsentRoutes, { prefix: '/api/mail-calendar', db: opts.db, vault })
   app.register(notificationRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(pushRoutes, { prefix: '/api/push', db: opts.db, vault })
   app.register(webhookRoutes, { prefix: '/api', db: opts.db, vault })

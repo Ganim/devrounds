@@ -8,6 +8,17 @@ import type { ConventionsSummary, VersionView } from '../../../control-plane/src
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
 import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
 import type {
+  CalendarEvent,
+  MailPage,
+  MailThread,
+  MailThreadRow,
+} from '../../../control-plane/src/engines/mail-calendar/contract.ts'
+import type {
+  CalendarRange,
+  MailboxList,
+  MailCalendarStatus,
+} from '../../../control-plane/src/engines/mail-calendar/service.ts'
+import type {
   ConversationList,
   ConversationPage,
   MessagingFeed,
@@ -170,6 +181,18 @@ export type MessagingFeedJson = MessagingFeed
 export type FeedItemJson = MessagingFeed['items'][number]
 export type PostedJson = { conversation: string; id: string }
 
+// Mail and calendar (P5-T25, api/mail-calendar-routes.ts): the connected account's mailbox and calendar. Plain JSON
+// too: instants are epoch ms.
+export type MailCalendarStatusJson = MailCalendarStatus
+export type MailboxListJson = MailboxList
+export type MailBoxJson = MailboxList['boxes'][number]
+export type MailPageJson = MailPage
+export type MailThreadRowJson = MailThreadRow
+export type MailThreadJson = MailThread
+export type MailMessageJson = MailThread['messages'][number]
+export type CalendarRangeJson = CalendarRange
+export type CalendarEventJson = CalendarEvent
+
 // Notifications (P5-T23, api/notification-routes.ts): the dock's sources, web push devices and a pull request's review
 // request on chat.
 export type DockJson = Dock
@@ -303,6 +326,16 @@ export const endpoints = {
   reactChatMessage: tenant<{ ok: true }>('POST', '/api/messaging/conversations/:id/messages/:message/reactions'),
   forwardChatMessage: tenant<PostedJson>('POST', '/api/messaging/conversations/:id/messages/:message/forward'),
   markConversationRead: tenant<{ ok: true }>('POST', '/api/messaging/conversations/:id/read'),
+  // Mail and calendar (P5-T25): reads are any member's; the consent and every change to the mailbox a human's.
+  mailCalendarStatus: tenant<MailCalendarStatusJson>('GET', '/api/mail-calendar'),
+  startMailConsent: tenant<{ url: string }>('POST', '/api/mail-calendar/consent'),
+  disconnectMail: tenant<{ ok: true }>('DELETE', '/api/mail-calendar/consent'),
+  mailboxes: tenant<MailboxListJson>('GET', '/api/mail-calendar/mail/boxes'),
+  mailThreads: tenant<MailPageJson>('GET', '/api/mail-calendar/mail/threads'),
+  mailThread: tenant<MailThreadJson>('GET', '/api/mail-calendar/mail/threads/:id'),
+  changeMailThread: tenant<{ id: string; change: string }>('POST', '/api/mail-calendar/mail/threads/:id/changes'),
+  replyMailThread: tenant<{ id: string; message: string }>('POST', '/api/mail-calendar/mail/threads/:id/replies'),
+  calendarEvents: tenant<CalendarRangeJson>('GET', '/api/mail-calendar/calendar/events'),
   // Notifications (P5-T23): the dock is any member's, its reads and the review request a human's; push devices are the
   // calling member's own.
   notifications: get<DockJson>('/notifications'),

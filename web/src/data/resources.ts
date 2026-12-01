@@ -473,10 +473,11 @@ function usePolled<N extends keyof Endpoints>(
   everyMs: number,
   params: Record<string, string> = {},
   enabled = true,
+  query?: URLSearchParams,
 ): Remote<ResponseOf<Endpoints[N]>> & { refresh: () => void } {
   const result = useQuery({
-    queryKey: queryKeyOf(name, params),
-    queryFn: () => request<ResponseOf<Endpoints[N]>>(urlOf(endpoints[name], params)),
+    queryKey: queryKeyOf(name, params, query?.toString()),
+    queryFn: () => request<ResponseOf<Endpoints[N]>>(urlOf(endpoints[name], params, query)),
     enabled,
     refetchInterval: (query) =>
       (query.state.error as ApiError | null)?.code === 'DR323' ? MESSAGING_LIMITED_POLL_MS : everyMs,
@@ -605,6 +606,60 @@ export function useNotificationActions() {
     refresh,
   })
   return { read: one.write, readAll: all.write, pending: one.pending || all.pending }
+}
+
+// Mail and calendar (P5-T25). Polled like messages: each read is a call to the mail service, and only the dock's
+// feeds are cached by the engine. The open conversation and the list every minute, the calendar every five.
+const MAIL_POLL_MS = 60_000
+const CALENDAR_POLL_MS = 5 * 60_000
+
+/** Where mail and calendar stand for the tenant (refreshed by the vault topic and after a consent or disconnect). */
+export const useMailCalendarStatus = () => useEndpoint('mailCalendarStatus')
+export const useMailboxes = (enabled: boolean) => usePolled('mailboxes', CALENDAR_POLL_MS, {}, enabled)
+export const useMailThreads = (query: URLSearchParams, enabled: boolean) =>
+  usePolled('mailThreads', MAIL_POLL_MS, {}, enabled, query)
+export const useMailThread = (id: string) => usePolled('mailThread', MAIL_POLL_MS, { id }, id !== '')
+export const useCalendarEvents = (from: number, to: number, enabled: boolean) =>
+  usePolled(
+    'calendarEvents',
+    CALENDAR_POLL_MS,
+    {},
+    enabled,
+    new URLSearchParams({ from: String(from), to: String(to) }),
+  )
+
+/**
+ * The human writes of the Mail screen: connect (the answer's address is where the browser goes next), disconnect,
+ * change a conversation, reply. Each refreshes the list, the open conversation and the dock once it settles.
+ */
+export function useMailCalendarActions() {
+  const at = (name: keyof Endpoints) => queryKeyOf(name).slice(0, 2)
+  const touched = [at('mailThreads'), at('mailThread'), at('notifications')]
+  const status = [at('mailCalendarStatus'), at('mailboxes'), at('notifications')]
+  const connect = useWrite<void, { url: string }, never>({
+    send: () => write(urlOf(endpoints.startMailConsent), { method: 'POST', action: 'mail.connect' }),
+  })
+  const disconnect = useWrite<void, { ok: true }, never>({
+    send: () => write(urlOf(endpoints.disconnectMail), { method: 'DELETE', action: 'mail.disconnect' }),
+    refresh: status,
+  })
+  const change = useWrite<{ id: string; change: string }, { id: string; change: string }, never>({
+    send: ({ id, change }) =>
+      write(urlOf(endpoints.changeMailThread, { id }), { method: 'POST', action: 'mail.change', body: { change } }),
+    refresh: touched,
+  })
+  const reply = useWrite<{ id: string; text: string; all: boolean }, { id: string; message: string }, never>({
+    send: ({ id, text, all }) =>
+      write(urlOf(endpoints.replyMailThread, { id }), { method: 'POST', action: 'mail.reply', body: { text, all } }),
+    refresh: touched,
+  })
+  return {
+    connect: connect.write,
+    disconnect: disconnect.write,
+    change: change.write,
+    reply: reply.write,
+    pending: connect.pending || disconnect.pending || change.pending || reply.pending,
+  }
 }
 
 /** Web push for the signed-in member: the tenant's public key and this member's devices. */

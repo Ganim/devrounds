@@ -7,6 +7,7 @@ import {
   type ConfigurableProvider,
   findConfigurable,
   listHubProviders,
+  listMailCalendarProviders,
   listMessagingProviders,
   listSpeechProviders,
   listWebhookRelays,
@@ -70,6 +71,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
       ...listWebhookRelays(),
       ...listSpeechProviders(),
       ...listMessagingProviders(),
+      ...listMailCalendarProviders(),
     ]) {
       const { manifest } = provider
       const settings = await providerSettings(trx, provider)
@@ -123,7 +125,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
 
 /**
  * Sets provider `id` of `engine` for the tenant: `enabled` as given, `config` replacing the stored one (checked
- * against the provider's configSchema, DR101 at `/config/...`; a `url` must be https, or http to 127.0.0.1). Human
+ * against the provider's configSchema, DR101 at `/config/...`; an address setting must be https, or http to 127.0.0.1). Human
  * only (DR453); an unknown provider is DR201.
  */
 export function setProvider(
@@ -138,9 +140,11 @@ export function setProvider(
   if (input.config !== undefined) {
     const wrong = Value.Errors(provider.configSchema, input.config).First()
     if (wrong) fail('DR101', { path: `/config${wrong.path}`, reason: wrong.message })
-    checkBaseUrl('/config/url', input.config.url)
-    // A login's OAuth endpoints (engines/credentials) carry a client secret and refresh tokens: the same rule.
-    checkBaseUrl('/config/oauth_url', input.config.oauth_url)
+    // Every address setting (`url`, or a name ending in `_url`/`_uri`: a login's OAuth endpoints, an API's base, a
+    // consent's redirect) carries a credential or a code: the same rule for each.
+    for (const [key, value] of Object.entries(input.config)) {
+      if (key === 'url' || /_ur[il]$/.test(key)) checkBaseUrl(`/config/${key}`, value)
+    }
   }
   return run(ctx, async (trx) => {
     const values = {

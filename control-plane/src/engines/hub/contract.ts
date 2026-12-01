@@ -42,6 +42,8 @@ export type HttpRequest = {
   headers?: Record<string, string>
   // Sent as JSON.
   body?: unknown
+  // Sent as an HTML form instead (application/x-www-form-urlencoded): what OAuth token endpoints take (RFC 6749 §4.1.3).
+  form?: Record<string, string>
 }
 
 // retryAfterS: the answer's Retry-After in seconds, when it gave one (a rate limit says how long to wait).

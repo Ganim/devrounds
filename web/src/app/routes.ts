@@ -33,6 +33,8 @@ export type RouteName =
   | 'environments'
   | 'environment'
   | 'messages'
+  | 'mail'
+  | 'calendar'
   | 'notifications'
   | 'integrations'
   | 'integration'
@@ -116,6 +118,10 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   // P5-T05: the chat workspace. The open conversation and thread live in the query (`?c=<id>&t=<thread>`), so a
   // phone shows one pane at a time and Back goes from the thread to the conversation to the list.
   messages: { pattern: '/messages', title: 'Messages', nav: { label: 'Messages', group: 'connect', phone: 'more' } },
+  // P5-T25: the connected mailbox and calendar. The folder, search and open conversation (`?box=&q=&t=`), and the week
+  // and open event (`?at=&e=`), live in the query, so the dock links to one item.
+  mail: { pattern: '/mail', title: 'Mail', nav: { label: 'Mail', group: 'connect', phone: 'more' } },
+  calendar: { pattern: '/calendar', title: 'Calendar', nav: { label: 'Calendar', group: 'connect', phone: 'more' } },
   // P5-T23: web push on this browser and what it pushes; the dock itself floats over every page (Shell).
   notifications: {
     pattern: '/notifications',

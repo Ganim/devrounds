@@ -69,7 +69,8 @@ export function httpFor(
     log.push(entry)
     const started = performance.now()
     const headers: Record<string, string> = { accept: 'application/json', ...request.headers }
-    if (request.body !== undefined) headers['content-type'] = 'application/json'
+    if (request.form !== undefined) headers['content-type'] = 'application/x-www-form-urlencoded'
+    else if (request.body !== undefined) headers['content-type'] = 'application/json'
     let text: string
     let status: number
     let retryAfterS: number | undefined
@@ -77,7 +78,12 @@ export function httpFor(
       const response = await fetch(request.url, {
         method: request.method,
         headers,
-        body: request.body === undefined ? undefined : JSON.stringify(request.body),
+        body:
+          request.form !== undefined
+            ? new URLSearchParams(request.form).toString()
+            : request.body === undefined
+              ? undefined
+              : JSON.stringify(request.body),
         redirect: 'error',
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })

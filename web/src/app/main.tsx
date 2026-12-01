@@ -24,6 +24,8 @@ import { SecretPanel } from '../features/integrations/SecretPanel.tsx'
 import { VaultPage } from '../features/integrations/VaultPage.tsx'
 import { JobsPage } from '../features/jobs/JobsPage.tsx'
 import { MachinesPage } from '../features/machines/MachinesPage.tsx'
+import { CalendarPage } from '../features/mail-calendar/CalendarPage.tsx'
+import { MailPage } from '../features/mail-calendar/MailPage.tsx'
 import { MessagesPage } from '../features/messaging/MessagesPage.tsx'
 import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
 import { NotificationsPage } from '../features/notifications/NotificationsPage.tsx'
@@ -102,6 +104,8 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   schedules: () => <SchedulesPage />,
   metrics: () => <MetricsPage />,
   messages: ({ query }) => <MessagesPage query={query} />,
+  mail: ({ query }) => <MailPage query={query} />,
+  calendar: ({ query }) => <CalendarPage query={query} />,
   notifications: () => <NotificationsPage />,
   integrations: () => <IntegrationsPage selected={selectedId('integration')} />,
   integration: ({ params }) => <ProviderPanel providerId={params.id} />,

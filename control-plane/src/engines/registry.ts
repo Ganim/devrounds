@@ -6,6 +6,7 @@ import { cloudflareAiSpeech } from '../providers/cloudflare-ai/speech.ts'
 import { github } from '../providers/github/provider.ts'
 import { githubUserLogin } from '../providers/github/user-token.ts'
 import { githubWebhooks } from '../providers/github/webhooks.ts'
+import { googleMailCalendar } from '../providers/google/mail-calendar.ts'
 import { linear } from '../providers/linear/provider.ts'
 import { sentry } from '../providers/sentry/provider.ts'
 import { slackMessaging } from '../providers/slack/messaging.ts'
@@ -20,6 +21,7 @@ import {
   type HubTool,
   MACHINE_FAMILIES,
 } from './hub/contract.ts'
+import { MAIL_CALENDAR_CONTRACT, MAIL_CALENDAR_ENGINE, type MailCalendarProvider } from './mail-calendar/contract.ts'
 import { checkManifest } from './manifest.ts'
 import { MESSAGING_CONTRACT, MESSAGING_ENGINE, type MessagingProvider } from './messaging/contract.ts'
 import {
@@ -213,11 +215,50 @@ export function listMessagingProviders(): MessagingProvider[] {
   return [...MESSAGING_PROVIDERS]
 }
 
-/** What the providers table holds settings for: a hub, speech or messaging provider, or a webhook relay. */
-export type ConfigurableProvider = HubProvider | WebhookRelay | SpeechProvider | MessagingProvider
+// Mail and calendar (engines/mail-calendar): a person's mailbox and calendar read from the web, one consent for both.
+// The same rule again: the id is nobody else's.
+const MAIL_CALENDAR_PROVIDERS: MailCalendarProvider[] = [googleMailCalendar]
+const mailCalendarProviders = new Map<string, MailCalendarProvider>()
+
+for (const provider of MAIL_CALENDAR_PROVIDERS) {
+  const id = checkManifest(provider.manifest, MAIL_CALENDAR_ENGINE, MAIL_CALENDAR_CONTRACT).id
+  if (
+    mailCalendarProviders.has(id) ||
+    hubProviders.has(id) ||
+    webhookRelays.has(id) ||
+    speechProviders.has(id) ||
+    messagingProviders.has(id)
+  ) {
+    fail('DR501', { reason: `provider ${id} is registered twice` })
+  }
+  for (const name of [provider.clientSecret, provider.refreshSecret]) {
+    if (!provider.manifest.secrets.some((secret) => secret.name === name)) {
+      fail('DR501', { reason: `mail-calendar provider ${id} reads ${name}, which its manifest does not name` })
+    }
+  }
+  mailCalendarProviders.set(id, provider)
+}
+
+/** The mail and calendar providers, in preference order. */
+export function listMailCalendarProviders(): MailCalendarProvider[] {
+  return [...MAIL_CALENDAR_PROVIDERS]
+}
+
+/** What the providers table holds settings for: a hub, speech, messaging or mail-calendar provider, or a webhook relay. */
+export type ConfigurableProvider =
+  | HubProvider
+  | WebhookRelay
+  | SpeechProvider
+  | MessagingProvider
+  | MailCalendarProvider
 
 export function findConfigurable(engine: string, id: string): ConfigurableProvider | undefined {
-  const found = hubProviders.get(id) ?? webhookRelays.get(id) ?? speechProviders.get(id) ?? messagingProviders.get(id)
+  const found =
+    hubProviders.get(id) ??
+    webhookRelays.get(id) ??
+    speechProviders.get(id) ??
+    messagingProviders.get(id) ??
+    mailCalendarProviders.get(id)
   return found?.manifest.engine === engine ? found : undefined
 }
 
