@@ -473,6 +473,50 @@ export function listUses(ctx: TenantCtx, name: string, scope: SecretScope, limit
   })
 }
 
+// The secret a run of project `projectId` resolves for `want`: the project's own wins over the tenant-wide one.
+function runSecret(trx: Trx, projectId: string, want: { name: string; environment: string }) {
+  return liveSecrets(trx)
+    .select(SECRET_COLUMNS)
+    .where('name', '=', want.name)
+    .where('environment', '=', want.environment)
+    .where((eb) => eb.or([eb('project_id', '=', projectId), eb('project_id', 'is', null)]))
+    .orderBy(sql`project_id is null`)
+    .executeTakeFirst()
+}
+
+/**
+ * A secret job type `key` declares that its runs could not resolve today: `missing` when the vault has none of that
+ * name and environment (DR201 at dispatch), else the one a run would get (`project` its project key, null when
+ * tenant-wide) without a grant to the job type (DR403).
+ */
+export type UngrantedSecret = { name: string; environment: string; missing: boolean; project: string | null }
+
+/**
+ * The declared secrets of job type `key` that its runs would fail on, checked as resolveRunSecrets checks them. Read
+ * after `jobtype set` so a job type whose grants were forgotten is reported then, not at its first run (F-0032).
+ */
+export function ungrantedJobTypeSecrets(
+  ctx: TenantCtx,
+  projectKey: string,
+  key: string,
+  wanted: readonly JobTypeSecret[],
+): Promise<UngrantedSecret[]> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const jobType = await findJobType(trx, project.id, key)
+    const out: UngrantedSecret[] = []
+    for (const want of wanted) {
+      const row = await runSecret(trx, project.id, want)
+      const at = { name: want.name, environment: want.environment }
+      if (!row) out.push({ ...at, missing: true, project: null })
+      else if (!(await isGranted(trx, row.id, { kind: 'job_type', jobTypeId: jobType.id }))) {
+        out.push({ ...at, missing: false, project: row.project_id === null ? null : projectKey })
+      }
+    }
+    return out
+  })
+}
+
 /** One variable a run gets: `name` the variable, `secret` the vault name its redaction marker shows. */
 export type SecretEnv = { name: string; secret: string; value: string }
 
@@ -509,14 +553,7 @@ export async function resolveRunSecrets(
 ): Promise<{ env: SecretEnv[]; resolved: Resolved[] }> {
   const found: { want: RunSecretWant; row: SecretRow }[] = []
   for (const want of input.wanted) {
-    const row = await liveSecrets(trx)
-      .select(SECRET_COLUMNS)
-      .where('name', '=', want.name)
-      .where('environment', '=', want.environment)
-      .where((eb) => eb.or([eb('project_id', '=', input.projectId), eb('project_id', 'is', null)]))
-      // The project's own secret wins over the tenant-wide one.
-      .orderBy(sql`project_id is null`)
-      .executeTakeFirst()
+    const row = await runSecret(trx, input.projectId, want)
     if (!row) fail('DR201', { kind: 'secret', key: want.name })
     const subject: GrantSubject =
       want.provider === undefined

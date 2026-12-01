@@ -814,6 +814,8 @@ type LoginStartJson = { login: string; userCode: string; verificationUri: string
 type LoginAnswerJson =
   | { status: 'pending'; intervalS: number }
   | { status: 'done'; provider: string; account: string | null; secret: string; expiresAt: string | null }
+// The answer of `jobtype set`: secrets/service.ts UngrantedSecret.
+type UngrantedSecretJson = { name: string; environment: string; missing: boolean; project: string | null }
 type SecretUseJson = { version: number; at: string; run: string | null; task: string | null; provider: string | null }
 
 const secretScopeOptions = { env: str, scope: str } as const
@@ -2131,11 +2133,32 @@ export const COMMANDS: Spec[] = [
       )
       // Parsed here only for its key (the route's path); the server checks the file again.
       const { key } = parseJobTypeFile(yaml)
-      await api.send('PUT', path('job-types', key), yaml, 'text/yaml')
+      const saved = await api.send<{ ungranted?: UngrantedSecretJson[] }>(
+        'PUT',
+        path('job-types', key),
+        yaml,
+        'text/yaml',
+      )
+      // Saved either way: a grant names the job type, so it can only follow the set. The warning comes first so the
+      // grant is made before a run fails DR403 (F-0032).
+      const project = `--project ${shellArg(api.project)}`
+      const grants: string[] = []
+      // A serve older than the CLI answers without `ungranted`.
+      const failures = (saved.ungranted ?? []).map((s) => {
+        const env = s.environment === 'default' ? '' : ` --env ${shellArg(s.environment)}`
+        const scope = s.project === null ? '' : ' --scope project'
+        const grant = `devrounds secret grant ${shellArg(s.name)} --job-type ${shellArg(key)}${scope}${env} ${project}`
+        grants.push(grant)
+        const what = fmt`job type ${key} declares secret ${s.name} (env ${s.environment})`
+        return s.missing
+          ? `warning: ${what}, which is not in the vault; runs fail DR201 until a human member runs ` +
+              `devrounds secret set ${shellArg(s.name)}${env} --from-stdin, then ${grant}`
+          : `warning: ${what} without a grant; runs fail DR403 until a human member runs ${grant}`
+      })
       return {
-        failures: [],
+        failures,
         body: [`saved job type ${key}`],
-        next: `devrounds run start ${shellArg(key)} --cwd <path>`,
+        next: grants[0] ?? `devrounds run start ${shellArg(key)} --cwd <path>`,
       }
     },
   },

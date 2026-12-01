@@ -13,6 +13,7 @@ import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from
 import { readRunLog } from '../runs/log-store.ts'
 import { retryRun } from '../runs/record.ts'
 import { unplacedReasons } from '../scheduler/placeable.ts'
+import { ungrantedJobTypeSecrets } from '../secrets/service.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
@@ -35,13 +36,16 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
   app.put(
     '/job-types/:jobType',
     { schema: { params: JobTypeParams, headers: Headers, body: Type.String({ minLength: 1 }) } },
+    // The answer adds `ungranted`: the declared secrets its runs would fail on (DR201 or DR403), which the CLI
+    // prints as warnings. Saving does not wait for them: grants name the job type, so it must exist first.
     (request, reply) =>
-      mutateIdempotent(db, request, reply, (ctx) => {
+      mutateIdempotent(db, request, reply, async (ctx) => {
         const file = readJobTypeFile(request.body)
         if (file.key !== request.params.jobType) {
           fail('DR101', { path: '/key', reason: `the file is for job type ${file.key}` })
         }
-        return putJobType(ctx, request.params.key, file)
+        const def = await putJobType(ctx, request.params.key, file)
+        return { ...def, ungranted: await ungrantedJobTypeSecrets(ctx, request.params.key, def.key, def.secrets) }
       }),
   )
 
