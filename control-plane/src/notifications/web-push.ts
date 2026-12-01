@@ -122,7 +122,7 @@ const PUSH_HOSTS = [
 /** Whether `endpoint` is an https address of a known push service (no credentials, default port). */
 export function endpointAllowed(endpoint: string): boolean {
   const url = URL.parse(endpoint)
-  if (!url || url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '') return false
+  if (url?.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '') return false
   const host = url.hostname.toLowerCase()
   return PUSH_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
 }
