@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -321,6 +321,10 @@ test("the hub reads only the run's own files: not outside its workspace, not thr
   await symlink(outside, plantedRoot, 'junction')
   const planted = await readArtifactFile(join(plantedRoot, 'secret.png'), [plantedRoot], [])
   assert.equal(planted.ok, false)
+  // A hard link in the workspace to a file outside it is refused although its path is inside.
+  await link(join(outside, 'secret.png'), join(workspace, 'hardlink.png'))
+  const linked = await putAt(join(workspace, 'hardlink.png'), { kind: 'screenshot' })
+  assert.match(String((linked.structuredContent.data as { reason: string }).reason), /hard link/)
 })
 
 test('only bytes that are an image can be unlisted, and the stored type comes from the bytes, not the name', async () => {

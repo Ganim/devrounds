@@ -1,6 +1,6 @@
-import { lstat, open, realpath, stat } from 'node:fs/promises'
+import { open, realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
 
 // Which files artifact_put may read on the machine. The hub runs as the machine's user, so it can read whatever that
@@ -43,11 +43,12 @@ async function realDir(dir: string): Promise<string | null> {
 
 // An allowed root that is itself a link or junction counts as missing. ARTIFACT_DIR sits in the user's temp directory,
 // and an agent runs as that same user, so it could make the directory a junction to the user's home and upload
-// ~/.ssh through it. Node reports a Windows junction as a symbolic link.
+// ~/.ssh through it. The root's resolved path must be its own place in its (resolved) parent: one resolution decides,
+// so a link swapped in between a separate lstat and the realpath cannot slip through.
 async function realRoot(dir: string): Promise<string | null> {
-  const entry = await lstat(dir).catch(() => null)
-  if (!entry?.isDirectory() || entry.isSymbolicLink()) return null
-  return realDir(dir)
+  const [real, parent] = await Promise.all([realDir(dir), realDir(dirname(dir))])
+  if (real === null || parent === null) return null
+  return fold(real) === fold(join(parent, basename(dir))) ? real : null
 }
 
 export type ArtifactRead = { ok: true; bytes: Buffer } | { ok: false; reason: string }
@@ -77,6 +78,9 @@ export async function readArtifactFile(path: string, allowed: string[], denied: 
   try {
     const [opened, checked] = await Promise.all([handle.stat(), stat(real)])
     if (!opened.isFile()) return { ok: false, reason: 'is not a file' }
+    // A hard link inside the workspace has a real path there but is the same file as one outside it (a key under
+    // ~/.ssh, say), and path checks cannot tell. Screenshots and traces a tool writes have one name.
+    if (opened.nlink > 1) return { ok: false, reason: 'has more than one name (a hard link)' }
     if (opened.ino !== checked.ino || opened.dev !== checked.dev) {
       return { ok: false, reason: 'changed while it was being checked' }
     }
