@@ -46,6 +46,16 @@ the highest such key, and prints `opened F-0003 <title>`; while a task of that s
 cancelled) it prints `already open F-0001 <source key>` and writes nothing. Reopening a closed task of a key that
 another open task holds answers DR309. Plan files carry the key as `source_key`, set only when import creates the task.
 
+Work tasks are the project's own numbers for work, keyed `T-` plus 4 digits the same way (`POST /work-tasks`). `devrounds
+task new --title <text>` opens one linked to no issue. `devrounds task from-issue --kind <kind> --ref <ref> --title
+<text>` opens the task of an issue of an outside tracker (e.g. `--kind linear --ref FLOWS-123`): source key
+`<kind>:<ref>` and a link of that kind and ref; while it is open the same issue prints `already open T-0001` and writes
+nothing. Flows run on a work task with `devrounds flow run <flow> --task T-0001`. A flow template reads the task as
+`{{task.key}}`, `{{task.title}}` and `{{task.link.<kind>}}` (the start refuses, DR101, a task with none or two links of
+a kind it reads), and a flow document with `requires_link: <kind>` refuses (DR322) a task without such a link before
+any node runs. `flow run --finding <source key>` still works: when the source key is `<provider>:<ref>` of a hub
+provider (e.g. `linear:FLOWS-123`) the finding links that issue, so `requires_link` holds for it too.
+
 The web view at http://127.0.0.1:4992/ signs in with that email and password (Better Auth, schema `auth`). A session
 cookie writes only from the page itself: a write needs the `x-devrounds-action` header and, when the browser sends
 them, the server's own `Origin` and `Sec-Fetch-Site: same-origin`; anything else is DR402. The CLI and agents use a

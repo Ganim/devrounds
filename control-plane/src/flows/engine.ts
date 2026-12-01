@@ -17,6 +17,7 @@ import {
   type JobNode,
   type PullRequestNode,
   render,
+  type TaskFields,
 } from './document.ts'
 import { startFlowRunIn } from './service.ts'
 
@@ -43,6 +44,8 @@ export type FlowRunRow = {
   state: FlowRunState
   source_key: string | null
   input: Record<string, string>
+  // Read again at each lock, so a template reads the task as it is now (a renamed title, a link added later).
+  task: TaskFields
   document: FlowDocument
   // How many times a person reran it (flows/service.ts rerunFlowRun); each node run carries the rerun that made it.
   reruns: number
@@ -57,7 +60,32 @@ type Parent = { id: string; node: string }
 // as prev_id, so a rerun finds what a node was entered with. `parent` and `branch` place it inside a branch.
 export type At = { prev: string | null; parent?: Parent | null; branch?: string | null }
 
-/** The flow run `id` locked for no key update, with its document and task key; undefined when there is none. */
+/**
+ * What a template reads of task `taskId`: key, title and, per link kind, the lowest ref (a start refuses a task with
+ * two links of a kind its flow reads, so that one is the only one unless a link was added since).
+ */
+export async function taskFields(
+  trx: Trx,
+  taskId: string,
+): Promise<{ task: TaskFields; counts: Record<string, number> }> {
+  const task = await trx.selectFrom('tasks').select(['key', 'title']).where('id', '=', taskId).executeTakeFirstOrThrow()
+  const links = await trx
+    .selectFrom('links')
+    .select(['kind', 'ref'])
+    .where('task_id', '=', taskId)
+    .orderBy('kind')
+    .orderBy('ref')
+    .execute()
+  const refs: Record<string, string> = {}
+  const counts: Record<string, number> = {}
+  for (const link of links) {
+    refs[link.kind] ??= link.ref
+    counts[link.kind] = (counts[link.kind] ?? 0) + 1
+  }
+  return { task: { key: task.key, title: task.title, links: refs }, counts }
+}
+
+/** The flow run `id` locked for no key update, with its document and task; undefined when there is none. */
 export async function lockFlowRun(trx: Trx, id: string, opts: { skipLocked?: boolean } = {}) {
   let query = trx
     .selectFrom('flow_runs')
@@ -79,17 +107,14 @@ export async function lockFlowRun(trx: Trx, id: string, opts: { skipLocked?: boo
   if (opts.skipLocked) query = query.skipLocked()
   const row = await query.executeTakeFirst()
   if (!row) return undefined
-  const extra = await trx
-    .selectFrom('flows as f')
-    .innerJoin('tasks as t', (join) => join.on('t.id', '=', row.task_id))
-    .select(['f.document', 't.key as task_key'])
-    .where('f.id', '=', row.flow_id)
-    .executeTakeFirstOrThrow()
+  const flow = await trx.selectFrom('flows').select('document').where('id', '=', row.flow_id).executeTakeFirstOrThrow()
+  const { task } = await taskFields(trx, row.task_id)
   return {
     ...row,
     input: row.input as Record<string, string>,
-    document: extra.document as FlowDocument,
-    task_key: extra.task_key,
+    document: flow.document as FlowDocument,
+    task_key: task.key,
+    task,
   } satisfies FlowRunRow
 }
 
@@ -187,11 +212,11 @@ type JobSpec = Omit<Parameters<ReturnType<typeof resolver>>[0], 'taskKey'>
 // The job a job node queues, its templates filled from the run's input.
 function jobOf(fr: FlowRunRow, node: JobNode): JobSpec {
   const fill = (values: Record<string, string> | undefined) =>
-    values && Object.fromEntries(Object.entries(values).map(([k, v]) => [k, render(v, fr.input)]))
+    values && Object.fromEntries(Object.entries(values).map(([k, v]) => [k, render(v, fr)]))
   return {
     jobTypeKey: node.job_type,
-    cwd: render(node.cwd, fr.input),
-    args: node.args?.map((arg) => render(arg, fr.input)),
+    cwd: render(node.cwd, fr),
+    args: node.args?.map((arg) => render(arg, fr)),
     env: fill(node.env),
     input: fill(node.input),
     queueKey: node.queue,
@@ -237,8 +262,8 @@ async function linkPullRequest(
   node: PullRequestNode,
   last: Record<string, unknown>,
 ): Promise<Linked> {
-  const repo = render(node.repo, fr.input, last)
-  const numberText = render(node.number, fr.input, last)
+  const repo = render(node.repo, fr, last)
+  const numberText = render(node.number, fr, last)
   if (!REPO.test(repo)) return { error: `repo ${JSON.stringify(repo)} is not <owner>/<name>`, data: { repo } }
   if (!/^[1-9][0-9]{0,8}$/.test(numberText)) {
     return { error: `pull request number ${JSON.stringify(numberText)} is not a number`, data: { number: numberText } }
@@ -289,7 +314,7 @@ async function pickCheckout(trx: Trx, fr: FlowRunRow, node: CleanupNode): Promis
     .select(['c.id', 'c.path', 'c.path_key', 'c.branch', 'm.name as machine'])
     .where('c.task_id', '=', fr.task_id)
     .where('c.state', '<>', 'removed')
-  if (node.branch !== undefined) query = query.where('c.branch', '=', render(node.branch, fr.input))
+  if (node.branch !== undefined) query = query.where('c.branch', '=', render(node.branch, fr))
   const checkout = await query.orderBy('c.created_at').orderBy('c.id').limit(1).executeTakeFirst()
   if (!checkout) return { label: 'none', data: {} }
   const data = { checkout: checkout.id, path: checkout.path, branch: checkout.branch }
@@ -303,7 +328,7 @@ async function pickCheckout(trx: Trx, fr: FlowRunRow, node: CleanupNode): Promis
   if (rows.length > 0) return { label: 'busy', data: { ...data, run: rows[0].id } }
   const job: JobSpec = {
     jobTypeKey: node.job_type,
-    cwd: render(node.cwd, fr.input),
+    cwd: render(node.cwd, fr),
     args: [checkout.path, checkout.branch],
     queueKey: node.queue,
     // The path is a directory of that machine; a checkout of no known machine goes wherever the queue places it.
@@ -424,7 +449,7 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         return
       case 'park': {
         // What resume checks the answer against is read from here, so it stays the one the person was asked.
-        const reason = render(node.reason, fr.input)
+        const reason = render(node.reason, fr)
         await ended('parked', { reason, ...(node.ask && { ask_schema: node.ask }) })
         return endFlowRun(trx, fr, 'parked', reason)
       }

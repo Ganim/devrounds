@@ -15,8 +15,9 @@ import {
   findFlowIssue,
   flowSha,
   inputNames,
+  linkKinds,
 } from './document.ts'
-import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
+import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed, taskFields } from './engine.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 
@@ -265,6 +266,21 @@ export async function startFlowRunIn(
     if (node.kind === 'job' || node.kind === 'cleanup') await findJobType(trx, projectId, node.job_type)
   }
   const task = await findTask(trx, projectId, i.task)
+  // Checked before any node runs: a flow built around an issue would otherwise run its jobs with an empty ref.
+  const { counts } = await taskFields(trx, task.id)
+  if (doc.requires_link !== undefined && !counts[doc.requires_link]) {
+    fail('DR322', { flow: flowKey, task: task.key, kind: doc.requires_link })
+  }
+  for (const [kind, path] of linkKinds(doc)) {
+    const n = counts[kind] ?? 0
+    if (n !== 1) {
+      const has = n === 0 ? `has no ${kind} link` : `has ${n} ${kind} links`
+      fail('DR101', {
+        path: '/task',
+        reason: `${task.key} ${has}; ${path} reads {{task.link.${kind}}}, which needs one`,
+      })
+    }
+  }
   const sourceKey = i.sourceKey ?? task.source_key
   await requireFreeSource(trx, projectId, flowKey, sourceKey)
   const { id } = await trx

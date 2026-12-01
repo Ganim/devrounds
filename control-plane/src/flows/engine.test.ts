@@ -6,12 +6,13 @@ import { DevRoundsError } from '../errors/error.ts'
 import { Sessions } from '../executor/gateway.ts'
 import type { RunEvent } from '../executor/protocol.ts'
 import { putJobType } from '../job-types/service.ts'
+import { openWorkTask } from '../planning/findings.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { addTask, createProject } from '../planning/service.ts'
 import { applyRunEvent } from '../runs/record.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
-import type { AskSchema, FlowDocument } from './document.ts'
+import type { AskSchema, FlowDocument, JobNode } from './document.ts'
 import { wakeDueFlowWaits } from './engine.ts'
 import {
   cancelFlowRun,
@@ -272,6 +273,42 @@ test('the task source key is the default source key', async () => {
     startFlowRun(s.ctx, projectKey, 'loop', { task: 'P4-T17', input: INPUT }),
     failsWith('DR314', { run: run.id }),
   )
+})
+
+test('requires_link refuses an unlinked task before any node runs; task templates read the linked one', async () => {
+  const s = await setup()
+  const linked: FlowDocument = {
+    ...LOOP,
+    key: 'linked',
+    requires_link: 'linear',
+    nodes: {
+      ...LOOP.nodes,
+      build: { ...(LOOP.nodes.build as JobNode), args: ['--tag', '{{task.link.linear}}', '{{task.key}}: {{task.title}}'] },
+    },
+  }
+  await putFlow(s.ctx, projectKey, linked)
+  await assert.rejects(
+    startFlowRun(s.ctx, projectKey, 'linked', { task: 'P4-T16', input: INPUT }),
+    failsWith('DR322', { flow: 'linked', task: 'P4-T16', kind: 'linear' }),
+  )
+  // Without requires_link a read link is still checked at the start.
+  await putFlow(s.ctx, projectKey, { ...linked, requires_link: undefined })
+  await assert.rejects(
+    startFlowRun(s.ctx, projectKey, 'linked', { task: 'P4-T16', input: INPUT }),
+    failsWith('DR101', { path: '/task' }),
+  )
+  const runs = await s.t.admin.selectFrom('flow_runs').select('id').where('tenant_id', '=', s.tenant.tenantId).execute()
+  assert.deepEqual(runs, [])
+
+  const opened = await openWorkTask(s.ctx, projectKey, { title: 'Card', link: { kind: 'linear', ref: 'FLOWS-7' } })
+  const run = await startFlowRun(s.ctx, projectKey, 'linked', { task: opened.key, input: INPUT })
+  const job = await s.t.admin
+    .selectFrom('jobs')
+    .select('args')
+    .where('id', '=', run.nodes[0].job as string)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(job.args, ['--tag', 'FLOWS-7', 'T-0001: Card'])
+  assert.equal(run.sourceKey, 'linear:FLOWS-7')
 })
 
 test('a start checks the input, the job types and the flow, and leaves nothing behind', async () => {

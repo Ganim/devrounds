@@ -31,6 +31,9 @@ test('edges, the start, templates, kinds and ask fields are checked with their p
     [doc({ a: job({ done: 'nowhere' }) }), '/nodes/a/next/done'],
     [doc({ a: { kind: 'finish' } }, 'b'), '/start'],
     [doc({ a: job({}, { cwd: '{{steps.x}}' }) }), '/nodes/a/cwd'],
+    [doc({ a: job({}, { args: ['{{task.owner}}'] }) }), '/nodes/a/args/0'],
+    [doc({ a: job({}, { args: ['{{task.link.Linear}}'] }) }), '/nodes/a/args/0'],
+    [{ ...doc({ a: { kind: 'finish' } }), requires_link: 'a:b' }, '/requires_link'],
     [doc({ a: { kind: 'sleep' } }), '/nodes/a/kind'],
     [doc({ a: { kind: 'toString' } }), '/nodes/a/kind'],
     [doc({ a: { kind: 'wait', duration_s: 0 } }), '/nodes/a/duration_s'],
@@ -49,6 +52,11 @@ test('edges, the start, templates, kinds and ask fields are checked with their p
     a: { kind: 'pull_request', provider: 'github', repo: '{{input.repo}}', number: '{{data.pr}}', flow: 'pr-round' },
   })
   assert.equal(findFlowIssue(linked), null)
+  const task = {
+    ...doc({ a: job({}, { args: ['{{task.link.linear}}', '{{task.key}} {{task.title}}'] }) }),
+    requires_link: 'linear',
+  }
+  assert.equal(findFlowIssue(task), null)
 })
 
 test('a flow file points a problem at its line', () => {

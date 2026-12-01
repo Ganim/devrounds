@@ -3,10 +3,11 @@ import { type Static, type TSchema, Type } from '@sinclair/typebox'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import { findHubProvider } from '../engines/registry.ts'
 import { fail } from '../errors/error.ts'
 import { getBalance } from '../planning/balance.ts'
 import { exportPlan } from '../planning/export.ts'
-import { openFinding } from '../planning/findings.ts'
+import { type IssueLink, LINK_KIND, openFinding, openWorkTask } from '../planning/findings.ts'
 import { importPlan } from '../planning/import.ts'
 import { parsePlanFile } from '../planning/plan-file.ts'
 import type { TaskState as TaskStateName } from '../planning/rules.ts'
@@ -220,7 +221,28 @@ export const projectRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> 
         }),
       },
     },
-    (request, reply) => mutate(request, reply, (ctx) => openFinding(ctx, request.params.key, request.body)),
+    (request, reply) =>
+      mutate(request, reply, (ctx) =>
+        openFinding(ctx, request.params.key, { ...request.body, link: issueOf(request.body.sourceKey) }),
+      ),
+  )
+
+  // A T- work task, of an issue (idempotent per issue while its task is open) or of none.
+  app.post(
+    '/work-tasks',
+    {
+      schema: {
+        params: ProjectParams,
+        headers: Headers,
+        body: object({
+          title: Text,
+          description: Type.Optional(Type.String()),
+          criteria: Type.Optional(Type.Array(Text)),
+          link: Type.Optional(object({ kind: Type.String({ pattern: LINK_KIND }), ref: Key })),
+        }),
+      },
+    },
+    (request, reply) => mutate(request, reply, (ctx) => openWorkTask(ctx, request.params.key, request.body)),
   )
 
   // `null` clears phaseKey, assigneeName or estimateHours; an omitted field stays as it is.
@@ -296,6 +318,16 @@ export const projectRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> 
     (request, reply) =>
       mutate(request, reply, (ctx) => addLink(ctx, { projectKey: request.params.key, ...request.body })),
   )
+}
+
+// A finding's source key `<provider>:<ref>` names an issue when <provider> is a registered hub provider (a tracker or
+// code host); the finding then links it, so a flow with `requires_link: <provider>` runs on it as on a T- task opened
+// with `task from-issue`. Kept at the API: a webhook trigger's finding (a pull request subject) is linked otherwise.
+function issueOf(sourceKey: string): IssueLink | undefined {
+  const at = sourceKey.indexOf(':')
+  const kind = sourceKey.slice(0, at)
+  const ref = sourceKey.slice(at + 1)
+  return at > 0 && ref !== '' && findHubProvider(kind) ? { kind, ref } : undefined
 }
 
 function phaseOf(params: Static<typeof PhaseParams>) {

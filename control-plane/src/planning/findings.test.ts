@@ -4,7 +4,7 @@ import { sql } from 'kysely'
 import { DevRoundsError } from '../errors/error.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
-import { openFinding } from './findings.ts'
+import { openFinding, openWorkTask } from './findings.ts'
 import { addTask, type Ctx, checkCriterion, createProject, transition } from './service.ts'
 import { getPlan, listEvents } from './view.ts'
 
@@ -154,4 +154,34 @@ test('a finding of another tenant is not seen', async () => {
 
   assert.deepEqual([opened.key, opened.created], ['F-0001', true])
   assert.equal((await unphased(otherCtx)).length, 1)
+})
+
+test('a work task of an issue is opened once per issue and linked; an unlinked one opens every time', async () => {
+  const { ctx } = await setup()
+  const link = { kind: 'linear', ref: 'FLOWS-123' }
+
+  const first = await openWorkTask(ctx, projectKey, { title: 'Card', link })
+  const again = await openWorkTask(ctx, projectKey, { title: 'Card renamed', link })
+  const plain = await openWorkTask(ctx, projectKey, { title: 'No issue' })
+  // A finding opened before it carried a link gains it on the next open, so requires_link holds for it too.
+  await openFinding(ctx, projectKey, { sourceKey: 'linear:FLOWS-9', title: 'Old dispatch' })
+  await openFinding(ctx, projectKey, {
+    sourceKey: 'linear:FLOWS-9',
+    title: 'Old dispatch',
+    link: { ...link, ref: 'FLOWS-9' },
+  })
+
+  assert.deepEqual(
+    [first.key, first.created, again.key, again.created, again.eventId],
+    ['T-0001', true, 'T-0001', false, null],
+  )
+  assert.deepEqual([plain.key, plain.created], ['T-0002', true])
+  assert.deepEqual(
+    (await unphased(ctx)).map((t) => [t.key, t.title, t.sourceKey, t.links.map((l) => `${l.kind}:${l.ref}`)]),
+    [
+      ['F-0001', 'Old dispatch', 'linear:FLOWS-9', ['linear:FLOWS-9']],
+      ['T-0001', 'Card', 'linear:FLOWS-123', ['linear:FLOWS-123']],
+      ['T-0002', 'No issue', null, []],
+    ],
+  )
 })

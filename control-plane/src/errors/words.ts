@@ -202,6 +202,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['login', 'reason'],
   },
+  DR322: {
+    text: 'Flow {flow} requires a {kind} link and task {task} has none.',
+    hint: 'Run the flow on the task of the issue (`devrounds task from-issue --kind {kind} --ref <ref> --title <text>` opens or names it), or link this one with `devrounds link add {task} --kind {kind} --ref <ref>`, then start the flow again.',
+    httpStatus: 409,
+    keys: ['flow', 'kind', 'task'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

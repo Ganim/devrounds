@@ -266,6 +266,14 @@ Login {login} ended without a token: {reason}.
 
 Start a new login with `devrounds vcs login` and approve it in the browser before the code expires.
 
+## DR322
+
+Flow {flow} requires a {kind} link and task {task} has none.
+
+### Fix
+
+Run the flow on the task of the issue (`devrounds task from-issue --kind {kind} --ref <ref> --title <text>` opens or names it), or link this one with `devrounds link add {task} --kind {kind} --ref <ref>`, then start the flow again.
+
 ## DR350
 
 Machine {machine} is not connected.

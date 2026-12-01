@@ -13,10 +13,11 @@ const FILTERS = [
 ]
 
 // Findings are the tasks `task open-finding` makes (planning/findings.ts): unphased, keyed F-NNNN, carrying the source
-// key of what found them. They come with the plan, so this page needs no route of its own. Open ones first, then by key.
+// key of what found them. A T- work task of an issue has a source key too, so the key prefix tells them apart. They
+// come with the plan, so this page needs no route of its own. Open ones first, then by key.
 export function FindingsPage({ plan }: { plan: Remote<PlanView> }) {
   const [filter, setFilter] = useState<'open' | 'closed' | 'all'>('open')
-  const findings = (plan.data?.unphased ?? []).filter((t) => t.sourceKey !== null)
+  const findings = (plan.data?.unphased ?? []).filter((t) => t.sourceKey !== null && t.key.startsWith('F-'))
   const shown = findings
     .filter((t) => filter === 'all' || OPEN.includes(t.state) === (filter === 'open'))
     .sort((a, b) => Number(OPEN.includes(b.state)) - Number(OPEN.includes(a.state)) || a.key.localeCompare(b.key))

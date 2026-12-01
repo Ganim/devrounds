@@ -387,6 +387,41 @@ function taskTransition(verb: string, to: string, next?: (key: string, result: M
   }
 }
 
+// `task new` and `task from-issue`: one route (POST /work-tasks), with the issue's link or without.
+function workTask(verb: 'new' | 'from-issue', usage: string): Spec {
+  const issue = verb === 'from-issue'
+  return {
+    path: ['task', verb],
+    usage,
+    args: 0,
+    options: { title: str, description: str, criterion: many, ...(issue && { kind: str, ref: str }) },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const link = issue
+        ? {
+            kind: text(inv, 'kind') ?? fail('DR101', { path: '--kind', reason: 'is required' }),
+            ref: text(inv, 'ref') ?? fail('DR101', { path: '--ref', reason: 'is required' }),
+          }
+        : undefined
+      const result = await api.send<{ key: string; created: boolean; eventId: string | null }>('POST', '/work-tasks', {
+        title: text(inv, 'title') ?? fail('DR101', { path: '--title', reason: 'is required' }),
+        description: text(inv, 'description'),
+        criteria: list(inv, 'criterion'),
+        link,
+      })
+      const of = link ? fmt` (${link.kind} ${link.ref})` : ''
+      // An already open task may be started already, so only a new one points at `task start`.
+      return result.created
+        ? {
+            failures: [],
+            body: [fmt`opened ${result.key} ${text(inv, 'title')}${of}`],
+            next: `devrounds task start ${shellArg(result.key)}`,
+          }
+        : { failures: [], body: [fmt`already open ${result.key}${of}`], next: 'devrounds plan show' }
+    },
+  }
+}
+
 function dependency(scope: 'phase' | 'task', verb: 'add' | 'rm'): Spec {
   const prefix = scope === 'phase' ? ['phase', 'dep'] : ['dep']
   return {
@@ -1730,6 +1765,17 @@ export const COMMANDS: Spec[] = [
       return { failures: [], body: [fmt`already open ${result.key} ${sourceKey}`], next: 'devrounds plan show' }
     },
   },
+  workTask(
+    'new',
+    'task new --title <text> [--description <text>] [--criterion <text>]...\n' +
+      '      opens a T- work task linked to no issue (link one later with link add)',
+  ),
+  workTask(
+    'from-issue',
+    'task from-issue --kind <kind> --ref <ref> --title <text> [--description <text>] [--criterion <text>]...\n' +
+      '      opens the T- work task of an issue of a tracker (e.g. --kind linear --ref FLOWS-123), linked to it,\n' +
+      '      or names the open task of that issue; run flows on it with flow run <flow> --task T-NNNN',
+  ),
   {
     path: ['task', 'edit'],
     usage:
@@ -2543,9 +2589,11 @@ export const COMMANDS: Spec[] = [
     path: ['flow', 'run'],
     usage:
       'flow run <flow> (--task <key> | --finding <source-key> --title <text>) [--input <name=value>]... ' +
-      '[--source-key <key>]   start the latest version for the task; one run per flow and source key is live (DR314), ' +
-      'and the source key defaults to the one of the task. --finding runs it for the open task of that source key, ' +
-      'opened first as task open-finding does (e.g. linear:FLOWS-123, the task mirroring a card)',
+      '[--source-key <key>]   start the latest version for the task (a T- task of task new or task from-issue); one ' +
+      'run per flow and source key is live (DR314), and the source key defaults to the one of the task. A flow with ' +
+      'requires_link: <kind> refuses a task without a link of that kind (DR322). --finding runs it for the open task ' +
+      'of that source key, opened first as task open-finding does; a source key <provider>:<ref> of a hub provider ' +
+      '(e.g. linear:FLOWS-123) also links that issue',
     args: 1,
     options: { task: str, finding: str, title: str, input: many, 'source-key': str },
     run: async (inv, connect) => {

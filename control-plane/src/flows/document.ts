@@ -3,6 +3,7 @@ import { type Static, type TSchema, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 import { canonical } from '../conventions/file.ts'
 import { EnvValues, JobArgs } from '../job-types/file.ts'
+import { LINK_KIND } from '../planning/findings.ts'
 import { type Issue, parseYamlFile } from '../yaml-file.ts'
 
 // A flow document (P4 design §2.G 32): YAML for `devrounds flow set`, JSON in the API, stored as given in one row per
@@ -13,7 +14,12 @@ import { type Issue, parseYamlFile } from '../yaml-file.ts'
 //
 // Templates: `{{input.<name>}}` in a job's cwd, args, env and input values and in a park's reason, filled from the
 // run's input; a pull_request node's repo and number may also read `{{data.<name>}}`, a field of the node before it
-// (the pull request a ship job reported). Nothing else is evaluated: a flow names what it runs, it does not compute it.
+// (the pull request a ship job reported). The same fields may read the run's task: `{{task.key}}`, `{{task.title}}`
+// and `{{task.link.<kind>}}`, the ref of its link of that kind (an issue of a tracker; the start refuses a task
+// without one, or with two). Nothing else is evaluated: a flow names what it runs, it does not compute it.
+//
+// `requires_link: <kind>` makes a start refuse (DR322) a task without a link of that kind, so a flow built around an
+// issue never runs on a task that has none; without it a flow runs on any task.
 const NODE_ID = '^[a-z][a-z0-9_-]{0,63}$'
 const NodeId = Type.String({ pattern: NODE_ID })
 const Label = Type.String({ pattern: NODE_ID })
@@ -223,6 +229,7 @@ const FlowNode = Type.Union([
 export const FlowDocument = Type.Object(
   {
     key: Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' }),
+    requires_link: Type.Optional(Type.String({ pattern: LINK_KIND })),
     start: NodeId,
     nodes: Type.Record(NodeId, FlowNode, { additionalProperties: false, minProperties: 1, maxProperties: 200 }),
   },
@@ -269,6 +276,9 @@ export function askType(ask: AskSchema | undefined): TSchema {
 const TEMPLATE = /\{\{\s*([^}]*?)\s*\}\}/g
 const INPUT_REF = /^input\.([A-Za-z0-9_]{1,64})$/
 const DATA_REF = /^data\.([A-Za-z0-9_]{1,64})$/
+const TASK_REF = /^task\.(key|title)$/
+// The kind as LINK_KIND has it.
+const LINK_REF = /^task\.link\.([a-z][a-z0-9_-]{0,63})$/
 
 function errorOf(schema: TSchema, value: unknown, prefix: string): Issue | null {
   const first = Value.Errors(schema, value).First()
@@ -467,8 +477,10 @@ export function findFlowIssue(value: unknown): Issue | null {
     }
     for (const [path, text, readsData] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
-        if (INPUT_REF.test(expr) || (readsData && DATA_REF.test(expr))) continue
-        const allowed = readsData ? '{{input.<name>}} or {{data.<name>}}' : '{{input.<name>}}'
+        if (INPUT_REF.test(expr) || TASK_REF.test(expr) || LINK_REF.test(expr)) continue
+        if (readsData && DATA_REF.test(expr)) continue
+        const task = '{{task.key}}, {{task.title}}, {{task.link.<kind>}}'
+        const allowed = readsData ? `{{input.<name>}}, {{data.<name>}}, ${task}` : `{{input.<name>}}, ${task}`
         return { path, reason: `template {{${expr}}} must be ${allowed}` }
       }
     }
@@ -517,14 +529,39 @@ export function inputNames(doc: FlowDocument): Map<string, string> {
   return names
 }
 
+/** The link kinds the document's templates read (`{{task.link.<kind>}}`), each with the first path that reads it. */
+export function linkKinds(doc: FlowDocument): Map<string, string> {
+  const kinds = new Map<string, string>()
+  for (const [id, node] of Object.entries(doc.nodes).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    for (const [path, text] of templated(id, node)) {
+      for (const [, expr] of text.matchAll(TEMPLATE)) {
+        const kind = LINK_REF.exec(expr)?.[1]
+        if (kind !== undefined && !kinds.has(kind)) kinds.set(kind, path)
+      }
+    }
+  }
+  return kinds
+}
+
+/** What a template reads of the run's task: its key, title and the ref of its link of each kind. */
+export type TaskFields = { key: string; title: string; links: Record<string, string> }
+
+/** What a template is filled from: the run's input and its task. */
+export type TemplateScope = { input: Record<string, string>; task: TaskFields }
+
 /**
- * `text` with each `{{input.<name>}}` replaced by the input's value (the caller checked every name is set) and each
+ * `text` with each `{{input.<name>}}` replaced by the input's value (the caller checked every name is set), each
+ * `{{task.*}}` by the task's field (empty for a link that is gone; the start checked it was there) and each
  * `{{data.<name>}}` by that field of `data`, empty when it is missing or neither a string nor a number.
  */
-export function render(text: string, input: Record<string, string>, data: Record<string, unknown> = {}): string {
+export function render(text: string, scope: TemplateScope, data: Record<string, unknown> = {}): string {
   return text.replace(TEMPLATE, (_match, expr: string) => {
     const name = INPUT_REF.exec(expr)?.[1]
-    if (name !== undefined) return input[name] ?? ''
+    if (name !== undefined) return scope.input[name] ?? ''
+    const field = TASK_REF.exec(expr)?.[1] as 'key' | 'title' | undefined
+    if (field !== undefined) return scope.task[field]
+    const kind = LINK_REF.exec(expr)?.[1]
+    if (kind !== undefined) return scope.task.links[kind] ?? ''
     const value = data[(DATA_REF.exec(expr) as RegExpExecArray)[1]]
     return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
   })
