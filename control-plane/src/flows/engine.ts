@@ -11,6 +11,7 @@ import { withTenant } from '../tenancy/scope.ts'
 import {
   type BlockNode,
   branchLabel,
+  type CleanupNode,
   type FlowDocument,
   type FlowNode,
   type JobNode,
@@ -22,9 +23,9 @@ import { startFlowRunIn } from './service.ts'
 // The flow engine (P4 design §2.G 32). A flow run moves only inside the transaction of what moved it: its start, the
 // end of the job its node waits on (jobs/outcome.ts endJob), the scheduler tick that wakes a due wait, a cancel, a
 // resume or a rerun. Each takes the flow run's row lock first, so two of them never move one run at once. Between two
-// of them a run waits on open node runs: one job or wait, or inside an open join or race (P4-T20) one per branch still
-// out; branch, park and finish are passed in the same transaction. A node run in a branch names its join or race
-// (parent_id) and the branch (branch); an edge back to that join or race ends the branch (arrive).
+// of them a run waits on open node runs: one job (a job node's or a cleanup's) or wait, or inside an open join or race
+// (P4-T20) one per branch still out; the other kinds are passed in the same transaction. A node run in a branch names
+// its join or race (parent_id) and the branch (branch); an edge back to that join or race ends the branch (arrive).
 //
 // Every job a node makes is a job of the run's task, created by whoever started the run.
 
@@ -40,6 +41,7 @@ export type FlowRunRow = {
   task_key: string
   created_by: string
   state: FlowRunState
+  source_key: string | null
   input: Record<string, string>
   document: FlowDocument
   // How many times a person reran it (flows/service.ts rerunFlowRun); each node run carries the rerun that made it.
@@ -68,6 +70,7 @@ export async function lockFlowRun(trx: Trx, id: string, opts: { skipLocked?: boo
       'task_id',
       'created_by',
       'state',
+      'source_key',
       'input',
       'reruns',
     ])
@@ -161,6 +164,8 @@ export async function endFlowRun(
     .execute()
   fr.state = state
   await flowEvent(trx, fr, actorId, 'flow_run_end', { flow: fr.flow_key, run: fr.id, state }, reason)
+  // A trigger fire of this flow and source key may be pending on this run (due_trigger_fires); the tick starts it.
+  if (fr.source_key !== null) await notifyScheduler(trx, fr.tenant_id)
 }
 
 // The visits of `node` in the run's current rerun (what max_visits bounds: a rerun is a person's decision, so the
@@ -177,21 +182,26 @@ async function countsOf(
   return { visits: Number(rows[0].visits), visit: (rows[0].last ?? 0) + 1, seq: Number(rows[0].total) + 1 }
 }
 
-// Queues the node's job (and its first run) as a job of the run's task, as `run start` would.
-async function createJob(trx: Trx, fr: FlowRunRow, node: JobNode): Promise<string> {
-  const values = await resolver(
-    trx,
-    fr.project_id,
-  )({
+type JobSpec = Omit<Parameters<ReturnType<typeof resolver>>[0], 'taskKey'>
+
+// The job a job node queues, its templates filled from the run's input.
+function jobOf(fr: FlowRunRow, node: JobNode): JobSpec {
+  const fill = (values: Record<string, string> | undefined) =>
+    values && Object.fromEntries(Object.entries(values).map(([k, v]) => [k, render(v, fr.input)]))
+  return {
     jobTypeKey: node.job_type,
     cwd: render(node.cwd, fr.input),
     args: node.args?.map((arg) => render(arg, fr.input)),
-    env: node.env && Object.fromEntries(Object.entries(node.env).map(([k, v]) => [k, render(v, fr.input)])),
-    input: node.input && Object.fromEntries(Object.entries(node.input).map(([k, v]) => [k, render(v, fr.input)])),
+    env: fill(node.env),
+    input: fill(node.input),
     queueKey: node.queue,
     machineName: node.machine,
-    taskKey: fr.task_key,
-  })
+  }
+}
+
+// Queues `spec` (and its first run) as a job of the run's task, as `run start` would.
+async function createJob(trx: Trx, fr: FlowRunRow, spec: JobSpec): Promise<string> {
+  const values = await resolver(trx, fr.project_id)({ ...spec, taskKey: fr.task_key })
   const base = { tenant_id: fr.tenant_id, project_id: fr.project_id }
   const job = await trx
     .insertInto('jobs')
@@ -265,6 +275,41 @@ async function linkPullRequest(
     if (err.code === 'DR314') return { label: 'running', data: { ...data, flow_run: err.data.run } }
     return { error: explain(err.code, err.data).text, data: { ...data, error: err.code } }
   }
+}
+
+type Picked =
+  | { label: 'none' | 'busy'; data: Record<string, unknown> }
+  | { job: JobSpec; data: { checkout: string; path: string; branch: string } }
+
+// A cleanup node (flows/document.ts): the task's checkout to remove and the job that removes it, or why there is none.
+async function pickCheckout(trx: Trx, fr: FlowRunRow, node: CleanupNode): Promise<Picked> {
+  let query = trx
+    .selectFrom('checkouts as c')
+    .leftJoin('machines as m', 'm.id', 'c.machine_id')
+    .select(['c.id', 'c.path', 'c.path_key', 'c.branch', 'm.name as machine'])
+    .where('c.task_id', '=', fr.task_id)
+    .where('c.state', '<>', 'removed')
+  if (node.branch !== undefined) query = query.where('c.branch', '=', render(node.branch, fr.input))
+  const checkout = await query.orderBy('c.created_at').orderBy('c.id').limit(1).executeTakeFirst()
+  if (!checkout) return { label: 'none', data: {} }
+  const data = { checkout: checkout.id, path: checkout.path, branch: checkout.branch }
+  // A run not yet ended whose cwd is the checkout or under it, compared as path_key is made (0046).
+  const { rows } = await sql<{ id: string }>`
+    select r.id from runs r join jobs j on j.id = r.job_id
+    where r.state in ('queued', 'offered', 'admitted', 'running')
+      and (lower(rtrim(replace(j.cwd, '\\', '/'), '/')) = ${checkout.path_key}
+        or left(lower(replace(j.cwd, '\\', '/')), ${checkout.path_key.length + 1}) = ${`${checkout.path_key}/`})
+    limit 1`.execute(trx)
+  if (rows.length > 0) return { label: 'busy', data: { ...data, run: rows[0].id } }
+  const job: JobSpec = {
+    jobTypeKey: node.job_type,
+    cwd: render(node.cwd, fr.input),
+    args: [checkout.path, checkout.branch],
+    queueKey: node.queue,
+    // The path is a directory of that machine; a checkout of no known machine goes wherever the queue places it.
+    machineName: checkout.machine ?? undefined,
+  }
+  return { job, data }
 }
 
 /**
@@ -347,26 +392,34 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         .executeTakeFirstOrThrow()
       return done.id
     }
-    switch (node.kind) {
-      case 'job': {
-        let jobId: string
-        try {
-          jobId = await createJob(trx, fr, node)
-        } catch (err) {
-          if (!(err instanceof DevRoundsError)) throw err
-          await ended('failed', { error: err.code })
-          return endFlowRun(trx, fr, 'parked', `node ${id}: ${explain(err.code, err.data).text}`)
-        }
-        await trx
-          .insertInto('flow_node_runs')
-          .values({ ...row, job_id: jobId })
-          .execute()
-        return
+    // A job node waits on `job`; `data` is its node run's data until the job ends (a cleanup's checkout).
+    const queue = async (job: JobSpec, data: object = {}): Promise<void> => {
+      let jobId: string
+      try {
+        jobId = await createJob(trx, fr, job)
+      } catch (err) {
+        if (!(err instanceof DevRoundsError)) throw err
+        await ended('failed', { ...data, error: err.code })
+        return endFlowRun(trx, fr, 'parked', `node ${id}: ${explain(err.code, err.data).text}`)
       }
+      await trx
+        .insertInto('flow_node_runs')
+        .values({ ...row, job_id: jobId, data: JSON.stringify(data) })
+        .execute()
+    }
+    // What a node passed in this transaction left with; the edge for it is followed below.
+    let passed: { label: string; data: Record<string, unknown> }
+    switch (node.kind) {
+      case 'job':
+        return queue(jobOf(fr, node))
       case 'wait':
         await trx
           .insertInto('flow_node_runs')
-          .values({ ...row, wake_at: sql<Date>`now() + make_interval(secs => ${node.duration_s})` })
+          .values({
+            ...row,
+            wake_at: sql<Date>`now() + make_interval(secs => ${node.duration_s})`,
+            wakes_on_fire: node.wake_on_fire ?? false,
+          })
           .execute()
         return
       case 'park': {
@@ -378,15 +431,9 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
       case 'finish':
         await ended('done')
         return endFlowRun(trx, fr, 'done', null)
-      case 'branch': {
-        const label = branchLabel(node, result, fr.input)
-        prev = await ended(label, result.data)
-        result = { outcome: label, data: result.data }
-        const target = edge(node, label)
-        if (target === undefined) return endFlowRun(trx, fr, 'parked', `node ${id} has no edge for outcome ${label}`)
-        id = target
+      case 'branch':
+        passed = { label: branchLabel(node, result, fr.input), data: result.data }
         break
-      }
       case 'join':
       case 'race': {
         // Open while its branches run; each branch is entered with what entered the block.
@@ -399,16 +446,23 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
           await ended('failed', linked.data)
           return endFlowRun(trx, fr, 'parked', `node ${id}: ${linked.error}`)
         }
-        prev = await ended(linked.label, linked.data)
-        result = { outcome: linked.label, data: linked.data }
-        const target = edge(node, linked.label)
-        if (target === undefined) {
-          return endFlowRun(trx, fr, 'parked', `node ${id} has no edge for outcome ${linked.label}`)
-        }
-        id = target
+        passed = linked
+        break
+      }
+      case 'cleanup': {
+        const picked = await pickCheckout(trx, fr, node)
+        if ('job' in picked) return queue(picked.job, picked.data)
+        passed = picked
         break
       }
     }
+    prev = await ended(passed.label, passed.data)
+    result = { outcome: passed.label, data: passed.data }
+    const target = edge(node, passed.label)
+    if (target === undefined) {
+      return endFlowRun(trx, fr, 'parked', `node ${id} has no edge for outcome ${passed.label}`)
+    }
+    id = target
   }
   return endFlowRun(trx, fr, 'parked', `the flow passed ${MAX_STEPS} nodes without waiting`)
 }
@@ -500,7 +554,7 @@ export async function settleFlowJob(trx: Trx, jobId: string, state: JobState): P
   // Read again under the lock: a cancel (or a race another branch won) that committed first closed it.
   const nodeRun = await trx
     .selectFrom('flow_node_runs')
-    .select(['id', 'node'])
+    .select(['id', 'node', 'kind', 'data'])
     .where('job_id', '=', jobId)
     .where('ended_at', 'is', null)
     .executeTakeFirst()
@@ -522,6 +576,18 @@ export async function settleFlowJob(trx: Trx, jobId: string, state: JobState): P
     run: last.id,
     exit_code: last.exit_code === null ? null : Number(last.exit_code),
     failure_class: last.failure_class,
+  }
+  if (nodeRun.kind === 'cleanup') {
+    // The job type removed the checkout only when it finished; a guard that refused fails it and the row stays.
+    const picked = nodeRun.data as { checkout: string }
+    if (state === 'finished') {
+      await trx
+        .updateTable('checkouts')
+        .set({ state: 'removed', updated_at: sql<Date>`now()` })
+        .where('id', '=', picked.checkout)
+        .execute()
+    }
+    return leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, { ...picked, ...fields })
   }
   if (!reported) return leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, fields)
   const data = reported.data as Record<string, unknown>
@@ -556,12 +622,29 @@ async function recordCheckout(
     .execute()
 }
 
+// Whether a trigger fire of the run's flow and source key is pending and due at `now` (a wait with wake_on_fire).
+async function fireDue(trx: Trx, fr: FlowRunRow, now: Date): Promise<boolean> {
+  if (fr.source_key === null) return false
+  const fire = await trx
+    .selectFrom('trigger_fires as f')
+    .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+    .select('f.id')
+    .where('t.project_id', '=', fr.project_id)
+    .where('t.flow_key', '=', fr.flow_key)
+    .where('f.subject', '=', fr.source_key)
+    .where('f.outcome', '=', 'pending')
+    .where('f.due_at', '<=', now)
+    .executeTakeFirst()
+  return fire !== undefined
+}
+
 /**
- * Wakes every wait node due at `now`, each flow run in its own transaction, and returns how many moved. The
- * scheduler runs it in every tick, so a wait ends within a poll of its time. The rows come from due_flow_waits
- * (0029) across tenants; each run is locked with skip locked and checked again inside its tenant, so two ticks at
- * once (or a tick of another serve) wake a wait once. Waits of one run due together leave oldest first; one that an
- * earlier one closed (a race it lost), or any after the run ended, is skipped.
+ * Wakes every wait node due at `now`, each flow run in its own transaction, and returns how many runs moved: a wait
+ * leaves with `done` past its time, or `fired` (wake_on_fire) when a trigger fire of its run's flow and source key is
+ * due. The scheduler runs it in every tick, so a wait ends within a poll of either. The rows come from due_flow_waits
+ * (0029, 0046) across tenants; each run is locked with skip locked and checked again inside its tenant, so two ticks
+ * at once (or a tick of another serve) wake a wait once. Waits of one run due together leave oldest first; one that
+ * an earlier one closed (a race it lost), or any after the run ended, is skipped.
  */
 export async function wakeDueFlowWaits(db: Kysely<Database>, now: Date, log: SchedulerLog): Promise<number> {
   const { rows } = await sql<{ tenant_id: string; flow_run_id: string }>`
@@ -574,22 +657,27 @@ export async function wakeDueFlowWaits(db: Kysely<Database>, now: Date, log: Sch
         if (fr?.state !== 'running') return false
         const due = await trx
           .selectFrom('flow_node_runs')
-          .select(['id', 'node'])
+          .select(['id', 'node', 'wake_at', 'wakes_on_fire'])
           .where('flow_run_id', '=', fr.id)
           .where('ended_at', 'is', null)
-          .where('wake_at', '<=', now)
+          .where('wake_at', 'is not', null)
           .orderBy('seq')
           .execute()
+        // Read once: a wait leaving does not consume the fire (it stays pending until the run ends).
+        const fired = due.some((n) => n.wakes_on_fire) && (await fireDue(trx, fr, now))
         let any = false
         for (const nodeRun of due) {
           if (fr.state !== 'running') break
+          const label =
+            new Date(nodeRun.wake_at as Date) <= now ? 'done' : nodeRun.wakes_on_fire && fired ? 'fired' : null
+          if (label === null) continue
           const still = await trx
             .selectFrom('flow_node_runs')
             .select('ended_at')
             .where('id', '=', nodeRun.id)
             .executeTakeFirstOrThrow()
           if (still.ended_at !== null) continue
-          await leave(trx, fr, nodeRun, 'done', {})
+          await leave(trx, fr, nodeRun, label, {})
           any = true
         }
         return any

@@ -326,7 +326,7 @@ export interface GatesTable {
 }
 
 export type FlowRunState = 'running' | 'done' | 'parked' | 'cancelled'
-export type FlowNodeKind = 'job' | 'wait' | 'branch' | 'park' | 'finish' | 'join' | 'race' | 'pull_request'
+export type FlowNodeKind = 'job' | 'wait' | 'branch' | 'park' | 'finish' | 'join' | 'race' | 'pull_request' | 'cleanup'
 
 export interface FlowsTable {
   id: Generated<string>
@@ -371,6 +371,7 @@ export interface FlowNodeRunsTable {
   seq: number
   job_id: string | null
   wake_at: NullableTimestamp
+  wakes_on_fire: Generated<boolean>
   outcome: string | null
   data: OptionalJson
   started_at: Timestamp
@@ -871,12 +872,14 @@ export interface TriggersTable {
   flow_key: string
   task: string
   throttle_per_h: number
+  debounce_s: Generated<number>
   enabled: Generated<boolean>
   updated_by: string
   updated_at: Timestamp
 }
 
-export type TriggerFireOutcome = 'started' | 'running' | 'throttled' | 'no_task' | 'failed'
+// `running` is history: since 0044 a fire that meets a live run waits `pending` for it to end.
+export type TriggerFireOutcome = 'started' | 'running' | 'throttled' | 'no_task' | 'failed' | 'pending' | 'superseded'
 
 export interface TriggerFiresTable {
   id: Generated<string>
@@ -890,6 +893,10 @@ export interface TriggerFiresTable {
   error_code: string | null
   error_data: NullableJson
   at: Timestamp
+  // A pending fire's: when it is due, the flow input it was given, the pull request it is about.
+  due_at: NullableTimestamp
+  input: NullableJson
+  pull_request_id: string | null
 }
 
 export type CheckoutState = 'live' | 'merged' | 'removed'

@@ -768,3 +768,73 @@ test('task-to-pr: an aborted /work parks at its label, and a PR number that is n
   view = await s.show(view.id)
   assert.deepEqual([view.state, view.reason], ['parked', 'node watch: pull request number "" is not a number'])
 })
+
+// pr-round's cleanup (P4-T17): the checkout of the PR's branch, removed by a job on its machine once no run works in it.
+const CLEAN: FlowDocument = {
+  key: 'clean',
+  start: 'clean',
+  nodes: {
+    clean: {
+      kind: 'cleanup',
+      job_type: 'remove',
+      cwd: 'C:\\main',
+      branch: '{{input.head_ref}}',
+      max_visits: 3,
+      next: { done: 'clean', none: 'finish', busy: 'busy' },
+    },
+    busy: { kind: 'park', reason: 'a run works in the checkout' },
+    finish: { kind: 'finish' },
+  },
+}
+
+test('cleanup: a checkout a run still works in is busy; otherwise a job on its machine removes it, then none is left', async () => {
+  const s = await toPrSetup()
+  await putJobType(s.ctx, projectKey, { key: 'remove', command: { program: 'bash', args: [] }, args_from_job: true })
+  await putFlow(s.ctx, projectKey, CLEAN)
+  await putFlow(s.ctx, projectKey, LOOP)
+  const toPr = await startFlowRun(s.ctx, projectKey, 'to-pr', {
+    task: 'P4-T16',
+    input: { tag: 'FLOWS-4', repo: 'a/b' },
+  })
+  await s.report(s.waitingRun(toPr), 'handoff', { branch: 'ganim/fix-it', worktree: 'C:\\main\\WorkTree\\fix-it\\' })
+  // A queued job in a directory under the checkout, written another way.
+  const inside = await startFlowRun(s.ctx, projectKey, 'loop', {
+    task: 'P4-T16',
+    input: { repo: 'c:/Main/worktree/fix-it/web', tag: 'FLOWS-4' },
+  })
+  const input = { head_ref: 'ganim/fix-it' }
+  const busy = await startFlowRun(s.ctx, projectKey, 'clean', { task: 'P4-T16', input })
+  assert.deepEqual([busy.state, trail(busy)], ['parked', ['clean#1:busy', 'busy#1:parked']])
+
+  await s.end(s.waitingRun(inside), 0)
+  // Another branch's checkout of the task is not this cleanup's.
+  const other = await startFlowRun(s.ctx, projectKey, 'clean', { task: 'P4-T16', input: { head_ref: 'other' } })
+  assert.deepEqual(trail(other), ['clean#1:none', 'finish#1:done'])
+
+  let view = await startFlowRun(s.ctx, projectKey, 'clean', { task: 'P4-T16', input })
+  const removal = view.nodes.at(-1)?.run?.id as string
+  const job = await s.t.admin
+    .selectFrom('runs as r')
+    .innerJoin('jobs as j', 'j.id', 'r.job_id')
+    .innerJoin('machines as m', 'm.id', 'j.machine_id')
+    .select(['j.cwd', 'j.args', 'm.name'])
+    .where('r.id', '=', removal)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(job, { cwd: 'C:\\main', args: ['C:\\main\\WorkTree\\fix-it\\', 'ganim/fix-it'], name: 'build-01' })
+  await s.end(removal, 0)
+  view = await s.show(view.id)
+  assert.deepEqual([view.state, trail(view)], ['done', ['clean#1:done', 'clean#2:none', 'finish#1:done']])
+  const states = await s.t.admin
+    .selectFrom('checkouts')
+    .select('state')
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .execute()
+  assert.deepEqual(states, [{ state: 'removed' }])
+
+  // The run that found it busy reruns from its cleanup node, which now finds nothing left to remove.
+  view = await rerunFlowRun(s.ctx, projectKey, busy.id, { from: 'clean' })
+  assert.deepEqual(
+    [view.state, trail(view)],
+    ['done', ['clean#1:busy', 'busy#1:parked', 'clean#2:none', 'finish#1:done']],
+  )
+})

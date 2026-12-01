@@ -50,12 +50,33 @@ const JobNode = Type.Object(
   { additionalProperties: false },
 )
 
-// Leaves with `done` once duration_s passed (the scheduler tick wakes it, so within its poll). Waits on an event come
-// with the webhook triggers (P4-T17) as another field of this kind.
+// Leaves with `done` once duration_s passed (the scheduler tick wakes it, so within its poll). With wake_on_fire it
+// leaves earlier with `fired` when a trigger fire of the run's flow and source key is due (engines/webhooks/
+// triggers.ts): that fire waits for this run to end and then starts the flow again on the newer event, so the edge
+// for `fired` usually finishes the run.
 const WaitNode = Type.Object(
   {
     kind: Type.Literal('wait'),
     duration_s: Type.Integer({ minimum: 1, maximum: MAX_WAIT_S }),
+    wake_on_fire: Type.Optional(Type.Boolean()),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false },
+)
+
+// Removes one checkout of the run's task (P4 design §2.G 37; checkouts come from a run's reported worktree): the
+// oldest not yet removed, of `branch` when given. Runs `job_type` with args [path, branch] in `cwd`, on the machine
+// the checkout was reported from; the job type does the removal and owns its guards (a dirty tree, commits on no
+// remote). Leaves with the job's labels (done marks the checkout removed), `none` when no checkout is left, or `busy`
+// when an unfinished run works in it (its cwd is the checkout or under it), without running anything.
+const CleanupNode = Type.Object(
+  {
+    kind: Type.Literal('cleanup'),
+    job_type: Key,
+    cwd: Type.String({ minLength: 1, maxLength: 1000 }),
+    branch: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+    queue: Type.Optional(Key),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
@@ -183,6 +204,7 @@ const NODE_SCHEMAS = {
   join: JoinNode,
   race: RaceNode,
   pull_request: PullRequestNode,
+  cleanup: CleanupNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
@@ -195,6 +217,7 @@ const FlowNode = Type.Union([
   JoinNode,
   RaceNode,
   PullRequestNode,
+  CleanupNode,
 ])
 
 export const FlowDocument = Type.Object(
@@ -212,6 +235,7 @@ export type JobNode = Static<typeof JobNode>
 export type BranchNode = Static<typeof BranchNode>
 export type ParkNode = Static<typeof ParkNode>
 export type PullRequestNode = Static<typeof PullRequestNode>
+export type CleanupNode = Static<typeof CleanupNode>
 export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
 
 export function isBlock(node: FlowNode): node is BlockNode {
@@ -263,6 +287,9 @@ function templated(id: string, node: FlowNode): Templated[] {
       [`${at}/repo`, node.repo, true],
       [`${at}/number`, node.number, true],
     ]
+  }
+  if (node.kind === 'cleanup') {
+    return [[`${at}/cwd`, node.cwd, false], ...(node.branch ? [[`${at}/branch`, node.branch, false] as Templated] : [])]
   }
   if (node.kind !== 'job') return []
   const entries = (field: 'env' | 'input') =>

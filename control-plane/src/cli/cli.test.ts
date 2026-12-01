@@ -1400,7 +1400,17 @@ test('flow set, run, show and cancel over the server; a second run for one sourc
   assert.equal(nowhere.exitCode, 1, nowhere.stderr)
   assert.match(nowhere.stderr, /^DR318 Flow run \S+ cannot rerun from build: it is running/)
   // --finding: the task of a card is opened once, by its source key; dispatching the card again finds the live run.
-  const card = ['flow', 'run', 'loop', '--finding', 'linear:FLOWS-7', '--title', 'FLOWS-7 card', '--input', 'repo=C:\\src']
+  const card = [
+    'flow',
+    'run',
+    'loop',
+    '--finding',
+    'linear:FLOWS-7',
+    '--title',
+    'FLOWS-7 card',
+    '--input',
+    'repo=C:\\src',
+  ]
   const opened = await run(card)
   assert.equal(opened.exitCode, 0, opened.stderr)
   assert.match(opened.stdout, /^\S+ loop@1 running · task F-\d{4} · linear:FLOWS-7 · at build/)

@@ -6,6 +6,8 @@ import { DevRoundsError, fail } from '../../errors/error.ts'
 import { startFlowRun } from '../../flows/service.ts'
 import { openFinding } from '../../planning/findings.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../../planning/resolve.ts'
+import type { SchedulerLog } from '../../scheduler/scheduler.ts'
+import { withTenant } from '../../tenancy/scope.ts'
 import { type Issue, parseYamlFile } from '../../yaml-file.ts'
 import type { SourceEvent } from './contract.ts'
 import { type PullRow, pullFields, pullSubject, safeInput } from './fields.ts'
@@ -14,16 +16,22 @@ import { type PullRow, pullFields, pullSubject, safeInput } from './fields.ts'
 // one provider by its event name, optionally its actions, and literal values of its fields; each pull request the
 // event concerns is a subject (`<provider>:<owner/name>#<number>`; an event with none is the repository,
 // `<provider>:<owner/name>`). A match starts the trigger's flow for the subject's task, with the subject as the flow
-// run's source key, so one live run per pull request and flow (DR314 is recorded as outcome `running`; waking a
-// running flow on an event is P4-T17's `wait`). Every match is a trigger_fires row, whatever came of it.
+// run's source key, so one live run per pull request and flow. Every match is a trigger_fires row, whatever came of it.
+//
+// Pending fires (P4-T17): a trigger with `debounce_s` records its fire `pending` until debounce_s later, and a fire
+// that meets a live run of its flow for the subject (DR314) waits `pending` until that run ends. The newest pending
+// fire of a flow and subject supersedes the older ones (`superseded`): a burst of events, or the events that came
+// during a round, start one run, on the latest event's fields and the pull request as it is then. The scheduler tick
+// starts due ones (fireDueTriggers); a wait with wake_on_fire ends on one (flows/engine.ts), so a round that waits
+// to recheck yields to the new event.
 //
 // The task, by `task`:
 // - `linked`: the pull request's task (pull_requests.task_id, set by whoever opened it for a task); none: `no_task`.
 // - `finding`: that task, else a finding opened for the subject (planning/findings.ts), linked to the pull request.
 // - a task key: that task, for every subject.
 //
-// Throttle: at most `throttle_per_h` fires per trigger and subject in an hour (throttled ones not counted), so a PR
-// that churns cannot start rounds without end. Debounce and event waits come with pr-round (P4-T17).
+// Throttle: at most `throttle_per_h` fires of the trigger's flow per subject in an hour, whichever trigger made them
+// (throttled and superseded ones not counted), so a PR that churns cannot start rounds without end.
 //
 // A trigger acts as the member who last set it (`updated_by`): its flow runs are that member's, which is why only a
 // human sets one (DR453). The fields come from the code host, written by whoever can push to or comment on the
@@ -54,6 +62,7 @@ export const TriggerDef = Type.Object(
     ),
     task: Type.String({ minLength: 1, maxLength: 200 }),
     throttle_per_h: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
+    debounce_s: Type.Optional(Type.Integer({ minimum: 0, maximum: 3600 })),
     enabled: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
@@ -79,6 +88,7 @@ export type TriggerView = {
   on: TriggerDef['on']
   task: string
   throttlePerH: number
+  debounceS: number
   enabled: boolean
   updatedBy: string
   updatedAt: string
@@ -113,6 +123,7 @@ export function putTrigger(ctx: Ctx, projectKey: string, def: unknown): Promise<
       flow_key: d.flow,
       task: d.task,
       throttle_per_h: d.throttle_per_h ?? DEFAULT_THROTTLE_PER_H,
+      debounce_s: d.debounce_s ?? 0,
       enabled: d.enabled ?? true,
       updated_by: ctx.actor.id,
     }
@@ -139,6 +150,7 @@ async function triggerViews(trx: Trx, projectId: string): Promise<TriggerView[]>
       't.filter',
       't.task',
       't.throttle_per_h',
+      't.debounce_s',
       't.enabled',
       't.updated_at',
       'm.name as updated_by',
@@ -175,6 +187,7 @@ async function triggerViews(trx: Trx, projectId: string): Promise<TriggerView[]>
       },
       task: r.task,
       throttlePerH: r.throttle_per_h,
+      debounceS: r.debounce_s,
       enabled: r.enabled,
       updatedBy: r.updated_by,
       updatedAt: new Date(r.updated_at).toISOString(),
@@ -224,8 +237,8 @@ export async function routeEvent(trx: Trx, tenantId: string, routed: Routed): Pr
     .selectFrom('triggers as t')
     .innerJoin('members as m', 'm.id', 't.updated_by')
     .innerJoin('projects as p', 'p.id', 't.project_id')
-    .select(['t.id', 't.flow_key', 't.actions', 't.filter', 't.task', 't.throttle_per_h', 't.updated_by', 'm.kind'])
-    .select('p.key as project_key')
+    .select(TRIGGER_COLUMNS)
+    .select(['t.actions', 't.filter'])
     .where('t.project_id', '=', routed.projectId)
     .where('t.provider', '=', routed.provider)
     .where('t.event', '=', event.event)
@@ -250,59 +263,109 @@ export async function routeEvent(trx: Trx, tenantId: string, routed: Routed): Pr
   return fires
 }
 
+const TRIGGER_COLUMNS = [
+  't.id',
+  't.project_id',
+  't.flow_key',
+  't.task',
+  't.throttle_per_h',
+  't.debounce_s',
+  't.updated_by',
+  'm.kind',
+  'p.key as project_key',
+] as const
+
 type TriggerRow = {
   id: string
+  project_id: string
   flow_key: string
   task: string
   throttle_per_h: number
+  debounce_s: number
   updated_by: string
   kind: Ctx['actor']['kind']
   project_key: string
 }
+
+type Subject = { key: string; pr: PullRow | null }
+
+type Fired = { outcome: TriggerFireOutcome; flowRun?: string; task?: string; error?: DevRoundsError }
+
+const fireColumns = (fired: Fired) => ({
+  outcome: fired.outcome,
+  flow_run_id: fired.flowRun ?? null,
+  task_id: fired.task ?? null,
+  error_code: fired.error?.code ?? null,
+  error_data: fired.error ? JSON.stringify(fired.error.data) : null,
+})
 
 async function fire(
   trx: Trx,
   tenantId: string,
   routed: Routed,
   trigger: TriggerRow,
-  subject: { key: string; pr: PullRow | null },
+  subject: Subject,
   fields: Record<string, string>,
 ): Promise<void> {
-  const record = (
-    outcome: TriggerFireOutcome,
-    extra: { flowRun?: string; task?: string; error?: DevRoundsError } = {},
-  ) =>
+  const base = { tenant_id: tenantId, trigger_id: trigger.id, delivery_id: routed.deliveryId, subject: subject.key }
+  const record = (fired: Fired) =>
     trx
       .insertInto('trigger_fires')
-      .values({
-        tenant_id: tenantId,
-        trigger_id: trigger.id,
-        delivery_id: routed.deliveryId,
-        subject: subject.key,
-        outcome,
-        flow_run_id: extra.flowRun ?? null,
-        task_id: extra.task ?? null,
-        error_code: extra.error?.code ?? null,
-        error_data: extra.error ? JSON.stringify(extra.error.data) : null,
-      })
+      .values({ ...base, ...fireColumns(fired) })
       .execute()
       .then(() => undefined)
   const { rows } = await sql<{ n: string }>`
-    select count(*) as n from trigger_fires
-    where trigger_id = ${trigger.id} and subject = ${subject.key} and outcome <> 'throttled'
-      and at > now() - interval '1 hour'`.execute(trx)
-  if (Number(rows[0].n) >= trigger.throttle_per_h) return record('throttled')
+    select count(*) as n from trigger_fires f join triggers t on t.id = f.trigger_id
+    where t.project_id = ${trigger.project_id} and t.flow_key = ${trigger.flow_key} and f.subject = ${subject.key}
+      and f.outcome not in ('throttled', 'superseded') and f.at > now() - interval '1 hour'`.execute(trx)
+  if (Number(rows[0].n) >= trigger.throttle_per_h) return record({ outcome: 'throttled' })
+  const input = safeInput({ subject: subject.key, delivery: routed.deliveryId }, fields)
+  // Pending until due_at: the newest pending fire of the flow and subject is the one that starts it.
+  const hold = async (delayS: number) => {
+    await trx
+      .updateTable('trigger_fires')
+      .set({ outcome: 'superseded' })
+      .where('outcome', '=', 'pending')
+      .where('subject', '=', subject.key)
+      .where('trigger_id', 'in', (eb) =>
+        eb
+          .selectFrom('triggers')
+          .select('id')
+          .where('project_id', '=', trigger.project_id)
+          .where('flow_key', '=', trigger.flow_key),
+      )
+      .execute()
+    await trx
+      .insertInto('trigger_fires')
+      .values({
+        ...base,
+        outcome: 'pending',
+        due_at: sql<Date>`now() + make_interval(secs => ${delayS})`,
+        input: JSON.stringify(input),
+        pull_request_id: subject.pr?.id ?? null,
+      })
+      .execute()
+  }
+  if (trigger.debounce_s > 0) return hold(trigger.debounce_s)
   const ctx: Ctx = { db: routed.db, tenantId, trx, actor: { id: trigger.updated_by, kind: trigger.kind } }
-  // Everything a fire writes (a finding, the pull request's link, the flow run) goes, or none of it.
+  const fired = await startFor(trx, ctx, trigger, subject, input)
+  // Due at once: it starts as soon as the live run ends (endFlowRun notifies the scheduler).
+  if (fired.outcome === 'running') return hold(0)
+  return record(fired)
+}
+
+// Starts the trigger's flow for the subject's task with `input`. Everything it writes (a finding, the pull request's
+// link, the flow run) goes, or none of it: a refusal rolls back to before it and comes back as `failed` with the
+// error, a live run of the flow for the subject as `running`.
+async function startFor(trx: Trx, ctx: Ctx, trigger: TriggerRow, subject: Subject, input: Record<string, string>) {
   await sql`savepoint trigger_fire`.execute(trx)
   const linkedBefore = subject.pr?.task_id ?? null
   try {
     const taskKey = await taskFor(trx, ctx, trigger, subject)
     if (taskKey === null) {
       await sql`release savepoint trigger_fire`.execute(trx)
-      return record('no_task')
+      return { outcome: 'no_task' } satisfies Fired
     }
-    const input = safeInput({ subject: subject.key, delivery: routed.deliveryId }, fields)
     const view = await startFlowRun(ctx, trigger.project_key, trigger.flow_key, {
       task: taskKey,
       input,
@@ -310,23 +373,75 @@ async function fire(
     })
     await sql`release savepoint trigger_fire`.execute(trx)
     const task = await trx.selectFrom('flow_runs').select('task_id').where('id', '=', view.id).executeTakeFirstOrThrow()
-    return record('started', { flowRun: view.id, task: task.task_id })
+    return { outcome: 'started', flowRun: view.id, task: task.task_id } satisfies Fired
   } catch (err) {
     if (!(err instanceof DevRoundsError)) throw err
     await sql`rollback to savepoint trigger_fire`.execute(trx)
     if (subject.pr) subject.pr.task_id = linkedBefore
-    if (err.code === 'DR314') return record('running', { flowRun: String(err.data.run) })
-    return record('failed', { error: err })
+    if (err.code === 'DR314') return { outcome: 'running', flowRun: String(err.data.run) } satisfies Fired
+    return { outcome: 'failed', error: err } satisfies Fired
   }
 }
 
+/**
+ * Starts every pending trigger fire due at `now` whose flow has no live run for its subject, each in its own
+ * transaction, and returns how many were settled (started, no_task, failed). The input is the one the fire was given
+ * with the pull request's fields as they are now, so a debounced fire sees the state the burst left. The scheduler
+ * runs it in every tick after the waits (a wait woken by a fire ends its run first). Rows come from due_trigger_fires
+ * (0044) across tenants; each fire is locked with skip locked and checked again inside its tenant. A fire that meets a
+ * run started meanwhile stays pending for that run.
+ */
+export async function fireDueTriggers(db: Kysely<Database>, now: Date, log: SchedulerLog): Promise<number> {
+  const { rows } = await sql<{ tenant_id: string; fire_id: string }>`
+    select tenant_id, fire_id from due_trigger_fires(${now})`.execute(db)
+  let settled = 0
+  for (const row of rows) {
+    try {
+      const done = await withTenant(db, row.tenant_id, async (trx) => {
+        const pending = await trx
+          .selectFrom('trigger_fires')
+          .select(['id', 'trigger_id', 'subject', 'input', 'pull_request_id'])
+          .where('id', '=', row.fire_id)
+          .where('outcome', '=', 'pending')
+          .forUpdate()
+          .skipLocked()
+          .executeTakeFirst()
+        if (!pending) return false
+        const trigger = await trx
+          .selectFrom('triggers as t')
+          .innerJoin('members as m', 'm.id', 't.updated_by')
+          .innerJoin('projects as p', 'p.id', 't.project_id')
+          .select(TRIGGER_COLUMNS)
+          .where('t.id', '=', pending.trigger_id)
+          .executeTakeFirstOrThrow()
+        const pr = pending.pull_request_id
+          ? await trx
+              .selectFrom('pull_requests')
+              .selectAll()
+              .where('id', '=', pending.pull_request_id)
+              .executeTakeFirstOrThrow()
+          : null
+        const given = pending.input as Record<string, string>
+        const input = pr
+          ? safeInput({ subject: given.subject, delivery: given.delivery }, { ...given, ...pullFields(pr) })
+          : given
+        const ctx: Ctx = { db, tenantId: row.tenant_id, trx, actor: { id: trigger.updated_by, kind: trigger.kind } }
+        const fired = await startFor(trx, ctx, trigger, { key: pending.subject, pr }, input)
+        if (fired.outcome === 'running') return false
+        await trx.updateTable('trigger_fires').set(fireColumns(fired)).where('id', '=', pending.id).execute()
+        return true
+      })
+      if (done) settled++
+    } catch (err) {
+      // The database, usually; the fire is still pending, so the next tick tries again.
+      log.error({ err, fire: row.fire_id }, 'trigger fire failed')
+    }
+  }
+  return settled
+}
+
 // The key of the task a fire runs for, or null (`linked` with no linked task).
-async function taskFor(
-  trx: Trx,
-  ctx: Ctx,
-  trigger: TriggerRow,
-  subject: { key: string; pr: PullRow | null },
-): Promise<string | null> {
+async function taskFor(trx: Trx, ctx: Ctx, trigger: TriggerRow, subject: Subject): Promise<string | null> {
   if (trigger.task !== 'linked' && trigger.task !== 'finding') return trigger.task
   if (subject.pr?.task_id) {
     const task = await trx

@@ -199,5 +199,16 @@ async function applyPull(
         .values({ tenant_id: tenantId, project_id: projectId, provider, repo, number: update.number, ...values })
         .returningAll()
         .executeTakeFirstOrThrow()
+  // The task's worktree of this branch holds merged work from now on; pr-round's cleanup node removes it
+  // (flows/engine.ts). Informational: cleanup's guards, not this state, decide what may be removed.
+  if (row.state === 'merged' && before?.state !== 'merged' && row.task_id !== null && row.head_ref !== null) {
+    await trx
+      .updateTable('checkouts')
+      .set({ state: 'merged', updated_at: sql<Date>`now()` })
+      .where('task_id', '=', row.task_id)
+      .where('branch', '=', row.head_ref)
+      .where('state', '=', 'live')
+      .execute()
+  }
   return row
 }

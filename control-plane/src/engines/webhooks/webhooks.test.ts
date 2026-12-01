@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test'
 import { sql } from 'kysely'
 import { buildServer } from '../../api/server.ts'
 import { createToken } from '../../auth/tokens.ts'
+import { wakeDueFlowWaits } from '../../flows/engine.ts'
 import { putFlow } from '../../flows/service.ts'
 import type { Ctx } from '../../planning/resolve.ts'
 import { addTask, createProject } from '../../planning/service.ts'
@@ -19,7 +20,7 @@ import { type TestDb, testDb } from '../../test-support/db.ts'
 import { setProvider } from '../hub/settings.ts'
 import { WebhookLoop } from './loop.ts'
 import { linkRepo, webhookStatus } from './service.ts'
-import { putTrigger } from './triggers.ts'
+import { fireDueTriggers, putTrigger } from './triggers.ts'
 
 // The intake end to end with fakes only: the real relay handler (the Worker's) behind a local server, signed fake
 // deliveries, a fake code host API for the reconciliation. The control plane opens no route for deliveries; it pulls.
@@ -248,9 +249,90 @@ test('a trigger fires at most throttle_per_h times an hour per pull request; a l
   const fires = await s.inTenant((trx) =>
     trx.selectFrom('trigger_fires').select('outcome').orderBy('at').orderBy('id').execute(),
   )
+  // The second meets the live run and waits for it; it counts toward the throttle.
   assert.deepEqual(
     fires.map((f) => f.outcome),
-    ['started', 'running', 'throttled'],
+    ['started', 'pending', 'throttled'],
+  )
+})
+
+test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting run and starts once it ends', async () => {
+  const s = await setup()
+  const tick = (offsetS: number) => new Date(Date.now() + offsetS * 1000)
+  const log = { warn() {}, error() {} }
+  await putFlow(s.human, 'alpha', {
+    key: 'round',
+    start: 'recheck',
+    nodes: {
+      // A webhook-woken wait racing a plain timeout: whichever wakes first wins and the other is cancelled.
+      recheck: { kind: 'race', branches: { ci: 'ci', timeout: 'timeout' }, next: { ci: 'end', timeout: 'end' } },
+      ci: { kind: 'wait', duration_s: 900, wake_on_fire: true, next: { done: 'recheck', fired: 'recheck' } },
+      timeout: { kind: 'wait', duration_s: 3600, next: { done: 'recheck' } },
+      end: { kind: 'finish' },
+    },
+  })
+  await putTrigger(s.human, 'alpha', {
+    key: 'round-on-red',
+    flow: 'round',
+    on: { provider: 'github', event: 'check_suite', actions: ['completed'], where: { conclusion: 'failure' } },
+    task: 'T-1',
+    debounce_s: 5,
+  })
+  const roundFires = () =>
+    s.inTenant((trx) =>
+      trx
+        .selectFrom('trigger_fires as f')
+        .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+        .select('f.outcome')
+        .where('t.key', '=', 'round-on-red')
+        .orderBy('f.at')
+        .orderBy('f.id')
+        .execute()
+        .then((rows) => rows.map((r) => r.outcome)),
+    )
+  const roundRuns = () =>
+    s.inTenant((trx) =>
+      trx
+        .selectFrom('flow_runs')
+        .select(['id', 'state', 'input'])
+        .where('flow_key', '=', 'round')
+        .orderBy('started_at')
+        .execute(),
+    )
+  await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(5, 'ddd1') })
+  for (const id of [31, 32]) await s.deliver('check_suite', suiteEvent(5, 'ddd1', id, 'failure'))
+  await loop().pullOnce()
+  assert.deepEqual(await roundFires(), ['superseded', 'pending'])
+  await fireDueTriggers(t.db, tick(1), log)
+  assert.deepEqual(await roundRuns(), [], 'not due within the debounce')
+  await fireDueTriggers(t.db, tick(10), log)
+  assert.deepEqual(await roundFires(), ['superseded', 'started'])
+  const [first] = await roundRuns()
+  assert.equal(first.state, 'running')
+  assert.equal((first.input as Record<string, string>).number, '5')
+  assert.equal((first.input as Record<string, string>).ci, 'failure')
+
+  // A new red while the run waits to recheck: the fire wakes the wait, the run ends, the fire starts the next run.
+  await s.deliver('check_suite', suiteEvent(5, 'ddd1', 33, 'failure'))
+  await loop().pullOnce()
+  await wakeDueFlowWaits(t.db, tick(10), log)
+  await fireDueTriggers(t.db, tick(10), log)
+  assert.deepEqual(await roundFires(), ['superseded', 'started', 'started'])
+  assert.deepEqual(
+    (await roundRuns()).map((r) => r.state),
+    ['done', 'running'],
+  )
+  const trail = await s.inTenant((trx) =>
+    trx
+      .selectFrom('flow_node_runs')
+      .select(['node', 'outcome'])
+      .where('flow_run_id', '=', first.id)
+      .orderBy('seq')
+      .execute(),
+  )
+  assert.deepEqual(
+    trail.map((n) => `${n.node}:${n.outcome}`),
+    ['recheck:ci', 'ci:fired', 'timeout:cancelled', 'end:done'],
   )
 })
 

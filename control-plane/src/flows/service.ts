@@ -262,7 +262,7 @@ export async function startFlowRunIn(
     if (!(name in input)) fail('DR101', { path: `/input/${name}`, reason: `is required by ${path}` })
   }
   for (const node of Object.values(doc.nodes)) {
-    if (node.kind === 'job') await findJobType(trx, projectId, node.job_type)
+    if (node.kind === 'job' || node.kind === 'cleanup') await findJobType(trx, projectId, node.job_type)
   }
   const task = await findTask(trx, projectId, i.task)
   const sourceKey = i.sourceKey ?? task.source_key
@@ -431,7 +431,7 @@ export async function rerunFlowRun(ctx: Ctx, projectKey: string, id: string, i: 
     if (owner) refuse(`it is inside branch ${owner.branch} of ${owner.block}; rerun from ${owner.block}`)
     const entry = (await entryOf(trx, fr, i.from)) ?? refuse('the run never reached it')
     for (const node of Object.values(fr.document.nodes)) {
-      if (node.kind === 'job') await findJobType(trx, project.id, node.job_type)
+      if (node.kind === 'job' || node.kind === 'cleanup') await findJobType(trx, project.id, node.job_type)
     }
     const source = await trx.selectFrom('flow_runs').select('source_key').where('id', '=', id).executeTakeFirstOrThrow()
     await requireFreeSource(trx, project.id, fr.flow_key, source.source_key)

@@ -1494,7 +1494,8 @@ const webhookCommands: Spec[] = [
 
 function triggerLine(t: TriggerView): string {
   const actions = t.on.actions && t.on.actions.length > 0 ? `.${t.on.actions.join('|')}` : ''
-  return fmt`${t.on.provider} ${t.on.event}${actions} -> flow ${t.flow} · task ${t.task} · ${t.throttlePerH}/h`
+  const debounce = t.debounceS > 0 ? ` · debounce ${t.debounceS}s` : ''
+  return fmt`${t.on.provider} ${t.on.event}${actions} -> flow ${t.flow} · task ${t.task} · ${t.throttlePerH}/h${debounce}`
 }
 
 function repoLine(r: RepoView): string {

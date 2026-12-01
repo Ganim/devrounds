@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import { fireDueTriggers } from '../engines/webhooks/triggers.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { wakeDueFlowWaits } from '../flows/engine.ts'
 import { stopCancelledFlowJobs } from '../flows/stops.ts'
@@ -145,6 +146,12 @@ export class Scheduler {
         await wakeDueFlowWaits(this.#o.db, new Date(this.#now()), this.#o.log)
       } catch (err) {
         this.#o.log.error({ err }, 'flow wait wake failed')
+      }
+      // After the waits: a wait a fire woke ends its run, which frees the fire's flow and subject in this pass.
+      try {
+        await fireDueTriggers(this.#o.db, new Date(this.#now()), this.#o.log)
+      } catch (err) {
+        this.#o.log.error({ err }, 'trigger fire failed')
       }
       // After the wake, so the job of a race branch a wait just beat is stopped (a queued one before this pass places it).
       try {
