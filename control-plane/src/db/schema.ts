@@ -871,7 +871,7 @@ export interface PullRequestsTable {
   labels: ColumnType<string[], string[] | undefined, string[]>
   behind: boolean | null
   url: string | null
-  // As the code host reported the merge (0051); null when it did not.
+  // As the code host reported the merge (0050); null when it did not.
   merged_at: NullableTimestamp
   merge_commit_sha: string | null
 }

@@ -158,7 +158,7 @@ export async function measureFinding(trx: Trx, fr: FlowRunRow, node: MeasureNode
   if (!pr) return { label: 'none', data: { indicator: indicator.key } }
   const ref = { indicator: indicator.key, provider: pr.provider, repo: pr.repo, number: pr.number }
   if (pr.state !== 'merged') return { label: pr.state, data: ref }
-  // A row merged before the host reported merge times (0051): its last change is the closest known.
+  // A row merged before the host reported merge times (0050): its last change is the closest known.
   const mergedAt = new Date(pr.merged_at ?? pr.source_updated_at ?? pr.last_event_at)
   const tenant = await trx
     .selectFrom('tenants')
