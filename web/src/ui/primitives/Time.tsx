@@ -32,9 +32,10 @@ export function useNow(): number {
 export function Time({ at }: { at: string | null }) {
   const now = useNow()
   if (!at) return null
+  // The shared clock lags up to 10 s; a live event rendered between ticks would read `in 5s` against it (F-0023).
   return (
     <time dateTime={at} title={at.replace('T', ' ').slice(0, 19)}>
-      {formatAgo(at, now)}
+      {formatAgo(at, Math.max(now, Date.now()))}
     </time>
   )
 }
