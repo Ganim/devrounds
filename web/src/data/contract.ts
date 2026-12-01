@@ -7,6 +7,7 @@ import type { VersionDiff } from '../../../control-plane/src/conventions/diff-ve
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
 import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
+import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
@@ -101,6 +102,11 @@ export type SecretUseJson = Wire<UseView>
 export type HubCallJson = Wire<HubCallView>
 export type HubCallListJson = { calls: HubCallJson[] }
 export type HubReadJson = { result: unknown }
+// The pull requests view (P5-T19): GET /pull-requests and /pull-requests/:id (engines/webhooks/service.ts), and the
+// tenant's linked repositories (GET /api/vcs/repos) for the repository filter.
+export type PullRequestJson = Wire<PullRequestView>
+export type PullRequestListJson = { pullRequests: PullRequestJson[] }
+export type RepoJson = Wire<RepoView>
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -178,6 +184,9 @@ export const endpoints = {
   secretUses: tenant<SecretUseJson[]>('GET', '/api/secrets/:name/uses'),
   hubCalls: tenant<HubCallListJson>('GET', '/api/hub/calls'),
   hubRead: tenant<HubReadJson>('POST', '/api/hub/reads'),
+  pullRequests: get<PullRequestListJson>('/pull-requests'),
+  pullRequest: get<{ pullRequest: PullRequestJson }>('/pull-requests/:id'),
+  repos: tenant<{ repos: RepoJson[] }>('GET', '/api/vcs/repos'),
   system: get<SystemJson>('/api/system', false),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),

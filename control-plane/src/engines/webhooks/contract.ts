@@ -54,6 +54,12 @@ export type PullUpdate = {
   headSha?: string
   baseRef?: string
   mergeable?: boolean | null
+  // The host requires the branch to take its base before merging; null when the host has not worked it out yet.
+  behind?: boolean | null
+  // Every label name the pull request has now (a replace, not a change).
+  labels?: string[]
+  // The pull request's https page on the host.
+  url?: string
   review?: PullRequestReview
   // Check suites of `suitesSha`: each suite's result, or null to forget one (cancelled, superseded). `replace` means
   // the list is the whole set for that head (the reconciliation read it), not one suite's news.

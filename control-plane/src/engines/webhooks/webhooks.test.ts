@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { buildServer } from '../../api/server.ts'
+import { createToken } from '../../auth/tokens.ts'
 import { putFlow } from '../../flows/service.ts'
 import type { Ctx } from '../../planning/resolve.ts'
 import { addTask, createProject } from '../../planning/service.ts'
@@ -280,4 +281,89 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
   await loop().reconcileOnce()
   const after = await s.inTenant((trx) => trx.selectFrom('webhook_deliveries').select('id').execute())
   assert.equal(after.length, before.length)
+})
+
+// Why: the pull requests view (P5-T19) reads only this route, so a fact the intake stops storing, a flow run it stops
+// finding or another tenant's pull request it shows would go unnoticed on the page.
+test('GET /pull-requests shows labels, behind, page, checks and flow runs, by state and repository, per tenant', async () => {
+  const s = await setup()
+  const other = await setup()
+  await linkRepo(s.human, { provider: 'github', repo: 'acme/lib', project: 'alpha' })
+  const url = 'https://github.com/acme/app/pull/7'
+  const behind = { labels: [{ name: 'ready' }, { name: 'area: api' }], mergeable_state: 'behind', html_url: url }
+  await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(7, 'd1', behind) })
+  await s.deliver('check_suite', suiteEvent(7, 'd1', 71, 'failure'))
+  await s.deliver('pull_request', {
+    action: 'opened',
+    repository: { full_name: 'acme/lib' },
+    pull_request: pullJson(3, 'e1'),
+  })
+  await loop().pullOnce()
+  await other.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(7, 'f1') })
+  await loop().pullOnce()
+
+  const app = buildServer({ db: t.db, logger: false, vault })
+  try {
+    const token = await createToken(t.admin, s.tenant.tenantId, 'human', 'human')
+    const get = async (path: string, as = token) => {
+      const res = await app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${as}` } })
+      return { status: res.statusCode, body: res.json() }
+    }
+    const list = await get('/api/projects/alpha/pull-requests?repo=acme/app')
+    assert.equal(list.status, 200)
+    assert.equal(list.body.pullRequests.length, 1)
+    const pr = list.body.pullRequests[0]
+    assert.deepEqual(
+      {
+        number: pr.number,
+        labels: pr.labels,
+        behind: pr.behind,
+        url: pr.url,
+        ci: pr.ci,
+        checks: pr.checks,
+        lastEvent: pr.lastEvent,
+        flowRuns: pr.flowRuns.map((f: { flow: string; state: string }) => [f.flow, f.state]),
+      },
+      {
+        number: 7,
+        labels: ['ready', 'area: api'],
+        behind: true,
+        url,
+        ci: 'failure',
+        checks: { success: 0, failure: 1, pending: 0 },
+        lastEvent: { event: 'check_suite', action: 'completed', origin: 'relay' },
+        flowRuns: [['fix-ci', 'running']],
+      },
+    )
+    assert.deepEqual(
+      (await get('/api/projects/alpha/pull-requests?state=all')).body.pullRequests.map(
+        (p: { repo: string; number: number }) => `${p.repo}#${p.number}`,
+      ),
+      ['acme/lib#3', 'acme/app#7'],
+    )
+    assert.equal((await get('/api/projects/alpha/pull-requests?state=merged')).body.pullRequests.length, 0)
+
+    const detail = await get(`/api/projects/alpha/pull-requests/${pr.id}`)
+    assert.equal(detail.status, 200)
+    assert.deepEqual(detail.body.pullRequest, pr)
+    // Another tenant's own pull request #7 of the same repository is not this one: not found, never forbidden.
+    const otherToken = await createToken(t.admin, other.tenant.tenantId, 'human', 'human')
+    const crossed = await get(`/api/projects/alpha/pull-requests/${pr.id}`, otherToken)
+    assert.equal(crossed.status, 404)
+    assert.equal(crossed.body.code, 'DR201')
+    assert.equal((await get('/api/projects/alpha/pull-requests/not-a-uuid')).body.code, 'DR201')
+
+    // A new head is how a branch takes its base: "behind" is unknown again until the host says.
+    await s.deliver('pull_request', {
+      action: 'synchronize',
+      repository,
+      pull_request: pullJson(7, 'd2', { ...behind, mergeable_state: 'unknown', updated_at: '2026-11-28T12:00:00Z' }),
+    })
+    await loop().pullOnce()
+    const moved = (await get(`/api/projects/alpha/pull-requests/${pr.id}`)).body.pullRequest
+    assert.equal(moved.behind, null)
+    assert.equal(moved.ci, null)
+  } finally {
+    await app.close()
+  }
 })
