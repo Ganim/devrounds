@@ -35,12 +35,20 @@ test('edges, the start, templates, kinds and ask fields are checked with their p
     [doc({ a: { kind: 'toString' } }), '/nodes/a/kind'],
     [doc({ a: { kind: 'wait', duration_s: 0 } }), '/nodes/a/duration_s'],
     [doc({ a: job({}, { extra: 1 }) }), '/nodes/a/extra'],
+    // A run's reported data reaches a pull_request node only, never a job's argv, env or prompt input.
+    [doc({ a: job({}, { args: ['{{data.pr}}'] }) }), '/nodes/a/args/0'],
+    [doc({ a: job({}, { input: { tag: '{{data.tag}}' } }) }), '/nodes/a/input/tag'],
+    [doc({ a: { kind: 'pull_request', provider: 'github', repo: '{{steps.x}}', number: '1' } }), '/nodes/a/repo'],
     [
       doc({ a: { kind: 'park', reason: 'r', ask: { type: 'object', properties: {}, required: ['who'] } } }),
       '/nodes/a/ask/required/0',
     ],
   ]
   for (const [value, path] of cases) assert.equal(findFlowIssue(value)?.path, path, JSON.stringify(value))
+  const linked = doc({
+    a: { kind: 'pull_request', provider: 'github', repo: '{{input.repo}}', number: '{{data.pr}}', flow: 'pr-round' },
+  })
+  assert.equal(findFlowIssue(linked), null)
 })
 
 test('a flow file points a problem at its line', () => {

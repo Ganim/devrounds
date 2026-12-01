@@ -619,3 +619,152 @@ test('a join waits for every branch; a branch that parks cancels the others; a r
   const { liveRuns } = await cancelFlowRun(s.ctx, projectKey, red.id)
   assert.deepEqual(liveRuns.sort(), [runOf(view, 'ja'), runOf(view, 'jb')].sort())
 })
+
+// task-to-pr's shape (P4-T10) over synthetic agent job types: each run reports its result as /work and /ship do.
+const TO_PR: FlowDocument = {
+  key: 'to-pr',
+  start: 'implement',
+  nodes: {
+    implement: {
+      kind: 'job',
+      job_type: 'work',
+      cwd: 'C:\\main',
+      input: { tag: '{{input.tag}}' },
+      next: { handoff: 'ship' },
+    },
+    ship: {
+      kind: 'job',
+      job_type: 'ship',
+      cwd: 'C:\\main',
+      input: { tag: '{{input.tag}}' },
+      next: { pr_opened: 'watch' },
+    },
+    watch: {
+      kind: 'pull_request',
+      provider: 'github',
+      repo: '{{input.repo}}',
+      number: '{{data.pr}}',
+      flow: 'watch-pr',
+      next: { started: 'finish', running: 'finish' },
+    },
+    finish: { kind: 'finish' },
+  },
+}
+
+const agentType = (key: string, done: string[]) => ({
+  key,
+  command: { program: 'claude', args: [] },
+  agent: {
+    runtime: 'claude-code',
+    prompt: '/x {{input.tag}}',
+    result: { kind: 'reported' as const, done, park: ['aborted'] },
+  },
+})
+
+async function toPrSetup() {
+  const s = await setup()
+  await putJobType(s.ctx, projectKey, agentType('work', ['handoff']))
+  await putJobType(s.ctx, projectKey, agentType('ship', ['pr_opened']))
+  // What the watch node starts for the pull request: held open, so its input and source key can be read.
+  await putFlow(s.ctx, projectKey, {
+    key: 'watch-pr',
+    start: 'hold',
+    nodes: { hold: { kind: 'wait', duration_s: 3600, next: { done: 'end' } }, end: { kind: 'finish' } },
+  })
+  await putFlow(s.ctx, projectKey, TO_PR)
+  // Ends run `runId` with exit 0 after it reported `label` with `data`, as `devrounds run result` stores it.
+  const report = async (runId: string, label: string, data: object) => {
+    await s.t.admin
+      .insertInto('run_results')
+      .values({ tenant_id: s.tenant.tenantId, run_id: runId, label, data: JSON.stringify(data) })
+      .execute()
+    await s.end(runId, 0)
+  }
+  return { ...s, report }
+}
+
+test('task-to-pr: reported labels drive the edges, the worktree becomes a checkout, the PR is linked and watched', async () => {
+  const s = await toPrSetup()
+  let view = await startFlowRun(s.ctx, projectKey, 'to-pr', {
+    task: 'P4-T16',
+    input: { tag: 'FLOWS-1', repo: 'acme/app' },
+  })
+  const work = s.waitingRun(view)
+  const job = await s.t.admin
+    .selectFrom('runs as r')
+    .innerJoin('jobs as j', 'j.id', 'r.job_id')
+    .select(['j.input', 'j.cwd'])
+    .where('r.id', '=', work)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(job, { input: { tag: 'FLOWS-1' }, cwd: 'C:\\main' })
+
+  await s.report(work, 'handoff', { tag: 'FLOWS-1', branch: 'ganim/fix-it', worktree: 'C:\\main\\WorkTree\\fix-it' })
+  view = await s.show(view.id)
+  assert.deepEqual(view.nodes[0].data, {
+    tag: 'FLOWS-1',
+    branch: 'ganim/fix-it',
+    worktree: 'C:\\main\\WorkTree\\fix-it',
+    run: work,
+    exit_code: 0,
+    failure_class: null,
+    result: 'handoff',
+  })
+  const checkouts = await s.t.admin
+    .selectFrom('checkouts as c')
+    .innerJoin('tasks as t', 't.id', 'c.task_id')
+    .innerJoin('runs as r', 'r.id', 'c.run_id')
+    .select(['t.key', 'c.path', 'c.path_key', 'c.branch', 'c.state'])
+    .select((eb) => eb('c.machine_id', '=', eb.ref('r.machine_id')).as('same_machine'))
+    .where('c.tenant_id', '=', s.tenant.tenantId)
+    .execute()
+  assert.deepEqual(checkouts, [
+    {
+      key: 'P4-T16',
+      path: 'C:\\main\\WorkTree\\fix-it',
+      path_key: 'c:/main/worktree/fix-it',
+      branch: 'ganim/fix-it',
+      state: 'live',
+      same_machine: true,
+    },
+  ])
+
+  await s.report(s.waitingRun(view), 'pr_opened', { tag: 'FLOWS-1', pr: 42, url: 'https://example.test/pull/42' })
+  view = await s.show(view.id)
+  assert.equal(view.state, 'done')
+  assert.deepEqual(trail(view), ['implement#1:handoff', 'ship#1:pr_opened', 'watch#1:started', 'finish#1:done'])
+  const pr = await s.t.admin
+    .selectFrom('pull_requests as p')
+    .innerJoin('tasks as t', 't.id', 'p.task_id')
+    .select(['p.provider', 'p.repo', 'p.number', 'p.state', 't.key'])
+    .where('p.tenant_id', '=', s.tenant.tenantId)
+    .execute()
+  assert.deepEqual(pr, [{ provider: 'github', repo: 'acme/app', number: 42, state: 'open', key: 'P4-T16' }])
+  const watched = await s.show(view.nodes[2].data.flow_run as string)
+  assert.equal(watched.flow, 'watch-pr')
+  assert.equal(watched.sourceKey, 'github:acme/app#42')
+  assert.equal(watched.task, 'P4-T16')
+  assert.equal(watched.input.number, '42')
+  assert.equal(watched.input.subject, 'github:acme/app#42')
+  assert.equal(watched.input.state, 'open')
+})
+
+test('task-to-pr: an aborted /work parks at its label, and a PR number that is not one parks the watch', async () => {
+  const s = await toPrSetup()
+  const aborted = await startFlowRun(s.ctx, projectKey, 'to-pr', {
+    task: 'P4-T16',
+    input: { tag: 'FLOWS-2', repo: 'acme/app' },
+  })
+  await s.report(s.waitingRun(aborted), 'aborted', { tag: 'FLOWS-2', reason: 'no plan' })
+  const parked = await s.show(aborted.id)
+  assert.deepEqual([parked.state, parked.reason], ['parked', 'node implement has no edge for outcome aborted'])
+
+  let view = await startFlowRun(s.ctx, projectKey, 'to-pr', {
+    task: 'P4-T16',
+    input: { tag: 'FLOWS-3', repo: 'acme/app' },
+  })
+  await s.report(s.waitingRun(view), 'handoff', { tag: 'FLOWS-3' })
+  view = await s.show(view.id)
+  await s.report(s.waitingRun(view), 'pr_opened', { tag: 'FLOWS-3', url: 'https://example.test/pull/' })
+  view = await s.show(view.id)
+  assert.deepEqual([view.state, view.reason], ['parked', 'node watch: pull request number "" is not a number'])
+})

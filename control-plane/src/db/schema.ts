@@ -1,9 +1,9 @@
-import type { ColumnType, Generated, Selectable } from 'kysely'
+import type { ColumnType, Generated, GeneratedAlways, Selectable } from 'kysely'
 
 // Mirrors migrations/0001_core.ts, 0004_machines.ts, 0005_runs.ts, 0006_log_segments.ts, 0008_runs_orphaned_at.ts,
 // 0009_runs_trace_span_id.ts, 0010_queues.ts, 0011_claim_run.ts, 0014_schedules.ts, 0018_job_env.ts, 0019_placement.ts,
 // 0020_result_cache.ts, 0021_gates.ts, 0022_task_source_key.ts, 0024_convention_sets.ts, 0025_convention_checks.ts,
-// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts, 0044_flow_rerun.ts and 0045_flow_branches.ts (0002,
+// 0026_convention_check_counts.ts, 0029_flows.ts, 0030_environments.ts, 0032_agent_runs.ts, 0034_secrets.ts, 0036_hub.ts, 0042_sessions.ts, 0043_pull_request_view.ts, 0044_flow_rerun.ts, 0045_flow_branches.ts and 0046_flow_checkouts.ts (0002,
 // 0003, 0007, 0023, 0027 and 0033 add no columns). pg returns int8 and numeric as strings, so those stay strings here.
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>
 type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>
@@ -326,7 +326,7 @@ export interface GatesTable {
 }
 
 export type FlowRunState = 'running' | 'done' | 'parked' | 'cancelled'
-export type FlowNodeKind = 'job' | 'wait' | 'branch' | 'park' | 'finish' | 'join' | 'race'
+export type FlowNodeKind = 'job' | 'wait' | 'branch' | 'park' | 'finish' | 'join' | 'race' | 'pull_request'
 
 export interface FlowsTable {
   id: Generated<string>
@@ -892,6 +892,25 @@ export interface TriggerFiresTable {
   at: Timestamp
 }
 
+export type CheckoutState = 'live' | 'merged' | 'removed'
+
+// A worktree a run reported for a task (0046_flow_checkouts).
+export interface CheckoutsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  task_id: string
+  machine_id: string | null
+  run_id: string | null
+  path: string
+  // The path as Windows compares it: lower case, forward slashes, no trailing slash.
+  path_key: GeneratedAlways<string>
+  branch: string
+  state: Generated<CheckoutState>
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -948,6 +967,7 @@ export interface Database {
   pull_requests: PullRequestsTable
   triggers: TriggersTable
   trigger_fires: TriggerFiresTable
+  checkouts: CheckoutsTable
 }
 
 export type Member = Selectable<MembersTable>

@@ -1,12 +1,23 @@
 import { type Kysely, sql } from 'kysely'
 import type { Database, FlowRunState, JobState } from '../db/schema.ts'
+import type { AgentDef } from '../engines/agent-runtime/contract.ts'
+import { pullFields, pullSubject, safeInput } from '../engines/webhooks/fields.ts'
 import { DevRoundsError, explain } from '../errors/error.ts'
 import { resolver } from '../jobs/enqueue.ts'
 import type { Trx } from '../planning/resolve.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import { type BlockNode, branchLabel, type FlowDocument, type FlowNode, type JobNode, render } from './document.ts'
+import {
+  type BlockNode,
+  branchLabel,
+  type FlowDocument,
+  type FlowNode,
+  type JobNode,
+  type PullRequestNode,
+  render,
+} from './document.ts'
+import { startFlowRunIn } from './service.ts'
 
 // The flow engine (P4 design §2.G 32). A flow run moves only inside the transaction of what moved it: its start, the
 // end of the job its node waits on (jobs/outcome.ts endJob), the scheduler tick that wakes a due wait, a cancel, a
@@ -176,6 +187,7 @@ async function createJob(trx: Trx, fr: FlowRunRow, node: JobNode): Promise<strin
     cwd: render(node.cwd, fr.input),
     args: node.args?.map((arg) => render(arg, fr.input)),
     env: node.env && Object.fromEntries(Object.entries(node.env).map(([k, v]) => [k, render(v, fr.input)])),
+    input: node.input && Object.fromEntries(Object.entries(node.input).map(([k, v]) => [k, render(v, fr.input)])),
     queueKey: node.queue,
     machineName: node.machine,
     taskKey: fr.task_key,
@@ -197,6 +209,62 @@ async function createJob(trx: Trx, fr: FlowRunRow, node: JobNode): Promise<strin
 export function edge(node: FlowNode, label: string): string | undefined {
   const next = 'next' in node ? node.next : undefined
   return next?.[label] ?? next?.default
+}
+
+// As vcs_repos and the code host write it.
+const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/
+
+type Linked =
+  | { label: 'linked' | 'started' | 'running'; data: Record<string, unknown> }
+  | { error: string; data: Record<string, unknown> }
+
+// A pull_request node (flows/document.ts): links the pull request to the run's task and starts the node's flow for
+// it. The link replaces an earlier one: the task that shipped the pull request last owns its rounds. A flow that
+// cannot start for another reason than a live run (DR314) rolls back to before it and parks this run with the reason.
+async function linkPullRequest(
+  trx: Trx,
+  fr: FlowRunRow,
+  node: PullRequestNode,
+  last: Record<string, unknown>,
+): Promise<Linked> {
+  const repo = render(node.repo, fr.input, last)
+  const numberText = render(node.number, fr.input, last)
+  if (!REPO.test(repo)) return { error: `repo ${JSON.stringify(repo)} is not <owner>/<name>`, data: { repo } }
+  if (!/^[1-9][0-9]{0,8}$/.test(numberText)) {
+    return { error: `pull request number ${JSON.stringify(numberText)} is not a number`, data: { number: numberText } }
+  }
+  const number = Number(numberText)
+  const pr = await trx
+    .insertInto('pull_requests')
+    .values({
+      tenant_id: fr.tenant_id,
+      project_id: fr.project_id,
+      provider: node.provider,
+      repo,
+      number,
+      task_id: fr.task_id,
+    })
+    .onConflict((oc) => oc.columns(['tenant_id', 'provider', 'repo', 'number']).doUpdateSet({ task_id: fr.task_id }))
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  const data = { provider: node.provider, repo, number }
+  if (node.flow === undefined) return { label: 'linked', data }
+  const subject = pullSubject(node.provider, repo, number)
+  await sql`savepoint flow_pull_request`.execute(trx)
+  try {
+    const run = await startFlowRunIn(trx, fr.tenant_id, fr.created_by, fr.project_id, node.flow, {
+      task: fr.task_key,
+      input: safeInput({ subject, repo }, pullFields(pr)),
+      sourceKey: subject,
+    })
+    await sql`release savepoint flow_pull_request`.execute(trx)
+    return { label: 'started', data: { ...data, flow_run: run } }
+  } catch (err) {
+    if (!(err instanceof DevRoundsError)) throw err
+    await sql`rollback to savepoint flow_pull_request`.execute(trx)
+    if (err.code === 'DR314') return { label: 'running', data: { ...data, flow_run: err.data.run } }
+    return { error: explain(err.code, err.data).text, data: { ...data, error: err.code } }
+  }
 }
 
 /**
@@ -325,6 +393,21 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
         const block = await trx.insertInto('flow_node_runs').values(row).returning('id').executeTakeFirstOrThrow()
         return openBranches(trx, fr, { id: block.id, node: id }, node, result)
       }
+      case 'pull_request': {
+        const linked = await linkPullRequest(trx, fr, node, result.data)
+        if ('error' in linked) {
+          await ended('failed', linked.data)
+          return endFlowRun(trx, fr, 'parked', `node ${id}: ${linked.error}`)
+        }
+        prev = await ended(linked.label, linked.data)
+        result = { outcome: linked.label, data: linked.data }
+        const target = edge(node, linked.label)
+        if (target === undefined) {
+          return endFlowRun(trx, fr, 'parked', `node ${id} has no edge for outcome ${linked.label}`)
+        }
+        id = target
+        break
+      }
     }
   }
   return endFlowRun(trx, fr, 'parked', `the flow passed ${MAX_STEPS} nodes without waiting`)
@@ -424,16 +507,53 @@ export async function settleFlowJob(trx: Trx, jobId: string, state: JobState): P
   if (!nodeRun) return
   const last = await trx
     .selectFrom('runs')
-    .select(['id', 'exit_code', 'failure_class'])
-    .where('job_id', '=', jobId)
-    .orderBy('attempt', 'desc')
+    .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
+    .select(['runs.id', 'runs.exit_code', 'runs.failure_class', 'runs.machine_id', 'job_types.agent'])
+    .where('runs.job_id', '=', jobId)
+    .orderBy('runs.attempt', 'desc')
     .limit(1)
     .executeTakeFirstOrThrow()
-  await leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, {
+  // Only a reported result is the run's own word on its outcome; a text or json one is an answer, not a label.
+  const reported =
+    (last.agent as AgentDef | null)?.result.kind === 'reported'
+      ? await trx.selectFrom('run_results').select(['label', 'data']).where('run_id', '=', last.id).executeTakeFirst()
+      : undefined
+  const fields = {
     run: last.id,
     exit_code: last.exit_code === null ? null : Number(last.exit_code),
     failure_class: last.failure_class,
-  })
+  }
+  if (!reported) return leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, fields)
+  const data = reported.data as Record<string, unknown>
+  await recordCheckout(trx, fr, last, data)
+  // A person who stopped the run decided its outcome, whatever it reported before.
+  const label = state === 'stopped' ? 'stopped' : reported.label
+  await leave(trx, fr, nodeRun, label, { ...data, ...fields, result: reported.label })
+}
+
+// The checkout a run reported (data `worktree` and `branch`, as /work's handoff does; P4 design §2.G 37), recorded
+// for the flow run's task on the run's machine. A path reported again (a second /work of the card) moves to this task
+// and run; a removed one is history and gets a new row.
+async function recordCheckout(
+  trx: Trx,
+  fr: FlowRunRow,
+  run: { id: string; machine_id: string | null },
+  data: Record<string, unknown>,
+): Promise<void> {
+  const { worktree: path, branch } = data
+  if (typeof path !== 'string' || typeof branch !== 'string') return
+  if (path.length < 1 || path.length > 1000 || branch.length < 1 || branch.length > 300) return
+  const values = { task_id: fr.task_id, machine_id: run.machine_id, run_id: run.id, branch }
+  await trx
+    .insertInto('checkouts')
+    .values({ tenant_id: fr.tenant_id, project_id: fr.project_id, path, ...values })
+    .onConflict((oc) =>
+      oc
+        .columns(['project_id', 'path_key'])
+        .where('state', '<>', 'removed')
+        .doUpdateSet({ ...values, path, state: 'live', updated_at: sql<Date>`now()` }),
+    )
+    .execute()
 }
 
 /**

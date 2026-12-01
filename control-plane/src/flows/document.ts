@@ -11,8 +11,9 @@ import { type Issue, parseYamlFile } from '../yaml-file.ts'
 // ending as if it were planned. Cycles are allowed when each passes through a node with `max_visits`: one visit past it
 // parks the run. New node kinds are added as new kinds; a document is versioned, never reshaped.
 //
-// Templates: `{{input.<name>}}` in a job's cwd, args and env values and in a park's reason, filled from the run's
-// input. Nothing else is evaluated: a flow names what it runs, it does not compute it.
+// Templates: `{{input.<name>}}` in a job's cwd, args, env and input values and in a park's reason, filled from the
+// run's input; a pull_request node's repo and number may also read `{{data.<name>}}`, a field of the node before it
+// (the pull request a ship job reported). Nothing else is evaluated: a flow names what it runs, it does not compute it.
 const NODE_ID = '^[a-z][a-z0-9_-]{0,63}$'
 const NodeId = Type.String({ pattern: NODE_ID })
 const Label = Type.String({ pattern: NODE_ID })
@@ -24,8 +25,13 @@ const MAX_WAIT_S = 30 * 24 * 3600
 
 export const JOB_OUTCOMES = ['done', 'failed', 'stopped'] as const
 
+const FieldName = Type.String({ pattern: '^[A-Za-z0-9_]{1,64}$' })
+
 // Runs `job_type` as a job of the flow run's task; the node leaves when the job ends (after the job type's own
 // retries) with done (finished), failed or stopped, and data { run, exit_code, failure_class } of the job's last run.
+// A run that reported its result (an agent job type with `result: reported`) leaves with the reported label instead,
+// unless a person stopped it, and its data also carries `result` (the label) and the reported data's fields
+// (flows/engine.ts settleFlowJob). `input` is an agent job type's prompt input (`{{input.<key>}}` of its prompt).
 const JobNode = Type.Object(
   {
     kind: Type.Literal('job'),
@@ -33,6 +39,9 @@ const JobNode = Type.Object(
     cwd: Type.String({ minLength: 1, maxLength: 1000 }),
     args: Type.Optional(JobArgs),
     env: Type.Optional(EnvValues),
+    input: Type.Optional(
+      Type.Record(FieldName, Type.String({ maxLength: 4096 }), { additionalProperties: false, maxProperties: 50 }),
+    ),
     queue: Type.Optional(Key),
     machine: Type.Optional(Key),
     max_visits: Type.Optional(MaxVisits),
@@ -92,8 +101,6 @@ const AskField = Type.Object(
   { additionalProperties: false },
 )
 
-const FieldName = Type.String({ pattern: '^[A-Za-z0-9_]{1,64}$' })
-
 export const AskSchema = Type.Object(
   {
     type: Type.Literal('object'),
@@ -149,6 +156,24 @@ const RaceNode = Type.Object(
   { additionalProperties: false },
 )
 
+// Links pull request `number` of `repo` at code host `provider` (a webhook source id, as triggers name it) to the
+// run's task, creating its row when no delivery told of it yet, so the code host's events about it reach the task
+// (triggers with `task: linked`). With `flow`, it also starts that flow for the task with the pull request as source
+// key (`<provider>:<repo>#<number>`, a trigger's subject) and its fields as input. Leaves with `linked`, or with
+// `started` or `running` (one was live already) when it starts a flow; data { provider, repo, number, flow_run }.
+const PullRequestNode = Type.Object(
+  {
+    kind: Type.Literal('pull_request'),
+    provider: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }),
+    repo: Type.String({ minLength: 1, maxLength: 300 }),
+    number: Type.String({ minLength: 1, maxLength: 200 }),
+    flow: Type.Optional(Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' })),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false },
+)
+
 const NODE_SCHEMAS = {
   job: JobNode,
   wait: WaitNode,
@@ -157,10 +182,20 @@ const NODE_SCHEMAS = {
   finish: FinishNode,
   join: JoinNode,
   race: RaceNode,
+  pull_request: PullRequestNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
-const FlowNode = Type.Union([JobNode, WaitNode, BranchNode, ParkNode, FinishNode, JoinNode, RaceNode])
+const FlowNode = Type.Union([
+  JobNode,
+  WaitNode,
+  BranchNode,
+  ParkNode,
+  FinishNode,
+  JoinNode,
+  RaceNode,
+  PullRequestNode,
+])
 
 export const FlowDocument = Type.Object(
   {
@@ -176,6 +211,7 @@ export type FlowNode = Static<typeof FlowNode>
 export type JobNode = Static<typeof JobNode>
 export type BranchNode = Static<typeof BranchNode>
 export type ParkNode = Static<typeof ParkNode>
+export type PullRequestNode = Static<typeof PullRequestNode>
 export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
 
 export function isBlock(node: FlowNode): node is BlockNode {
@@ -208,21 +244,34 @@ export function askType(ask: AskSchema | undefined): TSchema {
 
 const TEMPLATE = /\{\{\s*([^}]*?)\s*\}\}/g
 const INPUT_REF = /^input\.([A-Za-z0-9_]{1,64})$/
+const DATA_REF = /^data\.([A-Za-z0-9_]{1,64})$/
 
 function errorOf(schema: TSchema, value: unknown, prefix: string): Issue | null {
   const first = Value.Errors(schema, value).First()
   return first ? { path: `${prefix}${first.path}` || '/', reason: first.message } : null
 }
 
-// The strings of a node that hold templates, with their paths.
-function templated(id: string, node: FlowNode): [path: string, text: string][] {
+type Templated = [path: string, text: string, readsData: boolean]
+
+// The strings of a node that hold templates, with their paths and whether they may read the previous node's data.
+function templated(id: string, node: FlowNode): Templated[] {
   const at = `/nodes/${id}`
-  if (node.kind === 'park') return [[`${at}/reason`, node.reason]]
+  if (node.kind === 'park') return [[`${at}/reason`, node.reason, false]]
+  // Only these two read data: it comes from what a run reported, so it never reaches a job's argv, env or prompt.
+  if (node.kind === 'pull_request') {
+    return [
+      [`${at}/repo`, node.repo, true],
+      [`${at}/number`, node.number, true],
+    ]
+  }
   if (node.kind !== 'job') return []
+  const entries = (field: 'env' | 'input') =>
+    Object.entries(node[field] ?? {}).map(([name, value]): Templated => [`${at}/${field}/${name}`, value, false])
   return [
-    [`${at}/cwd`, node.cwd],
-    ...(node.args ?? []).map((arg, i): [string, string] => [`${at}/args/${i}`, arg]),
-    ...Object.entries(node.env ?? {}).map(([name, value]): [string, string] => [`${at}/env/${name}`, value]),
+    [`${at}/cwd`, node.cwd, false],
+    ...(node.args ?? []).map((arg, i): Templated => [`${at}/args/${i}`, arg, false]),
+    ...entries('env'),
+    ...entries('input'),
   ]
 }
 
@@ -389,9 +438,11 @@ export function findFlowIssue(value: unknown): Issue | null {
         firsts.set(first, branch)
       }
     }
-    for (const [path, text] of templated(id, node)) {
+    for (const [path, text, readsData] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
-        if (!INPUT_REF.test(expr)) return { path, reason: `template {{${expr}}} must be {{input.<name>}}` }
+        if (INPUT_REF.test(expr) || (readsData && DATA_REF.test(expr))) continue
+        const allowed = readsData ? '{{input.<name>}} or {{data.<name>}}' : '{{input.<name>}}'
+        return { path, reason: `template {{${expr}}} must be ${allowed}` }
       }
     }
     if (node.kind === 'park') {
@@ -431,17 +482,25 @@ export function inputNames(doc: FlowDocument): Map<string, string> {
   for (const [id, node] of Object.entries(doc.nodes).sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const [path, text] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
-        const name = (INPUT_REF.exec(expr) as RegExpExecArray)[1]
-        if (!names.has(name)) names.set(name, path)
+        const name = INPUT_REF.exec(expr)?.[1]
+        if (name !== undefined && !names.has(name)) names.set(name, path)
       }
     }
   }
   return names
 }
 
-/** `text` with each `{{input.<name>}}` replaced by the input's value; the caller checked every name is set. */
-export function render(text: string, input: Record<string, string>): string {
-  return text.replace(TEMPLATE, (_match, expr: string) => input[(INPUT_REF.exec(expr) as RegExpExecArray)[1]] ?? '')
+/**
+ * `text` with each `{{input.<name>}}` replaced by the input's value (the caller checked every name is set) and each
+ * `{{data.<name>}}` by that field of `data`, empty when it is missing or neither a string nor a number.
+ */
+export function render(text: string, input: Record<string, string>, data: Record<string, unknown> = {}): string {
+  return text.replace(TEMPLATE, (_match, expr: string) => {
+    const name = INPUT_REF.exec(expr)?.[1]
+    if (name !== undefined) return input[name] ?? ''
+    const value = data[(DATA_REF.exec(expr) as RegExpExecArray)[1]]
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+  })
 }
 
 /** The label a branch node leaves with, reading the previous node's outcome and data and the run's input. */

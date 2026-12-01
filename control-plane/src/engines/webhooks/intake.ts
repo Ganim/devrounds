@@ -2,7 +2,8 @@ import { type Kysely, sql } from 'kysely'
 import type { Database, DeliveryOrigin, PullRequestCi } from '../../db/schema.ts'
 import type { Trx } from '../../planning/resolve.ts'
 import type { InstallationUpdate, PullUpdate, SourceEvent } from './contract.ts'
-import { type PullRow, routeEvent } from './triggers.ts'
+import type { PullRow } from './fields.ts'
+import { routeEvent } from './triggers.ts'
 
 // One delivery, from the moment its signature was checked to the flows it started, in one transaction of its tenant:
 // stored (or found a duplicate), applied to the code host's state, routed to triggers. The caller acknowledges it to

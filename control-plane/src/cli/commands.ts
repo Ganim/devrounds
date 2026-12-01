@@ -2541,10 +2541,12 @@ export const COMMANDS: Spec[] = [
   {
     path: ['flow', 'run'],
     usage:
-      'flow run <flow> --task <key> [--input <name=value>]... [--source-key <key>]   start the latest version for the ' +
-      'task; one run per flow and source key is live (DR314), and the source key defaults to the one of the task',
+      'flow run <flow> (--task <key> | --finding <source-key> --title <text>) [--input <name=value>]... ' +
+      '[--source-key <key>]   start the latest version for the task; one run per flow and source key is live (DR314), ' +
+      'and the source key defaults to the one of the task. --finding runs it for the open task of that source key, ' +
+      'opened first as task open-finding does (e.g. linear:FLOWS-123, the task mirroring a card)',
     args: 1,
-    options: { task: str, input: many, 'source-key': str },
+    options: { task: str, finding: str, title: str, input: many, 'source-key': str },
     run: async (inv, connect) => {
       const api = await connect()
       const flow = arg(inv, 0, '<flow>')
@@ -2554,11 +2556,21 @@ export const COMMANDS: Spec[] = [
         if (at < 1) fail('DR101', { path: '--input', reason: `${pair} must be <name>=<value>` })
         input[pair.slice(0, at)] = pair.slice(at + 1)
       }
-      const body = {
-        task: text(inv, 'task') ?? fail('DR101', { path: '--task', reason: 'is required' }),
-        input,
-        sourceKey: text(inv, 'source-key'),
+      const finding = text(inv, 'finding')
+      if (finding !== undefined && text(inv, 'task') !== undefined) {
+        fail('DR101', { path: '--finding', reason: 'and --task name the task twice; give one' })
       }
+      // Opened or answered by its source key, so dispatching a card twice runs for one task and the second run is DR314.
+      const task =
+        finding === undefined
+          ? (text(inv, 'task') ?? fail('DR101', { path: '--task', reason: 'is required (or --finding)' }))
+          : (
+              await api.send<{ key: string }>('POST', '/findings', {
+                sourceKey: finding,
+                title: text(inv, 'title') ?? fail('DR101', { path: '--title', reason: 'is required with --finding' }),
+              })
+            ).key
+      const body = { task, input, sourceKey: text(inv, 'source-key') }
       return flowRunResult(await api.send<FlowRunJson>('POST', path('flows', flow, 'runs'), body))
     },
   },

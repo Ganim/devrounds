@@ -236,44 +236,60 @@ export async function startFlowRun(
   i: FlowRunInput,
 ): Promise<FlowRunView> {
   validate(FlowRunInput, i)
-  const input = i.input ?? {}
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
-    const flow = (await latestFlow(trx, project.id, flowKey)) ?? fail('DR201', { kind: 'flow', key: flowKey })
-    const doc = flow.document as FlowDocument
-    for (const [name, path] of inputNames(doc)) {
-      if (!(name in input)) fail('DR101', { path: `/input/${name}`, reason: `is required by ${path}` })
-    }
-    for (const node of Object.values(doc.nodes)) {
-      if (node.kind === 'job') await findJobType(trx, project.id, node.job_type)
-    }
-    const task = await findTask(trx, project.id, i.task)
-    const sourceKey = i.sourceKey ?? task.source_key
-    await requireFreeSource(trx, project.id, flowKey, sourceKey)
-    const { id } = await trx
-      .insertInto('flow_runs')
-      .values({
-        tenant_id: ctx.tenantId,
-        project_id: project.id,
-        flow_id: flow.id,
-        flow_key: flowKey,
-        task_id: task.id,
-        source_key: sourceKey,
-        input: JSON.stringify(input),
-        created_by: ctx.actor.id,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-    const fr = (await lockFlowRun(trx, id)) as NonNullable<Awaited<ReturnType<typeof lockFlowRun>>>
-    await flowEvent(trx, fr, ctx.actor.id, 'flow_run_start', {
-      flow: flowKey,
-      version: flow.version,
-      run: id,
-      source_key: sourceKey,
-    })
-    await proceed(trx, fr, doc.start, { outcome: null, data: {} }, { prev: null })
+    const id = await startFlowRunIn(trx, ctx.tenantId, ctx.actor.id, project.id, flowKey, i)
     return loadFlowRunView(trx, project.id, id)
   })
+}
+
+/**
+ * startFlowRun inside `trx`, for a project already resolved, as member `actorId`; returns the run's id. A flow run's
+ * pull_request node starts its flow through this, in the transaction that moves the run.
+ */
+export async function startFlowRunIn(
+  trx: Trx,
+  tenantId: string,
+  actorId: string,
+  projectId: string,
+  flowKey: string,
+  i: FlowRunInput,
+): Promise<string> {
+  const input = i.input ?? {}
+  const flow = (await latestFlow(trx, projectId, flowKey)) ?? fail('DR201', { kind: 'flow', key: flowKey })
+  const doc = flow.document as FlowDocument
+  for (const [name, path] of inputNames(doc)) {
+    if (!(name in input)) fail('DR101', { path: `/input/${name}`, reason: `is required by ${path}` })
+  }
+  for (const node of Object.values(doc.nodes)) {
+    if (node.kind === 'job') await findJobType(trx, projectId, node.job_type)
+  }
+  const task = await findTask(trx, projectId, i.task)
+  const sourceKey = i.sourceKey ?? task.source_key
+  await requireFreeSource(trx, projectId, flowKey, sourceKey)
+  const { id } = await trx
+    .insertInto('flow_runs')
+    .values({
+      tenant_id: tenantId,
+      project_id: projectId,
+      flow_id: flow.id,
+      flow_key: flowKey,
+      task_id: task.id,
+      source_key: sourceKey,
+      input: JSON.stringify(input),
+      created_by: actorId,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  const fr = (await lockFlowRun(trx, id)) as NonNullable<Awaited<ReturnType<typeof lockFlowRun>>>
+  await flowEvent(trx, fr, actorId, 'flow_run_start', {
+    flow: flowKey,
+    version: flow.version,
+    run: id,
+    source_key: sourceKey,
+  })
+  await proceed(trx, fr, doc.start, { outcome: null, data: {} }, { prev: null })
+  return id
 }
 
 /**

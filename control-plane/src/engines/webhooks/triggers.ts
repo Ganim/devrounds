@@ -1,13 +1,14 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import { type Kysely, type Selectable, sql } from 'kysely'
-import type { Database, PullRequestsTable, TriggerFireOutcome } from '../../db/schema.ts'
+import { type Kysely, sql } from 'kysely'
+import type { Database, TriggerFireOutcome } from '../../db/schema.ts'
 import { DevRoundsError, fail } from '../../errors/error.ts'
 import { startFlowRun } from '../../flows/service.ts'
 import { openFinding } from '../../planning/findings.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../../planning/resolve.ts'
 import { type Issue, parseYamlFile } from '../../yaml-file.ts'
 import type { SourceEvent } from './contract.ts'
+import { type PullRow, pullFields, pullSubject, safeInput } from './fields.ts'
 
 // Triggers route webhook events to flows (P4 design §2.G 36, §3.G triggers). A trigger of a project matches an event of
 // one provider by its event name, optionally its actions, and literal values of its fields; each pull request the
@@ -26,7 +27,7 @@ import type { SourceEvent } from './contract.ts'
 //
 // A trigger acts as the member who last set it (`updated_by`): its flow runs are that member's, which is why only a
 // human sets one (DR453). The fields come from the code host, written by whoever can push to or comment on the
-// repository; they are matched as literals and only those of a plain shape reach a flow's input (SAFE_INPUT).
+// repository; they are matched as literals and only those of a plain shape reach a flow's input (fields.ts safeInput).
 
 const Key = Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' })
 const FieldName = Type.String({ pattern: '^[A-Za-z0-9_]{1,64}$' })
@@ -196,8 +197,6 @@ export function listTriggers(ctx: TenantCtx, projectKey: string): Promise<Trigge
   return run(ctx, async (trx) => triggerViews(trx, (await findProject(trx, projectKey)).id))
 }
 
-export type PullRow = Selectable<PullRequestsTable>
-
 export type Routed = {
   db: Kysely<Database>
   // webhook_deliveries.id
@@ -206,26 +205,6 @@ export type Routed = {
   projectId: string
   event: SourceEvent
   pulls: PullRow[]
-}
-
-// Flow input values of this shape only: identifiers, refs, shas, numbers. A title or a comment never reaches a job's
-// argv or env through a template.
-const SAFE_INPUT = /^[A-Za-z0-9_.:/#@+-]{0,200}$/
-const MAX_INPUT = 50
-
-/** The fields of a pull request a trigger can match and a flow can read. */
-function pullFields(pr: PullRow): Record<string, string> {
-  return {
-    number: String(pr.number),
-    state: pr.state,
-    ci: pr.ci ?? '',
-    review: pr.review ?? '',
-    head_sha: pr.head_sha ?? '',
-    head_ref: pr.head_ref ?? '',
-    base_ref: pr.base_ref ?? '',
-    draft: pr.draft === null ? '' : String(pr.draft),
-    title: pr.title ?? '',
-  }
 }
 
 const matches = (where: Record<string, string | string[]>, fields: Record<string, string>) =>
@@ -259,7 +238,7 @@ export async function routeEvent(trx: Trx, tenantId: string, routed: Routed): Pr
     const base = { ...event.fields, event: event.event, action: event.action ?? '', repo: event.repo ?? '' }
     const subjects =
       routed.pulls.length > 0
-        ? routed.pulls.map((pr) => ({ key: `${routed.provider}:${event.repo}#${pr.number}`, pr }))
+        ? routed.pulls.map((pr) => ({ key: pullSubject(routed.provider, event.repo as string, pr.number), pr }))
         : [{ key: `${routed.provider}:${event.repo}`, pr: null }]
     for (const subject of subjects) {
       const fields = { ...base, ...(subject.pr ? pullFields(subject.pr) : {}) }
@@ -323,11 +302,7 @@ async function fire(
       await sql`release savepoint trigger_fire`.execute(trx)
       return record('no_task')
     }
-    const input: Record<string, string> = { subject: subject.key, delivery: routed.deliveryId }
-    for (const [name, value] of Object.entries(fields)) {
-      if (Object.keys(input).length >= MAX_INPUT) break
-      if (SAFE_INPUT.test(value)) input[name] = value
-    }
+    const input = safeInput({ subject: subject.key, delivery: routed.deliveryId }, fields)
     const view = await startFlowRun(ctx, trigger.project_key, trigger.flow_key, {
       task: taskKey,
       input,
