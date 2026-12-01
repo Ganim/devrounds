@@ -45,6 +45,16 @@ async fn read_until(client: &mut NamedPipeClient, needle: &str) -> String {
     seen
 }
 
+/// A failed assertion leaves the host waiting for input, holding the test's
+/// inherited stderr open, so the test run would never end.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+    }
+}
+
 #[tokio::test]
 async fn a_hosted_program_talks_to_clients_and_its_output_is_kept() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir");
@@ -67,13 +77,15 @@ async fn a_hosted_program_talks_to_clients_and_its_output_is_kept() {
     let spec_file = dir.path().join(devrounds_pty::SPEC_FILE);
     std::fs::write(&spec_file, serde_json::to_vec(&spec).expect("spec")).expect("spec file");
     let stdout = dir.path().join("stdout.raw");
-    let mut host = Command::new(env!("CARGO_BIN_EXE_devrounds-executor"))
-        .arg(devrounds_pty::HOST_ARG)
-        .arg(&spec_file)
-        .current_dir(dir.path())
-        .stdout(std::fs::File::create(&stdout).expect("stdout"))
-        .spawn()
-        .expect("host");
+    let mut host = KillOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_devrounds-executor"))
+            .arg(devrounds_pty::HOST_ARG)
+            .arg(&spec_file)
+            .current_dir(dir.path())
+            .stdout(std::fs::File::create(&stdout).expect("stdout"))
+            .spawn()
+            .expect("host"),
+    );
 
     let mut first = connect(&pipe).await;
     match read_frame(&mut first).await.expect("snapshot") {
@@ -94,8 +106,22 @@ async fn a_hosted_program_talks_to_clients_and_its_output_is_kept() {
         .expect("input");
     read_until(&mut first, "hello acme").await;
 
-    // A later client starts from what the host holds.
+    // A later client of another size sends it first, as the relay does: the
+    // console repaints at that size, so the snapshot holds nothing laid out
+    // for the old one (F-0027) and the screen comes after it.
     let mut second = connect(&pipe).await;
+    write_frame(&mut second, &Frame::Resize { cols: 80, rows: 25 })
+        .await
+        .expect("resize");
+    match read_frame(&mut second).await.expect("snapshot") {
+        Some(Frame::Output { offset, .. }) => {
+            assert!(
+                offset > 0,
+                "the snapshot kept output from before the resize"
+            )
+        }
+        other => panic!("expected the snapshot, got {other:?}"),
+    }
     read_until(&mut second, "hello acme").await;
     write_frame(&mut second, &Frame::Input(b"\r".to_vec()))
         .await
@@ -103,11 +129,11 @@ async fn a_hosted_program_talks_to_clients_and_its_output_is_kept() {
 
     let deadline = std::time::Instant::now() + PATIENCE;
     let status = loop {
-        if let Some(status) = host.try_wait().expect("wait") {
+        if let Some(status) = host.0.try_wait().expect("wait") {
             break status;
         }
         if std::time::Instant::now() > deadline {
-            let _ = host.kill();
+            let _ = host.0.kill();
             panic!("the host did not exit after its program");
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

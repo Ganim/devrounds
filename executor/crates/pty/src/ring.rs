@@ -39,6 +39,12 @@ impl Ring {
     pub fn snapshot(&self) -> (u64, Vec<u8>) {
         (self.start, self.bytes.iter().copied().collect())
     }
+
+    /// Drops every byte kept; offsets go on from the end.
+    pub fn clear(&mut self) {
+        self.start = self.end();
+        self.bytes.clear();
+    }
 }
 
 #[cfg(test)]
@@ -55,5 +61,8 @@ mod tests {
         assert_eq!(ring.push(b"0123456789"), 6);
         assert_eq!(ring.snapshot(), (12, b"6789".to_vec()));
         assert_eq!(ring.end(), 16);
+        ring.clear();
+        assert_eq!(ring.snapshot(), (16, Vec::new()));
+        assert_eq!(ring.push(b"x"), 16);
     }
 }

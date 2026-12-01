@@ -5,6 +5,7 @@ use std::{
     os::windows::io::AsHandle,
     path::Path,
     sync::{Arc, Mutex, PoisonError, Weak},
+    time::Duration,
 };
 
 use devrounds_sys_windows::{
@@ -24,11 +25,17 @@ use crate::{
 const CLIENT_QUEUE: usize = 256;
 /// One read of the console's output.
 const READ_BYTES: usize = 16 * 1024;
+/// How long a new client has to send its size before it gets the ring as it
+/// is. The executor's relay and `devrounds-executor attach` send it as their
+/// first frame.
+const FIRST_FRAME_WAIT: Duration = Duration::from_millis(250);
 
 /// What the output reader and the clients share.
 struct Shared {
     ring: Ring,
     clients: Vec<mpsc::Sender<Frame>>,
+    /// The console's size, columns and rows.
+    size: (u16, u16),
 }
 
 /// Hosts the terminal `spec_file` describes in the current directory (the
@@ -85,6 +92,7 @@ async fn host(spec_file: &Path) -> std::io::Result<u32> {
     let shared = Arc::new(Mutex::new(Shared {
         ring: Ring::new(RING_BYTES),
         clients: Vec::new(),
+        size: (spec.cols, spec.rows),
     }));
     let reader = {
         let shared = Arc::clone(&shared);
@@ -202,25 +210,50 @@ async fn serve(
     }
 }
 
-/// One client: the ring, then live output; its input and resizes go to the
-/// console.
+/// One client: its size, the ring, then live output; its input and resizes go
+/// to the console.
 async fn client(
     pipe: NamedPipeServer,
     shared: Arc<Mutex<Shared>>,
     console: Weak<PseudoConsole>,
     input: mpsc::Sender<Vec<u8>>,
 ) {
+    let (mut read, mut write) = tokio::io::split(pipe);
+    // Frames come through a task of their own, so waiting for the first one
+    // with a timeout never cuts a frame in half.
+    let (received, mut incoming) = mpsc::channel(1);
+    let reader = tokio::spawn(async move {
+        while let Ok(Some(frame)) = read_frame(&mut read).await {
+            if received.send(frame).await.is_err() {
+                return;
+            }
+        }
+    });
+    // The client's size goes to the console before the snapshot, so a client
+    // of another size gets the console's repaint at its size instead of a ring
+    // laid out for the old one (F-0027).
+    let first = match tokio::time::timeout(FIRST_FRAME_WAIT, incoming.recv()).await {
+        Ok(Some(frame)) => Some(frame),
+        Ok(None) => return,
+        Err(_) => None,
+    };
+    if let Some(frame) = first
+        && !handle(frame, &shared, &console, &input).await
+    {
+        reader.abort();
+        return;
+    }
     let (sender, mut frames) = mpsc::channel(CLIENT_QUEUE);
     {
         // Under the lock, so no output falls between the snapshot and live.
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
         let (offset, bytes) = shared.ring.snapshot();
         if sender.try_send(Frame::Output { offset, bytes }).is_err() {
+            reader.abort();
             return;
         }
         shared.clients.push(sender);
     }
-    let (mut read, mut write) = tokio::io::split(pipe);
     let writer = tokio::spawn(async move {
         while let Some(frame) = frames.recv().await {
             if write_frame(&mut write, &frame).await.is_err() {
@@ -228,23 +261,46 @@ async fn client(
             }
         }
     });
-    while let Ok(Some(frame)) = read_frame(&mut read).await {
-        match frame {
-            Frame::Input(bytes) => {
-                if input.send(bytes).await.is_err() {
-                    break;
-                }
-            }
-            Frame::Resize { cols, rows } => {
-                let Some(console) = console.upgrade() else {
-                    break;
-                };
-                if let Err(error) = console.resize(cols, rows) {
-                    eprintln!("pty host: resize to {cols}x{rows} failed: {error}");
-                }
-            }
-            Frame::Output { .. } => break,
+    while let Some(frame) = incoming.recv().await {
+        if !handle(frame, &shared, &console, &input).await {
+            break;
         }
     }
+    reader.abort();
     writer.abort();
+}
+
+/// Acts on one frame of a client; false when the client is done.
+async fn handle(
+    frame: Frame,
+    shared: &Mutex<Shared>,
+    console: &Weak<PseudoConsole>,
+    input: &mpsc::Sender<Vec<u8>>,
+) -> bool {
+    match frame {
+        Frame::Input(bytes) => input.send(bytes).await.is_ok(),
+        Frame::Resize { cols, rows } => {
+            let Some(console) = console.upgrade() else {
+                return false;
+            };
+            {
+                let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                if shared.size == (cols, rows) {
+                    return true;
+                }
+                shared.size = (cols, rows);
+                // ConPTY repaints its whole screen at the new size right
+                // after; what the ring held was laid out for the old size and
+                // wraps on a client of the new one (F-0027). Outside the lock
+                // for the resize itself: the console may wait on the reader,
+                // which takes the lock.
+                shared.ring.clear();
+            }
+            if let Err(error) = console.resize(cols, rows) {
+                eprintln!("pty host: resize to {cols}x{rows} failed: {error}");
+            }
+            true
+        }
+        Frame::Output { .. } => false,
+    }
 }

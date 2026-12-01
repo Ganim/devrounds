@@ -52,6 +52,9 @@ export class Terminals {
     const terminal = this.#open(machineId, runId, size, redact)
     if (!terminal) return false
     clearTimeout(terminal.linger)
+    // A relay open with nobody watching (an instruction's) has the job type's size: the first viewer resizes it, as a
+    // new relay is opened at the viewer's size (F-0027). A later viewer watches at the size the others set.
+    if (terminal.viewers.size === 0) this.resize(runId, size)
     terminal.viewers.add(viewer)
     if (terminal.kept.length > 0) viewer.output(terminal.kept, true)
     return true
@@ -70,10 +73,15 @@ export class Terminals {
     return this.#send(terminal.machineId, { type: 'PtyInput', run: runId, data: data.toString('base64') })
   }
 
+  /**
+   * A new size for run `runId`'s console. What is kept was laid out for the old size and would wrap on a viewer of the
+   * new one; the console repaints its screen at the new size right after, so the kept output starts over (F-0027).
+   */
   resize(runId: string, size: Size): void {
     const terminal = this.#runs.get(runId)
-    if (!terminal) return
+    if (!terminal || (terminal.size.cols === size.cols && terminal.size.rows === size.rows)) return
     terminal.size = size
+    terminal.kept = Buffer.alloc(0)
     this.#send(terminal.machineId, { type: 'PtyResize', run: runId, ...size })
   }
 

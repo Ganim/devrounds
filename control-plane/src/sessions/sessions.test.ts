@@ -322,6 +322,9 @@ test('a terminal attach relays to members of the tenant, takes input from a huma
       { type: 'PtyInput', run: runId, data: Buffer.from('ls\r').toString('base64') },
       { type: 'PtyResize', run: runId, cols: 90, rows: 20 },
     ])
+    // The console repaints at the new size; what was kept at the old one is gone (F-0027).
+    gateway.terminals.output(machineId, { type: 'PtyOutput', run: runId, offset: 7, data, snapshot: false })
+    assert.equal(`${await human.next()}`, '$ ready')
 
     // An agent member watches the same relay from what is kept, and its input is refused once and dropped.
     const agent = attach(agentToken)

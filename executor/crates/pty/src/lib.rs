@@ -6,6 +6,9 @@
 //! [`RING_BYTES`] in memory, and serves them on a private pipe
 //! ([`pipe_name`]) to any number of clients: the executor's relay to the
 //! control plane and `devrounds-executor attach`.
+//! A client sends its size first and gets the buffer after it: a new size
+//! empties the buffer, as the console repaints itself at that size and what
+//! came before would wrap (F-0027).
 //!
 //! The terminal lives in the host, not in the executor, so it survives an
 //! executor upgrade (T13 hand-over) and a lost control plane session: the run
