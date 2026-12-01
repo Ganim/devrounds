@@ -117,12 +117,106 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
-.flows-palette__item > span:first-of-type {
+.flows-palette__group {
+  display: grid;
+  gap: var(--space-2);
+}
+.flows-palette__text {
+  display: grid;
   flex: 1;
   min-width: 0;
+}
+.flows-palette__name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The catalog's help under each entry (cx-env palette hint): visible on a phone, where a tooltip never shows. */
+.flows-palette__help {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Inspector controls drawn from the node catalog (CatalogFields.tsx): grouped fields, rows of a list or a map, and
+   template chips. */
+.flows-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.flows-group > legend {
+  padding: 0 var(--space-1);
+}
+.flows-object,
+.flows-rows {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.flows-rows > .dr-btn,
+.flows-object > .dr-btn {
+  justify-self: start;
+}
+.flows-row {
+  display: flex;
+  gap: var(--space-1);
+  align-items: flex-start;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.flows-row__body {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.flows-row__pair {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.flows-row__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.flows-item,
+.flows-field-bool {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.flows-templates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+.flows-template {
+  padding: 0 var(--space-2);
+  border: var(--hair) dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.8;
+  cursor: pointer;
+}
+.flows-template:hover {
+  border-style: solid;
+  color: var(--text);
+}
+.flows-template:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .flows-plan-state {

@@ -28,6 +28,7 @@ import type {
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
+import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
 import type { FlowPlan, FlowVersionSummary } from '../../../control-plane/src/flows/editor.ts'
 import type {
   FlowBoard,
@@ -38,7 +39,6 @@ import type {
 } from '../../../control-plane/src/flows/service.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
-import type { JobTypeSummary } from '../../../control-plane/src/job-types/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
 import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
@@ -163,12 +163,18 @@ export type FlowBoardJson = Wire<FlowBoard>
 export type FlowBoardRunJson = FlowBoardJson['runs'][number]
 export type OpenedTaskJson = OpenedTask
 // The flow editor (P5-T03, flows/editor.ts): the project's flows, a flow's versions, the plan of a document (its first
-// problem as `flow set` reports it, and its changes against the latest version) and the job types of the palette.
+// problem as `flow set` reports it, its warnings and its changes against the latest version).
 export type FlowSummaryJson = Wire<FlowSummary>
 export type FlowVersionJson = Wire<FlowVersionSummary>
 export type FlowPlanJson = FlowPlan
 export type FlowChangeJson = FlowPlan['changes'][number]
-export type JobTypeSummaryJson = JobTypeSummary
+// The node catalog the palette and inspector render (P5-T04, flows/catalog.ts): node kinds with their fields, and the
+// project's job types.
+export type FlowCatalogJson = FlowCatalog
+export type CatalogKindJson = FlowCatalog['kinds'][number]
+export type CatalogFieldJson = CatalogKindJson['fields'][number]
+export type CatalogValueJson = CatalogFieldJson['value']
+export type CatalogJobTypeJson = FlowCatalog['jobTypes'][number]
 // Messages (P5-T05, api/messaging-routes.ts): the chat workspace of the credential in the vault, read and written from
 // the web. The service answers plain JSON (no dates), so these are its own types.
 export type MessagingStatusJson = MessagingStatus
@@ -314,7 +320,7 @@ export const endpoints = {
   planFlow: act<FlowPlanJson>('/flows/:flow/plan'),
   applyFlow: act<FlowJson>('/flows/:flow/apply'),
   rollbackFlow: act<FlowJson>('/flows/:flow/rollback'),
-  jobTypes: get<JobTypeSummaryJson[]>('/job-types'),
+  flowCatalog: get<FlowCatalogJson>('/flow-catalog'),
   // Messages (P5-T05): reads are any member's, writes a human's; the feed is the notification dock's source (P5-T23).
   messagingStatus: tenant<MessagingStatusJson>('GET', '/api/messaging'),
   conversations: tenant<ConversationListJson>('GET', '/api/messaging/conversations'),

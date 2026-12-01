@@ -574,7 +574,14 @@ async function waitGate(api: Api, first: GateJson, wait: boolean, deps: Deps): P
 }
 
 // Flows (flows/service.ts views), dates as ISO strings.
-type FlowJson = { key: string; version: number; sha: string; created: boolean }
+// `warnings`: what a run of it would trip on (flows/warnings.ts); a serve older than the CLI answers without them.
+type FlowJson = {
+  key: string
+  version: number
+  sha: string
+  created: boolean
+  warnings?: { path: string; reason: string }[]
+}
 type FlowSummaryJson = { key: string; version: number; running: number }
 type FlowRunJson = {
   id: string
@@ -2615,8 +2622,10 @@ export const COMMANDS: Spec[] = [
       const f = await api.send<FlowJson>('POST', '/flows', parseFlowFile(yaml))
       return {
         failures: [],
+        // Stored either way: a warning is what the engine would park a run for, not a refusal, so it follows the line.
         body: [
           fmt`flow ${f.key} version ${f.version} ${f.created ? 'stored' : 'unchanged'} · sha ${f.sha.slice(0, 12)}`,
+          ...(f.warnings ?? []).map((w) => fmt`warning: ${w.path} ${w.reason}`),
         ],
         next: `devrounds flow run ${shellArg(f.key)} --task <key>`,
       }

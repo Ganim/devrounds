@@ -1,11 +1,13 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { canonical } from '../conventions/file.ts'
 import { fail } from '../errors/error.ts'
+import { jobTypeDefs } from '../job-types/service.ts'
 import { type Ctx, findProject, run, type TenantCtx } from '../planning/resolve.ts'
 import { validate } from '../validate.ts'
 import type { Issue } from '../yaml-file.ts'
 import { type FlowDocument, findFlowIssue, flowSha } from './document.ts'
 import { type FlowView, getFlow, putFlow } from './service.ts'
+import { flowWarnings } from './warnings.ts'
 
 // The web flow editor (P5-T03): plan, apply and rollback of a flow document. Plan is the dry run: the same check
 // `devrounds flow set` meets (findFlowIssue, through putFlow), so the editor never accepts what the CLI refuses or the
@@ -20,7 +22,7 @@ export type FlowPlan = {
   flow: string
   // The first problem, as `flow set` reports it (DR101 data); null when the document can be stored.
   issue: Issue | null
-  // What a start would refuse (a job type that does not exist yet, DR201): the store accepts it, as `flow set` does.
+  // What a run would trip on (flows/warnings.ts flowWarnings, which `flow set` reports too): the store accepts it.
   warnings: Issue[]
   // The latest version, which the change is against; null for a new flow.
   base: { version: number; sha: string } | null
@@ -74,18 +76,7 @@ export function planFlow(ctx: TenantCtx, projectKey: string, flowKey: string, do
     if (issue) return { flow: flowKey, issue, warnings: [], base, sha: null, unchanged: false, changes }
     const doc = document as FlowDocument
     const sha = flowSha(doc)
-    const jobTypes = new Set(
-      (await trx.selectFrom('job_types').select('key').where('project_id', '=', project.id).execute()).map(
-        (r) => r.key,
-      ),
-    )
-    const warnings = Object.entries(doc.nodes)
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .flatMap(([id, node]): Issue[] =>
-        (node.kind === 'job' || node.kind === 'cleanup') && !jobTypes.has(node.job_type)
-          ? [{ path: `/nodes/${id}/job_type`, reason: `names no job type (${node.job_type}); a start would refuse it` }]
-          : [],
-      )
+    const warnings = flowWarnings(doc, await jobTypeDefs(trx, project.id))
     return { flow: flowKey, issue: null, warnings, base, sha, unchanged: sha === base?.sha, changes }
   })
 }

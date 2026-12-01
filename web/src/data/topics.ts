@@ -15,8 +15,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   plan: ['plan', 'balance', 'events', 'pullRequests', 'pullRequest'],
   // A job's state feeds the job counts of the batch and gate lists.
   // A job type's terminal block and agent feed the sessions page's launch dialog and composer.
-  // The flow editor's palette offers a job node per job type.
-  job: ['jobs', 'queues', 'batches', 'batch', 'gates', 'sessionJobTypes', 'jobTypes'],
+  // The flow editor's node catalog offers a job node per job type.
+  job: ['jobs', 'queues', 'batches', 'batch', 'gates', 'sessionJobTypes', 'flowCatalog'],
   // A check's run is listed in its gate and batch.
   // A run's state and its environment reading feed the worktrees of the environments view. A verdict on a run
   // (run_feedback, 0037_run_feedback.ts) notifies as its run: the run page and the indicators show it.

@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from 'react'
-import type { FlowChangeJson, FlowJson, FlowPlanJson } from '../../data/contract.ts'
+import type { FlowCatalogJson, FlowChangeJson, FlowJson, FlowPlanJson } from '../../data/contract.ts'
 import { useFlowPlan, useFlowWrites } from '../../data/flows.ts'
 import { useFlow, useFlowVersions } from '../../data/resources.ts'
 import {
@@ -25,12 +25,14 @@ const LABEL = /^[a-z][a-z0-9_-]{0,63}$/
 /** Drawn edge from `from` to `to`: which outcome it follows (or, out of a join or race, which branch it opens). */
 export function ConnectDialog({
   doc,
+  catalog,
   from,
   to,
   onClose,
   onConnect,
 }: {
   doc: Doc
+  catalog: FlowCatalogJson
   from: string
   to: string
   onClose: () => void
@@ -41,7 +43,7 @@ export function ConnectDialog({
   const [kind, setKind] = useState<EdgeKind>(opens ? 'branch' : 'next')
   const field = kind === 'branch' ? 'branches' : 'next'
   const taken = Object.keys(node?.[field] ?? {})
-  const offered = kind === 'branch' ? [] : labelsOf(node).filter((l) => !taken.includes(l))
+  const offered = kind === 'branch' ? [] : labelsOf(node, catalog).filter((l) => !taken.includes(l))
   const [label, setLabel] = useState(offered[0] ?? '')
   const error =
     label === ''
@@ -73,7 +75,7 @@ export function ConnectDialog({
             value={kind}
             onChange={(next) => {
               setKind(next)
-              setLabel(next === 'branch' ? '' : (labelsOf(node).find((l) => !(l in (node?.next ?? {}))) ?? ''))
+              setLabel(next === 'branch' ? '' : (labelsOf(node, catalog).find((l) => !(l in (node?.next ?? {}))) ?? ''))
             }}
             options={[
               { value: 'branch', label: 'Opens a branch' },

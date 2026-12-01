@@ -27,6 +27,16 @@ export function promptInputs(template: string): string[] {
   return [...keys]
 }
 
+/** How many job args `template` needs: one past the highest `{{job.args.N}}` it reads (0 when it reads none). */
+export function promptArgCount(template: string): number {
+  let count = 0
+  for (const match of template.matchAll(PLACEHOLDER)) {
+    const arg = ARG.exec(match[1])
+    if (arg) count = Math.max(count, Number(arg[1]) + 1)
+  }
+  return count
+}
+
 /**
  * `template` with every placeholder filled from `values`; DR101 at `path` for a value the job lacks or a prompt past
  * PROMPT_MAX. Enqueue renders it once to refuse such a job before it queues; dispatch renders it again for the Offer.

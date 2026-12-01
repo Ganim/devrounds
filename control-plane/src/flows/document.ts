@@ -25,12 +25,36 @@ import { type Issue, parseYamlFile } from '../yaml-file.ts'
 //
 // `requires_link: <kind>` makes a start refuse (DR322) a task without a link of that kind, so a flow built around an
 // issue never runs on a task that has none; without it a flow runs on any task.
+//
+// The schemas below are also the node catalog the web editor renders (flows/catalog.ts): a schema's `description` is
+// its help text and `references` names what a value points at (a node, a job type, a queue, a machine, a flow), so
+// the editor's forms come from what the check accepts instead of a table kept beside it.
 const NODE_ID = '^[a-z][a-z0-9_-]{0,63}$'
-const NodeId = Type.String({ pattern: NODE_ID })
+const NodeId = Type.String({ pattern: NODE_ID, references: 'node' })
 const Label = Type.String({ pattern: NODE_ID })
-const Key = Type.String({ minLength: 1, maxLength: 200 })
-const Next = Type.Record(Label, NodeId, { additionalProperties: false, maxProperties: 50 })
-const MaxVisits = Type.Integer({ minimum: 1, maximum: 1000 })
+const JobTypeKey = Type.String({
+  minLength: 1,
+  maxLength: 200,
+  references: 'job_type',
+  description: 'The job type it runs.',
+})
+const QueueKey = Type.String({
+  minLength: 1,
+  maxLength: 200,
+  references: 'queue',
+  description: "The queue its job waits in; the project's default queue when empty.",
+})
+const Next = Type.Record(Label, NodeId, {
+  additionalProperties: false,
+  maxProperties: 50,
+  description: 'The node each label leads to; default catches the labels with no edge of their own.',
+})
+const MaxVisits = Type.Integer({
+  minimum: 1,
+  maximum: 1000,
+  description: 'Visits before the run parks here; required on a node of a cycle.',
+})
+const Cwd = Type.String({ minLength: 1, maxLength: 1000, description: 'The directory its job runs in.' })
 // 30 days: longer than any wait a flow needs (pr-round rechecks after 900 s), short enough to notice a typo.
 const MAX_WAIT_S = 30 * 24 * 3600
 
@@ -46,19 +70,34 @@ const FieldName = Type.String({ pattern: '^[A-Za-z0-9_]{1,64}$' })
 const JobNode = Type.Object(
   {
     kind: Type.Literal('job'),
-    job_type: Key,
-    cwd: Type.String({ minLength: 1, maxLength: 1000 }),
-    args: Type.Optional(JobArgs),
-    env: Type.Optional(EnvValues),
+    job_type: JobTypeKey,
+    cwd: Cwd,
+    // The limits shared with batches and POST /runs, plus the editor's help text.
+    args: Type.Optional({ ...JobArgs, description: "Appended to the job type's command; needs its args_from_job." }),
+    env: Type.Optional({ ...EnvValues, description: 'Variables the job sets; each name must be in its job_env.' }),
     input: Type.Optional(
-      Type.Record(FieldName, Type.String({ maxLength: 4096 }), { additionalProperties: false, maxProperties: 50 }),
+      Type.Record(FieldName, Type.String({ maxLength: 4096 }), {
+        additionalProperties: false,
+        maxProperties: 50,
+        description: "An agent job type's prompt input: what its prompt reads as {{input.<name>}}.",
+      }),
     ),
-    queue: Type.Optional(Key),
-    machine: Type.Optional(Key),
+    queue: Type.Optional(QueueKey),
+    machine: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 200,
+        references: 'machine',
+        description: 'Pins its job to this machine.',
+      }),
+    ),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  {
+    additionalProperties: false,
+    description: 'Runs a job type; leaves with done, failed, stopped or its reported label.',
+  },
 )
 
 // Leaves with `done` once duration_s passed (the scheduler tick wakes it, so within its poll). With wake_on_fire it
@@ -68,12 +107,14 @@ const JobNode = Type.Object(
 const WaitNode = Type.Object(
   {
     kind: Type.Literal('wait'),
-    duration_s: Type.Integer({ minimum: 1, maximum: MAX_WAIT_S }),
-    wake_on_fire: Type.Optional(Type.Boolean()),
+    duration_s: Type.Integer({ minimum: 1, maximum: MAX_WAIT_S, description: 'Seconds to wait.' }),
+    wake_on_fire: Type.Optional(
+      Type.Boolean({ description: "Leave early with fired when a trigger fire of the run's source key is due." }),
+    ),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  { additionalProperties: false, description: 'Waits; leaves with done, or fired when a newer event woke it.' },
 )
 
 // Removes one checkout of the run's task (P4 design §2.G 37; checkouts come from a run's reported worktree): the
@@ -84,18 +125,26 @@ const WaitNode = Type.Object(
 const CleanupNode = Type.Object(
   {
     kind: Type.Literal('cleanup'),
-    job_type: Key,
-    cwd: Type.String({ minLength: 1, maxLength: 1000 }),
-    branch: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
-    queue: Type.Optional(Key),
+    job_type: { ...JobTypeKey, description: 'The job type that removes the checkout; it gets [path, branch] as args.' },
+    cwd: Cwd,
+    branch: Type.Optional(
+      Type.String({ minLength: 1, maxLength: 300, description: 'Only a checkout of this branch; any when empty.' }),
+    ),
+    queue: Type.Optional(QueueKey),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  {
+    additionalProperties: false,
+    description: "Removes a checkout of the run's task; leaves with the job's labels, none or busy.",
+  },
 )
 
 // `label` is the previous node's outcome, `data.<name>` a field of its data, `input.<name>` one of the run's input.
-const Field = Type.String({ pattern: '^(label|data\\.[A-Za-z0-9_]{1,64}|input\\.[A-Za-z0-9_]{1,64})$' })
+const Field = Type.String({
+  pattern: '^(label|data\\.[A-Za-z0-9_]{1,64}|input\\.[A-Za-z0-9_]{1,64})$',
+  description: "What it compares: label (the last node's outcome), data.<name> or input.<name>.",
+})
 const Literal = Type.Union([Type.String({ maxLength: 1000 }), Type.Number(), Type.Boolean(), Type.Null()])
 
 // The first case whose field equals its literal gives the label; none gives `default`. Literal comparison only: the
@@ -103,28 +152,35 @@ const Literal = Type.Union([Type.String({ maxLength: 1000 }), Type.Number(), Typ
 const BranchNode = Type.Object(
   {
     kind: Type.Literal('branch'),
-    cases: Type.Array(Type.Object({ field: Field, equals: Literal, label: Label }, { additionalProperties: false }), {
-      minItems: 1,
-      maxItems: 50,
-    }),
+    cases: Type.Array(
+      Type.Object(
+        {
+          field: Field,
+          equals: { ...Literal, description: 'The value it must equal: text, a number, true, false or null.' },
+          label: { ...Label, description: 'The label the node leaves with when it does.' },
+        },
+        { additionalProperties: false },
+      ),
+      { minItems: 1, maxItems: 50, description: 'The first case that matches gives the label; none gives default.' },
+    ),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  { additionalProperties: false, description: 'Picks a label from the last outcome, its data or the input.' },
 )
 
 // What a person must answer to resume a run parked at a park node: a small subset of JSON Schema (an object of flat
 // fields), checked by askType without a JSON Schema library. The answer becomes the data the next node reads.
 const AskField = Type.Object(
   {
-    type: Type.Union([
-      Type.Literal('string'),
-      Type.Literal('number'),
-      Type.Literal('integer'),
-      Type.Literal('boolean'),
-    ]),
-    description: Type.Optional(Type.String({ maxLength: 1000 })),
-    enum: Type.Optional(Type.Array(Literal, { minItems: 1, maxItems: 50 })),
+    type: Type.Union(
+      [Type.Literal('string'), Type.Literal('number'), Type.Literal('integer'), Type.Literal('boolean')],
+      { description: 'The kind of answer.' },
+    ),
+    description: Type.Optional(Type.String({ maxLength: 1000, description: 'The question, as the person reads it.' })),
+    enum: Type.Optional(
+      Type.Array(Literal, { minItems: 1, maxItems: 50, description: 'The only answers allowed, if any.' }),
+    ),
     minLength: Type.Optional(Type.Integer({ minimum: 0 })),
     maxLength: Type.Optional(Type.Integer({ minimum: 0, maximum: 4096 })),
     minimum: Type.Optional(Type.Number()),
@@ -136,10 +192,17 @@ const AskField = Type.Object(
 export const AskSchema = Type.Object(
   {
     type: Type.Literal('object'),
-    properties: Type.Record(FieldName, AskField, { additionalProperties: false, maxProperties: 50 }),
-    required: Type.Optional(Type.Array(FieldName, { maxItems: 50 })),
+    properties: Type.Record(FieldName, AskField, {
+      additionalProperties: false,
+      maxProperties: 50,
+      description: 'One question per answer field, by its name.',
+    }),
+    // `keysOf` tells the editor the items name entries of `properties` (findFlowIssue checks it).
+    required: Type.Optional(
+      Type.Array(FieldName, { maxItems: 50, keysOf: 'properties', description: 'The questions that need an answer.' }),
+    ),
   },
-  { additionalProperties: false },
+  { additionalProperties: false, description: 'What a person answers to resume the run.' },
 )
 
 export type AskSchema = Static<typeof AskSchema>
@@ -149,15 +212,18 @@ export type AskSchema = Static<typeof AskSchema>
 const ParkNode = Type.Object(
   {
     kind: Type.Literal('park'),
-    reason: Type.String({ minLength: 1, maxLength: 1000 }),
+    reason: Type.String({ minLength: 1, maxLength: 1000, description: 'Why the run stopped, as a person reads it.' }),
     ask: Type.Optional(AskSchema),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  { additionalProperties: false, description: 'Stops for a person; with an edge for resumed, a person resumes it.' },
 )
 
-const FinishNode = Type.Object({ kind: Type.Literal('finish') }, { additionalProperties: false })
+const FinishNode = Type.Object(
+  { kind: Type.Literal('finish') },
+  { additionalProperties: false, description: 'Ends the run as done.' },
+)
 
 // join and race (P4-T20) open one branch per entry of `branches` at once: a path from the branch's first node that
 // comes back by an edge to the join or race itself (so a branch is the nodes reachable from its first node before
@@ -166,7 +232,12 @@ const FinishNode = Type.Object({ kind: Type.Literal('finish') }, { additionalPro
 // data plus `outcome` (the label its last node left with); the other branches are cancelled at once: a job's live run
 // is stopped (flows/stops.ts), a wait is dropped. A branch that parks parks the whole run and cancels the others.
 // Branches do not nest, share no node and hold no finish (findFlowIssue), so each node belongs to at most one branch.
-const Branches = Type.Record(Label, NodeId, { additionalProperties: false, minProperties: 2, maxProperties: 20 })
+const Branches = Type.Record(Label, NodeId, {
+  additionalProperties: false,
+  minProperties: 2,
+  maxProperties: 20,
+  description: "Each branch's first node; its path must come back to this node by an edge.",
+})
 
 const JoinNode = Type.Object(
   {
@@ -175,7 +246,7 @@ const JoinNode = Type.Object(
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  { additionalProperties: false, description: 'Runs branches at once; leaves with done when all came back.' },
 )
 
 const RaceNode = Type.Object(
@@ -185,7 +256,7 @@ const RaceNode = Type.Object(
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  { additionalProperties: false, description: 'Runs branches at once; leaves with the first one back.' },
 )
 
 // Links pull request `number` of `repo` at code host `provider` (a webhook source id, as triggers name it) to the
@@ -196,17 +267,30 @@ const RaceNode = Type.Object(
 const PullRequestNode = Type.Object(
   {
     kind: Type.Literal('pull_request'),
-    provider: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }),
-    repo: Type.String({ minLength: 1, maxLength: 300 }),
-    number: Type.String({ minLength: 1, maxLength: 200 }),
-    flow: Type.Optional(Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' })),
+    provider: Type.String({
+      pattern: '^[a-z0-9][a-z0-9-]{0,63}$',
+      description: 'The code host: its webhook source id, as triggers name it.',
+    }),
+    repo: Type.String({ minLength: 1, maxLength: 300, description: 'The repository, as the code host names it.' }),
+    number: Type.String({ minLength: 1, maxLength: 200, description: 'The pull request number.' }),
+    flow: Type.Optional(
+      Type.String({
+        pattern: '^[a-z][a-z0-9-]{0,99}$',
+        references: 'flow',
+        description: 'A flow to start for the pull request.',
+      }),
+    ),
     max_visits: Type.Optional(MaxVisits),
     next: Type.Optional(Next),
   },
-  { additionalProperties: false },
+  {
+    additionalProperties: false,
+    description: "Links a pull request to the run's task; with flow, starts that flow for it.",
+  },
 )
 
-const NODE_SCHEMAS = {
+/** Each node kind's schema: what findFlowIssue checks a node against, and what the node catalog lists. */
+export const NODE_SCHEMAS = {
   job: JobNode,
   wait: WaitNode,
   branch: BranchNode,
@@ -218,6 +302,42 @@ const NODE_SCHEMAS = {
   cleanup: CleanupNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
+
+// The labels a node of each kind leaves with (flows/engine.ts proceed and settleFlowJob), before what its own fields
+// add: a branch's case labels and default, a race's branch labels, a reported agent job's labels (nodeOutcomes).
+export const KIND_OUTCOMES: Record<NodeKind, readonly string[]> = {
+  job: JOB_OUTCOMES,
+  wait: ['done', 'fired'],
+  branch: ['default'],
+  park: ['resumed'],
+  finish: [],
+  join: ['done'],
+  race: [],
+  pull_request: ['linked', 'started', 'running'],
+  cleanup: [...JOB_OUTCOMES, 'none', 'busy'],
+}
+
+/**
+ * The labels `node` can leave with. `reported` is its job type's reported result labels (an agent job type with
+ * `result: reported`): the run's report replaces done. A wait leaves with fired only with wake_on_fire, and a
+ * pull_request with started or running only when it starts a flow, linked otherwise.
+ */
+export function nodeOutcomes(node: FlowNode, reported?: { done: string[]; park: string[] }): string[] {
+  switch (node.kind) {
+    case 'job':
+      return reported ? [...new Set([...reported.done, ...reported.park, 'failed', 'stopped'])] : [...JOB_OUTCOMES]
+    case 'wait':
+      return node.wake_on_fire ? ['done', 'fired'] : ['done']
+    case 'branch':
+      return [...new Set([...node.cases.map((c) => c.label), 'default'])]
+    case 'race':
+      return Object.keys(node.branches)
+    case 'pull_request':
+      return node.flow === undefined ? ['linked'] : ['started', 'running']
+    default:
+      return [...KIND_OUTCOMES[node.kind]]
+  }
+}
 
 const FlowNode = Type.Union([
   JobNode,
@@ -234,8 +354,10 @@ const FlowNode = Type.Union([
 export const FlowDocument = Type.Object(
   {
     key: Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' }),
-    requires_link: Type.Optional(Type.String({ pattern: LINK_KIND })),
-    start: NodeId,
+    requires_link: Type.Optional(
+      Type.String({ pattern: LINK_KIND, description: 'A link kind a task must have before a run starts (linear).' }),
+    ),
+    start: { ...NodeId, description: 'The node a run begins at.' },
     nodes: Type.Record(NodeId, FlowNode, { additionalProperties: false, minProperties: 1, maxProperties: 200 }),
   },
   { additionalProperties: false },
@@ -297,37 +419,45 @@ function errorOf(schema: TSchema, value: unknown, prefix: string): Issue | null 
   return first ? { path: `${prefix}${first.path}` || '/', reason: first.message } : null
 }
 
+/** What the templates of a field may read beyond `{{input.<name>}}`, `{{task.key}}` and `{{task.link.<kind>}}`. */
+export type TemplateUse = { data: boolean; title: boolean }
+
+// The fields of each kind that hold templates, in the order they are checked. Only a pull_request's repo and number
+// read data: it comes from what a run reported, so it never reaches a job's argv, env or prompt. Only free text (a
+// park's reason, a job's prompt input) reads the task's title. A field's value is a string, a list of strings (each
+// item a template) or a map of strings (each value one). The node catalog lists the same table.
+export const TEMPLATE_FIELDS: Partial<Record<NodeKind, Record<string, TemplateUse>>> = {
+  job: {
+    cwd: { data: false, title: false },
+    args: { data: false, title: false },
+    env: { data: false, title: false },
+    input: { data: false, title: true },
+  },
+  park: { reason: { data: false, title: true } },
+  pull_request: { repo: { data: true, title: false }, number: { data: true, title: false } },
+  cleanup: { cwd: { data: false, title: false }, branch: { data: false, title: false } },
+}
+
 type Templated = [path: string, text: string, readsData: boolean, freeText: boolean]
 
 // The strings of a node that hold templates, with their paths, whether they may read the previous node's data and
 // whether they take free text (the task's title).
 function templated(id: string, node: FlowNode): Templated[] {
-  const at = `/nodes/${id}`
-  if (node.kind === 'park') return [[`${at}/reason`, node.reason, false, true]]
-  // Only these two read data: it comes from what a run reported, so it never reaches a job's argv, env or prompt.
-  if (node.kind === 'pull_request') {
-    return [
-      [`${at}/repo`, node.repo, true, false],
-      [`${at}/number`, node.number, true, false],
-    ]
+  const out: Templated[] = []
+  for (const [field, use] of Object.entries(TEMPLATE_FIELDS[node.kind] ?? {})) {
+    const value = (node as Record<string, unknown>)[field]
+    const at = `/nodes/${id}/${field}`
+    const entries: [string, unknown][] =
+      typeof value === 'string'
+        ? [[at, value]]
+        : Array.isArray(value)
+          ? value.map((item, i) => [`${at}/${i}`, item])
+          : value !== null && typeof value === 'object'
+            ? Object.entries(value).map(([name, item]) => [`${at}/${name}`, item])
+            : []
+    for (const [path, text] of entries) if (typeof text === 'string') out.push([path, text, use.data, use.title])
   }
-  if (node.kind === 'cleanup') {
-    return [
-      [`${at}/cwd`, node.cwd, false, false],
-      ...(node.branch ? [[`${at}/branch`, node.branch, false, false] as Templated] : []),
-    ]
-  }
-  if (node.kind !== 'job') return []
-  const entries = (field: 'env' | 'input') =>
-    Object.entries(node[field] ?? {}).map(
-      ([name, value]): Templated => [`${at}/${field}/${name}`, value, false, field === 'input'],
-    )
-  return [
-    [`${at}/cwd`, node.cwd, false, false],
-    ...(node.args ?? []).map((arg, i): Templated => [`${at}/args/${i}`, arg, false, false]),
-    ...entries('env'),
-    ...entries('input'),
-  ]
+  return out
 }
 
 function edgesOf(node: FlowNode): [label: string, target: string][] {
@@ -378,6 +508,16 @@ export function branchOwners(doc: FlowDocument): Map<string, BranchOwner> {
   const owners = new Map<string, BranchOwner>()
   for (const { owner, nodes } of branchSets(doc)) for (const id of nodes) owners.set(id, owner)
   return owners
+}
+
+/** The nodes a run can reach from the start, along next edges and the branches of joins and races. */
+export function reachableNodes(doc: FlowDocument): Set<string> {
+  return reach(doc.start, (id) => {
+    const node = doc.nodes[id]
+    if (node === undefined) return []
+    const next = edgesOf(node).map(([, target]) => target)
+    return isBlock(node) ? [...next, ...Object.values(node.branches)] : next
+  })
 }
 
 // The first problem of the document's joins and races, or null. A branch must come back to its block (or the block

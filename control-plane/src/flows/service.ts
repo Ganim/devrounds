@@ -4,10 +4,11 @@ import { type ExpressionBuilder, sql } from 'kysely'
 import { before, type Cursor, decodeCursor, micros, paged } from '../db/keyset.ts'
 import type { Database, FlowNodeKind, FlowRunState, FlowRunsTable, RunState } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
-import { findJobType } from '../job-types/service.ts'
+import { findJobType, jobTypeDefs } from '../job-types/service.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { isUuid } from '../runs/view.ts'
 import { validate } from '../validate.ts'
+import type { Issue } from '../yaml-file.ts'
 import {
   type AskSchema,
   askType,
@@ -19,6 +20,7 @@ import {
   taskSnapshot,
 } from './document.ts'
 import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
+import { flowWarnings } from './warnings.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 
@@ -48,6 +50,9 @@ export type FlowView = {
   createdAt: Date
   document: FlowDocument
 }
+
+// What `flow set` and the editor's apply answer: the stored version and what a run of it would trip on (warnings.ts).
+export type StoredFlow = FlowView & { warnings: Issue[] }
 
 export type FlowSummary = { key: string; version: number; sha: string; createdAt: Date; running: number }
 
@@ -127,7 +132,7 @@ export async function putFlow(
   projectKey: string,
   document: unknown,
   o: { baseVersion?: number | null } = {},
-): Promise<FlowView> {
+): Promise<StoredFlow> {
   const issue = findFlowIssue(document)
   if (issue) fail('DR101', issue)
   const doc = document as FlowDocument
@@ -141,7 +146,8 @@ export async function putFlow(
     if (o.baseVersion !== undefined && (latest?.version ?? null) !== o.baseVersion) {
       fail('DR325', { flow: doc.key, base: o.baseVersion ?? 'none', latest: latest?.version ?? 'none' })
     }
-    if (latest?.document_sha === sha) return flowView(latest, false)
+    const warnings = flowWarnings(doc, await jobTypeDefs(trx, project.id))
+    if (latest?.document_sha === sha) return { ...flowView(latest, false), warnings }
     const row = await trx
       .insertInto('flows')
       .values({
@@ -155,7 +161,7 @@ export async function putFlow(
       })
       .returning(['id', 'key', 'version', 'document', 'document_sha', 'created_at'])
       .executeTakeFirstOrThrow()
-    return flowView(row, true)
+    return { ...flowView(row, true), warnings }
   })
 }
 

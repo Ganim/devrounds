@@ -4,6 +4,7 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { DevRoundsError } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
+import { flowCatalog } from '../flows/catalog.ts'
 import {
   applyFlow,
   FlowApplyInput,
@@ -81,6 +82,11 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
     '/flows/:flow/rollback',
     { schema: { params: Type.Object({ key: Key, flow: Key }), headers: Headers, body: FlowRollbackInput } },
     (r, reply) => mutateIdempotent(db, r, reply, (ctx) => rollbackFlow(ctx, r.params.key, r.params.flow, r.body)),
+  )
+
+  // The node catalog the editor's palette and inspector render (flows/catalog.ts): read-only, any member.
+  app.get('/flow-catalog', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    flowCatalog(memberCtx(db, r), r.params.key),
   )
 
   app.get('/flows/:flow/versions', { schema: { params: Type.Object({ key: Key, flow: Key }) } }, (r) =>

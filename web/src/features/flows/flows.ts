@@ -1,4 +1,11 @@
-import type { FlowDocumentJson, FlowNodeRunJson, FlowRunJson, JobTypeSummaryJson } from '../../data/contract.ts'
+import type {
+  CatalogJobTypeJson,
+  CatalogKindJson,
+  FlowCatalogJson,
+  FlowDocumentJson,
+  FlowNodeRunJson,
+  FlowRunJson,
+} from '../../data/contract.ts'
 import type { Tone } from '../../lib/tones.ts'
 import type { EditorEdge, EditorNode } from '../../ui/index.ts'
 
@@ -18,47 +25,46 @@ export const asDoc = (document: FlowDocumentJson): Doc => structuredClone(docume
 /** A new flow: one finish node, so the first plan is valid and only says what applying would create. */
 export const newDoc = (key: string): Doc => ({ key, start: 'end', nodes: { end: { kind: 'finish' } } })
 
-// The node kinds the engine runs today (NODE_SCHEMAS of flows/document.ts), in palette order; P5-T04 adds a catalog.
-export type Kind = 'job' | 'wait' | 'branch' | 'park' | 'finish' | 'join' | 'race' | 'pull_request' | 'cleanup'
+// The node kinds, their fields and labels and the job types come from the server's node catalog (P5-T04,
+// control-plane flows/catalog.ts), read off the schemas the plan checks; the web keeps no table of its own.
+export type Kind = CatalogKindJson['kind']
 
-export const KINDS: { kind: Kind; label: string; help: string }[] = [
-  { kind: 'job', label: 'Job', help: 'Runs a job type; leaves with done, failed or stopped.' },
-  { kind: 'wait', label: 'Wait', help: 'Waits a while; leaves with done (or fired).' },
-  { kind: 'branch', label: 'Branch', help: 'Picks a label from the last outcome, data or input.' },
-  { kind: 'park', label: 'Park', help: 'Stops for a person; resumes on resumed.' },
-  { kind: 'finish', label: 'Finish', help: 'Ends the run as done.' },
-  { kind: 'join', label: 'Join', help: 'Runs branches at once; leaves when all come back.' },
-  { kind: 'race', label: 'Race', help: 'Runs branches at once; the first back wins.' },
-  { kind: 'pull_request', label: 'Pull request', help: 'Links a pull request to the task, may start a flow.' },
-  { kind: 'cleanup', label: 'Cleanup', help: 'Removes a checkout of the task with a job type.' },
-]
+const EMPTY_CATALOG: FlowCatalogJson = { document: [], kinds: [], jobTypes: [] }
+export const catalogOr = (catalog: FlowCatalogJson | null | undefined): FlowCatalogJson => catalog ?? EMPTY_CATALOG
 
-// The labels a node of each kind leaves with (flows/document.ts), offered when an edge is drawn from it.
-const LABELS: Record<string, string[]> = {
-  job: ['done', 'failed', 'stopped', 'default'],
-  wait: ['done', 'fired', 'default'],
-  park: ['resumed', 'default'],
-  join: ['done', 'default'],
-  pull_request: ['linked', 'started', 'running', 'default'],
-  cleanup: ['done', 'failed', 'stopped', 'none', 'busy', 'default'],
+/** `pull_request` as `Pull request`. */
+export const kindLabel = (kind: string) => {
+  const words = kind.replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The labels to offer for an edge out of `node`: its kind's, a branch's case labels, a race's branch labels. */
-export function labelsOf(node: NodeDoc | undefined): string[] {
+/**
+ * The labels to offer for an edge out of `node` (the engine's, as flows/document.ts nodeOutcomes has them): its
+ * kind's, a branch's case labels, a race's branch labels, a reported agent job type's labels, then default.
+ */
+export function labelsOf(node: NodeDoc | undefined, catalog: FlowCatalogJson): string[] {
   if (!node) return ['default']
+  const kind = catalog.kinds.find((k) => k.kind === node.kind)
+  const labels = [...(kind?.outcomes ?? [])]
   if (node.kind === 'branch') {
     const cases = Array.isArray(node.cases) ? (node.cases as { label?: unknown }[]) : []
-    return [...new Set([...cases.map((c) => String(c.label ?? '')).filter(Boolean), 'default'])]
+    labels.unshift(...cases.map((c) => String(c.label ?? '')).filter(Boolean))
   }
-  if (node.kind === 'race') return [...Object.keys(node.branches ?? {}), 'default']
-  return LABELS[node.kind] ?? ['default']
+  if (node.kind === 'race') labels.push(...Object.keys(node.branches ?? {}))
+  const reported = node.kind === 'job' ? catalog.jobTypes.find((jt) => jt.key === node.job_type)?.reported : null
+  if (reported) labels.splice(0, labels.indexOf('done') + 1, ...reported.done, ...reported.park)
+  return [...new Set([...labels, 'default'])]
 }
 
 /** A body for a new node of `kind`; a job or cleanup node runs `jobType` in the run's `cwd` input. */
-function bodyOf(kind: Kind, jobType: string): NodeDoc {
+function bodyOf(kind: Kind, jobType: string, jt: CatalogJobTypeJson | undefined): NodeDoc {
   switch (kind) {
-    case 'job':
-      return { kind, job_type: jobType, cwd: '{{input.cwd}}' }
+    case 'job': {
+      // An agent's prompt inputs start as the run's inputs of the same name, so the plan has nothing missing to warn of.
+      const inputs = jt?.inputs ?? []
+      const input = Object.fromEntries(inputs.map((name) => [name, `{{input.${name}}}`]))
+      return { kind, job_type: jobType, cwd: '{{input.cwd}}', ...(inputs.length > 0 ? { input } : {}) }
+    }
     case 'cleanup':
       return { kind, job_type: jobType, cwd: '{{input.cwd}}' }
     case 'wait':
@@ -92,9 +98,9 @@ function freeId(doc: Doc, base: string): string {
 }
 
 /** `doc` with a new node of `kind` (named after its job type for a job), and its id. */
-export function addNode(doc: Doc, kind: Kind, jobType = ''): { doc: Doc; id: string } {
+export function addNode(doc: Doc, kind: Kind, jobType = '', jt?: CatalogJobTypeJson): { doc: Doc; id: string } {
   const id = freeId(doc, kind === 'job' && jobType ? jobType : kind)
-  return { doc: { ...doc, nodes: { ...doc.nodes, [id]: bodyOf(kind, jobType) } }, id }
+  return { doc: { ...doc, nodes: { ...doc.nodes, [id]: bodyOf(kind, jobType, jt) } }, id }
 }
 
 const without = (map: Record<string, string> | undefined, target: string) =>
@@ -197,6 +203,22 @@ export function inputNamesOf(doc: Doc): string[] {
   }
   visit(doc.nodes)
   return [...names].sort()
+}
+
+/**
+ * The templates a field may read, offered as chips under it (flows/document.ts TEMPLATE_FIELDS): the inputs the
+ * document already reads, the task's key and its link of the kind the flow requires, then data and the task's title
+ * where the field takes them.
+ */
+export function templateHints(use: { data: boolean; title: boolean }, doc: Doc): string[] {
+  const inputs = inputNamesOf(doc)
+  return [
+    ...(inputs.length > 0 ? inputs.map((name) => `{{input.${name}}}`) : ['{{input.name}}']),
+    '{{task.key}}',
+    ...(doc.requires_link ? [`{{task.link.${doc.requires_link}}}`] : []),
+    ...(use.data ? ['{{data.name}}'] : []),
+    ...(use.title ? ['{{task.title}}'] : []),
+  ]
 }
 
 /** The node an issue path (`/nodes/<id>/...`) points at, and the field under it. */
@@ -319,19 +341,30 @@ export function observeGraph(doc: Doc, run: FlowRunJson): { nodes: EditorNode[];
   return { nodes, edges }
 }
 
-/** The palette: one job entry per job type of the project, then the other kinds. */
-export function paletteOf(
-  jobTypes: JobTypeSummaryJson[],
-): { kind: Kind; jobType: string; label: string; help: string }[] {
-  const jobs = jobTypes.map((jt) => ({
-    kind: 'job' as const,
-    jobType: jt.key,
-    label: jt.key,
-    help: jt.agent ? 'Agent job type.' : `Runs ${jt.program}.`,
-  }))
-  const job = KINDS.find((k) => k.kind === 'job')
-  const rest = KINDS.filter((k) => k.kind !== 'job').map((k) => ({ ...k, jobType: jobTypes[0]?.key ?? '' }))
-  return [...(jobs.length > 0 ? jobs : job ? [{ ...job, jobType: '' }] : []), ...rest]
+export type PaletteItem = { kind: Kind; jobType: string; label: string; help: string; agent: boolean }
+
+// What a job type's palette entry says: what it runs, and what a job node of it may give (inputs, args, env).
+function jobTypeHelp(jt: CatalogJobTypeJson): string {
+  const parts = [jt.agent ? 'Agent job type.' : `Runs ${jt.program}.`]
+  if (jt.inputs.length > 0) parts.push(`Prompt reads ${jt.inputs.map((i) => `{{input.${i}}}`).join(', ')}.`)
+  if (jt.argsFromJob) parts.push('Takes job args.')
+  if (jt.jobEnv.length > 0) parts.push(`A job may set ${jt.jobEnv.join(', ')}.`)
+  if (jt.secrets.length > 0) parts.push(`Gets ${jt.secrets.join(', ')} from the vault.`)
+  if (jt.reported) parts.push(`Leaves with ${[...jt.reported.done, ...jt.reported.park].join(', ')}.`)
+  return parts.join(' ')
+}
+
+/** The palette, from the node catalog: one job entry per job type of the project, then the other kinds. */
+export function paletteOf(catalog: FlowCatalogJson): PaletteItem[] {
+  const jobs = catalog.jobTypes.map(
+    (jt): PaletteItem => ({ kind: 'job', jobType: jt.key, label: jt.key, help: jobTypeHelp(jt), agent: jt.agent }),
+  )
+  const firstJobType = catalog.jobTypes[0]?.key ?? ''
+  return catalog.kinds.flatMap((k): PaletteItem[] => {
+    const item = { kind: k.kind, jobType: firstJobType, label: kindLabel(k.kind), help: k.help, agent: false }
+    if (k.kind !== 'job') return [item]
+    return jobs.length > 0 ? jobs : [{ ...item, jobType: '' }]
+  })
 }
 
 /** The flows page's URL with `changes` applied (null removes a parameter): the open flow, mode and run are links. */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { FlowJson } from '../../data/contract.ts'
 import { useFlowPlan } from '../../data/flows.ts'
-import { useFlow, useJobTypes, useMemberPref } from '../../data/resources.ts'
+import { useFlow, useFlowCatalog, useFlows, useMemberPref } from '../../data/resources.ts'
 import { cx } from '../../ui/cx.ts'
 import {
   Badge,
@@ -11,6 +11,7 @@ import {
   ErrorBox,
   GraphEditor,
   Icon,
+  Input,
   Segmented,
   Text,
   Tooltip,
@@ -23,6 +24,7 @@ import {
   addNode,
   asDoc,
   buildGraph,
+  catalogOr,
   type Doc,
   type EdgeKind,
   findEdge,
@@ -78,7 +80,14 @@ export function FlowEditor({ flowKey, filters }: { flowKey: string; filters: URL
   const flowRead = useFlow(flowKey)
   const isNew = flowRead.error?.code === 'DR201'
   const base: FlowJson | null = flowRead.data
-  const jobTypes = useJobTypes().data ?? []
+  const catalogRead = useFlowCatalog()
+  const catalog = catalogOr(catalogRead.data)
+  const flowKeys = (useFlows().data ?? []).map((f) => f.key)
+  const [filter, setFilter] = useState('')
+  const needle = filter.trim().toLowerCase()
+  const palette = paletteOf(catalog).filter(
+    (item) => needle === '' || `${item.label} ${item.help}`.toLowerCase().includes(needle),
+  )
   const narrow = useNarrow()
 
   // The draft follows the latest version until it is edited; an edited draft stays as it is when a version lands, and
@@ -128,7 +137,12 @@ export function FlowEditor({ flowKey, filters }: { flowKey: string; filters: URL
   }
   const add = (kind: Parameters<typeof addNode>[1], jobType: string) => {
     if (!doc) return
-    const added = addNode(doc, kind, jobType)
+    const added = addNode(
+      doc,
+      kind,
+      jobType,
+      catalog.jobTypes.find((jt) => jt.key === jobType),
+    )
     edit(() => added.doc)
     setSelected({ kind: 'node', id: added.id })
   }
@@ -227,25 +241,45 @@ export function FlowEditor({ flowKey, filters }: { flowKey: string; filters: URL
       <div className="flows-body">
         <aside className="flows-palette" aria-label="Add a node">
           <h3 className="flows-label">Add</h3>
-          <div className="flows-palette__items">
-            {paletteOf(jobTypes).map((item) => (
-              <Tooltip key={`${item.kind}:${item.jobType}:${item.label}`} text={item.help}>
-                <button
-                  type="button"
-                  className={cx('flows-palette__item', `flows-palette__item--${item.kind}`)}
-                  onClick={() => add(item.kind, item.jobType)}
-                >
-                  <Icon name="plus" />
-                  <span>{item.label}</span>
-                  {item.kind === 'job' && item.jobType ? (
-                    <Text as="span" small muted>
-                      job
-                    </Text>
-                  ) : null}
-                </button>
-              </Tooltip>
-            ))}
-          </div>
+          {catalogRead.error ? <ErrorBox error={catalogRead.error} /> : null}
+          <Input
+            aria-label="Filter the palette"
+            placeholder="Filter"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+          {(['Job types', 'Nodes'] as const).map((group) => {
+            const items = palette.filter(
+              (item) => (item.kind === 'job' && item.jobType !== '') === (group === 'Job types'),
+            )
+            return items.length === 0 ? null : (
+              <div key={group} className="flows-palette__group">
+                <h4 className="flows-label">{group}</h4>
+                <div className="flows-palette__items">
+                  {items.map((item) => (
+                    <Tooltip key={`${item.kind}:${item.jobType}:${item.label}`} text={item.help}>
+                      <button
+                        type="button"
+                        className={cx('flows-palette__item', `flows-palette__item--${item.kind}`)}
+                        onClick={() => add(item.kind, item.jobType)}
+                      >
+                        <Icon name="plus" />
+                        <span className="flows-palette__text">
+                          <span className="flows-palette__name">{item.label}</span>
+                          <small className="flows-palette__help">{item.help}</small>
+                        </span>
+                        {item.agent ? (
+                          <Text as="span" small muted>
+                            agent
+                          </Text>
+                        ) : null}
+                      </button>
+                    </Tooltip>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
           <Text small muted>
             Drag from a node's right dot to another node to connect them. Delete removes the selection.
           </Text>
@@ -273,7 +307,8 @@ export function FlowEditor({ flowKey, filters }: { flowKey: string; filters: URL
             <Inspector
               doc={doc}
               selected={selected}
-              jobTypes={jobTypes}
+              catalog={catalog}
+              flows={flowKeys}
               plan={plan}
               planStale={stale}
               onEdit={edit}
@@ -286,6 +321,7 @@ export function FlowEditor({ flowKey, filters }: { flowKey: string; filters: URL
       {connecting && doc ? (
         <ConnectDialog
           doc={doc}
+          catalog={catalog}
           from={connecting.from}
           to={connecting.to}
           onClose={() => setConnecting(null)}

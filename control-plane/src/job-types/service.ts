@@ -97,6 +97,12 @@ export async function findJobType(trx: Trx, projectId: string, key: string): Pro
   return row ?? fail('DR201', { kind: 'job type', key })
 }
 
+/** Every job type of the project, by key: what the flow plan's warnings and the node catalog read. */
+export async function jobTypeDefs(trx: Trx, projectId: string): Promise<Map<string, JobTypeDef>> {
+  const rows = await trx.selectFrom('job_types').select(COLUMNS).where('project_id', '=', projectId).execute()
+  return new Map(rows.map((row) => [row.key, toDef(row)]))
+}
+
 /**
  * What only a human may give a job type's hub block (P4 design §2.B 12): a publish-external tool in allow_publish the
  * stored job type does not already list, or `serve` (the machine's hub process) where it is not already set.

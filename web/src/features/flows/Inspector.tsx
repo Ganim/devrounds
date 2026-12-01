@@ -1,25 +1,14 @@
 import { useState } from 'react'
-import type { FlowPlanJson, JobTypeSummaryJson } from '../../data/contract.ts'
-import {
-  Badge,
-  Banner,
-  Button,
-  type EditorSelection,
-  Field,
-  Input,
-  Mono,
-  Select,
-  Stack,
-  Text,
-  Textarea,
-  Toggle,
-} from '../../ui/index.ts'
+import type { FlowCatalogJson, FlowPlanJson } from '../../data/contract.ts'
+import { Badge, Banner, Button, type EditorSelection, Field, Input, Mono, Stack, Text } from '../../ui/index.ts'
+import { CatalogField, type FieldContext, hasControl } from './CatalogFields.tsx'
 import {
   type Doc,
   type DocEdge,
   edgesOf,
   findEdge,
   issueTarget,
+  kindLabel,
   labelsOf,
   type NodeDoc,
   relabelEdge,
@@ -27,59 +16,15 @@ import {
   setField,
 } from './flows.ts'
 
-// How the inspector edits each field of a node kind (flows/document.ts NODE_SCHEMAS). `next` and join/race `branches`
-// are edges, drawn on the canvas, so they are not fields here.
-type FieldKind = 'text' | 'number' | 'bool' | 'jobType' | 'lines' | 'pairs' | 'json'
-type FieldSpec = { name: string; kind: FieldKind; hint?: string }
-
-const MAX_VISITS: FieldSpec = { name: 'max_visits', kind: 'number', hint: 'Required on a node of a cycle.' }
-const FIELDS: Record<string, FieldSpec[]> = {
-  job: [
-    { name: 'job_type', kind: 'jobType' },
-    { name: 'cwd', kind: 'text', hint: 'Where the job runs; templates like {{input.cwd}} work.' },
-    { name: 'args', kind: 'lines', hint: 'One argument per line.' },
-    { name: 'env', kind: 'pairs', hint: 'NAME=value, one per line.' },
-    { name: 'input', kind: 'pairs', hint: "An agent job type's prompt input: name=value, one per line." },
-    { name: 'queue', kind: 'text' },
-    { name: 'machine', kind: 'text' },
-    MAX_VISITS,
-  ],
-  wait: [{ name: 'duration_s', kind: 'number', hint: 'Seconds.' }, { name: 'wake_on_fire', kind: 'bool' }, MAX_VISITS],
-  branch: [
-    { name: 'cases', kind: 'json', hint: 'A list of { field, equals, label }: the first match gives the label.' },
-    MAX_VISITS,
-  ],
-  park: [
-    { name: 'reason', kind: 'text' },
-    { name: 'ask', kind: 'json', hint: 'Optional: what a person answers to resume (an object schema).' },
-    MAX_VISITS,
-  ],
-  finish: [],
-  join: [MAX_VISITS],
-  race: [MAX_VISITS],
-  pull_request: [
-    { name: 'provider', kind: 'text', hint: 'The webhook source id of the code host.' },
-    { name: 'repo', kind: 'text' },
-    { name: 'number', kind: 'text' },
-    { name: 'flow', kind: 'text', hint: 'Optional: a flow to start for the pull request.' },
-    MAX_VISITS,
-  ],
-  cleanup: [
-    { name: 'job_type', kind: 'jobType' },
-    { name: 'cwd', kind: 'text' },
-    { name: 'branch', kind: 'text' },
-    { name: 'queue', kind: 'text' },
-    MAX_VISITS,
-  ],
-}
-
 const NODE_ID = /^[a-z][a-z0-9_-]{0,63}$/
 const LABEL = /^[a-z][a-z0-9_-]{0,63}$/
 
 type Props = {
   doc: Doc
   selected: EditorSelection
-  jobTypes: JobTypeSummaryJson[]
+  // The node catalog (control-plane flows/catalog.ts): every field below is drawn from it.
+  catalog: FlowCatalogJson
+  flows: string[]
   plan: FlowPlanJson | null
   planStale: boolean
   onEdit: (change: (d: Doc) => Doc) => void
@@ -89,7 +34,7 @@ type Props = {
 
 /**
  * The build mode's side panel: the selected node's fields, the selected edge's label, or the document's own fields
- * when nothing is selected. The plan's issue shows at the field it names; the plan itself is the server's.
+ * when nothing is selected. The plan's issue and warnings show at the node they name; the plan itself is the server's.
  */
 export function Inspector(props: Props) {
   const { doc, selected } = props
@@ -109,6 +54,27 @@ export function Inspector(props: Props) {
   )
 }
 
+function ShowButton({
+  path,
+  doc,
+  onSelect,
+}: {
+  path: string
+  doc: Doc
+  onSelect: (selection: EditorSelection) => void
+}) {
+  const target = issueTarget(path).node
+  if (!target || !(target in doc.nodes)) return null
+  return (
+    <>
+      {' '}
+      <Button size="sm" variant="ghost" onClick={() => onSelect({ kind: 'node', id: target })}>
+        Show
+      </Button>
+    </>
+  )
+}
+
 function PlanState({
   plan,
   stale,
@@ -121,20 +87,12 @@ function PlanState({
   onSelect: (selection: EditorSelection) => void
 }) {
   if (!plan) return <Text muted>Checking…</Text>
-  const target = plan.issue ? issueTarget(plan.issue.path).node : null
   return (
     <div className="flows-plan-state" aria-live="polite">
       {plan.issue ? (
         <Banner tone="danger">
           <Mono>{plan.issue.path}</Mono> {plan.issue.reason}
-          {target && target in doc.nodes ? (
-            <>
-              {' '}
-              <Button size="sm" variant="ghost" onClick={() => onSelect({ kind: 'node', id: target })}>
-                Show
-              </Button>
-            </>
-          ) : null}
+          <ShowButton path={plan.issue.path} doc={doc} onSelect={onSelect} />
         </Banner>
       ) : (
         <Badge tone={plan.unchanged ? 'idle' : 'ok'} dot>
@@ -143,9 +101,16 @@ function PlanState({
             : `Valid, ${plan.changes.length} change${plan.changes.length === 1 ? '' : 's'}`}
         </Badge>
       )}
+      {plan.warnings.length > 0 ? (
+        <Text small muted>
+          {plan.warnings.length} warning{plan.warnings.length === 1 ? '' : 's'}: apply still stores the flow, but a run
+          would park at each.
+        </Text>
+      ) : null}
       {plan.warnings.map((w) => (
-        <Banner key={w.path} tone="warn">
+        <Banner key={`${w.path} ${w.reason}`} tone="warn">
           <Mono>{w.path}</Mono> {w.reason}
+          <ShowButton path={w.path} doc={doc} onSelect={onSelect} />
         </Banner>
       ))}
       {stale ? (
@@ -157,47 +122,34 @@ function PlanState({
   )
 }
 
-function DocumentPanel({ doc, plan, onEdit }: Props) {
-  const nodes = Object.keys(doc.nodes)
+function DocumentPanel({ doc, plan, catalog, flows, onEdit }: Props) {
   const issue = plan?.issue && !plan.issue.path.startsWith('/nodes/') ? plan.issue : null
-  const errorAt = (path: string) => (issue?.path === path ? issue.reason : null)
+  const ctx: FieldContext = { doc, catalog, flows, jobType: undefined }
   return (
     <Stack gap="sm">
       <h3 className="flows-label">Flow</h3>
       <Text small muted>
         Select a node or an edge to edit it.
       </Text>
-      <Field label="Start" hint="The node a run begins at." error={errorAt('/start')}>
-        {({ id, describedBy }) => (
-          <Select
-            id={id}
-            aria-describedby={describedBy}
-            value={doc.start}
-            options={nodes.map((n) => ({ value: n, label: n }))}
-            onChange={(event) => onEdit((d) => ({ ...d, start: event.target.value }))}
-          />
-        )}
-      </Field>
-      <Field
-        label="Requires link"
-        hint="Optional: a link kind the task must have before a run starts."
-        error={errorAt('/requires_link')}
-      >
-        {({ id, describedBy }) => (
-          <Input
-            id={id}
-            aria-describedby={describedBy}
-            value={doc.requires_link ?? ''}
-            onChange={(event) => {
-              const value = event.target.value.trim()
+      {catalog.document
+        .filter((f) => f.name !== 'key')
+        .map((f) => (
+          <CatalogField
+            key={f.name}
+            field={f}
+            value={doc[f.name as keyof Doc]}
+            ctx={ctx}
+            error={issue?.path === `/${f.name}` ? issue.reason : null}
+            onChange={(value) =>
               onEdit((d) => {
-                const { requires_link: _, ...rest } = d
-                return value === '' ? rest : { ...rest, requires_link: value }
+                const out: Record<string, unknown> = { ...d }
+                if (value === undefined || value === '') delete out[f.name]
+                else out[f.name] = value
+                return out as Doc
               })
-            }}
+            }
           />
-        )}
-      </Field>
+        ))}
     </Stack>
   )
 }
@@ -206,7 +158,8 @@ function NodePanel({
   id,
   node,
   doc,
-  jobTypes,
+  catalog,
+  flows,
   plan,
   onEdit,
   onSelect,
@@ -215,11 +168,19 @@ function NodePanel({
   const target = plan?.issue ? issueTarget(plan.issue.path) : null
   const issueHere = target?.node === id ? plan?.issue : null
   const errorAt = (field: string) => (issueHere && target?.field === field ? issueHere.reason : null)
-  const fields = FIELDS[node.kind] ?? []
+  const kind = catalog.kinds.find((k) => k.kind === node.kind)
+  const fields = (kind?.fields ?? []).filter(hasControl)
+  const ctx: FieldContext = {
+    doc,
+    catalog,
+    flows,
+    jobType: typeof node.job_type === 'string' ? catalog.jobTypes.find((jt) => jt.key === node.job_type) : undefined,
+  }
   const outgoing = edgesOf(doc).filter((e) => e.from === id)
   // An issue on the node itself, or on a field the inspector does not show (next, branches), shows above the fields.
   const shown = new Set(fields.map((f) => f.name))
   const nodeIssue = issueHere && !(target?.field && shown.has(target.field)) ? issueHere : null
+  const warnings = (plan?.warnings ?? []).filter((w) => issueTarget(w.path).node === id)
   return (
     <Stack gap="sm">
       <div className="flows-panel-head">
@@ -227,20 +188,33 @@ function NodePanel({
         <Badge mono>{node.kind}</Badge>
         {doc.start === id ? <Badge tone="info">start</Badge> : null}
       </div>
+      {kind ? (
+        <Text small muted>
+          {kind.help}
+        </Text>
+      ) : (
+        <Banner tone="danger">{kindLabel(node.kind)} is not a node kind this server runs.</Banner>
+      )}
       {nodeIssue ? (
         <Banner tone="danger">
           <Mono>{nodeIssue.path}</Mono> {nodeIssue.reason}
         </Banner>
       ) : null}
+      {warnings.map((w) => (
+        <Banner key={`${w.path} ${w.reason}`} tone="warn">
+          <Mono>{w.path.slice(`/nodes/${id}`.length) || '/'}</Mono> {w.reason}
+        </Banner>
+      ))}
       <RenameField id={id} doc={doc} onEdit={onEdit} onSelect={onSelect} />
-      {fields.map((spec) => (
-        <NodeField
-          key={spec.name}
-          spec={spec}
-          value={node[spec.name]}
-          jobTypes={jobTypes}
-          error={errorAt(spec.name)}
-          onChange={(value) => onEdit((d) => setField(d, id, spec.name, value))}
+      {fields.map((f) => (
+        <CatalogField
+          key={f.name}
+          field={f}
+          value={node[f.name]}
+          ctx={ctx}
+          siblings={node}
+          error={errorAt(f.name)}
+          onChange={(value) => onEdit((d) => setField(d, id, f.name, value))}
         />
       ))}
       <div className="flows-panel-actions">
@@ -270,6 +244,11 @@ function NodePanel({
           ))}
         </ul>
       )}
+      {node.kind !== 'finish' ? (
+        <Text small muted>
+          It can leave by {labelsOf(node, catalog).join(', ')}.
+        </Text>
+      ) : null}
     </Stack>
   )
 }
@@ -322,142 +301,8 @@ function RenameField({
   )
 }
 
-function NodeField({
-  spec,
-  value,
-  jobTypes,
-  error,
-  onChange,
-}: {
-  spec: FieldSpec
-  value: unknown
-  jobTypes: JobTypeSummaryJson[]
-  error: string | null
-  onChange: (value: unknown) => void
-}) {
-  if (spec.kind === 'bool') {
-    return <Toggle label={spec.name} checked={value === true} onChange={(on) => onChange(on ? true : undefined)} />
-  }
-  return (
-    <Field label={spec.name} hint={spec.hint} error={error}>
-      {({ id, describedBy }) => {
-        const common = { id, 'aria-describedby': describedBy }
-        switch (spec.kind) {
-          case 'jobType': {
-            const current = typeof value === 'string' ? value : ''
-            const keys = jobTypes.map((jt) => jt.key)
-            const options = [
-              ...(keys.includes(current) ? [] : [{ value: current, label: current || '(none)' }]),
-              ...keys.map((k) => ({ value: k, label: k })),
-            ]
-            return <Select {...common} value={current} options={options} onChange={(e) => onChange(e.target.value)} />
-          }
-          case 'number':
-            return (
-              <Input
-                {...common}
-                inputMode="numeric"
-                invalid={error !== null}
-                value={value === undefined ? '' : String(value)}
-                onChange={(e) => {
-                  const text = e.target.value.trim()
-                  const n = Number(text)
-                  // A value that is not a number is sent as typed, so the plan names the problem.
-                  onChange(text === '' ? undefined : Number.isFinite(n) ? n : text)
-                }}
-              />
-            )
-          case 'text':
-            return (
-              <Input
-                {...common}
-                invalid={error !== null}
-                value={typeof value === 'string' ? value : value === undefined ? '' : String(value)}
-                onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)}
-              />
-            )
-          default:
-            return <CodecField common={common} kind={spec.kind} value={value} error={error} onChange={onChange} />
-        }
-      }}
-    </Field>
-  )
-}
-
-// Lines, pairs and JSON are typed as text and parsed back; the text is kept as typed, so a half-written line or an
-// unfinished JSON value does not reset what is in the box.
-function toText(kind: FieldKind, value: unknown): string {
-  if (value === undefined) return ''
-  if (kind === 'lines') return Array.isArray(value) ? value.join('\n') : JSON.stringify(value)
-  if (kind === 'pairs' && value !== null && typeof value === 'object') {
-    return Object.entries(value)
-      .map(([k, v]) => `${k}=${String(v)}`)
-      .join('\n')
-  }
-  return JSON.stringify(value, null, 2)
-}
-
-function fromText(kind: FieldKind, text: string): { value: unknown } | { error: string } {
-  if (text.trim() === '') return { value: undefined }
-  if (kind === 'lines') return { value: text.split('\n').filter((line) => line !== '') }
-  if (kind === 'pairs') {
-    const pairs: Record<string, string> = {}
-    for (const line of text.split('\n')) {
-      if (line.trim() === '') continue
-      const at = line.indexOf('=')
-      if (at < 1) return { error: `"${line}" is not name=value.` }
-      pairs[line.slice(0, at).trim()] = line.slice(at + 1)
-    }
-    return { value: pairs }
-  }
-  try {
-    return { value: JSON.parse(text) }
-  } catch {
-    return { error: 'Not valid JSON yet; the flow keeps the last valid value.' }
-  }
-}
-
-function CodecField({
-  common,
-  kind,
-  value,
-  error,
-  onChange,
-}: {
-  common: { id: string; 'aria-describedby': string | undefined }
-  kind: FieldKind
-  value: unknown
-  error: string | null
-  onChange: (value: unknown) => void
-}) {
-  const [text, setText] = useState(() => toText(kind, value))
-  const parsed = fromText(kind, text)
-  const local = 'error' in parsed ? parsed.error : null
-  return (
-    <>
-      <Textarea
-        {...common}
-        mono
-        rows={kind === 'json' ? 6 : 3}
-        invalid={error !== null || local !== null}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value)
-          const next = fromText(kind, e.target.value)
-          if ('value' in next) onChange(next.value)
-        }}
-      />
-      {local ? (
-        <Text small muted>
-          {local}
-        </Text>
-      ) : null}
-    </>
-  )
-}
-
-function EdgePanel({ edge, doc, onEdit, onSelect, onDelete }: Props & { edge: DocEdge }) {
-  const offered = edge.kind === 'branch' ? [edge.label] : labelsOf(doc.nodes[edge.from])
+function EdgePanel({ edge, doc, catalog, onEdit, onSelect, onDelete }: Props & { edge: DocEdge }) {
+  const offered = edge.kind === 'branch' ? [edge.label] : labelsOf(doc.nodes[edge.from], catalog)
   const [label, setLabel] = useState(edge.label)
   const taken =
     edge.kind === 'next'

@@ -21,7 +21,7 @@ const DOC = {
   key: 'demo',
   start: 'build',
   nodes: {
-    build: { kind: 'job', job_type: 'noop', cwd: '{{input.cwd}}', next: { done: 'end' } },
+    build: { kind: 'job', job_type: 'noop', cwd: '{{input.cwd}}', next: { done: 'end', failed: 'end' } },
     end: { kind: 'finish' },
   },
 }
@@ -79,7 +79,12 @@ test('plan reports exactly what flow set refuses, and a storable document with i
   assert.deepEqual(first.warnings, [
     { path: '/nodes/build/job_type', reason: 'names no job type (noop); a start would refuse it' },
   ])
+  // flow set answers the same warnings the plan shows (flows/warnings.ts), the version stored anyway.
+  const env = { ...DOC, key: 'env', nodes: { ...DOC.nodes, build: { ...DOC.nodes.build, env: { CI: '1' } } } }
   await putJobType(human, projectKey, { key: 'noop', command: { program: 'node', args: ['-e', ''] } })
+  const envSet = await putFlow(human, projectKey, env)
+  assert.deepEqual(envSet.warnings, (await planFlow(human, projectKey, 'env', env)).warnings)
+  assert.equal(envSet.warnings[0]?.path, '/nodes/build/env/CI')
   const v1 = await applyFlow(human, projectKey, 'demo', { document: DOC, baseVersion: null })
   assert.equal(v1.version, 1)
   const edited = { ...DOC, nodes: { ...DOC.nodes, build: { ...DOC.nodes.build, max_visits: 2 } } }
