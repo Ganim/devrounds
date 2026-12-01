@@ -30,15 +30,23 @@ import { DEFAULT_MAX_CHARS, formatSnapshot } from './snapshot.ts'
 //
 // Redaction: every answer and every error message goes through a redactor built from the values of the logins applied
 // to the run's context and the current value of every cookie the context holds, so neither a cookie nor a password
-// reaches the agent, whatever the page shows (a page that prints document.cookie, a "show password" toggle).
+// reaches the agent, whatever the page shows (a page that prints document.cookie, a "show password" toggle). It runs on
+// each full string before anything is cut to length (an error's first line, a snapshot's clip), since a cut secret no
+// longer matches. A login's username and password are redacted whatever their length; cookie and stored values only
+// from MIN_REDACTED characters.
+//
+// Traces and logins never meet: a trace records screenshots and DOM snapshots, so a login applied while one records
+// (a typed password, a seeded session) would land in the artifact. A login is refused while a trace records, and a
+// trace is refused in a context that holds a login.
 
 export const MAX_CONTEXTS = 4
 export const CONTEXT_IDLE_MS = 10 * 60_000
 export const BROWSER_IDLE_MS = 10 * 60_000
 const IDLE_CHECK_MS = 30_000
 // Cookie and storage values shorter than this are left alone: redacting short strings mangles ordinary text, and a
-// session token is longer.
+// session token is longer. A login's own username and password are always redacted (RunContext.exact).
 const MIN_REDACTED = 8
+const LOGIN_MARKER = '[secret:login]'
 const MAX_REASON = 300
 
 /** What a browser call reaches the control plane through: the hub's two tokens, never a stored credential. */
@@ -58,8 +66,12 @@ type RunContext = {
   tenant: string
   context: ContextDriver
   active: PageDriver | null
-  // Values of the logins applied to this context, redacted from every answer.
+  // Values of the logins applied to this context, redacted from every answer with their encoded forms.
   applied: Resolved[]
+  // The usernames and passwords of those logins, redacted as written whatever their length.
+  exact: string[]
+  // A login was applied to this context: no trace may record in it from then on.
+  loggedIn: boolean
   tracing: boolean
   lastUse: number
 }
@@ -79,8 +91,29 @@ export type BrowserEngineOptions = {
 const knownCode = (code: unknown): code is ErrorCode =>
   typeof code === 'string' && (ERROR_CODES as readonly string[]).includes(code)
 
+// Every string inside `value`, redacted whole. Strings, not the JSON text: a short value replaced in JSON text could
+// break its syntax, and a string's raw form is what the redactor knows.
 function redactValue<T>(value: T, redact: Redactor): T {
-  return JSON.parse(redact(JSON.stringify(value) ?? 'null')) as T
+  const walk = (item: unknown): unknown => {
+    if (typeof item === 'string') return redact(item)
+    if (Array.isArray(item)) return item.map(walk)
+    if (typeof item === 'object' && item !== null && !Buffer.isBuffer(item)) {
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]))
+    }
+    return item
+  }
+  return walk(value) as T
+}
+
+// `base`, then each of `exact` (longest first) replaced as written.
+function withExact(base: Redactor, exact: readonly string[]): Redactor {
+  const values = [...new Set(exact)].filter((value) => value !== '').sort((a, b) => b.length - a.length)
+  if (values.length === 0) return base
+  return (text) => {
+    let out = base(text)
+    for (const value of values) if (out.includes(value)) out = out.split(value).join(LOGIN_MARKER)
+    return out
+  }
 }
 
 export class BrowserEngine {
@@ -127,10 +160,15 @@ export class BrowserEngine {
       const result = await this.#dispatch(name, args, caller)
       return redactValue(result, await this.#redactor(caller.run))
     } catch (err) {
-      const redact = await this.#redactor(caller.run).catch(() => redactor(entry?.applied ?? []))
+      const redact = await this.#redactor(caller.run).catch(() =>
+        withExact(redactor(entry?.applied ?? []), entry?.exact ?? []),
+      )
       if (err instanceof DevRoundsError) throw new DevRoundsError(err.code, redactValue(err.data, redact))
-      const message = ((err as Error)?.message ?? String(err)).split('\n')[0].slice(0, MAX_REASON)
-      throw new DevRoundsError('DR506', { provider: this.#opts.provider, tool: name, reason: redact(message) })
+      // Redacted whole, then cut: a secret cut first would leave a prefix the redactor no longer matches.
+      const message = redact((err as Error)?.message ?? String(err))
+        .split('\n')[0]
+        .slice(0, MAX_REASON)
+      throw new DevRoundsError('DR506', { provider: this.#opts.provider, tool: name, reason: message })
     }
   }
 
@@ -141,7 +179,8 @@ export class BrowserEngine {
       case 'browser_snapshot': {
         const page = this.#page(caller.run)
         const nodes = await page.collect()
-        const { text, omitted } = formatSnapshot(nodes, (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS)
+        const max = (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS
+        const { text, omitted } = formatSnapshot(nodes, max, await this.#redactor(caller.run))
         return { url: page.url(), title: await page.title(), snapshot: text, omitted }
       }
       case 'browser_act': {
@@ -178,8 +217,15 @@ export class BrowserEngine {
     if (login !== null && login.origin !== origin) {
       fail('DR458', { name: args.login, reason: `it is for ${login.origin}, not ${origin}` })
     }
+    if (login !== null && this.#runs.get(caller.run)?.tracing) {
+      fail('DR458', {
+        name: args.login,
+        reason: 'a trace is recording in this browser and would keep the login; stop it with browser_trace first',
+      })
+    }
     const entry = await this.#contextFor(caller)
     let filled: string[] = []
+    if (login !== null) entry.loggedIn = true
     if (login !== null && 'state' in login) {
       const state = stateForOrigin(login.state, origin)
       this.#remember(entry, args.login as string, [
@@ -188,7 +234,10 @@ export class BrowserEngine {
       ])
       await entry.context.applyState(state, origin)
     }
-    if (login !== null && 'password' in login) this.#remember(entry, args.login as string, [login.password])
+    if (login !== null && 'password' in login) {
+      this.#remember(entry, args.login as string, [login.password])
+      entry.exact.push(login.username, login.password)
+    }
     if (args.new_tab === true || entry.active === null) entry.active = await entry.context.newPage()
     const page = entry.active
     await page.goto(args.url)
@@ -245,6 +294,12 @@ export class BrowserEngine {
     if (args.action === 'start') {
       const entry = await this.#contextFor(caller)
       if (entry.tracing) fail('DR101', { path: '/args/action', reason: 'a trace is already recording' })
+      if (entry.loggedIn) {
+        fail('DR101', {
+          path: '/args/action',
+          reason: "this run's browser holds a login a trace would record; trace only in a run that applies no login",
+        })
+      }
       await entry.context.startTrace()
       entry.tracing = true
       return { tracing: true }
@@ -290,7 +345,7 @@ export class BrowserEngine {
     const cookies = (await entry.context.cookieValues().catch(() => []))
       .filter((value) => value.length >= MIN_REDACTED)
       .map((value) => ({ name: 'cookie', value }))
-    return redactor([...entry.applied, ...cookies])
+    return withExact(redactor([...entry.applied, ...cookies]), entry.exact)
   }
 
   #page(run: string): PageDriver {
@@ -318,6 +373,8 @@ export class BrowserEngine {
       context,
       active: null,
       applied: [],
+      exact: [],
+      loggedIn: false,
       tracing: false,
       lastUse: this.#opts.clock(),
     }

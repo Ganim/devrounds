@@ -35,8 +35,11 @@ import type { SnapshotNode } from './snapshot.ts'
 // that prints its cookies); one smoke test drives the pinned headless shell against a page this test serves, when it
 // is installed under DEVROUNDS_BROWSERS_DIR.
 
-const PASSWORD = 'dr-canary-password-7f3a91c2e4'
-const COOKIE = 'dr-canary-cookie-b81d06fa53e2'
+// Distinct first characters, so a leaked prefix of either is told apart.
+const PASSWORD = 'pw-canary-7f3a91c2e4d0'
+const COOKIE = 'ck-canary-b81d06fa53e2'
+// A login too short for the encoded-forms redactor (8+ characters): still redacted as written.
+const SHORT = { username: 'qz', password: 'Zq7!x' }
 const SITE = 'http://app.example.test'
 const OTHER = 'http://other.example.test'
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(32)])
@@ -48,7 +51,8 @@ const listen = async (server: Server) => {
 }
 
 // A page that shows whatever leaks a real site can show: a "show password" field in plain text, document.cookie
-// printed in the page, and an element whose failure message quotes both.
+// printed in the page, the password where a display clip would cut it (character 150 of a text, 290 of an error
+// message), and an element whose failure message quotes both.
 class FakePage implements PageDriver {
   readonly context: FakeContext
   current = 'about:blank'
@@ -82,11 +86,16 @@ class FakePage implements PageDriver {
     return [
       { ref: 'e1', role: 'textbox', name: 'Password', depth: 0, states: [], value: this.filled?.password ?? '' },
       { ref: null, role: 'text', name: `document.cookie = sid=${COOKIE}`, depth: 0, states: [] },
+      { ref: null, role: 'text', name: `${'x'.repeat(150)}${this.filled?.password}`, depth: 0, states: [] },
       { ref: 'e2', role: 'button', name: 'Sign in', depth: 0, states: [] },
     ]
   }
   async act(ref: string, _action: ActAction, _value: string | undefined) {
-    if (ref === 'e2') throw new Error(`element <input value="${this.filled?.password}"> sid=${COOKIE} is detached`)
+    if (ref === 'e2') {
+      throw new Error(
+        `${'y'.repeat(290)}${this.filled?.password} <input value="${this.filled?.password}"> sid=${COOKIE}`,
+      )
+    }
   }
   async fillLogin(_origin: string, login: { username: string; password: string }) {
     this.filled = login
@@ -278,7 +287,17 @@ test('a login is handed over only with a grant and for its own origin', async ()
   assert.deepEqual(uses, [{ tool: 'browser_open', run_id: s.work.runId }])
 })
 
-test('no password or cookie reaches an answer, an error or the audit', async () => {
+test('no password or cookie reaches an answer, an error or the audit, whole or cut', async () => {
+  // A short login first: the encoded-forms redactor skips values under 8 characters.
+  const short = await setup()
+  await short.setLogin('short-login', { origin: SITE, ...SHORT })
+  await short.grant('short-login')
+  assert.equal((await short.call('browser_open', { url: `${SITE}/`, login: 'short-login' })).isError, false)
+  await short.call('browser_snapshot', {})
+  await short.call('browser_act', { ref: 'e2', action: 'click' })
+  const shortAudit = JSON.stringify(await short.calls())
+  for (const answer of [...short.answers, shortAudit]) assert.ok(!answer.includes(SHORT.password), answer)
+
   const s = await setup()
   await s.setLogin('site-login', login)
   await s.grant('site-login')
@@ -289,13 +308,14 @@ test('no password or cookie reaches an answer, an error or the audit', async () 
   assert.match(snapshot.structuredContent.snapshot as string, /\[secret:/)
   const failed = await s.call('browser_act', { ref: 'e2', action: 'click' })
   assert.equal(failed.structuredContent.code, 'DR506')
-  assert.match(failed.content[0].text, /is detached/)
+  assert.match(failed.content[0].text, /y{100}/)
   const saved = await s.call('browser_save_login', { origin: SITE })
   assert.equal(saved.isError, false, JSON.stringify(saved))
   assert.equal((await s.call('browser_tabs', {})).isError, false)
 
   const audit = JSON.stringify(await s.calls())
-  for (const leak of [PASSWORD, COOKIE]) {
+  // The first six characters stand for any prefix a clip could leave behind.
+  for (const leak of [PASSWORD.slice(0, 6), COOKIE.slice(0, 6)]) {
     for (const answer of s.answers) assert.ok(!answer.includes(leak), `an answer holds ${leak}: ${answer}`)
     assert.ok(!audit.includes(leak), `the audit holds ${leak}`)
   }
@@ -348,6 +368,26 @@ test('a trace is stored private and leaves no file behind', async () => {
   assert.deepEqual(await readdir(s.workDir), [])
 })
 
+test('a trace and a login never share a context, in either order', async () => {
+  const tracing = await setup()
+  await tracing.setLogin('site-login', login)
+  await tracing.grant('site-login')
+  await tracing.call('browser_open', { url: `${SITE}/` })
+  await tracing.call('browser_trace', { action: 'start' })
+  const refused = await tracing.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' })
+  assert.equal(refused.structuredContent.code, 'DR458')
+  assert.match(refused.content[0].text, /trace is recording/)
+  assert.equal(tracing.browser.contexts[0].open[0].filled, null)
+
+  const loggedIn = await setup()
+  await loggedIn.setLogin('site-login', login)
+  await loggedIn.grant('site-login')
+  await loggedIn.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' })
+  const start = await loggedIn.call('browser_trace', { action: 'start' })
+  assert.equal(start.structuredContent.code, 'DR101')
+  assert.match(start.content[0].text, /holds a login/)
+})
+
 test('a run whose job type lacks the browser family is refused and audited, and no browser starts', async () => {
   const s = await setup('hub: { families: [artifact], max_risk: write-internal }')
   const listed = (await s.rpc('tools/list', {})).result?.tools as { name: string }[]
@@ -396,7 +436,8 @@ test('smoke: the pinned headless shell masks a filled password field', { skip: !
     res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `sid=${COOKIE}; Path=/` })
     res.end(
       `<form><label>User <input name="user"></label><label>Password <input type="password" id="pw"></label>` +
-        `<button type="button" onclick="document.title=document.cookie">Sign in</button></form>`,
+        `<button type="button" onclick="document.title=document.cookie">Sign in</button>` +
+        `<button type="button" onclick="document.getElementById('pw').type='text'">Show</button></form>`,
     )
   })
   const url = await listen(page)
@@ -404,7 +445,7 @@ test('smoke: the pinned headless shell masks a filled password field', { skip: !
   const engine = new BrowserEngine({ launch: launcherFor(), workDir, provider: 'playwright' })
   const uploaded: string[] = []
   const link: BrowserLink = {
-    login: async () => assert.fail('no login here'),
+    login: async () => ({ origin: new URL(url).origin, ...SHORT }),
     saveLogin: async () => assert.fail('no save here'),
     putArtifact: async (kind, _name, bytes) => {
       uploaded.push(`${kind}:${bytes.subarray(1, 4).toString()}`)
@@ -425,6 +466,19 @@ test('smoke: the pinned headless shell masks a filled password field', { skip: !
     assert.ok(!JSON.stringify(after).includes(COOKIE), after.title)
     await engine.call('browser_screenshot', {}, caller)
     assert.deepEqual(uploaded, ['screenshot:PNG'])
+
+    // A login the hub typed stays masked after the page turns its password field into a text field.
+    const login = { ...caller, run: 'smoke-login' }
+    const opened = (await engine.call('browser_open', { url: `${url}/`, login: 'site' }, login)) as {
+      login: { filled: string[] }
+    }
+    assert.deepEqual(opened.login.filled, ['username', 'password'])
+    const form = (await engine.call('browser_snapshot', {}, login)) as { snapshot: string }
+    const show = form.snapshot.match(/"Show"[^\n]*\[ref=(e\d+)\]/)?.[1]
+    await engine.call('browser_act', { ref: show, action: 'click' }, login)
+    const shown = (await engine.call('browser_snapshot', {}, login)) as { snapshot: string }
+    assert.match(shown.snapshot, /textbox "Password" \[ref=e\d+\] value="•••"/)
+    assert.ok(!shown.snapshot.includes(SHORT.password))
   } finally {
     await engine.close()
     page.close()

@@ -4,8 +4,9 @@
 // so it must stay self-contained), formatSnapshot runs in the hub and is pure.
 //
 // Password fields never show their value, only whether they are filled; nor do fields a site marks as a password or a
-// one-time code (autocomplete), which a "show password" toggle turns into plain text inputs. engine.ts redacts applied
-// login values and cookies from the outline as a second fence.
+// one-time code (autocomplete), which a "show password" toggle turns into plain text inputs, nor fields the hub typed a
+// login into. engine.ts redacts applied login values and cookies as a second fence: formatSnapshot takes its redactor
+// and runs it on each full string before any clip, since a clipped secret would no longer match.
 
 export type SnapshotNode = {
   /** `e<n>` for elements a tool can act on (also written to the element as REF_ATTRIBUTE), else null. */
@@ -26,6 +27,8 @@ export const MAX_ALLOWED_CHARS = 20_000
 export const REF_ATTRIBUTE = 'data-drref'
 /** What a filled secret field shows instead of its value. */
 export const MASK = '•••'
+/** Marks a field the hub typed a login into (driver fillLogin); collectNodes masks it whatever its type. */
+export const FILLED_ATTRIBUTE = 'data-drfilled'
 
 /** Runs in the page. No references to anything outside this function: the provider ships its source text. */
 export function collectNodes(): SnapshotNode[] {
@@ -54,13 +57,16 @@ export function collectNodes(): SnapshotNode[] {
   const containerRoles = new Set(['dialog', 'alertdialog', 'navigation', 'main', 'form'])
   for (const old of document.querySelectorAll(`[${refAttribute}]`)) old.removeAttribute(refAttribute)
 
-  const clip = (text: string, max: number): string => {
-    const flat = text.replace(/\s+/g, ' ').trim()
-    return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
-  }
-  // A field whose value is a credential: a password input, or one the site marks as a password or a one-time code.
+  // Whitespace flattened, nothing shortened to its display length here: the hub redacts the full text first and clips
+  // after (formatSnapshot), so a secret is never cut into a prefix the redactor no longer matches. The cap only bounds
+  // what one node can send; a cut at it lies far past every display limit, so the hub's clip drops it.
+  const raw = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 4000)
+  // A field whose value is a credential: a password input, one the site marks as a password or a one-time code, or
+  // one the hub typed a login into (FILLED_ATTRIBUTE), whatever its type is now: a page can switch a password input
+  // to text.
   const secretField = (el: Element): boolean => {
     if (!(el instanceof HTMLInputElement)) return false
+    if (el.hasAttribute('data-drfilled')) return true
     if (el.type.toLowerCase() === 'password') return true
     const auto = (el.getAttribute('autocomplete') ?? '').toLowerCase()
     return auto.includes('password') || auto.includes('one-time-code')
@@ -94,27 +100,27 @@ export function collectNodes(): SnapshotNode[] {
   }
   const nameOf = (el: Element, role: string): string => {
     const label = el.getAttribute('aria-label')
-    if (label) return clip(label, 100)
+    if (label) return raw(label)
     const labelledBy = el.getAttribute('aria-labelledby')
     if (labelledBy) {
       const text = labelledBy
         .split(/\s+/)
         .map((id) => document.getElementById(id)?.textContent ?? '')
         .join(' ')
-      if (text.trim()) return clip(text, 100)
+      if (text.trim()) return raw(text)
     }
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
       const labels = el.labels ? [...el.labels].map((l) => l.textContent ?? '').join(' ') : ''
-      if (labels.trim()) return clip(labels, 100)
-      if (el instanceof HTMLInputElement && role === 'button' && el.value) return clip(el.value, 100)
+      if (labels.trim()) return raw(labels)
+      if (el instanceof HTMLInputElement && role === 'button' && el.value) return raw(el.value)
       const placeholder = el.getAttribute('placeholder')
-      if (placeholder) return clip(placeholder, 100)
+      if (placeholder) return raw(placeholder)
       // Never the value of a text field as its name: the value is the field's content, shown masked where secret.
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return clip(el.title ?? '', 100)
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return raw(el.title ?? '')
     }
-    if (el instanceof HTMLImageElement) return clip(el.alt, 100)
-    const text = clip(el.textContent ?? '', 100)
-    return text || clip(el.getAttribute('title') ?? '', 100)
+    if (el instanceof HTMLImageElement) return raw(el.alt)
+    const text = raw(el.textContent ?? '')
+    return text || raw(el.getAttribute('title') ?? '')
   }
   const visible = (el: Element): boolean => {
     const rect = el.getBoundingClientRect()
@@ -158,11 +164,11 @@ export function collectNodes(): SnapshotNode[] {
         if (el.getAttribute('aria-selected') === 'true') states.push('selected')
         const node: SnapshotNode = { ref, role, name: nameOf(el, role), depth, states }
         if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton') {
-          const raw = input.value ?? ''
-          const value = secretField(el) ? (raw ? mask : '') : raw
-          if (value) node.value = clip(value, 60)
+          const current = input.value ?? ''
+          const value = secretField(el) ? (current ? mask : '') : current
+          if (value) node.value = raw(value)
         }
-        if (role === 'link') node.href = clip((el as HTMLAnchorElement).getAttribute('href') ?? '', 80)
+        if (role === 'link') node.href = raw((el as HTMLAnchorElement).getAttribute('href') ?? '')
         out.push(node)
       }
       return // the accessible name already carries the subtree's text
@@ -178,18 +184,41 @@ export function collectNodes(): SnapshotNode[] {
     }
     let childDepth = depth
     if (role !== null && containerRoles.has(role)) {
-      out.push({ ref: null, role, name: nameOf(el, role).slice(0, 60), depth, states: [] })
+      out.push({ ref: null, role, name: nameOf(el, role), depth, states: [] })
       childDepth = Math.min(depth + 1, 6)
     } else {
       let own = ''
       for (const child of el.childNodes) if (child.nodeType === Node.TEXT_NODE) own += child.textContent ?? ''
-      const text = clip(own, 160)
+      const text = raw(own)
       if (text.length > 1 && visible(el)) out.push({ ref: null, role: 'text', name: text, depth, states: [] })
     }
     for (const child of el.children) walk(child, childDepth)
   }
   if (document.body !== null) walk(document.body, 0)
   return out
+}
+
+const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+// Display limits, applied only after redaction (shownNode).
+const NAME_CHARS = 100
+const CONTAINER_NAME_CHARS = 60
+const TEXT_CHARS = 160
+const VALUE_CHARS = 60
+const HREF_CHARS = 80
+// collectNodes' containerRoles, which it cannot import.
+const CONTAINER_ROLES = new Set(['dialog', 'alertdialog', 'navigation', 'main', 'form'])
+
+/** `node` as shown: each string redacted in full first, then clipped, so a cut never leaves part of a secret. */
+function shownNode(node: SnapshotNode, redact: (text: string) => string): SnapshotNode {
+  const nameChars =
+    node.role === 'text' ? TEXT_CHARS : CONTAINER_ROLES.has(node.role) ? CONTAINER_NAME_CHARS : NAME_CHARS
+  return {
+    ...node,
+    name: clip(redact(node.name), nameChars),
+    ...(node.value === undefined ? {} : { value: clip(redact(node.value), VALUE_CHARS) }),
+    ...(node.href === undefined ? {} : { href: clip(redact(node.href), HREF_CHARS) }),
+  }
 }
 
 function lineOf(node: SnapshotNode): string {
@@ -215,9 +244,13 @@ export type FormattedSnapshot = { text: string; omitted: number }
  * The nodes as an indented outline of at most `maxChars` characters (plus a one-line trailer when something was
  * dropped). Whole lines are dropped by priority, later lines first within one; the survivors keep document order.
  */
-export function formatSnapshot(nodes: SnapshotNode[], maxChars: number = DEFAULT_MAX_CHARS): FormattedSnapshot {
+export function formatSnapshot(
+  nodes: SnapshotNode[],
+  maxChars: number = DEFAULT_MAX_CHARS,
+  redact: (text: string) => string = (text) => text,
+): FormattedSnapshot {
   const cap = Math.min(Math.max(maxChars, 500), MAX_ALLOWED_CHARS)
-  const lines = nodes.map(lineOf)
+  const lines = nodes.map((node) => lineOf(shownNode(node, redact)))
   const total = lines.reduce((sum, l) => sum + l.length + 1, 0)
   if (total <= cap) return { text: lines.join('\n'), omitted: 0 }
 

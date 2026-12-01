@@ -8,7 +8,7 @@ import type {
   StorageState,
 } from '../../engines/browser/contract.ts'
 import { originOf } from '../../engines/browser/contract.ts'
-import { collectNodes, REF_ATTRIBUTE, type SnapshotNode } from '../../engines/browser/snapshot.ts'
+import { collectNodes, FILLED_ATTRIBUTE, REF_ATTRIBUTE, type SnapshotNode } from '../../engines/browser/snapshot.ts'
 import { fail } from '../../errors/error.ts'
 import { browsersDir, verifiedBinary } from './install.ts'
 
@@ -100,11 +100,13 @@ class PlaywrightPage implements PageDriver {
     const user = (await root.evaluateHandle(findUsernameField, hasPassword)).asElement()
     if (user !== null && login.username !== '') {
       onOrigin()
+      await user.evaluate((e, attribute) => e.setAttribute(attribute, ''), FILLED_ATTRIBUTE)
       await user.fill(login.username)
       filled.push('username')
     }
     if (hasPassword) {
       onOrigin()
+      await password.evaluate((e, attribute) => e.setAttribute(attribute, ''), FILLED_ATTRIBUTE)
       await password.fill(login.password)
       filled.push('password')
     }
