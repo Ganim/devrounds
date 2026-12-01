@@ -39,7 +39,17 @@ import type { SnapshotNode } from './snapshot.ts'
 const PASSWORD = 'pw-canary-7f3a91c2e4d0'
 const COOKIE = 'ck-canary-b81d06fa53e2'
 // A login too short for the encoded-forms redactor (8+ characters): still redacted as written.
-const SHORT = { username: 'qz', password: 'Zq7!x' }
+const SHORT = { username: 'qz', password: `Q& z"<'` }
+const html = (value: string) =>
+  value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#x27;' })[c] ?? c)
+// How a page prints a value it got: written, in a URL, in a posted form, in JSON, in HTML.
+const printed = (value: string) => [
+  value,
+  encodeURIComponent(value),
+  encodeURIComponent(value).replaceAll('%20', '+'),
+  JSON.stringify(value).slice(1, -1),
+  html(value),
+]
 const SITE = 'http://app.example.test'
 const OTHER = 'http://other.example.test'
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(32)])
@@ -87,6 +97,7 @@ class FakePage implements PageDriver {
       { ref: 'e1', role: 'textbox', name: 'Password', depth: 0, states: [], value: this.filled?.password ?? '' },
       { ref: null, role: 'text', name: `document.cookie = sid=${COOKIE}`, depth: 0, states: [] },
       { ref: null, role: 'text', name: `${'x'.repeat(150)}${this.filled?.password}`, depth: 0, states: [] },
+      { ref: null, role: 'text', name: printed(this.filled?.password ?? '').join(' | '), depth: 0, states: [] },
       { ref: 'e2', role: 'button', name: 'Sign in', depth: 0, states: [] },
     ]
   }
@@ -133,7 +144,10 @@ class FakeContext implements ContextDriver {
     this.applied = state
     this.cookies.push(...state.cookies)
   }
-  async startTrace() {}
+  // Slow on purpose: a second call of the run arriving meanwhile is what a race would let through.
+  async startTrace() {
+    await new Promise((done) => setTimeout(done, 300))
+  }
   async stopTrace(path: string) {
     // A trace carries the context's cookies, which is why it may only ever be private.
     await writeFile(path, `PK trace with sid=${COOKIE}`)
@@ -296,7 +310,11 @@ test('no password or cookie reaches an answer, an error or the audit, whole or c
   await short.call('browser_snapshot', {})
   await short.call('browser_act', { ref: 'e2', action: 'click' })
   const shortAudit = JSON.stringify(await short.calls())
-  for (const answer of [...short.answers, shortAudit]) assert.ok(!answer.includes(SHORT.password), answer)
+  for (const form of printed(SHORT.password)) {
+    // Answers and the audit are JSON text here, so each form is looked for as JSON writes it.
+    const written = JSON.stringify(form).slice(1, -1)
+    for (const answer of [...short.answers, shortAudit]) assert.ok(!answer.includes(written), `${form} in ${answer}`)
+  }
 
   const s = await setup()
   await s.setLogin('site-login', login)
@@ -386,6 +404,21 @@ test('a trace and a login never share a context, in either order', async () => {
   const start = await loggedIn.call('browser_trace', { action: 'start' })
   assert.equal(start.structuredContent.code, 'DR101')
   assert.match(start.content[0].text, /holds a login/)
+
+  // Sent together: one of the two is refused, whichever runs first.
+  const racing = await setup()
+  await racing.setLogin('site-login', login)
+  await racing.grant('site-login')
+  await racing.call('browser_open', { url: `${SITE}/` })
+  const both = await Promise.all([
+    racing.call('browser_trace', { action: 'start' }),
+    racing.call('browser_open', { url: `${SITE}/signin`, login: 'site-login' }),
+  ])
+  assert.deepEqual(
+    both.map((result) => result.isError).sort(),
+    [false, true],
+    JSON.stringify(both.map((result) => result.structuredContent)),
+  )
 })
 
 test('a run whose job type lacks the browser family is refused and audited, and no browser starts', async () => {

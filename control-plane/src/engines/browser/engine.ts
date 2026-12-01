@@ -105,9 +105,29 @@ function redactValue<T>(value: T, redact: Redactor): T {
   return walk(value) as T
 }
 
-// `base`, then each of `exact` (longest first) replaced as written.
+const HTML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+// The ways a page or an error commonly prints a value it got: as written, percent-encoded (a URL), form-encoded (a
+// posted form, spaces as `+`), JSON-escaped and HTML-escaped (both apostrophe entities).
+function exactForms(value: string): string[] {
+  const uri = encodeURIComponent(value)
+  const html = value.replace(/[&<>"']/g, (char) => HTML_ENTITIES[char])
+  return [
+    value,
+    uri,
+    uri.replaceAll('%20', '+'),
+    JSON.stringify(value).slice(1, -1),
+    html,
+    html.replaceAll('&#39;', '&#x27;'),
+  ]
+}
+
+// `base`, then every form of each of `exact` (longest first) replaced, whatever its length: a login's own username and
+// password. Over-redaction (a short username inside an ordinary word) is the accepted cost.
 function withExact(base: Redactor, exact: readonly string[]): Redactor {
-  const values = [...new Set(exact)].filter((value) => value !== '').sort((a, b) => b.length - a.length)
+  const values = [...new Set(exact.flatMap(exactForms))]
+    .filter((value) => value !== '')
+    .sort((a, b) => b.length - a.length)
   if (values.length === 0) return base
   return (text) => {
     let out = base(text)
@@ -121,6 +141,8 @@ export class BrowserEngine {
   #browser: Promise<BrowserDriver> | null = null
   #lastUse = 0
   readonly #runs = new Map<string, RunContext>()
+  // The tail of each run's call queue (call).
+  readonly #queues = new Map<string, Promise<void>>()
   #timer: NodeJS.Timeout | null = null
 
   constructor(opts: BrowserEngineOptions) {
@@ -147,8 +169,26 @@ export class BrowserEngine {
    * Calls browser tool `name` for `caller`. Answers the tool's result, redacted; throws a DevRoundsError whose data is
    * redacted the same way: DR101 for arguments, DR506 for a browser failure, the control plane's code for a refused
    * login or upload, DR560 when the browser binary fails its check.
+   *
+   * A run's calls run one at a time, in arrival order: each tool checks the context's state (a trace recording, a
+   * login applied) and changes it across awaits, so two concurrent calls of one run could both pass a check the other
+   * is about to falsify. Calls of different runs still run side by side.
    */
-  async call(name: string, args: Record<string, unknown>, caller: BrowserCaller): Promise<unknown> {
+  call(name: string, args: Record<string, unknown>, caller: BrowserCaller): Promise<unknown> {
+    const previous = this.#queues.get(caller.run) ?? Promise.resolve()
+    const current = previous.then(() => this.#callNow(name, args, caller))
+    const settled = current.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.#queues.set(caller.run, settled)
+    void settled.then(() => {
+      if (this.#queues.get(caller.run) === settled) this.#queues.delete(caller.run)
+    })
+    return current
+  }
+
+  async #callNow(name: string, args: Record<string, unknown>, caller: BrowserCaller): Promise<unknown> {
     const tool = findBrowserTool(name) ?? fail('DR201', { kind: 'hub tool', key: name })
     const wrong = Value.Errors(tool.input, args).First()
     if (wrong) fail('DR101', { path: `/args${wrong.path}`, reason: wrong.message })
@@ -235,7 +275,10 @@ export class BrowserEngine {
       await entry.context.applyState(state, origin)
     }
     if (login !== null && 'password' in login) {
-      this.#remember(entry, args.login as string, [login.password])
+      // Every length: the encoded forms through `applied`, the written and common escaped forms through `exact`.
+      for (const value of [login.username, login.password]) {
+        if (value !== '') entry.applied.push({ name: `login:${args.login}`, value })
+      }
       entry.exact.push(login.username, login.password)
     }
     if (args.new_tab === true || entry.active === null) entry.active = await entry.context.newPage()
@@ -300,8 +343,14 @@ export class BrowserEngine {
           reason: "this run's browser holds a login a trace would record; trace only in a run that applies no login",
         })
       }
-      await entry.context.startTrace()
+      // Set before the await, so nothing sees a context that records without the flag.
       entry.tracing = true
+      try {
+        await entry.context.startTrace()
+      } catch (err) {
+        entry.tracing = false
+        throw err
+      }
       return { tracing: true }
     }
     const entry = this.#runs.get(caller.run)
