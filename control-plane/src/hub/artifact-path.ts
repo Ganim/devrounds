@@ -1,4 +1,4 @@
-import { open, realpath, stat } from 'node:fs/promises'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
@@ -9,6 +9,7 @@ import { MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
 // as `unlisted` it would be public, so the hub reads only:
 // - files under the calling run's working directory (the control plane says which, GET /api/artifacts/workspace) or
 //   under the machine's artifact directory (ARTIFACT_DIR, for tools that write outside the worktree);
+//   neither root counts when it is itself a link or junction (see realRoot);
 // - by their real path, so a symlink or junction inside the workspace that points out of it is refused;
 // - never under the DevRounds home (~/.devrounds: config, KEK, logs, stored artifacts) or the executor's home, even
 //   when the workspace contains them;
@@ -40,6 +41,15 @@ async function realDir(dir: string): Promise<string | null> {
   }
 }
 
+// An allowed root that is itself a link or junction counts as missing. ARTIFACT_DIR sits in the user's temp directory,
+// and an agent runs as that same user, so it could make the directory a junction to the user's home and upload
+// ~/.ssh through it. Node reports a Windows junction as a symbolic link.
+async function realRoot(dir: string): Promise<string | null> {
+  const entry = await lstat(dir).catch(() => null)
+  if (!entry?.isDirectory() || entry.isSymbolicLink()) return null
+  return realDir(dir)
+}
+
 export type ArtifactRead = { ok: true; bytes: Buffer } | { ok: false; reason: string }
 
 /**
@@ -54,7 +64,7 @@ export async function readArtifactFile(path: string, allowed: string[], denied: 
   } catch (err) {
     return { ok: false, reason: `cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'})` }
   }
-  const roots = (await Promise.all(allowed.map(realDir))).filter((dir) => dir !== null)
+  const roots = (await Promise.all(allowed.map(realRoot))).filter((dir) => dir !== null)
   if (!roots.some((root) => within(root, real))) {
     return { ok: false, reason: "is outside the run's working directory and the artifact directory" }
   }

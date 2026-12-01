@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { buildServer } from '../../api/server.ts'
 import { createToken } from '../../auth/tokens.ts'
+import { readArtifactFile } from '../../hub/artifact-path.ts'
 import { createHubServer } from '../../hub/server.ts'
 import { parseJobTypeFile } from '../../job-types/file.ts'
 import { putJobType } from '../../job-types/service.ts'
@@ -315,6 +316,11 @@ test("the hub reads only the run's own files: not outside its workspace, not thr
   }
   assert.deepEqual(await rows(), [])
   assert.equal((await put('inside.png', { kind: 'screenshot' })).isError, false)
+  // An artifact directory an agent replaced with a junction to elsewhere is no root at all.
+  const plantedRoot = join(files, `planted-${randomBytes(4).toString('hex')}`)
+  await symlink(outside, plantedRoot, 'junction')
+  const planted = await readArtifactFile(join(plantedRoot, 'secret.png'), [plantedRoot], [])
+  assert.equal(planted.ok, false)
 })
 
 test('only bytes that are an image can be unlisted, and the stored type comes from the bytes, not the name', async () => {
