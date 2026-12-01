@@ -26,6 +26,7 @@ import {
   resumeSession,
   runCtx,
   type SessionCaller,
+  sessionJobTypes,
 } from '../sessions/service.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { memberCtx, memberOf } from './members.ts'
@@ -143,8 +144,13 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
     (request) => {
       const caller = request.runCaller ?? fail('DR454')
       const { event, ...input } = request.body
-      return report(db, caller, event, input)
+      return report(db, gateway, vault, caller, event, input)
     },
+  )
+
+  // The terminal job types with what their runtime offers a composer: slash commands and models (P5-T16).
+  app.get('/sessions/job-types', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
+    sessionJobTypes(memberCtx(db, request), request.params.key),
   )
 
   app.get('/sessions/:id', { schema: { params: SessionParams } }, (request) =>

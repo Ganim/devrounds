@@ -178,6 +178,62 @@ test('an idle session parks and an instruction resumes it with that instruction'
   assert.equal(await prompt(), 'go on')
 })
 
+// A slash command handed to the Stop hook would reach the model as text (P5-T16: the composer's slash list and model
+// picker send them): it waits for the idle notification and is typed into the terminal, in order with the prompts.
+test('a slash command is typed when the agent is idle, never handed to the Stop hook', async () => {
+  const typed: string[] = []
+  const gateway = new (class extends Sessions {
+    override get() {
+      return {} as NonNullable<ReturnType<Sessions['get']>>
+    }
+    override send(_machine: string, message: ControlPlaneMessage) {
+      if (message.type === 'PtyInput') typed.push(Buffer.from(message.data, 'base64').toString('utf8'))
+      return true
+    }
+  })()
+  const own = buildServer({ db: t.db, logger: false, sessions: gateway })
+  try {
+    const { open, running, humanToken } = await setup()
+    const call = async (token: string, method: 'GET' | 'POST', url: string, payload?: object) => {
+      const res = await own.inject({
+        method,
+        url: `/api/projects/alpha${url}`,
+        headers: { authorization: `Bearer ${token}` },
+        ...(payload ? { payload } : {}),
+      })
+      return { status: res.statusCode, body: res.json() }
+    }
+    const opened = await open(humanToken)
+    assert.equal(opened.body.cwd, 'C:\\w')
+    const runToken = await running(opened.body.run.id)
+    const send = (body: string) => call(humanToken, 'POST', `/sessions/${opened.body.id}/instructions`, { body })
+    const report = (event: string, extra: object = {}) =>
+      call(runToken, 'POST', '/sessions/report', { event, ...extra })
+    assert.equal((await report('prompt')).body.state, 'working')
+    await send('first')
+    await send('/model claude-haiku-5-5')
+    await send('after the command')
+    assert.deepEqual((await report('stop')).body, { state: 'working', instruction: 'first' })
+    // The command is next: the hook hands out nothing, and the agent waits.
+    assert.deepEqual((await report('stop')).body, { state: 'waiting_input', instruction: null })
+    assert.deepEqual(typed, [])
+    await report('notification', { notificationType: 'idle_prompt' })
+    assert.deepEqual(typed, ['\x1b[200~/model claude-haiku-5-5\x1b[201~\r'])
+    assert.equal((await report('prompt')).body.state, 'working')
+    assert.deepEqual((await report('stop')).body, { state: 'working', instruction: 'after the command' })
+
+    const types = await call(humanToken, 'GET', '/sessions/job-types')
+    assert.equal(types.status, 200)
+    const [pair] = types.body.jobTypes
+    assert.equal(pair.key, 'pair')
+    assert.equal(pair.modelCommand, 'model')
+    assert.ok(pair.commands.some((c: { name: string }) => c.name === 'compact'))
+    assert.ok(pair.models.length > 0)
+  } finally {
+    await own.close()
+  }
+})
+
 // A session whose agent never runs a hook (a question in its hidden terminal nobody answers) shows `stalled` once its
 // run has run FIRST_HOOK_S, instead of working forever; the agent's first hook (start) clears it.
 test('a running session with no hook since its run started shows stalled until one comes', async () => {

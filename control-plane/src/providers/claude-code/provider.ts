@@ -8,6 +8,7 @@ import {
   type AgentLaunch,
   type CliRuntimeProvider,
   type JsonSet,
+  type TerminalCatalog,
   type Tokens,
 } from '../../engines/agent-runtime/contract.ts'
 import type { Issue } from '../../yaml-file.ts'
@@ -24,6 +25,46 @@ const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default',
 // Stop ends the turn and may get the next queued instruction back as its `block` reason. Claude Code runs no hook in
 // a workspace it does not trust, so SessionStart is also what tells a started session from one stuck before it.
 const TERMINAL_HOOKS = { SessionStart: 'start', UserPromptSubmit: 'prompt', Notification: 'notification', Stop: 'stop' }
+
+/**
+ * Claude Code's own slash commands that do their work without a dialog, for a session's composer (P5-T16). Taken from
+ * the cx-env panel's curated list (cx-env src/ui/builtin-commands.ts, checked against the 2026-10 CLI), minus the
+ * ones that open an interactive screen (config, theme, login, permissions, resume, rewind...): in a hidden console
+ * nobody would get past it. The commands of the checkout, the user and plugins are files on the machine.
+ */
+const TERMINAL_COMMANDS: [name: string, description: string][] = [
+  ['add-dir', 'Add a new working directory'],
+  ['clear', 'Start a new session with empty context'],
+  ['compact', 'Free up context by summarizing the conversation so far'],
+  ['context', 'Visualize current context usage as a colored grid'],
+  ['effort', 'Set effort level for model usage'],
+  ['fast', 'Turn fast mode on or off'],
+  ['init', 'Initialize a new CLAUDE.md file'],
+  ['loop', 'Run a prompt or slash command on a recurring interval'],
+  ['model', 'Set the AI model for Claude Code'],
+  ['reload-plugins', 'Activate pending plugin changes in the current session'],
+  ['reload-skills', 'Pick up skills added or changed on disk during this session'],
+  ['rename', 'Rename the current conversation'],
+  ['review', 'Review a pull request'],
+  ['skills', 'List available skills'],
+  ['usage', 'Show session cost, plan usage, and activity stats'],
+]
+
+// The models `--model` and `/model` take, newest first (the cx-env panel's fallback list, src/ui/models.ts, and the
+// priced models of providers/anthropic-api/price.ts).
+const TERMINAL_MODELS: [id: string, name: string][] = [
+  ['claude-fable-5-2', 'Claude Fable 5.2'],
+  ['claude-fable-5-1', 'Claude Fable 5.1'],
+  ['claude-opus-5-5', 'Claude Opus 5.5'],
+  ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+  ['claude-haiku-5-5', 'Claude Haiku 5.5'],
+]
+
+const TERMINAL_CATALOG: TerminalCatalog = {
+  commands: TERMINAL_COMMANDS.map(([name, description]) => ({ name, description })),
+  models: TERMINAL_MODELS.map(([id, name]) => ({ id, name })),
+  modelCommand: 'model',
+}
 
 /**
  * Interactive Claude Code asks "Is this a project you created or one you trust?" in a directory it has no trust
@@ -207,6 +248,7 @@ export const claudeCode: CliRuntimeProvider = {
     tools: [],
   },
   program: 'claude',
+  terminalCatalog: TERMINAL_CATALOG,
   checkAgent,
   command,
   parseLine,

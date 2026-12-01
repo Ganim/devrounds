@@ -158,9 +158,23 @@ type ProviderBase = {
   checkAgent(agent: AgentDef): Issue | null
 }
 
+/**
+ * What the composer of a terminal session offers (P5-T16, sessions/service.ts sessionJobTypes): the runtime's own
+ * slash commands and the models its model command takes. Only what the runtime itself brings: the commands a checkout
+ * or the machine's user adds live on the machine, which the control plane does not read.
+ */
+export type TerminalCatalog = {
+  commands: { name: string; description: string }[]
+  models: { id: string; name: string }[]
+  // The command that switches the model of a running session, followed by the model id (`model`).
+  modelCommand: string | null
+}
+
 /** A vendor CLI that runs the whole loop and its tools itself; the provider reads its output lines. */
 export type CliRuntimeProvider = ProviderBase & {
   mode: 'cli'
+  // With capability `terminal`: what a member can send its sessions besides plain text.
+  terminalCatalog?: TerminalCatalog
   // The program a job type without its own `command` runs.
   program: string
   command(launch: AgentLaunch): AgentCommand

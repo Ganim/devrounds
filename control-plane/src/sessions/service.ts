@@ -1,6 +1,8 @@
 import { sql } from 'kysely'
 import type { RunState, SessionMode, SessionState } from '../db/schema.ts'
+import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import type { RunCaller } from '../engines/hub/tokens.ts'
+import { findAgentRuntime } from '../engines/registry.ts'
 import { fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { JobTypeTerminal } from '../job-types/file.ts'
@@ -39,6 +41,9 @@ export type SessionView = {
   stateAt: Date
   lastReport: unknown
   jobType: string
+  // The job's working directory on its machine, and the task it was opened for.
+  cwd: string
+  task: string | null
   run: { id: string; state: RunState; machine: string | null }
   parent: string | null
   // Instructions not delivered yet.
@@ -62,6 +67,8 @@ function sessionRows(trx: Trx) {
     .selectFrom('sessions as s')
     .innerJoin('runs as r', 'r.id', 's.run_id')
     .innerJoin('job_types as t', 't.id', 'r.job_type_id')
+    .innerJoin('jobs as j', 'j.id', 's.job_id')
+    .leftJoin('tasks as k', 'k.id', 'j.task_id')
     .leftJoin('machines as m', 'm.id', 'r.machine_id')
     .select((eb) => [
       's.id',
@@ -81,6 +88,8 @@ function sessionRows(trx: Trx) {
       'm.name as machine',
       't.key as job_type',
       't.terminal',
+      'j.cwd',
+      'k.key as task',
       eb
         .selectFrom('session_instructions as i')
         .select(eb.fn.countAll<string>().as('n'))
@@ -126,6 +135,8 @@ function viewOf(row: SessionRow): SessionView {
     stateAt: row.state_at,
     lastReport: row.last_report,
     jobType: row.job_type,
+    cwd: row.cwd,
+    task: row.task,
     run: { id: row.run_id, state: row.run_state, machine: row.machine },
     parent: row.parent_session_id,
     pending: Number(row.pending ?? 0),
@@ -277,6 +288,8 @@ export function getSession(ctx: TenantCtx, projectKey: string, id: string) {
   })
 }
 
+export type SessionDetail = Awaited<ReturnType<typeof getSession>>
+
 // Resumes parked session `row` in a new run of its job, which continues the agent's session (engines/agent-runtime
 // resumeOf) on the same machine, starting with the oldest waiting instruction (sessions/launch.ts).
 async function resumeRow(trx: Trx, tenantId: string, row: SessionRow): Promise<string> {
@@ -291,6 +304,24 @@ async function resumeRow(trx: Trx, tenantId: string, row: SessionRow): Promise<s
 }
 
 type Delivery = { instruction: string; runId: string; machineId: string; text: string; size: JobTypeTerminal }
+
+// A prompt is pasted (bracketed, so its newlines do not submit it early), an answer typed as keys; Enter sends either.
+function deliveryOf(
+  row: SessionRow,
+  machineId: string,
+  next: { id: string; kind: 'prompt' | 'answer'; body: string },
+): Delivery {
+  const text = next.kind === 'prompt' ? `${PASTE_START}${next.body}${PASTE_END}\r` : `${next.body}\r`
+  return { instruction: next.id, runId: row.run_id, machineId, text, size: row.terminal as JobTypeTerminal }
+}
+
+/**
+ * Whether instruction `body` is one of the runtime's slash commands (`/model x`, `/compact`). The runtime runs a
+ * command only from its input box between turns (the cx-env panel held them for an idle session, src/ui/terminals.ts
+ * releaseHeldNow): handed to the Stop hook it would reach the model as plain text, so a command waits until the agent
+ * is idle and is typed into its terminal (report()).
+ */
+export const isCommand = (body: string): boolean => /^\/[a-z]/i.test(body)
 
 /**
  * Queues an instruction (a prompt) or an answer (to the agent's question) for session `id`. A parked session
@@ -342,9 +373,7 @@ export async function instruct(
             .orderBy('created_at')
             .limit(1)
             .executeTakeFirstOrThrow()
-      const text = next.kind === 'prompt' ? `${PASTE_START}${next.body}${PASTE_END}\r` : `${next.body}\r`
-      const size = row.terminal as JobTypeTerminal
-      delivery = { instruction: next.id, runId: row.run_id, machineId: row.machine_id, text, size }
+      delivery = deliveryOf(row, row.machine_id, next)
     }
     return viewOf(await findSession(trx, project.id, id))
   })
@@ -397,31 +426,42 @@ const MAX_REPORT_TEXT = 500
  * One hook of the agent of run `caller.runId` (`devrounds session hook <event>`): records the session's state and
  * report, and at Stop hands out the oldest waiting instruction as the hook's `block` reason, which makes the agent
  * go on with it instead of waiting. The report keeps the hook's message, cut, never the transcript.
+ *
+ * A slash command (isCommand) is never handed to the hook: at Stop it leaves the agent waiting, and the idle
+ * notification that follows types the oldest waiting instruction into the terminal, as instruct() does for an agent
+ * already idle. Typing at Stop itself would land inside the turn that is ending.
  */
 export async function report(
   db: Ctx['db'],
+  gateway: Sessions,
+  vault: Vault,
   caller: RunCaller,
   event: HookEvent,
   input: { message?: string; notificationType?: string },
 ): Promise<{ state: SessionState; instruction: string | null }> {
-  return run(runCtx(db, caller), async (trx) => {
+  const ctx = runCtx(db, caller)
+  let delivery: Delivery | null = null
+  const answer = await run(ctx, async (trx) => {
     const row = await sessionOfRun(trx, caller.runId)
     await trx.selectFrom('sessions').select('id').where('id', '=', row.id).forNoKeyUpdate().execute()
     if (row.state === 'ended' || row.state === 'parked') fail('DR316', { session: row.id, state: row.state })
+    const next = await trx
+      .selectFrom('session_instructions')
+      .select(['id', 'kind', 'body'])
+      .where('session_id', '=', row.id)
+      .where('delivered_at', 'is', null)
+      .orderBy('created_at')
+      .limit(1)
+      .executeTakeFirst()
     let instruction: string | null = null
     let state: SessionState = row.state
     if (event === 'prompt') state = 'working'
-    if (event === 'notification') state = NOTIFICATION_STATES[input.notificationType ?? ''] ?? row.state
+    if (event === 'notification') {
+      state = NOTIFICATION_STATES[input.notificationType ?? ''] ?? row.state
+      if (state === 'waiting_input' && next && row.machine_id !== null) delivery = deliveryOf(row, row.machine_id, next)
+    }
     if (event === 'stop') {
-      const next = await trx
-        .selectFrom('session_instructions')
-        .select('id')
-        .where('session_id', '=', row.id)
-        .where('delivered_at', 'is', null)
-        .orderBy('created_at')
-        .limit(1)
-        .executeTakeFirst()
-      instruction = next ? await claim(trx, next.id, 'hook') : null
+      instruction = next && !isCommand(next.body) ? await claim(trx, next.id, 'hook') : null
       state = instruction === null ? 'waiting_input' : 'working'
     }
     const message = input.message?.slice(0, MAX_REPORT_TEXT)
@@ -436,7 +476,43 @@ export async function report(
       .execute()
     return { state, instruction }
   })
+  if (delivery) await typeInstruction(ctx, gateway, vault, delivery)
+  return answer
 }
+
+/**
+ * The terminal job types of project `projectKey`, for the launch dialog and a session's composer: the model a new
+ * session starts on (the agent block's, null: the runtime's default), and what its runtime offers besides plain text
+ * (engines/agent-runtime/contract.ts TerminalCatalog; empty for a runtime without one).
+ */
+export function sessionJobTypes(ctx: TenantCtx, projectKey: string) {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const rows = await trx
+      .selectFrom('job_types')
+      .select(['key', 'agent'])
+      .where('project_id', '=', project.id)
+      .where('terminal', 'is not', null)
+      .orderBy('key')
+      .execute()
+    const jobTypes = rows.map((row) => {
+      const agent = row.agent as AgentDef | null
+      const runtime = agent ? findAgentRuntime(agent.runtime) : undefined
+      const catalog = runtime?.mode === 'cli' ? runtime.terminalCatalog : undefined
+      return {
+        key: row.key,
+        runtime: agent?.runtime ?? null,
+        model: agent?.model ?? null,
+        commands: catalog?.commands ?? [],
+        models: catalog?.models ?? [],
+        modelCommand: catalog?.modelCommand ?? null,
+      }
+    })
+    return { jobTypes }
+  })
+}
+
+export type SessionJobType = Awaited<ReturnType<typeof sessionJobTypes>>['jobTypes'][number]
 
 /** Ends session `id`: its run is stopped if live. Closing steers it, so it needs a human or the parent run. */
 export async function closeSession(caller: SessionCaller, gateway: Sessions, projectKey: string, id: string) {
