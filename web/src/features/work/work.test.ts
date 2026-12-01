@@ -104,12 +104,7 @@ test('each task sits where its newest run is; a parked run needs a person whatev
     run('T-0010', { state: 'cancelled' }),
     run('P4-T17', { state: 'cancelled' }),
   ]
-  const pulls = [
-    pull('T-0003', 'open'),
-    pull('T-0004', 'open'),
-    pull('T-0005', 'merged'),
-    pull('T-0010', 'open'),
-  ]
+  const pulls = [pull('T-0003', 'open'), pull('T-0004', 'open'), pull('T-0005', 'merged'), pull('T-0010', 'open')]
   const cards = placeCards({ tasks, runs, pulls, flow: 'task-to-pr', ship: shipNodes(TO_PR) })
   assert.deepEqual(
     cards.map((c) => [c.task.key, c.column, c.note]),

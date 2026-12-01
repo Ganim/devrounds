@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
-import { type Cursor, before, decodeCursor, micros, paged } from '../db/keyset.ts'
+import { before, type Cursor, decodeCursor, micros, paged } from '../db/keyset.ts'
 import type { Database, GateState, JobState, RunState } from '../db/schema.ts'
 import { environmentsView } from '../environments/inventory.ts'
 import { gateIndicators } from '../gates/indicators.ts'

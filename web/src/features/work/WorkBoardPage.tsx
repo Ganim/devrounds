@@ -22,8 +22,8 @@ import {
 import { BoardTaskDialog } from './BoardTaskDialog.tsx'
 import { DispatchForm, StartForm } from './WorkForms.tsx'
 import {
-  COLUMNS,
   type CardFilter,
+  COLUMNS,
   cardsIn,
   ciOf,
   DEFAULT_FLOW,
