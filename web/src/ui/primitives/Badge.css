@@ -12,6 +12,17 @@
   background: color-mix(in srgb, var(--tone) 12%, transparent);
   border: var(--hair) solid color-mix(in srgb, var(--tone) 28%, transparent);
 }
+/* `truncate`: the badge never grows past its container and its text ends in an ellipsis, so a long label in a narrow
+   card keeps its rounded end instead of being cut. Opt-in: elsewhere a badge may overflow a tight box (the pull
+   request list's facts) and stay whole. */
+.dr-badge--truncate {
+  max-width: 100%;
+}
+.dr-badge--truncate .dr-badge__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .dr-badge.dr-tone-neutral {
   background: var(--surface-2);
   border-color: var(--border);
@@ -21,6 +32,7 @@
   font-weight: 500;
 }
 .dr-badge__dot {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;

@@ -262,7 +262,7 @@ function CardView({
       meta={
         <span className="work-chips">
           {task.links.map((link) => (
-            <Badge key={`${link.kind}:${link.ref}`} tone="info" mono>
+            <Badge key={`${link.kind}:${link.ref}`} tone="info" mono truncate>
               {link.kind} {link.ref}
             </Badge>
           ))}

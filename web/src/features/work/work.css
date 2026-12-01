@@ -1,6 +1,7 @@
 /* Layout of the work board and its board-task modal only; colors and surfaces come from the primitives and tokens. */
+/* A block-level row, so a chip is bounded by the card's width and a long one truncates (Badge) instead of being cut. */
 .work-chips {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
