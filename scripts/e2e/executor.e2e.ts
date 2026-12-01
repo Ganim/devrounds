@@ -49,6 +49,7 @@ import { parseBatchFile } from '../../control-plane/src/jobs/batch-file.ts'
 import { initDpapiKek } from '../../control-plane/src/secrets/kek.ts'
 import { forms } from '../../control-plane/src/secrets/redact.ts'
 import {
+  ensureDatabase,
   TEST_ADMIN_URL,
   TEST_APP_PASSWORD,
   TEST_APP_ROLE,
@@ -215,6 +216,7 @@ async function main(): Promise<void> {
   let upgradeCopy: string | undefined
   try {
     log('migrating the test database and bootstrapping a tenant')
+    await ensureDatabase(TEST_ADMIN_URL)
     await migrateToLatest(TEST_ADMIN_URL, {
       appRole: TEST_APP_ROLE,
       appPassword: TEST_APP_PASSWORD,

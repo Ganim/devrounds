@@ -4,6 +4,9 @@ command:
   program: pnpm
   args: [lint]
 env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP]
+# Never installs before the script; see devrounds-test.yaml.
+env_set:
+  pnpm_config_verify_deps_before_run: 'false'
 timeout_s: 900
 classify:
   - class: check_red
