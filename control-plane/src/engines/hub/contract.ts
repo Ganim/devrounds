@@ -13,7 +13,8 @@ import type { ProviderManifest } from '../manifest.ts'
 //   of these ships today.
 // - `machine`: a provider that acts on the machine (browser, terminal, environment). It runs inside the hub process;
 //   none ships yet, MACHINE_FAMILIES reserves their names so job types can list them, and hub/server.ts has the slot
-//   (P4-T05 adds the browser). Such a call still needs the control plane's policy and audit before it runs.
+//   (P4-T05 adds the browser). Such a call still needs the control plane's policy and audit before it runs, as
+//   `artifact_put` (engines/storage/tool.ts) has: the hub only reads the file, POST /api/artifacts decides and audits.
 //
 // Adding a provider: a module under providers/<id>/ exporting a HubProvider, listed in engines/registry.ts. Its
 // manifest's `tools` must name exactly its tools with the same risks (the registry checks), and its `secrets` the
@@ -23,8 +24,9 @@ import type { ProviderManifest } from '../manifest.ts'
 export const HUB_CONTRACT = 1
 // The engines whose providers serve hub tools; a provider's manifest names one of them.
 export const HUB_ENGINES = ['issue-tracking', 'vcs', 'monitoring', 'messaging', 'mail-calendar'] as const
-// Families of machine-local tools no provider serves yet; a job type may already list them.
-export const MACHINE_FAMILIES = ['browser', 'terminal', 'environment'] as const
+// Families of machine-local tools, which the hub process serves itself. `artifact` ships (engines/storage/tool.ts: the
+// hub reads the file, the control plane decides and stores); the others are reserved so job types can already list them.
+export const MACHINE_FAMILIES = ['browser', 'terminal', 'environment', 'artifact'] as const
 // The variable a run gets its hub token in (secret_env), and the hub's fixed local address (AGENTS.md: fixed ports).
 export const HUB_TOKEN_VAR = 'DEVROUNDS_HUB_TOKEN'
 export const HUB_PORT = 4993

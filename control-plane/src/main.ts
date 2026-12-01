@@ -5,11 +5,12 @@ import { sql } from 'kysely'
 import { IDEMPOTENCY_TTL_MS, pruneIdempotencyKeys } from './api/idempotency.ts'
 import { buildServer } from './api/server.ts'
 import { startAuth } from './auth/session.ts'
-import { loadServerConfig } from './config.ts'
+import { defaultArtifactsRoot, loadServerConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
 import { ModelBatches } from './engines/agent-runtime/batches.ts'
 import { CredentialLoop } from './engines/credentials/loop.ts'
+import { pruneExpiredArtifacts } from './engines/storage/artifacts.ts'
 import { WebhookLoop } from './engines/webhooks/loop.ts'
 import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
@@ -114,7 +115,18 @@ async function serve(): Promise<void> {
       error: (data, message) => app.log.error(data, message),
     },
   })
-  const app = buildServer({ db, logsRoot: config.logsRoot, telemetry, sessions, scheduler, sessionAuth, vault, live })
+  const artifactsRoot = defaultArtifactsRoot()
+  const app = buildServer({
+    db,
+    logsRoot: config.logsRoot,
+    artifactsRoot,
+    telemetry,
+    sessions,
+    scheduler,
+    sessionAuth,
+    vault,
+    live,
+  })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
   const prune = () =>
@@ -126,6 +138,11 @@ async function serve(): Promise<void> {
       pruneIdempotencyKeys(db, new Date(Date.now() - IDEMPOTENCY_TTL_MS)).catch((err) =>
         app.log.error({ err }, 'idempotency key prune failed'),
       ),
+      // Unlisted artifacts after 15 days, private after 30 (engines/storage/artifacts.ts); an object a provider refuses
+      // to delete keeps its row and is tried again next hour.
+      pruneExpiredArtifacts(db, vault, artifactsRoot, new Date(), {
+        warn: (data, message) => app.log.warn(data, message),
+      }).catch((err) => app.log.error({ err }, 'artifact prune failed')),
     ])
   const pruning = setInterval(prune, PRUNE_EVERY_MS)
   const stop = async () => {

@@ -28,6 +28,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 400,
     keys: ['length'],
   },
+  DR106: {
+    text: 'A {kind} artifact cannot be {visibility}: {reason}.',
+    hint: 'Upload it as private (the default): members of the tenant see it in the gallery. Only PNG, JPEG, WebP or GIF screenshots and diffs may be unlisted, for a pull request body.',
+    httpStatus: 400,
+    keys: ['kind', 'visibility', 'reason'],
+  },
   DR150: {
     text: 'Protocol message {type} is invalid at {path}: {reason}.',
     hint: 'The executor and the control plane disagree on the message shape: update the older side so both run the same release.',

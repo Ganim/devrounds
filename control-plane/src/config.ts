@@ -40,6 +40,12 @@ export function defaultLogsRoot(): string {
   return join(homedir(), '.devrounds', 'logs')
 }
 
+// Private artifacts (providers/local-fs/storage.ts), owner-only like the logs; not a config field until someone needs
+// it elsewhere.
+export function defaultArtifactsRoot(): string {
+  return join(homedir(), '.devrounds', 'artifacts')
+}
+
 export function defaultKekFile(): string {
   return join(homedir(), '.devrounds', 'kek.dpapi')
 }

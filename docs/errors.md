@@ -34,6 +34,14 @@ A secret value must be at least 12 characters; this one has {length}.
 
 Store the whole credential: shorter values are refused, as redacting short strings from run logs would mangle them.
 
+## DR106
+
+A {kind} artifact cannot be {visibility}: {reason}.
+
+### Fix
+
+Upload it as private (the default): members of the tenant see it in the gallery. Only PNG, JPEG, WebP or GIF screenshots and diffs may be unlisted, for a pull request body.
+
 ## DR150
 
 Protocol message {type} is invalid at {path}: {reason}.

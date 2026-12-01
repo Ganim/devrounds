@@ -1,6 +1,7 @@
 import './style.css'
 
 export { Icon, type IconName } from './icons.tsx'
+export { ArtifactGallery, type GalleryItem } from './patterns/ArtifactGallery.tsx'
 export { ComposerShell } from './patterns/ComposerShell.tsx'
 export { type DragSource, type DropTarget, landingIndex } from './patterns/drag.ts'
 export { Graph, type GraphEdge, type GraphNode } from './patterns/Graph.tsx'

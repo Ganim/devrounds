@@ -8,6 +8,8 @@ import { githubUserLogin } from '../providers/github/user-token.ts'
 import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { googleMailCalendar } from '../providers/google/mail-calendar.ts'
 import { linear } from '../providers/linear/provider.ts'
+import { localFsStorage } from '../providers/local-fs/storage.ts'
+import { s3Storage } from '../providers/s3/storage.ts'
 import { sentry } from '../providers/sentry/provider.ts'
 import { slackMessaging } from '../providers/slack/messaging.ts'
 import { webhookRelay } from '../providers/webhook-relay/provider.ts'
@@ -31,6 +33,7 @@ import {
   type SpeechProvider,
   type SpeechStep,
 } from './speech/contract.ts'
+import { STORAGE_CONTRACT, STORAGE_ENGINE, type StorageProvider, VISIBILITIES } from './storage/contract.ts'
 import { WEBHOOKS_CONTRACT, WEBHOOKS_ENGINE, type WebhookRelay, type WebhookSource } from './webhooks/contract.ts'
 
 // Every provider this build ships, registered here and nowhere else (P4 design §2.B 14): an engine asks the registry
@@ -244,13 +247,57 @@ export function listMailCalendarProviders(): MailCalendarProvider[] {
   return [...MAIL_CALENDAR_PROVIDERS]
 }
 
-/** What the providers table holds settings for: a hub, speech, messaging or mail-calendar provider, or a webhook relay. */
+// Storage (engines/storage): where artifact bytes live, per visibility, in the order the engine prefers them. The same
+// rule again: the id is nobody else's. A capability is a visibility, and the function serving it comes with it.
+const STORAGE_PROVIDERS: StorageProvider[] = [localFsStorage, s3Storage]
+const storageProviders = new Map<string, StorageProvider>()
+
+for (const provider of STORAGE_PROVIDERS) {
+  const manifest = checkManifest(provider.manifest, STORAGE_ENGINE, STORAGE_CONTRACT)
+  const id = manifest.id
+  if (
+    storageProviders.has(id) ||
+    hubProviders.has(id) ||
+    webhookRelays.has(id) ||
+    speechProviders.has(id) ||
+    messagingProviders.has(id) ||
+    mailCalendarProviders.has(id)
+  ) {
+    fail('DR501', { reason: `provider ${id} is registered twice` })
+  }
+  if (!manifest.capabilities.every((c) => (VISIBILITIES as readonly string[]).includes(c))) {
+    fail('DR501', { reason: `storage provider ${id}: capabilities must be visibilities` })
+  }
+  if (manifest.capabilities.includes('private') !== (typeof provider.get === 'function')) {
+    fail('DR501', { reason: `storage provider ${id}: capability private and get must come together` })
+  }
+  if (manifest.capabilities.includes('unlisted') !== (typeof provider.publicUrl === 'function')) {
+    fail('DR501', { reason: `storage provider ${id}: capability unlisted and publicUrl must come together` })
+  }
+  storageProviders.set(id, provider)
+}
+
+/** The storage providers serving `visibility`, in preference order. */
+export function storageProvidersFor(visibility: string): StorageProvider[] {
+  return STORAGE_PROVIDERS.filter((provider) => provider.manifest.capabilities.includes(visibility))
+}
+
+export function findStorageProvider(id: string): StorageProvider | undefined {
+  return storageProviders.get(id)
+}
+
+export function listStorageProviders(): StorageProvider[] {
+  return [...STORAGE_PROVIDERS]
+}
+
+/** What the providers table holds settings for: a hub, speech, messaging, mail-calendar or storage provider, or a webhook relay. */
 export type ConfigurableProvider =
   | HubProvider
   | WebhookRelay
   | SpeechProvider
   | MessagingProvider
   | MailCalendarProvider
+  | StorageProvider
 
 export function findConfigurable(engine: string, id: string): ConfigurableProvider | undefined {
   const found =
@@ -258,7 +305,8 @@ export function findConfigurable(engine: string, id: string): ConfigurableProvid
     webhookRelays.get(id) ??
     speechProviders.get(id) ??
     messagingProviders.get(id) ??
-    mailCalendarProviders.get(id)
+    mailCalendarProviders.get(id) ??
+    storageProviders.get(id)
   return found?.manifest.engine === engine ? found : undefined
 }
 

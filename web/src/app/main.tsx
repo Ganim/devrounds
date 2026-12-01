@@ -4,6 +4,7 @@ import type { PlanView } from '../data/contract.ts'
 import { useLive } from '../data/live.ts'
 import { DataProvider } from '../data/query.tsx'
 import { getSession, type Remote, signOut, usePlan } from '../data/resources.ts'
+import { ArtifactsPage } from '../features/artifacts/ArtifactsPage.tsx'
 import { BalancePage } from '../features/balance/BalancePage.tsx'
 import { BatchesPage } from '../features/batches/BatchesPage.tsx'
 import { BatchPage } from '../features/batches/BatchPage.tsx'
@@ -95,6 +96,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
       }}
     />
   ),
+  artifacts: ({ query }) => <ArtifactsPage filters={query} />,
   findings: (_, plan) => <FindingsPage plan={plan} />,
   // A list beside its open detail gets the route of the list only; the selected id comes from the hash.
   gates: ({ query }) => <GatesPage filters={query} selected={selectedId('gate')} />,

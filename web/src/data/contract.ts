@@ -26,6 +26,7 @@ import type {
   ThreadPage,
 } from '../../../control-plane/src/engines/messaging/service.ts'
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
+import type { ArtifactView } from '../../../control-plane/src/engines/storage/artifacts.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
@@ -210,6 +211,10 @@ export type PushDeliveryJson = DeliveryResult
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 
+// Artifacts (P4-T07, api/artifact-routes.ts): what runs uploaded through the hub tool artifact_put.
+export type ArtifactJson = Wire<ArtifactView>
+export type ArtifactListJson = { artifacts: ArtifactJson[] }
+
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
  * `/api/projects/:key` and get the selected project's key. `response` is never set: it only carries the type.
@@ -353,6 +358,10 @@ export const endpoints = {
   subscribePush: tenant<PushDeviceJson>('PUT', '/api/push/subscriptions'),
   unsubscribePush: tenant<{ id: string }>('DELETE', '/api/push/subscriptions/:id'),
   testPush: tenant<PushDeliveryJson>('POST', '/api/push/test'),
+  // Artifacts (P4-T07): the gallery's list, and the bytes an <img>, <video> or download link loads with the session
+  // cookie (an unlisted one redirects to its public address).
+  artifacts: get<ArtifactListJson>('/artifacts'),
+  artifact: get<never>('/artifacts/:id'),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),
   signIn: post<unknown>('/api/auth/sign-in/email'),

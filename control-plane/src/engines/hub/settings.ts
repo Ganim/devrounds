@@ -10,6 +10,7 @@ import {
   listMailCalendarProviders,
   listMessagingProviders,
   listSpeechProviders,
+  listStorageProviders,
   listWebhookRelays,
 } from '../registry.ts'
 import type { HubProvider, ToolView } from './contract.ts'
@@ -72,6 +73,7 @@ export function listProviders(ctx: TenantCtx, opts: { project?: string } = {}): 
       ...listSpeechProviders(),
       ...listMessagingProviders(),
       ...listMailCalendarProviders(),
+      ...listStorageProviders(),
     ]) {
       const { manifest } = provider
       const settings = await providerSettings(trx, provider)

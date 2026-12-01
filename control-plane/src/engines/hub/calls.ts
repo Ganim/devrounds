@@ -10,6 +10,7 @@ import { resolveProviderSecret } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { findHubTool, listHubProviders } from '../registry.ts'
+import { ARTIFACT_TOOL } from '../storage/tool.ts'
 import type { HubIo, ProviderRequest, ToolView } from './contract.ts'
 import { type ArgDigest, argsDigest } from './digest.ts'
 import { httpFor } from './http.ts'
@@ -38,6 +39,11 @@ export function listToolsFor(caller: HubCaller): ListedTool[] {
       const inputSchema = JSON.parse(JSON.stringify(tool.input))
       listed.push({ name: tool.name, risk: tool.risk, description: tool.description, inputSchema })
     }
+  }
+  // The machine tool the hub serves itself (hub/server.ts); listed here so the job type's policy decides both.
+  if (caller.runId !== null && toolRefusal(caller.scope, ARTIFACT_TOOL) === null) {
+    const { name, risk, description, input } = ARTIFACT_TOOL
+    listed.push({ name, risk, description, inputSchema: JSON.parse(JSON.stringify(input)) })
   }
   return listed
 }

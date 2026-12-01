@@ -46,6 +46,7 @@ import { flowRerun } from './0044_flow_rerun.ts'
 import { flowBranches } from './0045_flow_branches.ts'
 import { flowCheckouts } from './0046_flow_checkouts.ts'
 import { notifications } from './0047_notifications.ts'
+import { artifacts } from './0048_artifacts.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -100,5 +101,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0045_flow_branches': flowBranches(options),
     '0046_flow_checkouts': flowCheckouts(options),
     '0047_notifications': notifications(options),
+    '0048_artifacts': artifacts(options),
   }
 }

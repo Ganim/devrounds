@@ -1,7 +1,8 @@
 import type { ApiError } from '../../data/http.ts'
-import { useRun, useRunAction, useRunLog } from '../../data/resources.ts'
+import { galleryItem, useArtifacts, useRun, useRunAction, useRunLog } from '../../data/resources.ts'
 import { formatBytes, formatDuration, when } from '../../lib/format.ts'
 import {
+  ArtifactGallery,
   Button,
   Card,
   CodeBlock,
@@ -187,12 +188,28 @@ export function RunPage({ runId }: { runId: string }) {
             </Section>
           ) : null}
 
+          <RunArtifacts runId={r.id} />
+
           <Section title="Log">
             <RunLog key={r.id} runId={r.id} ended={ENDED.includes(r.state)} />
           </Section>
         </Stack>
       ) : null}
     </Loading>
+  )
+}
+
+// What the run uploaded with artifact_put (P4-T07); most runs upload nothing, so no section then.
+function RunArtifacts({ runId }: { runId: string }) {
+  const artifacts = useArtifacts(new URLSearchParams({ run: runId })).data?.artifacts ?? []
+  if (artifacts.length === 0) return null
+  return (
+    <Section
+      title="Artifacts"
+      actions={<a href={`#/artifacts?run=${encodeURIComponent(runId)}`}>All artifacts of this run</a>}
+    >
+      <ArtifactGallery label="Artifacts of this run" items={artifacts.map(galleryItem)} />
+    </Section>
   )
 }
 

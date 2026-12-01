@@ -1,6 +1,8 @@
 import { type QueryKey, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { formatBytes, shortId, when } from '../lib/format.ts'
 import {
+  type ArtifactJson,
   type ChatMessageJson,
   type ConversationPageJson,
   type Endpoint,
@@ -321,6 +323,28 @@ export function useRateRun() {
 export const useProviders = () => useEndpoint('providers', {}, new URLSearchParams({ project: getProject() }))
 export const useSecrets = () => useEndpoint('secrets')
 export const useHubCalls = (query: URLSearchParams) => useEndpoint('hubCalls', {}, query)
+
+// Artifacts (P4-T07): a run's, a task's, or the project's, newest first.
+export const useArtifacts = (query: URLSearchParams) => useEndpoint('artifacts', {}, query)
+/**
+ * An artifact as ui's ArtifactGallery shows it (same shape, kept here so the run page, the board's task dialog and the
+ * artifacts page agree). Bytes load from an unlisted one's public address, otherwise from the member route.
+ */
+export const galleryItem = (a: ArtifactJson) => ({
+  id: a.id,
+  name: a.name,
+  kind: a.kind,
+  contentType: a.contentType,
+  src: a.url ?? urlOf(endpoints.artifact, { id: a.id }),
+  caption: [
+    `run ${shortId(a.run)}`,
+    a.jobType,
+    formatBytes(a.bytes),
+    when(a.createdAt),
+    a.expiresAt === null ? 'kept' : `expires ${when(a.expiresAt)}`,
+  ].join(' · '),
+  ...(a.visibility === 'unlisted' ? { flag: 'unlisted' } : {}),
+})
 
 /** Where a secret lives: a project's (its key) or the tenant-wide one (null), in one environment. */
 export type SecretScope = { project: string | null; environment: string }

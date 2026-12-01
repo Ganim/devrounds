@@ -1,8 +1,12 @@
+import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { basename, isAbsolute } from 'node:path'
+import { Value } from '@sinclair/typebox/value'
 import pkg from '../../package.json' with { type: 'json' }
 import { RUN_TOKEN_HEADER } from '../api/hub-routes.ts'
 import { bearer } from '../auth/tokens.ts'
 import type { ListedTool } from '../engines/hub/calls.ts'
+import { ARTIFACT_TOOL, type ArtifactPutArgs, ArtifactPutInput, MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
 import { ERROR_CODES, type ErrorCode } from '../errors/codes.ts'
 import { DevRoundsError, explain } from '../errors/error.ts'
 
@@ -42,6 +46,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 type RpcId = string | number | null
 type RpcMessage = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown }
 type CallFailure = { code: string; text: string; hint: string; data: Record<string, unknown> }
+type Answer = { ok: true; value: unknown } | { ok: false; failure: CallFailure }
 
 // DNS rebinding: a page in a local browser can resolve a name to 127.0.0.1, but its requests still carry its own
 // Host and Origin.
@@ -91,21 +96,26 @@ export function createHubServer(opts: HubServerOptions): Server {
 
   // One request to the control plane's hub routes. A DevRounds error answer comes back as CallFailure; a transport
   // failure is DR558.
-  async function forward(
-    runToken: string,
-    path: string,
-    body?: unknown,
-  ): Promise<{ ok: true; value: unknown } | { ok: false; failure: CallFailure }> {
+  function forward(runToken: string, path: string, body?: unknown): Promise<Answer> {
+    return send(runToken, `/api/hub${path}`, body === undefined ? undefined : { json: body })
+  }
+
+  // `json` goes as JSON; `bytes` as an octet stream (an artifact's file).
+  async function send(runToken: string, path: string, body?: { json: unknown } | { bytes: Buffer }): Promise<Answer> {
     let res: Response
     try {
-      res = await fetch(`${base}/api/hub${path}`, {
+      res = await fetch(`${base}${path}`, {
         method: body === undefined ? 'GET' : 'POST',
         headers: {
           authorization: `Bearer ${opts.token}`,
           [RUN_TOKEN_HEADER]: runToken,
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(body === undefined
+            ? {}
+            : { 'content-type': 'json' in body ? 'application/json' : 'application/octet-stream' }),
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined
+          ? {}
+          : { body: 'json' in body ? JSON.stringify(body.json) : new Uint8Array(body.bytes) }),
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       })
@@ -138,9 +148,33 @@ export function createHubServer(opts: HubServerOptions): Server {
     return { ok: false, failure: failureOf(new DevRoundsError(parsed.code, data)) }
   }
 
-  async function listTools(
-    runToken: string,
-  ): Promise<{ ok: true; value: unknown } | { ok: false; failure: CallFailure }> {
+  // artifact_put (engines/storage/tool.ts), the one machine tool this process serves: it reads the file the run names
+  // and sends the bytes with both tokens. The control plane checks the tokens and the job type's policy, applies the
+  // visibility rules, stores the bytes and audits the call; no storage credential is ever here.
+  async function putArtifact(runToken: string, input: Record<string, unknown>): Promise<unknown> {
+    const wrong = Value.Errors(ArtifactPutInput, input).First()
+    if (wrong)
+      return toolError(failureOf(new DevRoundsError('DR101', { path: `/args${wrong.path}`, reason: wrong.message })))
+    const args = input as ArtifactPutArgs
+    const bad = (reason: string) => toolError(failureOf(new DevRoundsError('DR101', { path: '/args/path', reason })))
+    if (!isAbsolute(args.path)) return bad('must be an absolute path on this machine')
+    let bytes: Buffer
+    try {
+      const info = await stat(args.path)
+      if (!info.isFile()) return bad('is not a file')
+      if (info.size > MAX_ARTIFACT_BYTES) return bad(`is larger than ${MAX_ARTIFACT_BYTES} bytes`)
+      bytes = await readFile(args.path)
+    } catch (err) {
+      return bad(`cannot be read (${(err as NodeJS.ErrnoException).code ?? 'error'})`)
+    }
+    const query = new URLSearchParams({ kind: args.kind, name: args.name ?? basename(args.path) })
+    if (args.visibility) query.set('visibility', args.visibility)
+    const answer = await send(runToken, `/api/artifacts?${query}`, { bytes })
+    if (!answer.ok) return toolError(answer.failure)
+    return toolResult(answer.value)
+  }
+
+  async function listTools(runToken: string): Promise<Answer> {
     const answer = await forward(runToken, '/tools')
     if (!answer.ok) return answer
     const remote = (answer.value as { tools: ListedTool[] }).tools
@@ -156,6 +190,7 @@ export function createHubServer(opts: HubServerOptions): Server {
     const { name, arguments: args } = (params ?? {}) as { name?: unknown; arguments?: unknown }
     if (typeof name !== 'string') return null
     const input = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {}
+    if (name === ARTIFACT_TOOL.name) return putArtifact(runToken, input)
     const local = opts.machineTools?.list().some((t) => t.name === name) === true
     if (local) return toolResult(await (opts.machineTools as MachineTools).call(name, input, runToken))
     const answer = await forward(runToken, '/calls', { tool: name, args: input })

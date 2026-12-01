@@ -23,6 +23,7 @@ export type RouteName =
   | 'sessions'
   | 'session'
   | 'terminal'
+  | 'artifacts'
   | 'findings'
   | 'gates'
   | 'gate'
@@ -104,6 +105,12 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   session: { pattern: '/sessions/:id', title: 'Session', master: 'sessions' },
   // A terminal session's console, by session id (P5-T17), beside the sessions list.
   terminal: { pattern: '/terminal/:id', title: 'Terminal', master: 'sessions' },
+  // P4-T07: what runs uploaded (artifact_put), one strip per run; the run and task filters stay in the query.
+  artifacts: {
+    pattern: '/artifacts',
+    title: 'Artifacts',
+    nav: { label: 'Artifacts', group: 'operate', phone: 'more' },
+  },
   // P5-T13 ops pages; on a phone they sit in "More".
   gates: { pattern: '/gates', title: 'Gates', nav: { label: 'Gates', group: 'operate', phone: 'more' } },
   gate: { pattern: '/gates/:id', title: 'Gate', master: 'gates' },

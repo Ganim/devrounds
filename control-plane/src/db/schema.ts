@@ -954,6 +954,31 @@ export interface PullRequestReviewPostsTable {
   posted_at: NullableTimestamp
 }
 
+export type ArtifactKind = 'screenshot' | 'video' | 'trace' | 'har' | 'diff' | 'baseline' | 'file'
+export type ArtifactVisibility = 'private' | 'unlisted'
+
+export interface ArtifactsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  run_id: string
+  task_id: string | null
+  kind: ArtifactKind
+  name: string
+  content_type: string
+  sha256: string
+  // bigint: pg returns it as a string.
+  bytes: ColumnType<string, number, number>
+  provider: string
+  object_key: string
+  visibility: ArtifactVisibility
+  // The public address of an unlisted artifact; null for a private one.
+  url: string | null
+  created_by: string
+  created_at: Timestamp
+  expires_at: NullableTimestamp
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -1014,6 +1039,7 @@ export interface Database {
   push_subscriptions: PushSubscriptionsTable
   notification_reads: NotificationReadsTable
   pull_request_review_posts: PullRequestReviewPostsTable
+  artifacts: ArtifactsTable
 }
 
 export type Member = Selectable<MembersTable>

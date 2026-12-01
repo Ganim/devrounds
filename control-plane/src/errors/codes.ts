@@ -4,6 +4,7 @@ export const ERROR_CODES = [
   'DR103',
   'DR104',
   'DR105',
+  'DR106',
   'DR150',
   'DR151',
   'DR152',

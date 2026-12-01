@@ -33,6 +33,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   jobs: 'briefcase',
   runs: 'activity',
   sessions: 'square-terminal',
+  artifacts: 'images',
   findings: 'flag',
   gates: 'shield-check',
   batches: 'layers',

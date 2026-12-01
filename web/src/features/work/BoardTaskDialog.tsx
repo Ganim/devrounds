@@ -1,10 +1,19 @@
 import { type FormEvent, type ReactNode, useState } from 'react'
 import type { FlowDocumentJson, FlowNodeRunJson, FlowRunJson, PullRequestJson, TaskView } from '../../data/contract.ts'
-import { useFlow, useFlowRun, useRunLog, useSession, useTaskFlowRuns } from '../../data/resources.ts'
+import {
+  galleryItem,
+  useArtifacts,
+  useFlow,
+  useFlowRun,
+  useRunLog,
+  useSession,
+  useTaskFlowRuns,
+} from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
 import { lastReportText, stateOf } from '../../lib/sessions.ts'
 import { runTone, taskTone } from '../../lib/tones.ts'
 import {
+  ArtifactGallery,
   Badge,
   Banner,
   Button,
@@ -108,6 +117,7 @@ export function BoardTaskDialog({
         <section className="work-col" aria-label="Task">
           <h3 className="work-col__title">Task</h3>
           {task ? <TaskFacts task={task} /> : <Text muted>Not found in this project's plan.</Text>}
+          <TaskArtifacts taskKey={taskKey} />
         </section>
         {shown ? (
           <RunColumns key={shown.id} runId={shown.id} picker={runPicker} pr={pr} start={start} />
@@ -129,6 +139,18 @@ export function BoardTaskDialog({
         )}
       </div>
     </Dialog>
+  )
+}
+
+// What the task's runs uploaded with artifact_put (P4-T07), every run's; nothing when there is none.
+function TaskArtifacts({ taskKey }: { taskKey: string }) {
+  const artifacts = useArtifacts(new URLSearchParams({ task: taskKey })).data?.artifacts ?? []
+  if (artifacts.length === 0) return null
+  return (
+    <>
+      <h3 className="work-col__title">Artifacts</h3>
+      <ArtifactGallery label={`Artifacts of ${taskKey}`} items={artifacts.map(galleryItem)} />
+    </>
   )
 }
 

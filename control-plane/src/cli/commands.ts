@@ -26,6 +26,7 @@ import type { BudgetView } from '../engines/agent-runtime/budgets.ts'
 import type { HubCallView } from '../engines/hub/calls.ts'
 import { HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
 import type { ProviderView } from '../engines/hub/settings.ts'
+import type { ArtifactView } from '../engines/storage/artifacts.ts'
 import type {
   AppView,
   DeliveryView,
@@ -1232,6 +1233,37 @@ const sessionCommands: Spec[] = [
 // The integration hub (engines/hub): providers and their settings, and the audit of calls. Never a value: calls show
 // argument names with digests, providers the names of the secrets they still lack.
 const hubCommands: Spec[] = [
+  {
+    // Upload is the artifact_put hub tool a run calls (engines/storage/tool.ts), never this CLI: a member token holds
+    // no run to attach the artifact to.
+    path: ['artifact', 'list'],
+    usage:
+      'artifact list [--run <id>] [--task <key>] [--kind <kind>]   artifacts of the project, newest first, with ' +
+      'their visibility and expiry',
+    args: 0,
+    options: { run: str, task: str, kind: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const { artifacts } = await api.get<{ artifacts: ArtifactView[] }>('/artifacts', {
+        run: text(inv, 'run'),
+        task: text(inv, 'task'),
+        kind: text(inv, 'kind'),
+      })
+      return {
+        failures: [],
+        body:
+          artifacts.length > 0
+            ? artifacts.map(
+                (a) =>
+                  fmt`${a.id} ${a.kind} ${a.name} ${a.bytes} B · ${a.visibility} · run ${a.run}` +
+                  (a.expiresAt === null ? ' · kept' : fmt` · expires ${a.expiresAt}`) +
+                  (a.url === null ? '' : fmt` · ${a.url}`),
+              )
+            : ['no artifacts'],
+        next: 'devrounds run show <id>',
+      }
+    },
+  },
   {
     path: ['provider', 'list'],
     usage: 'provider list [--project <key>]   hub providers: ready or what they lack, tools with risk, last call',

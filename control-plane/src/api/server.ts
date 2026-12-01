@@ -8,7 +8,7 @@ import type { Kysely } from 'kysely'
 import pkg from '../../package.json' with { type: 'json' }
 import { CLIENT_IP_HEADER, type SessionAuth } from '../auth/session.ts'
 import type { TokenOwner } from '../auth/tokens.ts'
-import { defaultLogsRoot } from '../config.ts'
+import { defaultArtifactsRoot, defaultLogsRoot } from '../config.ts'
 import { toDevRoundsError } from '../convert-error.ts'
 import type { Database } from '../db/schema.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
@@ -18,6 +18,7 @@ import { PairingLimiter } from '../machines/pairing.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { agentRoutes } from './agent-routes.ts'
+import { artifactRoutes, artifactUploadRoutes } from './artifact-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
@@ -64,6 +65,8 @@ export type ServerOptions = {
   pairingLimiter?: PairingLimiter
   // Where run log segments are written (runs/log-store.ts); `serve` passes the configured one.
   logsRoot?: string
+  // Where private artifacts are stored (providers/local-fs/storage.ts); tests pass a temporary one.
+  artifactsRoot?: string
   // The OpenTelemetry exporter (telemetry/otel.ts); none, the default, means no spans.
   telemetry?: Telemetry | null
   // Woken by the gateway after each HelloAck and MachineReport (scheduler/scheduler.ts); `serve` passes its own.
@@ -167,6 +170,9 @@ export function buildServer(opts: ServerOptions) {
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions })
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
   app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault })
+  const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot()
+  app.register(artifactUploadRoutes, { prefix: '/api/artifacts', db: opts.db, vault, artifactsRoot })
+  app.register(artifactRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
   app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
   app.register(speechRoutes, { prefix: '/api/speech', db: opts.db, vault })
   app.register(messagingRoutes, { prefix: '/api/messaging', db: opts.db, vault })

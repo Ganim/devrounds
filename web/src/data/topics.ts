@@ -72,6 +72,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   // rate-limited service, so they poll (resources.ts).
   vault: ['secrets', 'secretUses', 'providers', 'speechStatus', 'messagingStatus', 'mailCalendarStatus'],
   hub: ['hubCalls', 'secrets', 'secretUses', 'providers'],
+  // A run uploaded an artifact, or the hourly sweep removed expired ones (0048_artifacts.ts).
+  artifact: ['artifacts'],
 }
 
 /** The queries to refresh for `topics`, 'all' when one of them says so; unknown topics refresh nothing. */
