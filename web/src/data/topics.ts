@@ -35,6 +35,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'batch',
     'gateIndicators',
     'environments',
+    // The work board's stepper shows the state of a flow run's open job node's run.
+    'flowRun',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
@@ -43,7 +45,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   // A pull request lists its flow runs.
-  flow: ['pullRequests', 'pullRequest'],
+  // The work board places each task by its latest flow run (P5-T18).
+  flow: ['pullRequests', 'pullRequest', 'flow', 'flowRuns', 'flowRun'],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts).
   pull: ['pullRequests', 'pullRequest'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and

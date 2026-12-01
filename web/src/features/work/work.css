@@ -1,0 +1,103 @@
+/* Layout of the work board and its board-task modal only; colors and surfaces come from the primitives and tokens. */
+.work-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.work-chips a {
+  text-decoration: none;
+}
+.work-wrap {
+  overflow-wrap: anywhere;
+}
+/* The modal never scrolls as a whole (cx-env boardTaskPanel: three columns, each scrolls by itself). The height is the
+   dialog's own cap minus its title and padding, so the frame always fits. */
+.work-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6);
+  height: calc(min(80dvh, 680px) - 140px);
+}
+.work-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+  overflow: auto;
+  padding-right: var(--space-2);
+}
+.work-col__title {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.work-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.work-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+/* The stepper: one row per node of the flow's path, a dot and a rail line down to the next. */
+.work-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.work-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+}
+.work-step::before {
+  content: "";
+  position: absolute;
+  top: 16px;
+  bottom: 0;
+  left: 7px;
+  width: var(--hair);
+  background: var(--border);
+}
+.work-step:last-child::before {
+  display: none;
+}
+.work-step__dot {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+.work-step__name {
+  font-weight: 600;
+}
+.work-step.is-pending .work-step__name {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.work-step__meta {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+/* A phone shows the modal as a bottom sheet: the columns stack and the sheet scrolls as one. */
+@media (max-width: 899px) {
+  .work-cols {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .work-col {
+    overflow: visible;
+    padding-right: 0;
+  }
+}

@@ -38,6 +38,7 @@ import { SessionPanel } from '../features/sessions/SessionPanel.tsx'
 import { SessionsPage } from '../features/sessions/SessionsPage.tsx'
 import { SystemPage } from '../features/system/SystemPage.tsx'
 import { TerminalPanel } from '../features/terminal/TerminalPanel.tsx'
+import { WorkBoardPage } from '../features/work/WorkBoardPage.tsx'
 import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
 import { hrefOf, matchRoute, type Route, type RouteName } from './routes.ts'
@@ -64,6 +65,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
     <BoardPage plan={plan} filters={query} selected={matchRoute(location.hash).params.task} />
   ),
   task: ({ params }, plan) => <TaskPanel taskKey={params.task} plan={plan} />,
+  work: ({ query }, plan) => <WorkBoardPage plan={plan} filters={query} />,
   pulls: ({ query }) => <PullRequestsPage filters={query} selected={selectedId('pull')} />,
   pull: ({ params }) => <PullRequestPanel pullId={params.id} />,
   balance: () => <BalancePage />,

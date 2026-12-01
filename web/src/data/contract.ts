@@ -10,12 +10,14 @@ import type { ProviderView } from '../../../control-plane/src/engines/hub/settin
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
+import type { FlowRunSummary, FlowRunView, FlowView } from '../../../control-plane/src/flows/service.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
 import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
+import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
 import type {
   CriterionView,
   EventView,
@@ -120,6 +122,14 @@ export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
 // Voice input in the composer (P5-T24, api/speech-routes.ts): which provider serves each step, and the two calls.
 export type SpeechStatusJson = SpeechStatus
 export type SpeechTextJson = { text: string; provider: string }
+// The work board (P5-T18): flows and flow runs (flows/service.ts; `devrounds flow show|runs|run|cancel|resume|rerun`)
+// and the T- task a dispatch opens (POST /work-tasks; `devrounds task new|from-issue`).
+export type FlowJson = Wire<FlowView>
+export type FlowDocumentJson = FlowJson['document']
+export type FlowRunJson = Wire<FlowRunView>
+export type FlowNodeRunJson = FlowRunJson['nodes'][number]
+export type FlowRunSummaryJson = Wire<FlowRunSummary>
+export type OpenedTaskJson = OpenedTask
 
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
@@ -215,6 +225,15 @@ export const endpoints = {
   pullRequest: get<{ pullRequest: PullRequestJson }>('/pull-requests/:id'),
   repos: tenant<{ repos: RepoJson[] }>('GET', '/api/vcs/repos'),
   system: get<SystemJson>('/api/system', false),
+  // The work board (P5-T18).
+  flow: get<FlowJson>('/flows/:flow'),
+  flowRuns: get<FlowRunSummaryJson[]>('/flow-runs'),
+  flowRun: get<FlowRunJson>('/flow-runs/:id'),
+  startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
+  cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
+  resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),
+  rerunFlowRun: act<FlowRunJson>('/flow-runs/:id/rerun'),
+  openWorkTask: act<OpenedTaskJson>('/work-tasks'),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),
   signIn: post<unknown>('/api/auth/sign-in/email'),

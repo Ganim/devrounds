@@ -91,6 +91,15 @@ export const useEnvironments = () => useEndpoint('environments')
 export const usePullRequests = (query: URLSearchParams) => useEndpoint('pullRequests', {}, query)
 export const usePullRequest = (id: string) => useEndpoint('pullRequest', { id })
 export const useRepos = () => useEndpoint('repos')
+// The work board (P5-T18): a flow's latest version (or `version`), its newest runs, one run with its node runs.
+// FLOW_RUNS_LIMIT is the route's maximum: the board places each task by its newest run, so only a task whose newest
+// run is older than the 200 newest of its flow drops off the board.
+const FLOW_RUNS_LIMIT = 200
+export const useFlow = (flow: string, version?: number) =>
+  useEndpoint('flow', { flow }, version === undefined ? undefined : new URLSearchParams({ version: String(version) }))
+export const useFlowRuns = (flow: string) =>
+  useEndpoint('flowRuns', {}, new URLSearchParams({ flow, limit: String(FLOW_RUNS_LIMIT) }))
+export const useFlowRun = (id: string) => useEndpoint('flowRun', { id })
 
 // Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
 // verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.

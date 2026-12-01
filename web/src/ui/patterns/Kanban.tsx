@@ -15,7 +15,8 @@ export type KanbanColumn<T> = { key: string; title: string; tone?: Tone; items: 
  * Columns of cards moved by their grips, within a column or across (ArrowLeft/Right on a grip moves it to the next
  * column). `onMove` gets the target column and the final index there; the caller decides whether the move is allowed
  * (a task transition) and applies it optimistically. Columns scroll sideways on narrow screens. With `onToggle`, each
- * title has a button that collapses or opens its column.
+ * title has a button that collapses or opens its column. Without `onMove` the columns are read-only (a card's place is
+ * derived, as on the work board): no grips, and `renderCard` gets null for one.
  */
 export function Kanban<T>({
   columns,
@@ -28,7 +29,7 @@ export function Kanban<T>({
   columns: KanbanColumn<T>[]
   keyOf: (item: T) => string
   label: string
-  onMove: (move: { key: string; from: string; to: string; index: number }) => void
+  onMove?: (move: { key: string; from: string; to: string; index: number }) => void
   renderCard: (item: T, grip: ReactNode) => ReactNode
   onToggle?: (column: string) => void
 }) {
@@ -38,7 +39,7 @@ export function Kanban<T>({
     (source: DragSource, target: DropTarget) => {
       const index = landingIndex(source, target)
       if (source.group === target.group && index === source.index) return
-      onMove({ key: source.key, from: source.group, to: target.group, index })
+      onMove?.({ key: source.key, from: source.group, to: target.group, index })
     },
     [onMove],
   )
@@ -86,7 +87,10 @@ export function Kanban<T>({
                       target === column.items.length && index === column.items.length - 1 && 'is-drop-after',
                     )}
                   >
-                    {renderCard(item, <Grip label={`Move ${key}`} {...handleProps(key, column.key, index)} />)}
+                    {renderCard(
+                      item,
+                      onMove ? <Grip label={`Move ${key}`} {...handleProps(key, column.key, index)} /> : null,
+                    )}
                   </li>
                 )
               })}
