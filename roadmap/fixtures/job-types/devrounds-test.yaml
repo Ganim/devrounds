@@ -21,7 +21,7 @@ env:
 # the shell's pnpm_config_* variables the worktree was installed with, so the install wanted to purge node_modules,
 # asked on the missing TTY and failed the check (F-0021). A gate tests the worktree as it is installed.
 env_set:
-  pnpm_config_verify_deps_before_run: 'false'
+  pnpm_config_verify_deps_before_run: "false"
 timeout_s: 900
 classify:
   - class: check_red

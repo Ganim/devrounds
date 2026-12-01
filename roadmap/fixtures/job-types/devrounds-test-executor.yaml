@@ -22,7 +22,7 @@ env:
   ]
 # Never installs before the script; see devrounds-test.yaml.
 env_set:
-  pnpm_config_verify_deps_before_run: 'false'
+  pnpm_config_verify_deps_before_run: "false"
 timeout_s: 1800
 classify:
   - class: check_red
