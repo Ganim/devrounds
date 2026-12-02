@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import { patrolMonitor, patrolReview } from '../patrols/monitor.ts'
 import {
   armPatrol,
   disarmPatrol,
@@ -55,5 +56,22 @@ export const patrolRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> =
 
   app.post('/patrols/:patrol/runs', { schema: { params: Params, headers: Headers } }, (r, reply) =>
     mutateIdempotent(db, r, reply, (ctx) => runPatrol(ctx, r.params.key, r.params.patrol)),
+  )
+
+  // The monitors screen (P5-T27, patrols/monitor.ts): the list with each patrol's totals, and a version with its
+  // defaults resolved for the confirmation. Outside /patrols/:patrol, so no patrol key can shadow them.
+  app.get('/patrol-monitor', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    patrolMonitor(memberCtx(db, r), r.params.key),
+  )
+
+  app.get(
+    '/patrol-reviews/:patrol',
+    {
+      schema: {
+        params: Params,
+        querystring: Type.Object({ version: Type.Optional(Type.Integer({ minimum: 1 })) }),
+      },
+    },
+    (r) => patrolReview(memberCtx(db, r), r.params.key, r.params.patrol, r.query.version),
   )
 }

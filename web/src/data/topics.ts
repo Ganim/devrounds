@@ -13,7 +13,20 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   reset: 'all',
   // The pull requests view shows the state of each one's task.
   // Triage plans and attachments notify as `plan` too (0049_triage.ts); a triage run as `flow`.
-  plan: ['plan', 'balance', 'events', 'pullRequests', 'pullRequest', 'triageBoard', 'triageItem'],
+  // Patrols are not watched tables (0052_patrols.ts): the monitors screen (P5-T27) follows what they touch, the state of
+  // the findings they opened (here), their sweeps (`flow`), their schedule (`queue`), the pull requests and agent
+  // spend of their findings (`pull`, `run`). A compile run ending (`run`) is when the compiler stored a version.
+  plan: [
+    'plan',
+    'balance',
+    'events',
+    'pullRequests',
+    'pullRequest',
+    'triageBoard',
+    'triageItem',
+    'patrolMonitor',
+    'patrolReview',
+  ],
   // A job's state feeds the job counts of the batch and gate lists.
   // A job type's terminal block and agent feed the sessions page's launch dialog and composer.
   // The flow editor's node catalog offers a job node per job type.
@@ -41,10 +54,12 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'flowRun',
     // A session asking a question is a bubble of the notification dock (P5-T23).
     'notifications',
+    'patrolMonitor',
+    'patrolReview',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
-  queue: ['queues', 'jobs', 'schedules'],
+  queue: ['queues', 'jobs', 'schedules', 'patrolMonitor', 'patrolReview'],
   machine: ['machines', 'indicatorsNow'],
   gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
@@ -65,10 +80,12 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     // A triage run's state shows on its card and in the modal (P5-T29).
     'triageBoard',
     'triageItem',
+    'patrolMonitor',
+    'patrolReview',
   ],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
   // (0047_notifications.ts) notifies as its pull request.
-  pull: ['pullRequests', 'pullRequest', 'reviewRequest'],
+  pull: ['pullRequests', 'pullRequest', 'reviewRequest', 'patrolMonitor', 'patrolReview'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
   // A secret set or granted, or a provider set, can make voice input, messages or mail ready (speechStatus,

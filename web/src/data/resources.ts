@@ -9,6 +9,9 @@ import {
   endpoints,
   type HubReadJson,
   type LogPageJson,
+  type PatrolDocumentJson,
+  type PatrolVersionJson,
+  type PatrolViewJson,
   type PostedJson,
   type PrefJson,
   type ProviderJson,
@@ -209,6 +212,100 @@ export function useStartRun() {
     refresh: [projectKeyOf('environments'), projectKeyOf('runs'), projectKeyOf('jobs')],
   })
   return { start: action.write, pending: action.pending, error: action.error }
+}
+
+// Patrols (P5-T27): the monitors screen. A version is read through the review route, which fills the document's
+// defaults; arming sends back the version and sha that read showed (DR329 when another version came in between).
+export const usePatrolMonitor = () => useEndpoint('patrolMonitor')
+export const usePatrolReview = (patrol: string, version?: number) =>
+  useEndpoint(
+    'patrolReview',
+    { patrol },
+    version === undefined ? undefined : new URLSearchParams({ version: String(version) }),
+  )
+
+const patrolKeys = () => [projectKeyOf('patrolMonitor'), projectKeyOf('patrolReview'), projectKeyOf('schedules')]
+
+/** Where the patrol compiler runs: the checkout it reads the schema in, and optionally its queue and machine. */
+export type CompilerSettings = { cwd: string; queue: string; machine: string }
+
+/**
+ * Starts the patrol compiler on a sentence (`devrounds run start patrol-compiler --input request=...`). The agent
+ * stores a version and reports `compiled {patrol, version}`; it never arms one.
+ */
+export function usePatrolCompile() {
+  const action = useWrite<{ request: string; settings: CompilerSettings }, RunJson, never>({
+    send: ({ request, settings }) =>
+      write<RunJson>(urlOf(endpoints.startRun), {
+        method: 'POST',
+        action: 'patrol.compile',
+        body: {
+          jobType: 'patrol-compiler',
+          cwd: settings.cwd,
+          ...(settings.queue ? { queue: settings.queue } : {}),
+          ...(settings.machine ? { machine: settings.machine } : {}),
+          input: { request },
+        },
+      }),
+    refresh: [projectKeyOf('runs'), projectKeyOf('jobs')],
+  })
+  return { compile: action.write, pending: action.pending, error: action.error }
+}
+
+type ArmVars = { patrol: string; version: number; sha: string }
+
+const armPatrol = ({ patrol, version, sha }: ArmVars) =>
+  write<PatrolViewJson>(urlOf(endpoints.armPatrol, { patrol }), {
+    method: 'POST',
+    action: 'patrol.arm',
+    body: { version, sha },
+  })
+
+/** Arm (a person, the version and sha on screen), disarm, run a sweep now. */
+export function usePatrolActions() {
+  const arm = useWrite<ArmVars, PatrolViewJson, never>({ send: armPatrol, refresh: patrolKeys() })
+  const disarm = useWrite<string, PatrolViewJson, never>({
+    send: (patrol) =>
+      write<PatrolViewJson>(urlOf(endpoints.disarmPatrol, { patrol }), { method: 'POST', action: 'patrol.disarm' }),
+    refresh: patrolKeys(),
+  })
+  const runNow = useWrite<string, { flowRun: string }, never>({
+    send: (patrol) =>
+      write<{ flowRun: string }>(urlOf(endpoints.runPatrol, { patrol }), { method: 'POST', action: 'patrol.run' }),
+    refresh: [...patrolKeys(), projectKeyOf('flowRuns')],
+  })
+  return {
+    arm: arm.write,
+    disarm: disarm.write,
+    runNow: runNow.write,
+    pending: arm.pending || disarm.pending || runNow.pending,
+    error: arm.error ?? disarm.error ?? runNow.error,
+  }
+}
+
+/**
+ * Changes the level of the version on screen in one click: the document as shown with only `level` changed is stored
+ * as a new version, then armed with the version and sha the store answered when `rearm` (the version on screen was
+ * the armed one), so a running patrol never runs a document nobody read. Otherwise the new version waits for its arm.
+ */
+export function usePatrolLevel() {
+  const action = useWrite<
+    { document: PatrolDocumentJson; level: PatrolDocumentJson['level']; rearm: boolean },
+    PatrolVersionJson,
+    never
+  >({
+    send: async ({ document, level, rearm }) => {
+      const stored = await write<PatrolVersionJson>(urlOf(endpoints.putPatrol), {
+        method: 'POST',
+        action: 'patrol.level',
+        body: { document: { ...document, level }, request: `Set the level to ${level} (monitors screen).` },
+      })
+      if (rearm) await armPatrol({ patrol: stored.key, version: stored.version, sha: stored.sha })
+      return stored
+    },
+    refresh: patrolKeys(),
+  })
+  return { setLevel: action.write, pending: action.pending, error: action.error }
 }
 
 // Terminal sessions (P5-T16): the routes of `devrounds session list|show|open|send|close|resume`. Their rows notify as

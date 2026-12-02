@@ -46,6 +46,8 @@ import type { SystemMachine, SystemView } from '../../../control-plane/src/machi
 import type { Dock } from '../../../control-plane/src/notifications/dock.ts'
 import type { DeliveryResult, PushDevice, PushStatus } from '../../../control-plane/src/notifications/push.ts'
 import type { ReviewRequestResult, ReviewRequestView } from '../../../control-plane/src/notifications/review-request.ts'
+import type { PatrolMonitorRow, PatrolReview } from '../../../control-plane/src/patrols/monitor.ts'
+import type { PatrolVersionView, PatrolView } from '../../../control-plane/src/patrols/service.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
 import type {
@@ -226,6 +228,14 @@ export type PushDeliveryJson = DeliveryResult
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 
+// The monitors screen (P5-T27, api/patrol-routes.ts): patrols with their totals, one version with its defaults
+// resolved, and the routes of `devrounds patrol set|arm|disarm|run`.
+export type PatrolMonitorJson = Wire<PatrolMonitorRow>
+export type PatrolReviewJson = Wire<PatrolReview>
+export type PatrolVersionJson = Wire<PatrolVersionView>
+export type PatrolViewJson = Wire<PatrolView>
+export type PatrolDocumentJson = PatrolReviewJson['document']
+
 // Artifacts (P4-T07, api/artifact-routes.ts): what runs uploaded through the hub tool artifact_put.
 export type ArtifactJson = Wire<ArtifactView>
 export type ArtifactListJson = { artifacts: ArtifactJson[] }
@@ -386,6 +396,13 @@ export const endpoints = {
   testPush: tenant<PushDeliveryJson>('POST', '/api/push/test'),
   // Artifacts (P4-T07): the gallery's list, and the bytes an <img>, <video> or download link loads with the session
   // cookie (an unlisted one redirects to its public address).
+  // Patrols (P5-T27): storing a version is any member's; arming one a human's, with the version and sha shown.
+  patrolMonitor: get<PatrolMonitorJson[]>('/patrol-monitor'),
+  patrolReview: get<PatrolReviewJson>('/patrol-reviews/:patrol'),
+  putPatrol: act<PatrolVersionJson>('/patrols'),
+  armPatrol: act<PatrolViewJson>('/patrols/:patrol/arm'),
+  disarmPatrol: act<PatrolViewJson>('/patrols/:patrol/disarm'),
+  runPatrol: act<{ flowRun: string }>('/patrols/:patrol/runs'),
   artifacts: get<ArtifactListJson>('/artifacts'),
   artifact: get<never>('/artifacts/:id'),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.

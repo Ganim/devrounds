@@ -29,6 +29,8 @@ import { CalendarPage } from '../features/mail-calendar/CalendarPage.tsx'
 import { MailPage } from '../features/mail-calendar/MailPage.tsx'
 import { MessagesPage } from '../features/messaging/MessagesPage.tsx'
 import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
+import { MonitorPanel } from '../features/monitors/MonitorPanel.tsx'
+import { MonitorsPage } from '../features/monitors/MonitorsPage.tsx'
 import { NotificationsPage } from '../features/notifications/NotificationsPage.tsx'
 import { BoardPage } from '../features/planning/BoardPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
@@ -104,6 +106,8 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   batches: () => <BatchesPage selected={selectedId('batch')} />,
   batch: ({ params }) => <BatchPage batchId={params.id} />,
   schedules: () => <SchedulesPage />,
+  monitors: ({ query }) => <MonitorsPage filters={query} selected={selectedId('monitor')} />,
+  monitor: ({ params }) => <MonitorPanel patrol={params.id} />,
   metrics: () => <MetricsPage />,
   messages: ({ query }) => <MessagesPage query={query} />,
   mail: ({ query }) => <MailPage query={query} />,

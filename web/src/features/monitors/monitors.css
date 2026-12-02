@@ -1,0 +1,35 @@
+/* Layout of the monitors screen only; colors and surfaces come from the primitives and tokens. */
+.monitors-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+.monitors-row > :first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.monitors-settings summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.monitors-settings__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+}
+@media (max-width: 899px) {
+  .monitors-settings__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The sentence the version came from, as the person typed it. */
+.monitors-quote {
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+.monitors-finding {
+  overflow-wrap: anywhere;
+}

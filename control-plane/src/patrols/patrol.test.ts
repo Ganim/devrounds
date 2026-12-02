@@ -21,6 +21,7 @@ import { fireDueSchedules, putSchedule } from '../scheduler/schedules.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { type IsolatedTestDb, isolatedTestDb, type TestTenant } from '../test-support/db.ts'
 import { heldClasses, type PatrolDocument, parsePatrolFile } from './document.ts'
+import { patrolMonitor, patrolReview } from './monitor.ts'
 import { armPatrol, getPatrol, listPatrols, putPatrol, runPatrol } from './service.ts'
 import { UNTRUSTED_COMMENTS } from './sweep.ts'
 
@@ -246,6 +247,32 @@ test('a metrics regression opens one finding and starts its correction; the next
     ['F-0001'],
   )
   assert.equal(view.versions[0].request, 'fix what got worse')
+
+  // The monitors screen (P5-T27): totals over every sweep, the spend of the agent runs on the findings, and the
+  // defaults a run uses, resolved for the confirmation.
+  await t.admin
+    .updateTable('runs')
+    .set({ cost_usd: '0.42' })
+    .where('job_id', 'in', (eb) =>
+      eb
+        .selectFrom('jobs as j')
+        .innerJoin('tasks as k', 'k.id', 'j.task_id')
+        .select('j.id')
+        .where('k.tenant_id', '=', s.tenant.tenantId)
+        .where('k.key', '=', 'F-0001'),
+    )
+    .execute()
+  const [row] = await patrolMonitor(s.ctx, 'devrounds')
+  assert.deepEqual(
+    [row.key, row.pending, row.sweeps, row.findings, row.pullRequests.total, row.spendUsd, row.cadence.daily_at],
+    ['metrics', false, 2, 1, 0, 0.42, '06:30'],
+  )
+  const review = await patrolReview(s.ctx, 'devrounds', 'metrics')
+  assert.deepEqual(review.resolved, {
+    flow: 'patrol',
+    heldClasses: ['authz', 'migrations', 'payments'],
+    budget: { maxFindings: 3, maxDispatchesPerDay: 2 },
+  })
 })
 
 const refusedWith = (code: string) => (err: unknown) => err instanceof DevRoundsError && err.code === code

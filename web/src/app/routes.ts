@@ -30,6 +30,8 @@ export type RouteName =
   | 'batches'
   | 'batch'
   | 'schedules'
+  | 'monitors'
+  | 'monitor'
   | 'metrics'
   | 'environments'
   | 'environment'
@@ -121,6 +123,10 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
     title: 'Schedules',
     nav: { label: 'Schedules', group: 'operate', phone: 'more' },
   },
+  // P5-T27: patrols armed in natural language. The compile run being confirmed stays in the query (`?compile=<run>`),
+  // and an open patrol (its key) beside the list keeps it.
+  monitors: { pattern: '/monitors', title: 'Monitors', nav: { label: 'Monitors', group: 'operate', phone: 'more' } },
+  monitor: { pattern: '/monitors/:id', title: 'Patrol', master: 'monitors' },
   metrics: { pattern: '/metrics', title: 'Metrics', nav: { label: 'Metrics', group: 'operate', phone: 'more' } },
   // P5-T05: the chat workspace. The open conversation and thread live in the query (`?c=<id>&t=<thread>`), so a
   // phone shows one pane at a time and Back goes from the thread to the conversation to the list.
