@@ -61,6 +61,9 @@ export type HubCaller = {
   memberId: string
   machineId: string | null
   scope: HubScope
+  // A person's login secret the call acts as (calls.ts memberActionCaller): the tool's read of it is refused (DR459)
+  // unless that very row is `memberId`'s, checked in the same read that hands the value out.
+  actsAs?: string
 }
 
 async function tenantOf(db: Kysely<Database>, token: string | undefined): Promise<{ tenant: string; id: string }> {

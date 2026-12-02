@@ -11,6 +11,7 @@ import { grantSecret, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
+import { callTool, memberActionCaller } from '../hub/calls.ts'
 import { setProvider } from '../hub/settings.ts'
 import { mergePullRequest, pullRequestConflicts } from './merge.ts'
 
@@ -43,8 +44,11 @@ before(async () => {
     req.on('end', () => {
       seen.push({ method: req.method ?? '', url: req.url ?? '', authorization: req.headers.authorization ?? '', body })
       const files = /\/pulls\/(\d+)\/files/.exec(req.url ?? '')
-      res.writeHead(200, { 'content-type': 'application/json' })
-      if (req.method === 'PUT') res.end(JSON.stringify({ merged: true, sha: MERGED, message: 'merged' }))
+      // #13: what GitHub answers while the App holds only `contents: read`.
+      const noPermission = req.url?.includes('/pulls/13/merge') === true
+      res.writeHead(noPermission ? 403 : 200, { 'content-type': 'application/json' })
+      if (noPermission) res.end(JSON.stringify({ message: 'Resource not accessible by integration' }))
+      else if (req.method === 'PUT') res.end(JSON.stringify({ merged: true, sha: MERGED, message: 'merged' }))
       else
         res.end(JSON.stringify((FILES[Number(files?.[1])] ?? []).map((filename) => ({ filename, status: 'modified' }))))
     })
@@ -125,15 +129,13 @@ test('the login owner merges at the head they saw, with their own token, audited
     .selectFrom('hub_calls')
     .select(['tool', 'risk', 'outcome', 'member_id', 'run_id'])
     .where('tenant_id', '=', s.tenant.tenantId)
+    .orderBy('outcome')
     .execute()
+  // The other member's attempt is refused at the login read, and audited too.
+  const call = { tool: 'github_merge_pull_request', risk: 'publish-external', run_id: null }
   assert.deepEqual(audit, [
-    {
-      tool: 'github_merge_pull_request',
-      risk: 'publish-external',
-      outcome: 'ok',
-      member_id: s.human.actor.id,
-      run_id: null,
-    },
+    { ...call, outcome: 'ok', member_id: s.human.actor.id },
+    { ...call, outcome: 'refused', member_id: s.other.actor.id },
   ])
   // The host's delivery moves the row to merged (intake), not the click.
   const row = await t.admin.selectFrom('pull_requests').select('state').where('id', '=', id).executeTakeFirstOrThrow()
@@ -170,6 +172,39 @@ test("the owner check reads the login the tool would use: the project's first, a
     .execute()
   assert.equal(await codeOf(merge(s.human)), 'DR459')
   assert.equal(seen.length, 0)
+})
+
+test('a login stored by someone else after the merge was checked still refuses: the check is in the token read', async () => {
+  const s = await setup()
+  // The merge's caller is built (every check before the call passed), then another member logs in before the read.
+  const caller = memberActionCaller(s.human, 'github_merge_pull_request', {
+    projectId: (
+      await t.admin
+        .selectFrom('projects')
+        .select('id')
+        .where('tenant_id', '=', s.tenant.tenantId)
+        .executeTakeFirstOrThrow()
+    ).id,
+    taskId: null,
+    actsAs: 'github-user',
+  })
+  await setSecret(s.other, vault, { name: 'github-user', scope: tenantWide, value: 'other-login-token' })
+  seen.length = 0
+  const args = { repo: 'acme/app', number: 7, sha: HEAD, method: 'merge' }
+  assert.equal(await codeOf(callTool(t.db, vault, caller, 'github_merge_pull_request', args)), 'DR459')
+  assert.equal(seen.length, 0)
+})
+
+test('a merge GitHub refuses for the App permission says so plainly', async () => {
+  const s = await setup()
+  const id = await s.pull(13)
+  try {
+    await mergePullRequest(t.db, vault, s.human, 'alpha', id, { method: 'merge', sha: HEAD })
+    assert.fail('merged')
+  } catch (err) {
+    assert.ok(err instanceof DevRoundsError && err.code === 'DR506')
+    assert.match(err.message, /needs the DevRounds GitHub App to hold the contents: write permission/)
+  }
 })
 
 test('the conflict map names pull requests that change the same file and orders the merges; files are read once per head', async () => {

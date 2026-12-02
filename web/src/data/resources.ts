@@ -901,7 +901,12 @@ export function useMergeBox(pr: MergeFacts & { id: string }) {
     onMethod: (next: MergeMethodName) => pref.set(next),
     onMerge,
     pending,
-    error,
+    // The provider names the missing App permission in DR506's reason; DR506's generic hint (rotate the secret) would
+    // send the person after a token that is not wrong.
+    error:
+      error?.code === 'DR506' && error.message.includes('contents: write')
+        ? { code: error.code, message: error.message, hint: 'Merge on GitHub until that permission is decided.' }
+        : error,
     done: pr.state === 'open' ? done : null,
   }
 }

@@ -673,6 +673,10 @@ export type ProviderSecretInput = {
   projectId: string | null
   taskId: string | null
   memberId: string | null
+  // Set when the value acts as a person (a web merge): the row read must be this member's login (its rotator, else
+  // its creator), else DR459, missing row included. Owner and ciphertext come from one row read, so a login stored in
+  // between cannot swap the token after the check.
+  ownedBy?: string
 }
 
 /**
@@ -689,7 +693,7 @@ export async function resolveProviderSecret(
   input: ProviderSecretInput,
 ): Promise<Resolved> {
   const row = await liveSecrets(trx)
-    .select(SECRET_COLUMNS)
+    .select([...SECRET_COLUMNS, 'created_by', 'rotated_by'])
     .where('name', '=', input.name)
     .where('environment', '=', 'default')
     .where((eb) =>
@@ -699,6 +703,9 @@ export async function resolveProviderSecret(
     )
     .orderBy(sql`project_id is null`)
     .executeTakeFirst()
+  if (input.ownedBy !== undefined && (row?.rotated_by ?? row?.created_by) !== input.ownedBy) {
+    fail('DR459', { provider: input.provider })
+  }
   if (!row) fail('DR201', { kind: 'secret', key: input.name })
   if (!(await isGranted(trx, row.id, { kind: 'provider', provider: input.provider }))) {
     fail('DR403', { name: input.name, subject: `provider ${input.provider}` })
@@ -928,27 +935,6 @@ export async function storeManagedSecret(
       .execute()
   }
   return version
-}
-
-/**
- * The member whose login secret `name` holds (its rotator, else its creator: a refresh rotates it in that member's
- * name), or null when there is none. It reads the row resolveProviderSecret hands a hub tool called for `projectId`
- * (the project's own secret first, else the tenant-wide one), so what acts "as the person" checks the very token
- * that goes out.
- */
-export async function secretOwner(trx: Trx, name: string, projectId: string | null): Promise<string | null> {
-  const row = await liveSecrets(trx)
-    .select(['created_by', 'rotated_by'])
-    .where('name', '=', name)
-    .where('environment', '=', 'default')
-    .where((eb) =>
-      projectId === null
-        ? eb('project_id', 'is', null)
-        : eb.or([eb('project_id', '=', projectId), eb('project_id', 'is', null)]),
-    )
-    .orderBy(sql`project_id is null`)
-    .executeTakeFirst()
-  return row ? (row.rotated_by ?? row.created_by) : null
 }
 
 /**

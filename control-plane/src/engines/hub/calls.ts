@@ -85,12 +85,13 @@ export async function memberReadCaller(ctx: Ctx, project: string | undefined): P
 /**
  * The caller of one human action from the web that publishes through a provider (P5-T31: merging a pull request from
  * its merge box): its provider's family, read tools, and the one publish tool `toolName`. Human only (DR453). The
- * service that builds it owns the action's own checks; callTool audits it as a member's call with no run.
+ * service that builds it owns the action's own checks; callTool audits it as a member's call with no run. `actsAs`
+ * names the person's login secret the tool goes out with: its read is refused (DR459) unless it is this member's.
  */
 export function memberActionCaller(
   ctx: Ctx,
   toolName: string,
-  where: { projectId: string; taskId: string | null },
+  where: { projectId: string; taskId: string | null; actsAs: string },
 ): HubCaller {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: `call ${toolName} from the web` })
   return {
@@ -101,6 +102,7 @@ export function memberActionCaller(
     memberId: ctx.actor.id,
     machineId: null,
     scope: { families: [familyOf(toolName)], maxRisk: 'read', allowPublish: [toolName] },
+    actsAs: where.actsAs,
   }
 }
 
@@ -163,6 +165,7 @@ export async function callTool(
             projectId: caller.projectId,
             taskId: caller.taskId,
             memberId: caller.memberId,
+            ownedBy: caller.actsAs === name ? caller.memberId : undefined,
           }),
         )
         resolved.push(secret)

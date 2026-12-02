@@ -208,6 +208,14 @@ const merge = tool({
       headers: apiHeaders(await io.secret(USER_TOKEN_SECRET)),
       body: { sha: args.sha, merge_method: args.method },
     })
+    // GitHub's word for a user-to-server token whose App lacks the permission (merging needs `contents: write`, which
+    // APP_PERMISSIONS does not hold yet, app.ts): said plainly, as it is a decision to take, not a token to fix.
+    if (answer.status === 403 && /not accessible by integration/i.test(statusReason(answer.status, answer.body))) {
+      io.failure(
+        'GitHub refused (HTTP 403): merging needs the DevRounds GitHub App to hold the contents: write permission, ' +
+          'which is waiting on a decision',
+      )
+    }
     if (answer.status >= 400) io.failure(statusReason(answer.status, answer.body))
     const body = (answer.body ?? {}) as Json
     return { merged: body.merged === true, sha: typeof body.sha === 'string' ? body.sha : null }

@@ -3,7 +3,6 @@ import type { Database } from '../../db/schema.ts'
 import { DevRoundsError, fail } from '../../errors/error.ts'
 import { type Ctx, findProject, run, type Trx } from '../../planning/resolve.ts'
 import { isUuid } from '../../runs/view.ts'
-import { secretOwner } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { callTool, memberActionCaller, memberReadCaller } from '../hub/calls.ts'
 import { findHubTool, findUserLoginSource } from '../registry.ts'
@@ -44,8 +43,9 @@ async function openPullRequest(trx: Trx, projectKey: string, id: string) {
 
 /**
  * Merges pull request `id` of the project at head `sha` with `method`. DR453 for a non-human, DR459 when the code host
- * login the tool would use (the project's, else the tenant-wide one) is missing or another member's, DR334 when it is not open, is a draft, conflicts with its base or its head is not
- * `sha`; the hub's codes (DR315, DR201/DR403 for the login's secret, DR506 with the host's refusal) past that.
+ * login the tool reads (the project's, else the tenant-wide one) is missing or another member's, DR334 when it is not
+ * open, is a draft, conflicts with its base or its head is not `sha`; the hub's codes (DR315, DR403 for the login's
+ * grant, DR506 with the host's refusal) past that.
  */
 export async function mergePullRequest(
   db: Kysely<Database>,
@@ -56,7 +56,7 @@ export async function mergePullRequest(
   input: { method: MergeMethod; sha: string },
 ): Promise<MergeResult> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: 'merge a pull request' })
-  const { project, pr, tool, owner } = await run(ctx, async (trx) => {
+  const { project, pr, tool, login } = await run(ctx, async (trx) => {
     const { project, pr } = await openPullRequest(trx, projectKey, id)
     const refuse = (reason: string): never => fail('DR334', { pullRequest: `#${pr.number}`, reason })
     if (pr.state !== 'open') refuse(`it is ${pr.state}`)
@@ -68,11 +68,11 @@ export async function mergePullRequest(
     if (!findHubTool(tool)) refuse(`provider ${pr.provider} cannot merge`)
     const login = findUserLoginSource(pr.provider)
     if (!login) refuse(`provider ${pr.provider} has no user login to merge as`)
-    return { project, pr, tool, owner: await secretOwner(trx, (login as { token: string }).token, project.id) }
+    return { project, pr, tool, login: (login as { token: string }).token }
   })
-  // Fails closed: with no login (owner null) nothing shows the token would act as this person.
-  if (owner !== ctx.actor.id) fail('DR459', { provider: pr.provider })
-  const caller = memberActionCaller(ctx, tool, { projectId: project.id, taskId: pr.task_id })
+  // The owner check (DR459, a missing login included) happens in the tool's own read of the login, on the row whose
+  // value goes out, so a `vcs login` by someone else between here and the call cannot make the merge act as them.
+  const caller = memberActionCaller(ctx, tool, { projectId: project.id, taskId: pr.task_id, actsAs: login })
   const answer = (await callTool(db, vault, caller, tool, {
     repo: pr.repo,
     number: pr.number,
