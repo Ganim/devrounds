@@ -310,7 +310,9 @@ test('only a live hub run token opens the hub side of the drawer', async () => {
     })
   assert.equal(await refused(s.humanToken), 401)
   assert.equal(await refused('drh_not-a-token'), 401)
-  await t.admin.updateTable('runs').set({ state: 'finished' }).where('machine_id', 'is not', null).execute()
+  // Only this test's hub run: t.admin bypasses RLS, and the test files share one database, so an unscoped update
+  // finished the running runs of every other file in flight (F-0041, F-0042).
+  await t.admin.updateTable('runs').set({ state: 'finished' }).where('id', '=', s.hubRunId).execute()
   assert.equal(await refused(s.hubToken), 401)
 })
 
