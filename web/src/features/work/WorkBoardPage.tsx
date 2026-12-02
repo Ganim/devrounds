@@ -5,6 +5,7 @@ import {
   Badge,
   Banner,
   Button,
+  Checkbox,
   Dialog,
   EmptyState,
   Field,
@@ -20,6 +21,7 @@ import {
   Toolbar,
 } from '../../ui/index.ts'
 import { BoardTaskDialog } from './BoardTaskDialog.tsx'
+import { BulkActions } from './BulkActions.tsx'
 import { DispatchForm, StartForm } from './WorkForms.tsx'
 import {
   type CardFilter,
@@ -73,6 +75,15 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
   const triageInputs = triageDoc ? inputNamesOf(triageDoc) : null
   const [dispatching, setDispatching] = useState(false)
   const [starting, setStarting] = useState<string | null>(null)
+  // The cards picked for the bulk bar, by task key; a card filtered out stays picked but the bar acts on shown ones only.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (key: string, on: boolean) =>
+    setPicked((current) => {
+      const next = new Set(current)
+      if (on) next.add(key)
+      else next.delete(key)
+      return next
+    })
 
   // The board's URL with `changes` applied (null or '' removes the parameter): the open card and the filters are links.
   const hrefWith = (changes: Record<string, string | null>) => {
@@ -195,10 +206,19 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
                 href={hrefWith({ task: card.task.key })}
                 selected={card.task.key === selected}
                 onStart={() => setStarting(card.task.key)}
+                picked={picked.has(card.task.key)}
+                onPick={(on) => toggle(card.task.key, on)}
               />
             )}
           />
         )}
+        <BulkActions
+          cards={columns.flatMap((c) => c.items)}
+          picked={picked}
+          flow={flow}
+          inputs={inputs}
+          onClear={() => setPicked(new Set())}
+        />
       </Stack>
       {selected ? (
         <BoardTaskDialog
@@ -254,12 +274,16 @@ function CardView({
   href,
   selected,
   onStart,
+  picked,
+  onPick,
 }: {
   card: WorkCard
   triage: TriageSummaryJson | undefined
   href: string
   selected: boolean
   onStart: () => void
+  picked: boolean
+  onPick: (on: boolean) => void
 }) {
   const { task, run, pr, column, note } = card
   const tone = COLUMNS.find((c) => c.key === column)?.tone ?? 'neutral'
@@ -269,6 +293,7 @@ function CardView({
     <ListCard
       href={href}
       selected={selected}
+      grip={<Checkbox checked={picked} onChange={onPick} label={`Select ${task.key}`} />}
       wrap
       status={{ tone, live: run?.state === 'running', label: run ? `${run.flow} ${run.state}` : 'not started' }}
       title={

@@ -1,6 +1,21 @@
-import { useMemberPref, usePullRequest } from '../../data/resources.ts'
+import type { PullRequestJson } from '../../data/contract.ts'
+import { useMemberPref, useMergeBox, usePullRequest, usePullRequestConflicts } from '../../data/resources.ts'
+import { orderOf, overlapsOf } from '../../lib/merge.ts'
 import { taskTone } from '../../lib/tones.ts'
-import { Badge, EmptyState, Icon, KeyValues, Loading, Mono, Section, Stack, Text, Time } from '../../ui/index.ts'
+import {
+  Badge,
+  EmptyState,
+  Icon,
+  KeyValues,
+  Loading,
+  MergeBox,
+  Mono,
+  PullConflicts,
+  Section,
+  Stack,
+  Text,
+  Time,
+} from '../../ui/index.ts'
 import {
   ciFact,
   conflictFact,
@@ -21,8 +36,8 @@ const badge = (fact: Fact) => (
 )
 
 // One pull request beside the list (GET /pull-requests/:id): its checks, branch, labels, linked task and flow runs,
-// and the event that last changed it. Acting on a pull request happens on the code host or in a flow run; the one write
-// here is asking for review on chat (ReviewRequest, P5-T23).
+// and the event that last changed it, its conflicts with the other open ones, and the merge box. The writes here are
+// asking for review on chat (ReviewRequest, P5-T23) and merging (P5-T31, as the member whose login DevRounds holds).
 export function PullRequestPanel({ pullId }: { pullId: string }) {
   const read = usePullRequest(pullId)
   const readyLabel = useMemberPref<string>(READY_LABEL_PREF, '').value
@@ -184,6 +199,12 @@ export function PullRequestPanel({ pullId }: { pullId: string }) {
               },
             ]}
           />
+          {pr.state === 'open' ? (
+            <>
+              <ConflictsSection pr={pr} />
+              <MergeSection pr={pr} />
+            </>
+          ) : null}
           <ReviewRequest pr={pr} />
           <Section title="Flow runs" level={3} meta="This pull request's and its task's, newest first.">
             {pr.flowRuns.length === 0 ? (
@@ -217,5 +238,34 @@ export function PullRequestPanel({ pullId }: { pullId: string }) {
         </Stack>
       )}
     </Loading>
+  )
+}
+
+// The conflict map of the pull request's repository (GET /pull-request-conflicts?repo); each read of a pull request's
+// files is an audited call to the host, cached per head on the server.
+function ConflictsSection({ pr }: { pr: PullRequestJson }) {
+  const map = usePullRequestConflicts(pr.repo)
+  return (
+    <Section title="Conflicts" level={3} meta="With its base, and the open pull requests that change the same files.">
+      <Loading data={map.data} error={map.error}>
+        {map.data ? (
+          <PullConflicts
+            base={pr.mergeable}
+            overlaps={overlapsOf(map.data, pr.id)}
+            order={orderOf(map.data, pr.id)}
+            hrefOf={(id) => `#/pulls/${encodeURIComponent(id)}`}
+          />
+        ) : null}
+      </Loading>
+    </Section>
+  )
+}
+
+function MergeSection({ pr }: { pr: PullRequestJson }) {
+  const box = useMergeBox(pr)
+  return (
+    <Section title="Merge" level={3} meta={`Merges on ${pr.provider} as you, at the head shown here.`}>
+      <MergeBox {...box} />
+    </Section>
   )
 }

@@ -8,18 +8,28 @@ import { statusReason } from '../http-errors.ts'
 //
 // APP_PERMISSIONS and APP_EVENTS are the whole grant. app.test.ts pins them to the design's list, so widening one is a
 // reviewed change of the test too. Every installation token is minted for one repository and asks for exactly
-// APP_PERMISSIONS, so even an installation a person granted more (in GitHub's settings) yields a token with no more.
-// `actions: write` (CI reruns) is deliberately absent: it comes with P4-T17 as its own manifest change.
+// INSTALLATION_PERMISSIONS, so even an installation a person granted more (in GitHub's settings) yields a token with no
+// more. `actions: write` (CI reruns) is deliberately absent: it comes with P4-T17 as its own manifest change.
+//
+// `contents: write` (P5-T31) is there for one thing: GitHub merges a pull request only for a token with it. Only the
+// human's user-to-server token uses it (the merge tool, provider.ts), and that token is also bounded by what the human
+// may do on the repository; installation tokens keep `contents: read`, so no hub tool or reconciliation can push.
 
 export const APP_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = Object.freeze({
   metadata: 'read',
-  contents: 'read',
+  contents: 'write',
   pull_requests: 'write',
   // Labels and the ready label swap go through the issues API.
   issues: 'write',
   checks: 'read',
   statuses: 'read',
   actions: 'read',
+})
+
+/** What an installation token asks for: the App's grant without the merge's `contents: write`. */
+export const INSTALLATION_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = Object.freeze({
+  ...APP_PERMISSIONS,
+  contents: 'read',
 })
 
 export const APP_EVENTS: readonly string[] = Object.freeze([
@@ -105,7 +115,7 @@ const tokens = new Map<string, Cached>()
 
 /**
  * An installation token for `repo` (owner/name) from the App `config.app_id`: found through the repository's
- * installation, minted for that one repository with exactly APP_PERMISSIONS. A GitHub refusal is DR506 naming its
+ * installation, minted for that one repository with exactly INSTALLATION_PERMISSIONS. A GitHub refusal is DR506 naming its
  * status, e.g. 404 when the App is not installed on the repository, 422 when the installation lacks a permission.
  */
 export async function installationToken(io: HubIo, repo: string, now = Date.now()): Promise<string> {
@@ -124,7 +134,7 @@ export async function installationToken(io: HubIo, repo: string, now = Date.now(
     method: 'POST',
     url: `${base}/app/installations/${installation}/access_tokens`,
     headers: apiHeaders(jwt),
-    body: { repositories: [repo.split('/')[1]], permissions: { ...APP_PERMISSIONS } },
+    body: { repositories: [repo.split('/')[1]], permissions: { ...INSTALLATION_PERMISSIONS } },
   })
   if (minted.status >= 400) io.failure(`token for ${repo}: ${statusReason(minted.status, minted.body)}`)
   const { token, expires_at } = (minted.body ?? {}) as { token?: unknown; expires_at?: unknown }

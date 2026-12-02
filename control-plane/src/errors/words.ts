@@ -274,6 +274,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['project', 'count'],
   },
+  DR334: {
+    text: 'Pull request {pullRequest} cannot be merged from here: {reason}.',
+    hint: 'The merge box merges an open, non-draft pull request without a base conflict, at the head you saw. Reload it to see the new head, or resolve the conflict on the branch and push.',
+    httpStatus: 409,
+    keys: ['pullRequest', 'reason'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',
@@ -411,6 +417,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'A browser login is a vault secret of kind browser_login for one site origin. Open a page on that origin, or ask a human member to set (`devrounds secret set <name> --kind browser_login`) and grant the right one.',
     httpStatus: 403,
     keys: ['name', 'reason'],
+  },
+  DR459: {
+    text: 'The {provider} login DevRounds holds belongs to another member; merging would act as them.',
+    hint: "A merge goes out under the login's person, so only that member merges from the web. Ask them, or log in yourself with `devrounds vcs login` (it replaces their login for the whole tenant).",
+    httpStatus: 403,
+    keys: ['provider'],
   },
   DR501: {
     text: 'Internal error.',

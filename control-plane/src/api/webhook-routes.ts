@@ -3,6 +3,7 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { pollUserLogin, startUserLogin } from '../engines/credentials/service.ts'
+import { MERGE_METHODS, mergePullRequest, pullRequestConflicts } from '../engines/webhooks/merge.ts'
 import {
   appView,
   getPullRequest,
@@ -110,8 +111,12 @@ export const webhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; va
 }
 
 // One project's triggers and pull requests (P4 design §3.G). A trigger document is checked by putTrigger, so a problem
-// is DR101 with its path in the document rather than a schema error of the route.
-export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (app, { db }) => {
+// is DR101 with its path in the document rather than a schema error of the route. The conflict map and the merge go
+// through the code host's provider (engines/webhooks/merge.ts): both are a human member's.
+export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (
+  app,
+  { db, vault },
+) => {
   authenticateMembers(app, db)
 
   app.post(
@@ -151,4 +156,36 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
   app.get('/pull-requests/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, async (r) => ({
     pullRequest: await getPullRequest(memberCtx(db, r), r.params.key, r.params.id),
   }))
+
+  app.get(
+    '/pull-request-conflicts',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({ repo: Type.Optional(Key) }, { additionalProperties: false }),
+      },
+    },
+    (r) => pullRequestConflicts(db, vault, memberCtx(db, r), r.params.key, { repo: r.query.repo }),
+  )
+
+  app.post(
+    '/pull-requests/:id/merge',
+    {
+      schema: {
+        params: Type.Object({ key: Key, id: Key }),
+        headers: Headers,
+        body: Type.Object(
+          {
+            method: Type.Union(MERGE_METHODS.map((m) => Type.Literal(m))),
+            sha: Type.String({ pattern: '^[0-9a-f]{40}$' }),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (r, reply) =>
+      mutateIdempotent(db, r, reply, (ctx) =>
+        mergePullRequest(db, vault, ctx, r.params.key, r.params.id, { method: r.body.method, sha: r.body.sha }),
+      ),
+  )
 }

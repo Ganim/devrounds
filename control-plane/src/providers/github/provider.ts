@@ -1,8 +1,9 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { HUB_CONTRACT, type HubProvider, tool } from '../../engines/hub/contract.ts'
-import { DEFAULT_API_URL, PRIVATE_KEY_SECRET } from './app.ts'
+import { statusReason } from '../http-errors.ts'
+import { apiBase, apiHeaders, DEFAULT_API_URL, PRIVATE_KEY_SECRET } from './app.ts'
 import { rest, TOKEN_SECRET } from './rest.ts'
-import { CLIENT_SECRET, USER_REFRESH_SECRET } from './user-token.ts'
+import { CLIENT_SECRET, USER_REFRESH_SECRET, USER_TOKEN_SECRET } from './user-token.ts'
 import { WEBHOOK_SECRET } from './webhooks.ts'
 
 // GitHub's REST API as hub tools: reading pull requests and their checks, and the label swap of a PR round. The
@@ -10,7 +11,9 @@ import { WEBHOOK_SECRET } from './webhooks.ts'
 // gets an installation token for its repository with the App's permissions only (app.ts). Without an App it is vault
 // secret `github-token`, a fine-grained personal token. Both are granted to provider `github` and stay in the control
 // plane (rest.ts). Commenting on a PR is publish-external: other people read it, so a job type needs a human to list it
-// in hub.allow_publish. The same provider id is the webhook source (webhooks.ts), so its webhook secret is listed here.
+// in hub.allow_publish. Merging a pull request is publish-external too, and goes out as the human whose login the
+// tenant holds (user-token.ts), never as the App: the web's merge box (engines/webhooks/merge.ts) lets only that member
+// click it. The same provider id is the webhook source (webhooks.ts), so its webhook secret is listed here.
 
 // owner/name, the characters GitHub allows, so a value can never add a path segment.
 const Repo = Type.String({ pattern: '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$', description: 'owner/name' })
@@ -150,7 +153,68 @@ const comment = tool({
   },
 })
 
-const TOOLS = [getPull, listPulls, listChecks, addLabels, removeLabel, comment]
+// GitHub's page size cap; past MAX_FILE_PAGES pages the list says it was cut, so an overlap check knows it is partial.
+const FILES_PER_PAGE = 100
+const MAX_FILE_PAGES = 3
+
+const listFiles = tool({
+  name: 'github_list_pull_request_files',
+  risk: 'read',
+  description: 'The files a pull request changes (path, status and the old path of a rename), up to 300.',
+  input: PullArgs,
+  call: async (args, io) => {
+    const files: { path: string; status: string; previous: string | null }[] = []
+    let truncated = false
+    for (let page = 1; page <= MAX_FILE_PAGES; page++) {
+      const query = new URLSearchParams({ per_page: String(FILES_PER_PAGE), page: String(page) })
+      const path = `/repos/${args.repo}/pulls/${args.number}/files?${query}`
+      const body = (await rest(io, args.repo, { method: 'GET', path })) as Json[]
+      for (const file of body) {
+        files.push({
+          path: String(file.filename),
+          status: String(file.status),
+          previous: typeof file.previous_filename === 'string' ? file.previous_filename : null,
+        })
+      }
+      if (body.length < FILES_PER_PAGE) break
+      if (page === MAX_FILE_PAGES) truncated = true
+    }
+    return { files, truncated }
+  },
+})
+
+const merge = tool({
+  name: 'github_merge_pull_request',
+  risk: 'publish-external',
+  description:
+    'Merges a pull request at the given head commit, as the person whose GitHub login the tenant holds. GitHub refuses when the head moved, a required check or review is missing, or there is a conflict.',
+  input: Type.Object(
+    {
+      repo: Repo,
+      number: IssueNumber,
+      // The head the person saw: GitHub answers 409 when the branch moved since, so a newer commit is never merged
+      // unseen.
+      sha: Type.String({ pattern: '^[0-9a-f]{40}$' }),
+      method: Type.Union([Type.Literal('merge'), Type.Literal('squash'), Type.Literal('rebase')]),
+    },
+    { additionalProperties: false },
+  ),
+  call: async (args, io) => {
+    // The user-to-server token (user-token.ts), not rest()'s installation token: the merge is the human's, like the
+    // pull request /ship opened, where the App's own token would merge it as the bot.
+    const answer = await io.http({
+      method: 'PUT',
+      url: `${apiBase(io)}/repos/${args.repo}/pulls/${args.number}/merge`,
+      headers: apiHeaders(await io.secret(USER_TOKEN_SECRET)),
+      body: { sha: args.sha, merge_method: args.method },
+    })
+    if (answer.status >= 400) io.failure(statusReason(answer.status, answer.body))
+    const body = (answer.body ?? {}) as Json
+    return { merged: body.merged === true, sha: typeof body.sha === 'string' ? body.sha : null }
+  },
+})
+
+const TOOLS = [getPull, listPulls, listChecks, listFiles, addLabels, removeLabel, comment, merge]
 
 export const github: HubProvider = {
   manifest: {
@@ -158,7 +222,7 @@ export const github: HubProvider = {
     engine: 'vcs',
     version: '1.0.0',
     contract: HUB_CONTRACT,
-    capabilities: ['pull-requests', 'checks', 'labels', 'comments'],
+    capabilities: ['pull-requests', 'checks', 'labels', 'comments', 'merge'],
     secrets: [
       { name: TOKEN_SECRET },
       { name: PRIVATE_KEY_SECRET },
@@ -167,6 +231,9 @@ export const github: HubProvider = {
       // `vcs login` has neither, and is not short of them.
       { name: USER_REFRESH_SECRET, optional: true },
       { name: CLIENT_SECRET, optional: true },
+      // The login's token itself, read only by the merge tool: a human grants it to the provider
+      // (`devrounds secret grant github-user --provider github`) for the web to merge as them.
+      { name: USER_TOKEN_SECRET, optional: true },
     ],
     tools: TOOLS.map(({ name, risk }) => ({ name, risk })),
   },

@@ -12,7 +12,7 @@ import { withTenant } from '../../tenancy/scope.ts'
 import { ARTIFACT_BROWSER_TOOLS, BROWSER_TOOLS } from '../browser/contract.ts'
 import { findHubTool, listHubProviders } from '../registry.ts'
 import { ARTIFACT_PUBLISH_TOOL, ARTIFACT_TOOL } from '../storage/tool.ts'
-import type { HubIo, ProviderRequest, ToolView } from './contract.ts'
+import { familyOf, type HubIo, type ProviderRequest, type ToolView } from './contract.ts'
 import { type ArgDigest, argsDigest } from './digest.ts'
 import { httpFor } from './http.ts'
 import { providerSettings } from './settings.ts'
@@ -82,6 +82,28 @@ export async function memberReadCaller(ctx: Ctx, project: string | undefined): P
   }))
 }
 
+/**
+ * The caller of one human action from the web that publishes through a provider (P5-T31: merging a pull request from
+ * its merge box): its provider's family, read tools, and the one publish tool `toolName`. Human only (DR453). The
+ * service that builds it owns the action's own checks; callTool audits it as a member's call with no run.
+ */
+export function memberActionCaller(
+  ctx: Ctx,
+  toolName: string,
+  where: { projectId: string; taskId: string | null },
+): HubCaller {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: `call ${toolName} from the web` })
+  return {
+    tenantId: ctx.tenantId,
+    runId: null,
+    projectId: where.projectId,
+    taskId: where.taskId,
+    memberId: ctx.actor.id,
+    machineId: null,
+    scope: { families: [familyOf(toolName)], maxRisk: 'read', allowPublish: [toolName] },
+  }
+}
+
 function redactJson<T>(value: T, redact: Redactor): T {
   if (redact === NO_REDACTION) return value
   return JSON.parse(redact(JSON.stringify(value) ?? 'null')) as T
@@ -111,8 +133,11 @@ export async function callTool(
     if (!found) fail('DR201', { kind: 'hub tool', key: toolName })
     const { provider, tool } = found
     const id = provider.manifest.id
-    // A member's read from the web (no run): read tools only, whatever the scope says.
-    if (caller.runId === null && tool.risk !== 'read') fail('DR404', { tool: toolName, risk: tool.risk })
+    // A member's read from the web (no run): read tools only, unless a service built the scope for one human action
+    // and named that publish tool in it (memberActionCaller), so no route turns the web into a general write path.
+    if (caller.runId === null && tool.risk !== 'read' && !caller.scope.allowPublish.includes(toolName)) {
+      fail('DR404', { tool: toolName, risk: tool.risk })
+    }
     const refusal = toolRefusal(caller.scope, tool)
     if (refusal !== null) fail('DR455', { tool: toolName, reason: refusal })
     const wrong = Value.Errors(tool.input, args).First()

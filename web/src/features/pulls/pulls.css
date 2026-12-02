@@ -17,6 +17,14 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+/* The suggested merge order (P5-T31): numbered, each row wrapping its badges. */
+.pulls-order {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-6);
+  overflow-wrap: anywhere;
+}
 .pulls-wrap {
   overflow-wrap: anywhere;
 }

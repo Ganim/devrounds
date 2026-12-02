@@ -29,6 +29,7 @@ import type {
 } from '../../../control-plane/src/engines/messaging/service.ts'
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { ArtifactView } from '../../../control-plane/src/engines/storage/artifacts.ts'
+import type { ConflictMapView, MergeMethod, MergeResult } from '../../../control-plane/src/engines/webhooks/merge.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
@@ -155,6 +156,10 @@ export type HubReadJson = { result: unknown }
 // tenant's linked repositories (GET /api/vcs/repos) for the repository filter.
 export type PullRequestJson = Wire<PullRequestView>
 export type PullRequestListJson = { pullRequests: PullRequestJson[] }
+// The merge box and the conflict map (P5-T31, engines/webhooks/merge.ts): both a human member's.
+export type ConflictMapJson = ConflictMapView
+export type MergeResultJson = MergeResult
+export type MergeMethodJson = MergeMethod
 export type RepoJson = Wire<RepoView>
 // Terminal sessions (P4-T08 routes, P5-T16 page): the list, one session with its instructions and attaches, and the
 // terminal job types with the slash commands and models their runtime offers.
@@ -347,6 +352,8 @@ export const endpoints = {
   hubRead: tenant<HubReadJson>('POST', '/api/hub/reads'),
   pullRequests: get<PullRequestListJson>('/pull-requests'),
   pullRequest: get<{ pullRequest: PullRequestJson }>('/pull-requests/:id'),
+  pullRequestConflicts: get<ConflictMapJson>('/pull-request-conflicts'),
+  mergePullRequest: act<MergeResultJson>('/pull-requests/:id/merge'),
   repos: tenant<{ repos: RepoJson[] }>('GET', '/api/vcs/repos'),
   system: get<SystemJson>('/api/system', false),
   projects: get<ProjectListJson>('/api/projects', false),

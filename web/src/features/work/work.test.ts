@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FlowBoardRunJson, FlowDocumentJson, FlowRunJson, PullRequestJson, TaskView } from '../../data/contract.ts'
 import {
+  bulkTargets,
   filterCards,
   inputNamesOf,
   NO_ASSIGNEE,
@@ -137,6 +138,24 @@ test('the filters keep the cards of one repository and one assignee; a card with
   assert.deepEqual(keys('', 'ana'), ['T-0001', 'T-0003'])
   assert.deepEqual(keys('', NO_ASSIGNEE), ['T-0002'])
   assert.deepEqual(keys('acme/app', 'ana'), [])
+})
+
+test('the bulk bar starts only cards no run picked up, cancels running runs and dismisses parked ones', () => {
+  const tasks = ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005'].map((key) => task(key))
+  const runs = [
+    run('T-0002', { id: 'running' }),
+    run('T-0003', { id: 'parked', state: 'parked' }),
+    run('T-0004', { id: 'gone', state: 'cancelled' }),
+  ]
+  const cards = placeCards({ tasks, runs, pulls: [], flow: 'task-to-pr', ship: shipNodes(TO_PR) })
+  assert.deepEqual(bulkTargets(cards, new Set(['T-0001', 'T-0002', 'T-0003', 'T-0004'])), {
+    start: ['T-0001'],
+    cancel: ['running'],
+    dismiss: ['parked'],
+    other: 1,
+  })
+  // A card that is not picked is never touched.
+  assert.deepEqual(bulkTargets(cards, new Set(['T-0005'])), { start: ['T-0005'], cancel: [], dismiss: [], other: 0 })
 })
 
 const flowRun = (o: Partial<FlowRunJson>): FlowRunJson =>

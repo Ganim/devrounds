@@ -1,6 +1,7 @@
 import { type QueryKey, useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { formatBytes, shortId, when } from '../lib/format.ts'
+import { MERGE_METHOD_PREF, type MergeFacts, type MergeMethodName, mergeReadiness, methodOf } from '../lib/merge.ts'
 import {
   type ArtifactJson,
   type BaselineJson,
@@ -10,6 +11,8 @@ import {
   endpoints,
   type HubReadJson,
   type LogPageJson,
+  type MergeMethodJson,
+  type MergeResultJson,
   type PatrolDocumentJson,
   type PatrolVersionJson,
   type PatrolViewJson,
@@ -850,6 +853,58 @@ export function usePushActions() {
 
 /** A pull request's review requests on chat (newest first), and the write that asks for one for its current head. */
 export const useReviewRequest = (id: string) => useEndpoint('reviewRequest', { id })
+
+/**
+ * The open pull requests that conflict with their base or change the same files (P5-T31). The server reads a pull
+ * request's files from the host once per head, so a refetch on the `pull` topic costs a call only for a moved head.
+ */
+export const usePullRequestConflicts = (repo: string | null) =>
+  useEndpoint('pullRequestConflicts', {}, repo ? new URLSearchParams({ repo }) : undefined)
+
+/**
+ * Merges a pull request at the head the merge box showed (P5-T31). The row turns merged when the host's event arrives
+ * (`pull` topic), so nothing is written optimistically.
+ */
+export function useMergePullRequest(id: string) {
+  const action = useWrite<{ method: MergeMethodJson; sha: string }, MergeResultJson, never>({
+    send: (body) => write(urlOf(endpoints.mergePullRequest, { id }), { method: 'POST', action: 'pulls.merge', body }),
+    refresh: [queryKeyOf('pullRequest').slice(0, 2), queryKeyOf('pullRequests').slice(0, 2)],
+  })
+  return { merge: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * Everything ui/patterns/MergeBox needs for `pr`, shared by the pull request panel and the board's task modal (two
+ * features that may not import each other). The method last used is a member pref, so the box opens on it.
+ */
+export function useMergeBox(pr: MergeFacts & { id: string }) {
+  const { merge, pending, error } = useMergePullRequest(pr.id)
+  const pref = useMemberPref<string>(MERGE_METHOD_PREF, 'squash')
+  const method = methodOf(pref.value)
+  const [done, setDone] = useState<string | null>(null)
+  const onMerge = () => {
+    if (!pr.headSha) return
+    merge({ method, sha: pr.headSha }).then(
+      (result) =>
+        setDone(
+          result.merged
+            ? `Merged${result.sha ? ` as ${result.sha.slice(0, 12)}` : ''}. The pull request turns merged when the host's event arrives.`
+            : 'The host did not merge it.',
+        ),
+      // Shown by the box from `error`.
+      () => undefined,
+    )
+  }
+  return {
+    readiness: mergeReadiness(pr),
+    method,
+    onMethod: (next: MergeMethodName) => pref.set(next),
+    onMerge,
+    pending,
+    error,
+    done: pr.state === 'open' ? done : null,
+  }
+}
 
 export function useRequestReview(id: string) {
   const action = useWrite<{ conversation?: string }, ReviewRequestResultJson, never>({

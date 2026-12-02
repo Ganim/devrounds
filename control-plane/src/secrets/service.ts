@@ -931,6 +931,20 @@ export async function storeManagedSecret(
 }
 
 /**
+ * The human whose login tenant-wide secret `name` holds (its rotator, else its creator: a refresh rotates it in that
+ * member's name), or null when there is no such secret. What acts "as the person" checks it is that person.
+ */
+export async function secretOwner(trx: Trx, name: string): Promise<string | null> {
+  const row = await liveSecrets(trx)
+    .select(['created_by', 'rotated_by'])
+    .where('name', '=', name)
+    .where('environment', '=', 'default')
+    .where('project_id', 'is', null)
+    .executeTakeFirst()
+  return row ? (row.rotated_by ?? row.created_by) : null
+}
+
+/**
  * A provider-kept tenant-wide token that ends before the refresh horizon (engines/credentials/loop.ts), with the
  * version of the refresh token kept beside it.
  */

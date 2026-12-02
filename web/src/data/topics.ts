@@ -88,7 +88,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   ],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
   // (0047_notifications.ts) notifies as its pull request.
-  pull: ['pullRequests', 'pullRequest', 'reviewRequest', 'patrolMonitor', 'patrolReview'],
+  // The conflict map re-reads a pull request's files only when its head moved (engines/webhooks/merge.ts).
+  pull: ['pullRequests', 'pullRequest', 'pullRequestConflicts', 'reviewRequest', 'patrolMonitor', 'patrolReview'],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
   // A secret set or granted, or a provider set, can make voice input, messages or mail ready (speechStatus,

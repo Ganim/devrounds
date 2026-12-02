@@ -1,5 +1,6 @@
 import { getProject } from '../../data/prefs.ts'
-import { useMemberPref, usePullRequests, useRepos } from '../../data/resources.ts'
+import { useMemberPref, usePullRequestConflicts, usePullRequests, useRepos } from '../../data/resources.ts'
+import { overlapsOf } from '../../lib/merge.ts'
 import {
   Badge,
   EmptyState,
@@ -8,6 +9,7 @@ import {
   ListCard,
   Loading,
   Mono,
+  Section,
   Segmented,
   Select,
   Stack,
@@ -169,6 +171,65 @@ export function PullRequestsPage({ filters, selected }: { filters: URLSearchPara
           </Text>
         ) : null}
       </Loading>
+      {state === 'open' ? <ConflictMapSection repo={repo || null} kept={kept} /> : null}
     </Stack>
+  )
+}
+
+const sharedLabel = (files: number, number: number) =>
+  `shares ${files} ${files === 1 ? 'file' : 'files'} with #${number}`
+
+// The open pull requests that change the same files, and the order to merge them in per repository (cx-env "Conflitos
+// entre PRs"): conflicting with the base last, ready ones first, then the fewest overlaps (engines/webhooks/merge.ts).
+function ConflictMapSection({ repo, kept }: { repo: string | null; kept: string }) {
+  const map = usePullRequestConflicts(repo)
+  const data = map.data
+  const byId = new Map((data?.pullRequests ?? []).map((p) => [p.id, p]))
+  const repos = [...new Set((data?.order ?? []).map((id) => byId.get(id)?.repo ?? ''))].filter(Boolean)
+  return (
+    <Section
+      title="Conflicts between pull requests"
+      meta="Open pull requests that change the same files, and a merge order that lands the clean ones first."
+    >
+      <Loading data={data} error={map.error}>
+        {data && data.overlaps.length === 0 ? <Text muted>No two open pull requests change the same file.</Text> : null}
+        {data
+          ? repos.map((r) => (
+              <Section key={r} title={<Mono>{r}</Mono>} level={3}>
+                <ol className="pulls-order">
+                  {data.order
+                    .filter((id) => byId.get(id)?.repo === r)
+                    .map((id) => {
+                      const pr = byId.get(id)
+                      const overlaps = overlapsOf(data, id)
+                      return pr ? (
+                        <li key={id}>
+                          <a href={`#/pulls/${id}${kept}`}>
+                            <Mono muted>#{pr.number}</Mono> {pr.title ?? '(no title)'}
+                          </a>{' '}
+                          {pr.mergeable === false ? (
+                            <Badge tone="danger" dot>
+                              conflicts with its base
+                            </Badge>
+                          ) : null}{' '}
+                          {overlaps.map((o) => (
+                            <Badge key={o.id} tone="warn" title={[...o.files, o.more ? `+${o.more}` : ''].join(' ')}>
+                              {sharedLabel(o.files.length + o.more, o.number)}
+                            </Badge>
+                          ))}
+                        </li>
+                      ) : null
+                    })}
+                </ol>
+              </Section>
+            ))
+          : null}
+        {data && data.skipped.length > 0 ? (
+          <Text muted small>
+            Left out: {data.skipped.map((s) => `#${byId.get(s.id)?.number ?? s.id} (${s.reason})`).join(', ')}.
+          </Text>
+        ) : null}
+      </Loading>
+    </Section>
   )
 }

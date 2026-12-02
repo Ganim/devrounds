@@ -257,6 +257,26 @@ export function sessionsOf(run: FlowRunJson): { node: string; session: string }[
 }
 
 /** Whether `task` may start the delivery flow now, and why not: a live run of it already holds the task (DR314). */
+/**
+ * What the bulk bar (P5-T31, parity row 25) may do with the picked cards, each action only on the cards it fits: start
+ * the flow on the ones no run picked up yet (Triage), cancel the running runs, dismiss the parked ones. A picked card
+ * that fits none (done, a cancelled run) is counted, so the bar says why nothing happens to it.
+ */
+export function bulkTargets(
+  cards: WorkCard[],
+  picked: ReadonlySet<string>,
+): { start: string[]; cancel: string[]; dismiss: string[]; other: number } {
+  const targets = { start: [] as string[], cancel: [] as string[], dismiss: [] as string[], other: 0 }
+  for (const card of cards) {
+    if (!picked.has(card.task.key)) continue
+    if (card.column === 'triage' && card.run === null) targets.start.push(card.task.key)
+    else if (card.run?.state === 'running') targets.cancel.push(card.run.id)
+    else if (card.run?.state === 'parked') targets.dismiss.push(card.run.id)
+    else targets.other++
+  }
+  return targets
+}
+
 export function startAction(task: TaskView, runs: FlowRunSummaryJson[]): Action {
   if (ENDED_TASK.has(task.state)) return no(`${task.key} is ${task.state}.`)
   // Any live run of the task, its pull request flow's included: a second delivery while a round works the PR would

@@ -362,6 +362,14 @@ Project {project} already has {count} open visual baseline proposals, the most i
 
 Each target keeps one open proposal, and a project at most {count}. A human member approves or rejects them with `devrounds visual approve <baseline>` or `devrounds visual reject <baseline> --reason <text>` (`devrounds visual show` lists them); then run the check again.
 
+## DR334
+
+Pull request {pullRequest} cannot be merged from here: {reason}.
+
+### Fix
+
+The merge box merges an open, non-draft pull request without a base conflict, at the head you saw. Reload it to see the new head, or resolve the conflict on the branch and push.
+
 ## DR350
 
 Machine {machine} is not connected.
@@ -545,6 +553,14 @@ Browser login {name} cannot be used here: {reason}.
 ### Fix
 
 A browser login is a vault secret of kind browser_login for one site origin. Open a page on that origin, or ask a human member to set (`devrounds secret set <name> --kind browser_login`) and grant the right one.
+
+## DR459
+
+The {provider} login DevRounds holds belongs to another member; merging would act as them.
+
+### Fix
+
+A merge goes out under the login's person, so only that member merges from the web. Ask them, or log in yourself with `devrounds vcs login` (it replaces their login for the whole tenant).
 
 ## DR501
 

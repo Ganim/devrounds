@@ -5,12 +5,15 @@ import {
   useArtifacts,
   useFlow,
   useFlowRun,
+  useMergeBox,
+  usePullRequestConflicts,
   useRunLog,
   useSession,
   useTaskFlowRuns,
   useTriageItem,
 } from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
+import { orderOf, overlapsOf } from '../../lib/merge.ts'
 import { lastReportText, stateOf } from '../../lib/sessions.ts'
 import { runTone, taskTone } from '../../lib/tones.ts'
 import {
@@ -22,17 +25,21 @@ import {
   Dot,
   ErrorBox,
   Field,
+  Gantt,
   Icon,
   Input,
   KeyValues,
   Loading,
   LogView,
+  MergeBox,
   Mono,
+  PullConflicts,
   Select,
   SessionThread,
   Text,
   Textarea,
   Time,
+  useNow,
   useToast,
 } from '../../ui/index.ts'
 import { TriageColumns, TriageFacts } from './TriagePanel.tsx'
@@ -86,22 +93,24 @@ export function BoardTaskDialog({
   const triage = useTriageItem(taskKey)
   const runs = (read.data ?? []).filter((r) => flows.includes(r.flow))
   const shown = runs.find((r) => r.id === picked) ?? runs[0] ?? null
+  const now = useNow()
+  // Every try of the task on one time axis (cx-env tries Gantt, parity row 26): picking a bar shows that run below.
   const runPicker =
     runs.length > 1 ? (
-      <Field label="Run">
-        {({ id }) => (
-          <Select
-            id={id}
-            size="sm"
-            value={shown?.id ?? ''}
-            onChange={(e) => setPicked(e.target.value)}
-            options={runs.map((r) => ({
-              value: r.id,
-              label: `${r.flow} · ${r.state} · ${new Date(r.startedAt).toLocaleString()}`,
-            }))}
-          />
-        )}
-      </Field>
+      <Gantt
+        label={`Tries of ${taskKey}`}
+        now={now}
+        selected={shown?.id ?? null}
+        onSelect={setPicked}
+        rows={[...runs].reverse().map((r, i) => ({
+          key: r.id,
+          label: `Try ${i + 1}`,
+          sub: `${r.flow} · ${r.state}`,
+          span: { start: Date.parse(r.startedAt), end: r.endedAt ? Date.parse(r.endedAt) : null },
+          tone: flowRunTone(r.state),
+          title: `Try ${i + 1}: ${r.flow} ${r.state}, started ${new Date(r.startedAt).toLocaleString()}`,
+        }))}
+      />
     ) : null
   const start = task ? (
     <StartForm task={task.key} flow={flow} inputs={inputs} disabledWhy={startAction(task, runs).why} />
@@ -339,6 +348,27 @@ function PullRequestBox({ pr }: { pr: PullRequestJson | null }) {
           Open on {pr.provider} <Icon name="external-link" />
         </a>
       ) : null}
+      {pr.state === 'open' ? <OpenPullRequest pr={pr} /> : null}
+    </>
+  )
+}
+
+// An open pull request's conflicts and merge box in the modal (parity rows 26, 30), the same the pull request panel
+// shows, so the task is shipped without leaving the board.
+function OpenPullRequest({ pr }: { pr: PullRequestJson }) {
+  const map = usePullRequestConflicts(pr.repo).data
+  const box = useMergeBox(pr)
+  return (
+    <>
+      {map ? (
+        <PullConflicts
+          base={pr.mergeable}
+          overlaps={overlapsOf(map, pr.id)}
+          order={orderOf(map, pr.id)}
+          hrefOf={(id) => `#/pulls/${encodeURIComponent(id)}`}
+        />
+      ) : null}
+      <MergeBox {...box} />
     </>
   )
 }
@@ -403,6 +433,7 @@ function RunSteps({
 }) {
   const doc = useFlow(run.flow, run.version).data?.document ?? null
   const [logOf, setLogOf] = useState<string | null>(null)
+  const now = useNow()
   const latest = new Map<string, FlowNodeRunJson>()
   for (const n of run.nodes) latest.set(n.node, n)
   const path = doc ? plannedPath(doc) : [...latest.keys()]
@@ -467,16 +498,17 @@ function RunSteps({
         })}
       </ol>
       <h3 className="work-col__title">History</h3>
-      <KeyValues
-        label="Node runs"
-        items={run.nodes.map((n, i) => ({
+      {/* Every node run on the run's time axis (parity row 26): where the time went, a rerun or a revisit shows twice. */}
+      <Gantt
+        label={`Node runs of ${run.flow}`}
+        now={now}
+        rows={run.nodes.map((n, i) => ({
           key: `${i}`,
           label: `${n.node}${n.branch ? ` (${n.branch})` : ''}`,
-          value: (
-            <Text as="span" small>
-              <Dot tone={nodeTone(n)} /> {nodeMeta(n)}
-            </Text>
-          ),
+          sub: nodeMeta(n),
+          span: { start: Date.parse(n.startedAt), end: n.endedAt ? Date.parse(n.endedAt) : null },
+          tone: nodeTone(n),
+          title: `${n.node}: ${n.endedAt === null ? 'open' : (n.outcome ?? 'ended')}, started ${new Date(n.startedAt).toLocaleString()}`,
         }))}
       />
       {run.endedAt ? (

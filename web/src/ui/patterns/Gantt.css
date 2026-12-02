@@ -1,0 +1,91 @@
+.dr-gantt {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dr-gantt__axis,
+.dr-gantt__hit {
+  display: grid;
+  grid-template-columns: minmax(96px, 30%) 1fr;
+  gap: var(--space-4);
+  align-items: center;
+}
+.dr-gantt__ticks {
+  position: relative;
+  height: 16px;
+  border-bottom: var(--hair) solid var(--border);
+}
+.dr-gantt__tick {
+  position: absolute;
+  top: 0;
+  padding-left: var(--space-1);
+  border-left: var(--hair) solid var(--border-strong);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 14px;
+  white-space: nowrap;
+}
+.dr-gantt__hit {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: var(--hair) solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.dr-gantt__hit {
+  cursor: pointer;
+}
+button.dr-gantt__hit:hover {
+  background: var(--surface-2);
+}
+.dr-gantt__row.is-selected .dr-gantt__hit {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.dr-gantt__label {
+  display: grid;
+  min-width: 0;
+}
+.dr-gantt__name,
+.dr-gantt__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dr-gantt__name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.dr-gantt__sub {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.dr-gantt__track {
+  position: relative;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: var(--track);
+}
+.dr-gantt__bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-full);
+  background: var(--tone);
+}
+/* Still running: stripes of the same tone, so it reads as open in both themes. */
+.dr-gantt__bar.is-open {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--tone) 0 6px,
+    color-mix(in srgb, var(--tone) 45%, transparent) 6px 12px
+  );
+}

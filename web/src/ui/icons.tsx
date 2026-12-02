@@ -284,6 +284,14 @@ const ICONS = {
       <path d="M6 9v12" />
     </>
   ),
+  // The merge box (P5-T31).
+  'git-merge': (
+    <>
+      <circle cx="18" cy="18" r="3" />
+      <circle cx="6" cy="6" r="3" />
+      <path d="M6 21V9a9 9 0 0 0 9 9" />
+    </>
+  ),
   // The flow editor (P5-T03): the nav entry, rolling a flow back.
   workflow: (
     <>
