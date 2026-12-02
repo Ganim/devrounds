@@ -189,8 +189,9 @@ function RunUsage({ usage }: { usage: NonNullable<NonNullable<RunJson['agent']>[
   )
 }
 
-// Each step beside how long the same step took in the job type's other runs of the last week (p50 / p90, P5-T34):
-// a step far over its p90 is the slow one. A step no other run had shows no baseline.
+// Each step with how long the same step took in the job type's other runs of the last week (p50 / p90, P5-T34): a
+// step far over its p90 is the slow one. A step no other run had shows no baseline. The baseline sits under the step
+// name, so the drawer's narrow table keeps it in view.
 function RunSteps({ runId, steps }: { runId: string; steps: RunJson['steps'] }) {
   const baselines = useStepBaselines(runId).data
   const byName = new Map(baselines?.steps.map((b) => [b.name, b]) ?? [])
@@ -204,7 +205,6 @@ function RunSteps({ runId, steps }: { runId: string; steps: RunJson['steps'] }) 
             <th>Outcome</th>
             <th>Started</th>
             <th className="dr-num">Took</th>
-            <th className="dr-num">p50 / p90 ({baselines?.windowDays ?? 7} d)</th>
           </tr>
         </thead>
         <tbody>
@@ -213,7 +213,15 @@ function RunSteps({ runId, steps }: { runId: string; steps: RunJson['steps'] }) 
             return (
               <tr key={s.step}>
                 <td className="dr-num">{s.step}</td>
-                <td>{s.name}</td>
+                <td className="dr-nowrap">
+                  {s.name}
+                  {b ? (
+                    <Text as="div" small muted>
+                      p50 {formatDuration(b.p50Ms)} · p90 {formatDuration(b.p90Ms)} ({b.samples} in{' '}
+                      {baselines?.windowDays} d)
+                    </Text>
+                  ) : null}
+                </td>
                 <td>
                   <RunState state={s.outcome ?? 'running'} />
                 </td>
@@ -225,15 +233,6 @@ function RunSteps({ runId, steps }: { runId: string; steps: RunJson['steps'] }) 
                 <td className="dr-num">
                   {formatDuration(
                     s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : null,
-                  )}
-                </td>
-                <td className="dr-num dr-nowrap">
-                  {b ? (
-                    <Text as="span" muted>
-                      {formatDuration(b.p50Ms)} / {formatDuration(b.p90Ms)} · {b.samples} runs
-                    </Text>
-                  ) : (
-                    '—'
                   )}
                 </td>
               </tr>

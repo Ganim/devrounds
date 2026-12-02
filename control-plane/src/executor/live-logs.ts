@@ -1,14 +1,15 @@
 // Live output of running runs for the web's log tail (GET /runs/:id/logs/live, P5-T34). An executor sends a LogChunk
 // per poll of a run's output; the gateway hands it here and it goes to whoever watches that run, nowhere else. Nothing
 // is kept: a watcher sees what arrives while it watches, and the stored log segments stay the record (runs/log-store).
-// No database read per chunk: the watch route resolved the run in its tenant when it opened.
+// No database read per chunk: the watch route resolved the run in its tenant when it opened, and moves `machineId`
+// along when the run is placed.
 
 export type LogChunk = { run: string; stream: 'stdout' | 'stderr'; text: string }
 
-type Watcher = {
+export type Watcher = {
   tenantId: string
-  // The machine the run was placed on when the watch opened; null while it was queued, then any machine of the
-  // tenant may feed it (the run is placed on one of them).
+  // The machine the run is placed on. Null while it is not placed: then no machine may feed it, so another machine of
+  // the tenant can never write lines into a run it does not hold. The route sets it once the run is offered.
   machineId: string | null
   send: (chunk: LogChunk) => void
 }
@@ -31,14 +32,12 @@ export class LiveLogs {
   }
 
   /**
-   * A chunk an executor of machine `machineId` in tenant `tenantId` sent. It reaches only watchers of the same tenant,
-   * and of the same machine once the run had one, so a machine can never write into another tenant's run, or into a
-   * run another machine holds.
+   * A chunk an executor of machine `machineId` in tenant `tenantId` sent. It reaches only watchers of the same tenant
+   * whose run is placed on that same machine.
    */
   publish(tenantId: string, machineId: string, chunk: LogChunk): void {
     for (const watcher of this.#watchers.get(chunk.run) ?? []) {
-      if (watcher.tenantId !== tenantId) continue
-      if (watcher.machineId !== null && watcher.machineId !== machineId) continue
+      if (watcher.tenantId !== tenantId || watcher.machineId !== machineId) continue
       watcher.send(chunk)
     }
   }

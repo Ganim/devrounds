@@ -5,6 +5,7 @@ import type { Database } from '../db/schema.ts'
 import { JobInput } from '../engines/agent-runtime/contract.ts'
 import { fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
+import type { Watcher } from '../executor/live-logs.ts'
 import { EnvValues, JobArgs, readJobTypeFile } from '../job-types/file.ts'
 import { getJobType, listJobTypes, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
@@ -31,6 +32,8 @@ const JobTypeParams = Type.Object({ key: Key, jobType: Key })
 const RunParams = Type.Object({ key: Key, id: Key })
 // The agent output budget (cli/output.ts BODY_BUDGET): one page is one CLI screen.
 const LOG_PAGE_BYTES = 16384
+// A run in these states is held by its machine (runs_placed_machine_check), the only one that may feed its live log.
+const PLACED = ['offered', 'admitted', 'running']
 
 // Job types and runs of one project. A Stop goes out only after mutateIdempotent committed, and only when the
 // mutation ran: a replayed Idempotency-Key stops nothing again.
@@ -195,26 +198,33 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
     res.on('close', end)
     if (TERMINAL.includes(target.state)) return end()
 
-    stops.push(
-      sessions.logs.watch(runId, {
-        tenantId: ctx.tenantId,
-        machineId: target.machine_id,
-        send: (chunk) => {
-          // Values handed over after the Offer join the vault's remembered redactor, so it is asked again per chunk.
-          const redactLine = vault.remembered(runId) ?? redact
-          const lines = chunk.text.split('\n')
-          if (lines.at(-1) === '') lines.pop()
-          if (lines.length === 0) return
-          res.write(`data: ${JSON.stringify({ stream: chunk.stream, lines: lines.map(redactLine) })}\n\n`)
-        },
-      }),
-    )
-    // A change of the run is checked against the database; once it ended, nothing more comes.
+    // Only the machine holding the run (offered, admitted or running on it) feeds the watcher; until the run is placed
+    // no machine does, so another machine of the tenant cannot write into its tail.
+    const holder = (row: { state: string; machine_id: string | null }) =>
+      PLACED.includes(row.state) ? row.machine_id : null
+    const watcher: Watcher = {
+      tenantId: ctx.tenantId,
+      machineId: holder(target),
+      send: (chunk) => {
+        // Values handed over after the Offer join the vault's remembered redactor, so it is asked again per chunk.
+        const redactLine = vault.remembered(runId) ?? redact
+        const lines = chunk.text.split('\n')
+        if (lines.at(-1) === '') lines.pop()
+        if (lines.length === 0) return
+        res.write(`data: ${JSON.stringify({ stream: chunk.stream, lines: lines.map(redactLine) })}\n\n`)
+      },
+    }
+    stops.push(sessions.logs.watch(runId, watcher))
+    // A change of the run (placed, started, ended) is checked against the database: it moves the machine that may
+    // feed the watcher, and once the run ended nothing more comes.
     const changed = (id: string) => {
       if (id !== runId) return
-      run(ctx, (trx) => trx.selectFrom('runs').select('state').where('id', '=', runId).executeTakeFirst()).then(
+      run(ctx, (trx) =>
+        trx.selectFrom('runs').select(['state', 'machine_id']).where('id', '=', runId).executeTakeFirst(),
+      ).then(
         (row) => {
-          if (!row || TERMINAL.includes(row.state)) end()
+          if (!row || TERMINAL.includes(row.state)) return end()
+          watcher.machineId = holder(row)
         },
         () => end(),
       )
