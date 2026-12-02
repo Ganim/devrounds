@@ -368,6 +368,8 @@ function DiskCard({ machine }: { machine: SystemMachineJson }) {
       </div>
       {disk.volumes.map((v) => {
         const share = v.total_bytes > 0 ? (v.total_bytes - v.free_bytes) / v.total_bytes : 0
+        // The bar takes the verdict of the volume's health check, so the two never disagree.
+        const check = machine.health.checks.find((c) => c.key === `volume:${v.root}`)
         return (
           <div key={v.root} className="sys-volume">
             <span className="sys-volume__label">
@@ -376,7 +378,7 @@ function DiskCard({ machine }: { machine: SystemMachineJson }) {
                 {formatBytes(v.free_bytes)} free of {formatBytes(v.total_bytes)}
               </span>
             </span>
-            <ProgressBar label={`${v.root} in use`} value={share} tone={levelTone(share) ?? 'ok'} />
+            <ProgressBar label={`${v.root} in use`} value={share} tone={verdictTone(check?.verdict ?? 'ok')} />
           </div>
         )
       })}

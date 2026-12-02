@@ -85,7 +85,7 @@ export function machineHealth(input: HealthInput, now: Date): Health {
       checks.push({
         key: `volume:${v.root}`,
         verdict: share < FREE_BAD ? 'bad' : share < FREE_WARN ? 'warn' : 'ok',
-        detail: `${v.root} ${gib(v.free_bytes)} free of ${gib(v.total_bytes)} (${pct(share)})`,
+        detail: `${gib(v.free_bytes)} free of ${gib(v.total_bytes)} (${pct(share)})`,
       })
     }
     const age = Math.max(0, (now.getTime() - Date.parse(disk.scanned_at)) / 1000)
