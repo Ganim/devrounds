@@ -169,7 +169,10 @@ test('a job type without steps is compared on step run', async () => {
 
 test('a class seen 4 times on the day against 7 over the 7 days before is doubled, 1 time is not', async () => {
   const { ctx, ended, many } = await setup()
-  for (const day of BEFORE) await many(1, day, { state: 'failed', failureClass: 'check_red' })
+  for (const day of BEFORE) {
+    await many(1, day, { state: 'failed', failureClass: 'check_red' })
+    await many(1, day, {})
+  }
   await many(4, DAY, { state: 'failed', failureClass: 'check_red' })
   await ended({ jobType: 'lint', finishedAt: `${DAY}T13:00:00Z`, state: 'failed', failureClass: 'infra' })
   // Out of the 7 days before: never part of the mean.
@@ -182,7 +185,23 @@ test('a class seen 4 times on the day against 7 over the 7 days before is double
     [['class_doubled', 'improvement:class:check:check_red']],
   )
   assert.match(report.findings[0].evidence, /4 on 2026-11-10 against a daily mean of 1\.0 \(7 over the 7 days before\)/)
+  assert.match(report.findings[0].evidence, /100 % of 4 runs against 50 % of 14$/)
   assert.equal(report.unclassifiedShare, 0)
+})
+
+test('a class whose count grew with the runs, at the same share, is not doubled', async () => {
+  const { ctx, many } = await setup()
+  // 1 in 8 runs failed each day before, and 1 in 8 on a day with 6 times the runs.
+  for (const day of BEFORE) {
+    await many(1, day, { state: 'failed', failureClass: 'check_red' })
+    await many(7, day, {})
+  }
+  await many(6, DAY, { state: 'failed', failureClass: 'check_red' })
+  await many(42, DAY, {})
+
+  const report = await improvementReport(ctx, projectKey, DAY)
+
+  assert.deepEqual(report.findings, [])
 })
 
 test('1 unclassified of 10 failed is a finding, 0 is none', async () => {

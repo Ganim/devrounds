@@ -23,6 +23,12 @@ env:
 env_set:
   pnpm_config_verify_deps_before_run: "false"
 timeout_s: 900
+# Red tests caused by the checkout's state, not its code (F-0037): the test database keeps a migration history from
+# before a rebase renumbered the migrations, or was dropped while the tests ran, or node_modules lacks a package the
+# lockfile names. A bare package name only, so a wrong relative import stays check_red.
 classify:
+  - class: environment
+    exit_codes: [1]
+    log_pattern: 'corrupted migrations: |database "devrounds_test[a-z0-9_]*" does not exist|Cannot find module ''(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^'']*)?'''
   - class: check_red
     exit_codes: [1]

@@ -11,7 +11,10 @@ export const BASELINE_DAYS = 7
 export const STEP_GROWTH_SHARE = 0.2
 export const STEP_GROWTH_MS = 10_000
 export const STEP_MIN_SAMPLES = 3
-// A failure class doubled when its count on the day is at least 2 and at least twice its daily mean of the days before.
+// A failure class doubled when its count on the day is at least 2 and at least twice its daily mean of the days before,
+// and its share of the job type's runs at least twice the share of the days before (when it ran before). The count
+// alone flagged volume: on 2026-12-01 the gates ran 81 times against 13 to 39 a day, lint failed 12 % of its runs as
+// in the week before, and devrounds-lint check_red still read as doubled (F-0036).
 export const CLASS_MIN = 2
 export const CLASS_FACTOR = 2
 // Retries the same way, from at least 3 on the day.
@@ -56,6 +59,7 @@ type StepRow = {
   base_runs: string
 }
 type CountRow = { job_type: string; failure_class: FailureClass | null; day_n: string; base_n: string }
+type RunsRow = { job_type: string; day_n: string; base_n: string }
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -144,10 +148,22 @@ export async function improvementReportIn(
     from ended where cause = 'retry'
     group by job_type
     order by job_type, failure_class`.execute(trx)
-  return build(theDay, tz, steps.rows, counts.rows)
+  const runs = await sql<RunsRow>`
+    with ${ended}
+    select job_type, count(*) filter (where on_day) as day_n, count(*) filter (where not on_day) as base_n
+    from ended
+    group by job_type`.execute(trx)
+  return build(theDay, tz, steps.rows, counts.rows, runs.rows)
 }
 
-function build(day: string, timeZone: string, steps: StepRow[], counts: CountRow[]): ImprovementReport {
+function build(
+  day: string,
+  timeZone: string,
+  steps: StepRow[],
+  counts: CountRow[],
+  runs: RunsRow[],
+): ImprovementReport {
+  const runsOf = new Map(runs.map((r) => [r.job_type, { day: Number(r.day_n), base: Number(r.base_n) }]))
   const findings: Finding[] = []
   for (const s of steps) {
     const [dayRuns, baseRuns] = [Number(s.day_runs), Number(s.base_runs)]
@@ -189,14 +205,19 @@ function build(day: string, timeZone: string, steps: StepRow[], counts: CountRow
     failed += n
     if (c.failure_class === 'unclassified') unclassified += n
     // Unclassified failures are the unclassified_share finding: one cause, one task.
-    if (c.failure_class !== 'unclassified' && doubled(n, base, CLASS_MIN, CLASS_FACTOR)) {
-      findings.push({
-        sourceKey: `improvement:class:${c.job_type}:${c.failure_class}`,
-        kind: 'class_doubled',
-        title: `${c.job_type} fails more often with class ${c.failure_class}`,
-        evidence: `${c.failure_class} failures: ${evidence(n, base)}`,
-      })
-    }
+    if (c.failure_class === 'unclassified' || !doubled(n, base, CLASS_MIN, CLASS_FACTOR)) continue
+    // A class row has at least one ended run on its side of the window, so day > 0 here.
+    const ran = runsOf.get(c.job_type) ?? { day: n, base: 0 }
+    const [dayShare, baseShare] = [n / ran.day, ran.base === 0 ? 0 : base / ran.base]
+    if (ran.base > 0 && dayShare < CLASS_FACTOR * baseShare) continue
+    findings.push({
+      sourceKey: `improvement:class:${c.job_type}:${c.failure_class}`,
+      kind: 'class_doubled',
+      title: `${c.job_type} fails more often with class ${c.failure_class}`,
+      evidence:
+        `${c.failure_class} failures: ${evidence(n, base)}; ${percent(dayShare)} of ${ran.day} runs against ` +
+        `${percent(baseShare)} of ${ran.base}`,
+    })
   }
   const unclassifiedShare = failed === 0 ? null : unclassified / failed
   if (unclassifiedShare !== null && unclassifiedShare > UNCLASSIFIED_SHARE) {
