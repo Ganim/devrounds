@@ -2,7 +2,10 @@ import { type Static, Type } from '@sinclair/typebox'
 import { sql } from 'kysely'
 import { fail } from '../errors/error.ts'
 import { findJobType } from '../job-types/service.ts'
+import { settledRuns, settleJob } from '../jobs/outcome.ts'
+import { recordOpsEvent } from '../planning/ops-event.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { nextRunState } from '../runs/states.ts'
 import { validate } from '../validate.ts'
 
 export const DEFAULT_QUEUE = 'default'
@@ -39,6 +42,8 @@ export type QueueView = {
   priority: number
   concurrency: number | null
   machineConcurrency: number | null
+  // Paused: no run of it is placed; queued runs wait and runs in flight finish (setQueuePaused).
+  paused: boolean
   // Empty: every job type of the project.
   jobTypes: string[]
   // Runs queued in it.
@@ -130,6 +135,98 @@ export function listQueues(ctx: TenantCtx, projectKey: string): Promise<QueueVie
   return run(ctx, async (trx) => queueViews(trx, (await findProject(trx, projectKey)).id))
 }
 
+// An existing queue, locked; unlike ensureQueue it never creates one, so pausing or draining a typo is DR201.
+async function lockQueue(trx: Trx, projectId: string, key: string): Promise<QueueRow & { paused: boolean }> {
+  return (
+    (await trx
+      .selectFrom('queues')
+      .select(['id', 'key', 'priority', 'concurrency', 'machine_concurrency', 'paused'])
+      .where('project_id', '=', projectId)
+      .where('key', '=', key)
+      .forNoKeyUpdate()
+      .executeTakeFirst()) ?? fail('DR201', { kind: 'queue', key })
+  )
+}
+
+/**
+ * Pauses or resumes queue `key`. While paused no run of it is placed (claim_run and the model batch tick, 0057):
+ * queued runs keep waiting and runs in flight finish. Any member may, as with `queue set`: it shapes placement and
+ * loses no work. Each change is recorded in the project history; setting the state it already has records nothing.
+ */
+export function setQueuePaused(ctx: Ctx, projectKey: string, key: string, paused: boolean): Promise<QueueView> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const queue = await lockQueue(trx, project.id, key)
+    if (queue.paused !== paused) {
+      await trx.updateTable('queues').set({ paused }).where('id', '=', queue.id).execute()
+      await recordOpsEvent(trx, ctx, {
+        projectId: project.id,
+        kind: paused ? 'queue_pause' : 'queue_resume',
+        data: { queue: key },
+      })
+    }
+    const [view] = await queueViews(trx, project.id, key)
+    return view
+  })
+}
+
+export const DRAINED_STOP_SUMMARY = 'stopped while queued; the queue was drained'
+
+/**
+ * Stops every queued run of queue `key`, class cancelled, as `run stop` stops one queued run: no machine has it, so it
+ * ends here and its job is settled (a job that depended on it is skipped). Runs offered, admitted or running are left
+ * to finish, and the queue's paused state does not change: drain and pause are separate actions. A run another
+ * transaction holds (a claim offering it right now) is skipped, as the claim wins it. `changed` lists every run the
+ * drain changed, for the caller to wake their waiters after the commit. Any member may, as with `run stop`.
+ */
+export function drainQueue(
+  ctx: Ctx,
+  projectKey: string,
+  key: string,
+): Promise<{ queue: QueueView; stopped: string[]; changed: string[] }> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const queue = await lockQueue(trx, project.id, key)
+    const queued = await trx
+      .selectFrom('runs as r')
+      .innerJoin('jobs as j', 'j.id', 'r.job_id')
+      .select('r.id')
+      .where('j.queue_id', '=', queue.id)
+      .where('r.state', '=', 'queued')
+      .orderBy('r.queued_at')
+      .orderBy('r.id')
+      .forNoKeyUpdate('r')
+      .skipLocked()
+      .execute()
+    const stopped: string[] = []
+    const changed: string[] = []
+    for (const { id } of queued) {
+      // Still queued: stopping an earlier run of this drain may have skipped this one's job already.
+      const ended = await trx
+        .updateTable('runs')
+        .set({
+          state: nextRunState('queued', 'stop', id).state,
+          finished_at: sql<Date>`now()`,
+          failure_class: 'cancelled',
+          failure_summary: DRAINED_STOP_SUMMARY,
+        })
+        .where('id', '=', id)
+        .where('state', '=', 'queued')
+        .executeTakeFirst()
+      if (ended.numUpdatedRows === 0n) continue
+      stopped.push(id)
+      changed.push(id, ...settledRuns(await settleJob(trx, ctx.tenantId, id)))
+    }
+    await recordOpsEvent(trx, ctx, {
+      projectId: project.id,
+      kind: 'queue_drain',
+      data: { queue: key, stopped: stopped.length },
+    })
+    const [view] = await queueViews(trx, project.id, key)
+    return { queue: view, stopped, changed: [...new Set(changed)] }
+  })
+}
+
 async function queueViews(trx: Trx, projectId: string, onlyKey?: string): Promise<QueueView[]> {
   // Runs of the project not ended yet, by queue; ended runs never count, so the join stays small.
   const { rows } = await sql<{
@@ -138,11 +235,12 @@ async function queueViews(trx: Trx, projectId: string, onlyKey?: string): Promis
     priority: number
     concurrency: number | null
     machine_concurrency: number | null
+    paused: boolean
     depth: string
     in_flight: string
     oldest_queued_at: Date | null
   }>`
-    select q.id, q.key, q.priority, q.concurrency, q.machine_concurrency,
+    select q.id, q.key, q.priority, q.concurrency, q.machine_concurrency, q.paused,
       count(*) filter (where a.state = 'queued') as depth,
       count(*) filter (where a.state in ('offered', 'admitted', 'running')) as in_flight,
       min(greatest(a.queued_at, a.not_before)) filter (where a.state = 'queued' and a.not_before <= now())
@@ -173,6 +271,7 @@ async function queueViews(trx: Trx, projectId: string, onlyKey?: string): Promis
     priority: row.priority,
     concurrency: row.concurrency,
     machineConcurrency: row.machine_concurrency,
+    paused: row.paused,
     jobTypes: jobTypes.filter((jt) => jt.queue_id === row.id).map((jt) => jt.key),
     depth: Number(row.depth),
     inFlight: Number(row.in_flight),

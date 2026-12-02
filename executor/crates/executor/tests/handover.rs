@@ -111,6 +111,7 @@ async fn executor(home: &Path) -> Executor {
             ..run_log_options()
         },
         telemetry: None,
+        live: None,
     });
     Executor {
         store,

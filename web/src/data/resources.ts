@@ -9,9 +9,12 @@ import {
   type ChatMessageJson,
   type ConventionsDecidedJson,
   type ConversationPageJson,
+  type DrainedQueueJson,
   type Endpoint,
   endpoints,
+  type FiredScheduleJson,
   type HubReadJson,
+  type LiveLogJson,
   type LogPageJson,
   type MergeMethodJson,
   type MergeResultJson,
@@ -40,6 +43,7 @@ import {
 } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
 import { onRunLog, useLiveConnected } from './live.ts'
+import { appendLive, settleLive } from './live-log.ts'
 import { getProject } from './prefs.ts'
 import { queryClient, queryKeyOf } from './query.tsx'
 
@@ -143,21 +147,54 @@ export const useFlowCatalog = () => useEndpoint('flowCatalog')
 export const useTriageBoard = () => useEndpoint('triageBoard')
 export const useTriageItem = (task: string) => useEndpoint('triageItem', { task })
 
-// Ops actions (P5-T13). Each runs the route the CLI runs (`run stop`, `queue set`, `schedule set`; retry has no CLI
-// verb yet) and refetches what it changed once it settles; the live stream would too, this only makes it immediate.
+// Ops actions (P5-T13, P5-T34). Each runs the route the CLI runs (`run stop|prioritize`, `queue set|pause|resume|drain`,
+// `schedule set|fire`; retry has no CLI verb yet) and refetches what it changed once it settles; the live stream would
+// too, this only makes it immediate.
 const projectKeyOf = (name: keyof Endpoints) => queryKeyOf(name).slice(0, 2)
 
-/** Stop a live run or retry an ended one (a new attempt of the same job). */
+const RUN_VERBS = { stop: endpoints.stopRun, retry: endpoints.retryRun, prioritize: endpoints.prioritizeRun }
+
+/** Stop a live run, retry an ended one (a new attempt of the same job) or put a queued one first in its queue. */
 export function useRunAction() {
-  const action = useWrite<{ id: string; verb: 'stop' | 'retry' }, RunJson, never>({
+  const action = useWrite<{ id: string; verb: keyof typeof RUN_VERBS }, RunJson, never>({
     send: ({ id, verb }) =>
-      write<RunJson>(urlOf(verb === 'stop' ? endpoints.stopRun : endpoints.retryRun, { id }), {
+      write<RunJson>(urlOf(RUN_VERBS[verb], { id }), {
         method: 'POST',
         action: `run.${verb}`,
       }),
     refresh: [projectKeyOf('run'), projectKeyOf('runs'), projectKeyOf('jobs')],
   })
   return { run: action.write, pending: action.pending, error: action.error }
+}
+
+export const useStepBaselines = (id: string) => useEndpoint('stepBaselines', { id })
+
+const QUEUE_VERBS = { pause: endpoints.pauseQueue, resume: endpoints.resumeQueue, drain: endpoints.drainQueue }
+
+/** Pause, resume or drain a queue; a drain answers the runs it stopped. */
+export function useQueueAction() {
+  const action = useWrite<{ key: string; verb: keyof typeof QUEUE_VERBS }, QueueJson | DrainedQueueJson, never>({
+    send: ({ key, verb }) =>
+      write<QueueJson | DrainedQueueJson>(urlOf(QUEUE_VERBS[verb], { queue: key }), {
+        method: 'POST',
+        action: `queue.${verb}`,
+      }),
+    refresh: [projectKeyOf('queues'), projectKeyOf('runs'), projectKeyOf('jobs')],
+  })
+  return { run: action.write, pending: action.pending, error: action.error }
+}
+
+/** Fire a schedule once now, as the member; its clock stays. */
+export function useFireSchedule() {
+  const action = useWrite<string, FiredScheduleJson, never>({
+    send: (key) =>
+      write<FiredScheduleJson>(urlOf(endpoints.fireSchedule, { schedule: key }), {
+        method: 'POST',
+        action: 'schedule.fire',
+      }),
+    refresh: [projectKeyOf('schedules'), projectKeyOf('runs'), projectKeyOf('jobs')],
+  })
+  return { fire: action.write, pending: action.pending, error: action.error }
 }
 
 /** Change a queue's priority and caps, as `devrounds queue set` does; omitted fields keep their value. */
@@ -1140,6 +1177,8 @@ export function useRunLog(runId: string, ended: boolean) {
   const [next, setNext] = useState<number | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [loading, setLoading] = useState(true)
+  // Live lines not in a stored segment yet (below).
+  const [pending, setPending] = useState<string[]>([])
   // A new object per ask, so asking again from the same seq (a running run with nothing new yet) fetches again.
   const [ask, setAsk] = useState<{ cursor: number | null }>({ cursor: null })
 
@@ -1152,6 +1191,14 @@ export function useRunLog(runId: string, ended: boolean) {
       (page) => {
         if (!live) return
         setLines((shown) => (cursor === null ? page.lines : [...shown, ...page.lines]))
+        if (cursor !== null) {
+          setPending((lines) =>
+            settleLive(
+              lines,
+              page.lines.map((line) => line.text),
+            ),
+          )
+        }
         setNext(page.nextCursor)
         setError(null)
         setLoading(false)
@@ -1188,8 +1235,24 @@ export function useRunLog(runId: string, ended: boolean) {
   tail.current = !ended && next === null && !loading && cursor !== null ? () => setAsk({ cursor }) : null
   useEffect(() => onRunLog(runId, () => tail.current?.()), [runId])
 
+  // Line-level push (P5-T34): while the run runs, its lines as the executor reads them, ahead of the stored segments
+  // (data/live-log.ts drops each once stored). A stream that fails is left closed: the stored tail above goes on.
+  useEffect(() => {
+    setPending([])
+    if (ended) return
+    const source = new EventSource(urlOf(endpoints.runLogLive, { id: runId }))
+    source.onmessage = (event) => {
+      const chunk = JSON.parse(event.data) as LiveLogJson
+      setPending((lines) => appendLive(lines, chunk.lines))
+    }
+    source.onerror = () => source.close()
+    return () => source.close()
+  }, [runId, ended])
+
   return {
     lines,
+    // Shown after `lines` only once every stored line is: a reader paging through sees no gap.
+    live: next === null && !ended ? pending : [],
     error,
     loading,
     more: cursor === null ? null : () => setAsk({ cursor }),

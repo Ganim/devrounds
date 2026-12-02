@@ -1,4 +1,5 @@
-import { useSchedules, useScheduleToggle } from '../../data/resources.ts'
+import type { ApiError } from '../../data/http.ts'
+import { useFireSchedule, useSchedules, useScheduleToggle } from '../../data/resources.ts'
 import { shortId, when } from '../../lib/format.ts'
 import { timingText } from '../../lib/ops.ts'
 import { runTone } from '../../lib/tones.ts'
@@ -6,10 +7,12 @@ import { Badge, Button, EmptyState, ErrorBox, ListCard, Loading, Mono, Stack, Te
 
 // Recurring jobs (GET /schedules), with pause and resume. Pausing keeps the definition; resuming restarts its clock
 // from now (scheduler/schedules.ts putSchedule), so a paused schedule never fires a backlog. Creating and editing one
-// stays with `devrounds schedule set`, which takes the whole definition.
+// stays with `devrounds schedule set`, which takes the whole definition. Fire now (`schedule fire`, P5-T34) makes what
+// the schedule makes once, as the member, paused or not, and leaves its clock alone.
 export function SchedulesPage() {
   const schedules = useSchedules()
   const action = useScheduleToggle()
+  const fire = useFireSchedule()
   const toast = useToast()
   const rows = schedules.data ?? []
   return (
@@ -54,21 +57,47 @@ export function SchedulesPage() {
                   trailing={
                     // A patrol's schedule changes only by arming or disarming the patrol (the API refuses a put).
                     s.key.startsWith('patrol:') ? undefined : (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        icon={s.enabled ? 'pause' : 'play'}
-                        disabled={action.pending}
-                        onClick={() =>
-                          action.toggle(s).then(
-                            (saved) =>
-                              toast({ text: `${saved.key} ${saved.enabled ? 'resumed' : 'paused'}.`, tone: 'ok' }),
-                            () => {},
-                          )
-                        }
-                      >
-                        {s.enabled ? 'Pause' : 'Resume'}
-                      </Button>
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="forward"
+                          disabled={fire.pending}
+                          onClick={() =>
+                            fire.fire(s.key).then(
+                              (fired) =>
+                                toast({
+                                  text: fired.job
+                                    ? `${s.key} fired: run ${shortId(fired.job.runId)} queued.`
+                                    : `${s.key} fired: flow run ${shortId(fired.flowRun ?? '')} started.`,
+                                  tone: 'ok',
+                                }),
+                              (err: ApiError) =>
+                                toast({
+                                  text: `${err.code} ${err.message}${err.hint ? ` ${err.hint}` : ''}`,
+                                  tone: 'danger',
+                                }),
+                            )
+                          }
+                        >
+                          Fire now
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={s.enabled ? 'pause' : 'play'}
+                          disabled={action.pending}
+                          onClick={() =>
+                            action.toggle(s).then(
+                              (saved) =>
+                                toast({ text: `${saved.key} ${saved.enabled ? 'resumed' : 'paused'}.`, tone: 'ok' }),
+                              () => {},
+                            )
+                          }
+                        >
+                          {s.enabled ? 'Pause' : 'Resume'}
+                        </Button>
+                      </>
                     )
                   }
                 />

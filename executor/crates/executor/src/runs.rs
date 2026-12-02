@@ -19,7 +19,8 @@ use devrounds_core::{
 };
 use devrounds_logs::LogOptions;
 use devrounds_protocol::{
-    EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, RunJob, SecretEnv, ServerMessage,
+    ClientMessage, EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, RunJob, SecretEnv,
+    ServerMessage,
 };
 use devrounds_runner_windows::{ExitReport, UnitHandles, WindowsRunner, WindowsUnit};
 use devrounds_store::{HandedRun, RunIdentity, Store, StoredRun};
@@ -32,7 +33,7 @@ use crate::{
     environment,
     isolation::{Isolation, NoneIsolation, PrepareError},
     orphans::{OrphanDeps, follow_orphan},
-    output::{LogCursor, OutputTail},
+    output::{LineSinks, LogCursor, OutputTail},
     redact::Redactor,
     stall::{STALL_EVERY, StallWatch},
     telemetry::{RunTimes, RunTrace, Telemetry},
@@ -59,6 +60,10 @@ pub struct RunLoopDeps {
     pub log_options: SegmentOptions,
     /// Exports each run's spans; `None` (off) unless `otlp_endpoint` is set.
     pub telemetry: Option<Telemetry>,
+    /// The connection's live queue ([`crate::connection::Connection::live`]):
+    /// each run's new lines go there as `LogChunk`s for the web's log tail.
+    /// `None` sends none.
+    pub live: Option<mpsc::Sender<ClientMessage>>,
 }
 
 /// Segments of at most 1 MiB or 30 s, compressed: a closed segment ships as
@@ -90,6 +95,7 @@ struct Shared {
     machine_env: Arc<BTreeMap<String, String>>,
     log_options: SegmentOptions,
     telemetry: Option<Telemetry>,
+    live: Option<mpsc::Sender<ClientMessage>>,
     /// Runs offered and not finished yet, each with its stop flag.
     active: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Active runs a `HelloAck` listed as withdrawn; their stop flag is set too.
@@ -215,6 +221,7 @@ impl RunLoop {
                 machine_env: Arc::new(deps.machine_env),
                 log_options: deps.log_options,
                 telemetry: deps.telemetry,
+                live: deps.live,
                 active: Mutex::new(HashMap::new()),
                 withdrawn: Mutex::new(HashSet::new()),
                 running: AtomicU32::new(0),
@@ -1033,7 +1040,10 @@ async fn follow(
         shared.store.clone(),
         shared.runs_dir.join(run).join("segments"),
         shared.log_options.clone(),
-        Arc::clone(&redactor),
+        LineSinks {
+            redactor: Arc::clone(&redactor),
+            live: shared.live.clone(),
+        },
         resume,
     );
 

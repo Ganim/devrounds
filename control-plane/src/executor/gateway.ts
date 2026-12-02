@@ -18,6 +18,7 @@ import { runRedactor } from '../secrets/service.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { withTenant } from '../tenancy/scope.ts'
+import { LiveLogs } from './live-logs.ts'
 import {
   type ControlPlaneMessage,
   checkHello,
@@ -77,6 +78,8 @@ export class Sessions {
   #watchers = new Set<(tenantId: string, machineId: string) => void>()
   // The terminal relays over these sessions (feature pty); they outlive a session, as the terminals do on the machine.
   readonly terminals = new Terminals((machineId, message) => this.send(machineId, message))
+  // Live output of running runs for the web's log tail (executor/live-logs.ts).
+  readonly logs = new LiveLogs()
 
   get(machineId: string): Session | undefined {
     return this.#live.get(machineId)
@@ -386,8 +389,9 @@ function serveSession(
     // breaks starts again with a snapshot.
     if (message.type === 'PtyOutput') sessions.terminals.output(machine.machineId, message)
     if (message.type === 'PtyClosed') sessions.terminals.closed(machine.machineId, message)
-    // LogChunk is live output for watchers, and stage 1 has none, so it is dropped; the durable copy arrives as
+    // Live output for whoever watches the run (GET /runs/:id/logs/live); not sequenced, the durable copy arrives as
     // LogSegment events. Unknown types are ignored by design.
+    if (message.type === 'LogChunk') sessions.logs.publish(machine.tenantId, machine.machineId, message)
   }
 
   // Ack is cumulative, so it always names tracker.lastSeq, the last applied seq, never the incoming one: acking an

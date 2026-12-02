@@ -1,6 +1,7 @@
+import type { RunJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
-import { galleryItem, useArtifacts, useRun, useRunAction, useRunLog } from '../../data/resources.ts'
-import { formatBytes, formatDuration, when } from '../../lib/format.ts'
+import { galleryItem, useArtifacts, useRun, useRunAction, useRunLog, useStepBaselines } from '../../data/resources.ts'
+import { formatBytes, formatDuration, formatTokens, formatUsd, when } from '../../lib/format.ts'
 import {
   ArtifactGallery,
   Button,
@@ -54,7 +55,7 @@ export function RunPage({ runId }: { runId: string }) {
                         Terminal
                       </Button>
                     ) : null}
-                    <RunActions runId={r.id} ended={ENDED.includes(r.state)} />
+                    <RunActions runId={r.id} ended={ENDED.includes(r.state)} queued={r.state === 'queued'} />
                   </>
                 }
               />
@@ -75,6 +76,9 @@ export function RunPage({ runId }: { runId: string }) {
               {r.outcome.failureSummary ? <CodeBlock tone="danger">{r.outcome.failureSummary}</CodeBlock> : null}
               {r.state === 'queued' && new Date(r.notBefore).getTime() > Date.now() ? (
                 <Text muted>not placed before {when(r.notBefore)}</Text>
+              ) : null}
+              {r.state === 'queued' && r.prioritizedAt ? (
+                <Text muted>prioritized {when(r.prioritizedAt)}: first in its queue</Text>
               ) : null}
             </Stack>
           </Card>
@@ -120,42 +124,9 @@ export function RunPage({ runId }: { runId: string }) {
             />
           </Section>
 
-          {r.steps.length > 0 ? (
-            <Section title="Steps">
-              <Table>
-                <thead>
-                  <tr>
-                    <th className="dr-num">#</th>
-                    <th>Step</th>
-                    <th>Outcome</th>
-                    <th>Started</th>
-                    <th className="dr-num">Took</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {r.steps.map((s) => (
-                    <tr key={s.step}>
-                      <td className="dr-num">{s.step}</td>
-                      <td>{s.name}</td>
-                      <td>
-                        <RunState state={s.outcome ?? 'running'} />
-                      </td>
-                      <td className="dr-nowrap">
-                        <Text as="span" muted>
-                          {when(s.startedAt)}
-                        </Text>
-                      </td>
-                      <td className="dr-num">
-                        {formatDuration(
-                          s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : null,
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </Section>
-          ) : null}
+          {r.agent?.usage ? <RunUsage usage={r.agent.usage} /> : null}
+
+          {r.steps.length > 0 ? <RunSteps runId={r.id} steps={r.steps} /> : null}
 
           {r.delays.length > 0 ? (
             <Section title="Admission delays">
@@ -199,6 +170,81 @@ export function RunPage({ runId }: { runId: string }) {
   )
 }
 
+// What an agent run spent, as the runtime reported it once the run ended (P5-T34).
+function RunUsage({ usage }: { usage: NonNullable<NonNullable<RunJson['agent']>['usage']> }) {
+  return (
+    <Section title="Tokens and cost">
+      <KeyValues
+        label="Tokens and cost"
+        items={[
+          { key: 'in', label: 'Tokens in', value: formatTokens(usage.tokensIn) },
+          { key: 'out', label: 'Tokens out', value: formatTokens(usage.tokensOut) },
+          { key: 'read', label: 'Cache read', value: formatTokens(usage.cacheRead) },
+          { key: 'write', label: 'Cache write', value: formatTokens(usage.cacheWrite) },
+          { key: 'cost', label: 'Cost', value: formatUsd(usage.costUsd) },
+          { key: 'source', label: 'Reported by', value: usage.source },
+        ]}
+      />
+    </Section>
+  )
+}
+
+// Each step beside how long the same step took in the job type's other runs of the last week (p50 / p90, P5-T34):
+// a step far over its p90 is the slow one. A step no other run had shows no baseline.
+function RunSteps({ runId, steps }: { runId: string; steps: RunJson['steps'] }) {
+  const baselines = useStepBaselines(runId).data
+  const byName = new Map(baselines?.steps.map((b) => [b.name, b]) ?? [])
+  return (
+    <Section title="Steps">
+      <Table>
+        <thead>
+          <tr>
+            <th className="dr-num">#</th>
+            <th>Step</th>
+            <th>Outcome</th>
+            <th>Started</th>
+            <th className="dr-num">Took</th>
+            <th className="dr-num">p50 / p90 ({baselines?.windowDays ?? 7} d)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((s) => {
+            const b = byName.get(s.name)
+            return (
+              <tr key={s.step}>
+                <td className="dr-num">{s.step}</td>
+                <td>{s.name}</td>
+                <td>
+                  <RunState state={s.outcome ?? 'running'} />
+                </td>
+                <td className="dr-nowrap">
+                  <Text as="span" muted>
+                    {when(s.startedAt)}
+                  </Text>
+                </td>
+                <td className="dr-num">
+                  {formatDuration(
+                    s.finishedAt ? new Date(s.finishedAt).getTime() - new Date(s.startedAt).getTime() : null,
+                  )}
+                </td>
+                <td className="dr-num dr-nowrap">
+                  {b ? (
+                    <Text as="span" muted>
+                      {formatDuration(b.p50Ms)} / {formatDuration(b.p90Ms)} · {b.samples} runs
+                    </Text>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </Table>
+    </Section>
+  )
+}
+
 // What the run uploaded with artifact_put (P4-T07); most runs upload nothing, so no section then.
 function RunArtifacts({ runId }: { runId: string }) {
   const artifacts = useArtifacts(new URLSearchParams({ run: runId })).data?.artifacts ?? []
@@ -216,11 +262,45 @@ function RunArtifacts({ runId }: { runId: string }) {
 // Stop a live run (`run stop`; a second click confirms, as cx-env's destructive buttons do) or retry an ended one: a
 // new attempt of the same job, opened here once queued. A failure (DR350 machine unreachable, DR351 already ended)
 // shows as a toast with its hint; the live stream then shows the run as it is.
-function RunActions({ runId, ended }: { runId: string; ended: boolean }) {
+// A queued run can also go first in its queue (`run prioritize`, P5-T34); the queue priority still ranks the queues.
+function RunActions({ runId, ended, queued }: { runId: string; ended: boolean; queued: boolean }) {
   const action = useRunAction()
   const toast = useToast()
   const fail = (err: ApiError) =>
     toast({ text: `${err.code} ${err.message}${err.hint ? ` ${err.hint}` : ''}`, tone: 'danger' })
+  const stop = (
+    <Button
+      size="sm"
+      variant="danger"
+      icon="square"
+      confirm="Stop this run?"
+      disabled={action.pending}
+      onClick={() =>
+        action.run({ id: runId, verb: 'stop' }).then(() => toast({ text: 'Run stopped.', tone: 'ok' }), fail)
+      }
+    >
+      Stop
+    </Button>
+  )
+  if (queued) {
+    return (
+      <>
+        <Button
+          size="sm"
+          icon="arrow-up"
+          disabled={action.pending}
+          onClick={() =>
+            action
+              .run({ id: runId, verb: 'prioritize' })
+              .then((r) => toast({ text: `First in queue ${r.queue}.`, tone: 'ok' }), fail)
+          }
+        >
+          Prioritize
+        </Button>
+        {stop}
+      </>
+    )
+  }
   return ended ? (
     <Button
       size="sm"
@@ -236,30 +316,19 @@ function RunActions({ runId, ended }: { runId: string; ended: boolean }) {
       Retry
     </Button>
   ) : (
-    <Button
-      size="sm"
-      variant="danger"
-      icon="square"
-      confirm="Stop this run?"
-      disabled={action.pending}
-      onClick={() =>
-        action.run({ id: runId, verb: 'stop' }).then(() => toast({ text: 'Run stopped.', tone: 'ok' }), fail)
-      }
-    >
-      Stop
-    </Button>
+    stop
   )
 }
 
-// The first log page, then one more page per "more" (useRunLog).
+// The first log page, then one more page per "more", and a running run's lines as they come (useRunLog).
 function RunLog({ runId, ended }: { runId: string; ended: boolean }) {
-  const { lines, error, loading, more } = useRunLog(runId, ended)
+  const { lines, live, error, loading, more } = useRunLog(runId, ended)
   return (
     <>
       <ErrorBox error={error} />
       <LogView
         label="Run log"
-        lines={lines.map((line) => line.text)}
+        lines={[...lines.map((line) => line.text), ...live]}
         empty={loading ? 'Loading...' : 'No output yet.'}
       />
       {more !== null ? (

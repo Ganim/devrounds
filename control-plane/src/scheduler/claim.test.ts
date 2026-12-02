@@ -7,8 +7,9 @@ import { putJobType } from '../job-types/service.ts'
 import { enqueueRun, submitBatch } from '../jobs/enqueue.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
-import { putQueue } from '../queues/service.ts'
+import { putQueue, setQueuePaused } from '../queues/service.ts'
 import { storedNeed, updateLearnedNeed } from '../runs/learned-need.ts'
+import { prioritizeRun } from '../runs/prioritize.ts'
 import { applyRunEvent, createRun, markOffered } from '../runs/record.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { TEST_APP_ROLE, testDb } from '../test-support/db.ts'
@@ -105,6 +106,22 @@ test('claims by queue priority, then FIFO', async () => {
     stamped: true,
     timeout: 120,
   })
+})
+
+test('a paused queue is skipped until resumed, and a prioritized run goes first in its own queue', async () => {
+  const s = await setup()
+  await putQueue(s.ctx, projectKey, { key: 'high', priority: 10 })
+  const low = await s.enqueue()
+  const older = await s.enqueue({ queueKey: 'high' })
+  const newer = await s.enqueue({ queueKey: 'high' })
+  await setQueuePaused(s.ctx, projectKey, 'high', true)
+  await prioritizeRun(s.ctx, newer, projectKey)
+
+  // Paused: only the default queue places; prioritizing never lifts a run past the queue priority.
+  assert.equal((await s.claim())?.runId, low)
+  assert.equal(await s.claim(), null)
+  await setQueuePaused(s.ctx, projectKey, 'high', false)
+  assert.deepEqual([(await s.claim())?.runId, (await s.claim())?.runId], [newer, older])
 })
 
 test('a job waits until every dependency job is finished', async () => {

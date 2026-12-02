@@ -327,6 +327,8 @@ export interface QueuesTable {
   concurrency: number | null
   // Cap of runs of the queue in flight on one machine; null: none.
   machine_concurrency: number | null
+  // No run of the queue is placed while set (0057_ops_actions.ts).
+  paused: Generated<boolean>
   created_at: Timestamp
 }
 
@@ -536,6 +538,8 @@ export interface RunsTable {
   parent_run_id: string | null
   // The model batch the run went in (0038): running with no machine until its answer lands.
   model_batch_id: string | null
+  // When a person moved the queued run to the front of its queue (0057_ops_actions.ts, runs/prioritize.ts).
+  prioritized_at: NullableTimestamp
 }
 
 export interface LearnedNeedsTable {

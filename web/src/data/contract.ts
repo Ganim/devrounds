@@ -78,9 +78,10 @@ import type { RunFeedback } from '../../../control-plane/src/runs/feedback.ts'
 import type { ImprovementReport } from '../../../control-plane/src/runs/improvement.ts'
 import type { IndicatorRow, IndicatorsNow } from '../../../control-plane/src/runs/indicators.ts'
 import type { LogLine } from '../../../control-plane/src/runs/log-store.ts'
+import type { StepBaseline } from '../../../control-plane/src/runs/step-baselines.ts'
 import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
 import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts'
-import type { ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
+import type { FiredSchedule, ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
 import type { SessionFileView } from '../../../control-plane/src/sessions/attachments.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
@@ -150,6 +151,12 @@ export type BatchListJson = { batches: Wire<BatchSummary>[]; nextCursor: string 
 export type BatchJson = Wire<BatchView>
 export type ScheduleJson = Wire<ScheduleView>
 export type { ScheduleSettings }
+// Run and ops actions (P5-T34): POST /schedules/:schedule/fire, POST /queues/:queue/drain, GET /runs/:id/step-baselines
+// and one `data:` of the SSE GET /runs/:id/logs/live.
+export type FiredScheduleJson = Wire<FiredSchedule>
+export type DrainedQueueJson = { queue: QueueJson; stopped: string[] }
+export type StepBaselinesJson = { windowDays: number; steps: StepBaseline[] }
+export type LiveLogJson = { stream: 'stdout' | 'stderr'; lines: string[] }
 export type GateIndicatorsJson = { gates: GateIndicatorRow[]; checks: CheckIndicatorRow[] }
 // GET /environments (environments/inventory.ts, P5-T20).
 export type EnvironmentsJson = Wire<EnvironmentsView>
@@ -338,6 +345,15 @@ export const endpoints = {
   startRun: act<RunJson>('/runs'),
   stopRun: act<RunJson>('/runs/:id/stop'),
   retryRun: act<RunJson>('/runs/:id/retry'),
+  // Run and ops actions (P5-T34): any member, as the CLI's `run prioritize`, `queue pause|resume|drain`, `schedule fire`.
+  prioritizeRun: act<RunJson>('/runs/:id/prioritize'),
+  stepBaselines: get<StepBaselinesJson>('/runs/:id/step-baselines'),
+  // Server-Sent Events of a running run's new lines, read with an EventSource by useRunLog.
+  runLogLive: get<never>('/runs/:id/logs/live'),
+  pauseQueue: act<QueueJson>('/queues/:queue/pause'),
+  resumeQueue: act<QueueJson>('/queues/:queue/resume'),
+  drainQueue: act<DrainedQueueJson>('/queues/:queue/drain'),
+  fireSchedule: act<FiredScheduleJson>('/schedules/:schedule/fire'),
   runFeedback: get<RunFeedbackJson>('/runs/:id/feedback'),
   setRunFeedback: put<RunFeedbackJson>('/runs/:id/feedback'),
   clearRunFeedback: del<RunFeedbackJson>('/runs/:id/feedback'),

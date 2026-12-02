@@ -91,6 +91,7 @@ function finishedView(id: string, at: Date, later: Date): RunView {
     queue: 'default',
     cause: 'first',
     notBefore: at,
+    prioritizedAt: null,
     task: null,
     cachedFrom: null,
     environment: null,

@@ -156,8 +156,8 @@ export function buildServer(opts: ServerOptions) {
   app.register(projectRoutes, { prefix: '/api/projects/:key', db: opts.db })
   const logsRoot = opts.logsRoot ?? defaultLogsRoot()
   const telemetry = opts.telemetry ?? null
-  app.register(runRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, logsRoot })
   const vault = opts.vault ?? new Vault(null)
+  app.register(runRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, logsRoot, vault })
   app.register(agentRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(sessionRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, vault })
   app.register(jobRoutes, { prefix: '/api/projects/:key', db: opts.db })

@@ -198,11 +198,19 @@ gate's checks go) the first time a gate uses it; any other queue is created firs
 devrounds queue set <key> [--priority <n>] [--concurrency <n>|none] [--machine-concurrency <n>|none]
                     [--job-types <a,b>|none]
 devrounds queue list     # depth = runs queued, in flight = offered, admitted or running
+devrounds queue pause|resume <key>
+devrounds queue drain <key>
 ```
 
 The scheduler takes the queue with the highest priority first and the oldest run in it first. `--concurrency` caps
 the runs in flight in the queue and `--machine-concurrency` the ones on a single machine (both count offered, admitted
 and running runs); `--job-types` lists the job types allowed in it (any other answers DR153).
+
+A paused queue places none of its runs (batch runs included); queued runs wait and runs in flight finish.
+`queue drain` stops every queued run of the queue (class `cancelled`, so their dependents are skipped) and leaves the
+queue open: pause it first to stop new runs landing behind. `devrounds run prioritize <id>` moves a queued run to the
+front of its own queue; the queue priority still decides between queues. Each of these is recorded in the project
+history with who did it, and any member may run them.
 
 A batch queues several jobs at once, all or nothing, with dependencies by `ref` inside the file (a cycle answers DR152).
 Each job also takes `machine`, `queue` and `task`:
@@ -333,6 +341,7 @@ A schedule queues a job of a job type on a clock:
 ```
 devrounds schedule set <key> --job-type <jt> --cwd <path> (--every <seconds> | --daily HH:MM) [--queue <key>] [--machine <name>] [--disable]
 devrounds schedule list
+devrounds schedule fire <key>   # once, now, as you; the clock stays
 ```
 
 `--every` is at least 60 s, counted from the last fire; `--daily` is the wall clock of the tenant time zone. A schedule
@@ -340,6 +349,10 @@ whose last job is still open lets that fire pass, and one missed while the contr
 is back. `schedule set` replaces the whole definition; saving the same timing again keeps the clock. A flow schedule
 (`--flow <flow> --task <key>`) fires only the flow version it was set with (`--flow-version`, the latest when
 omitted), as the member who set it; after a `flow set` its fires are refused (DR330) until it is set again.
+
+`schedule fire` makes what the schedule makes right away, as the member who fires it, also when the schedule is
+paused; its next due fire does not move. It answers DR335 while the previous job is open or the flow run is running.
+Patrol schedules are fired with `devrounds patrol run`.
 
 `devrounds run list` and `devrounds indicators` (runs, queue wait, run time and failure classes per day or week) read
 what happened; `devrounds indicators --gates` reads gates instead (pass rate, cache hit share and wall time p50/p90

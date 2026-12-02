@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import type { QueueJson } from '../../data/contract.ts'
-import { useQueueSettings, useQueues } from '../../data/resources.ts'
+import type { ApiError } from '../../data/http.ts'
+import { useQueueAction, useQueueSettings, useQueues } from '../../data/resources.ts'
 import { formatDuration } from '../../lib/format.ts'
 import {
+  Badge,
   Button,
   Dialog,
   EmptyState,
@@ -54,6 +56,12 @@ export function QueuesPage() {
                   <a href={`#/runs?queue=${encodeURIComponent(q.key)}`}>
                     <strong>{q.key}</strong>
                   </a>
+                  {q.paused ? (
+                    <>
+                      {' '}
+                      <Badge tone="warn">paused</Badge>
+                    </>
+                  ) : null}
                 </td>
                 <td className="dr-num">{q.priority}</td>
                 <td className="dr-num">{q.concurrency ?? 'no cap'}</td>
@@ -72,7 +80,8 @@ export function QueuesPage() {
                 <td className="dr-num">
                   {formatDuration(q.oldestQueuedAt ? now - new Date(q.oldestQueuedAt).getTime() : null)}
                 </td>
-                <td>
+                <td className="dr-nowrap">
+                  <PauseButton queue={q} />
                   <IconButton
                     icon="pencil"
                     label={`Edit ${q.key}`}
@@ -98,8 +107,30 @@ const capOf = (text: string): number | null | 'bad' => {
   return Number.isInteger(n) && n >= 1 ? n : 'bad'
 }
 
+// `devrounds queue pause|resume <key>` (P5-T34): a paused queue places none of its runs; those in flight finish.
+function PauseButton({ queue }: { queue: QueueJson }) {
+  const action = useQueueAction()
+  const toast = useToast()
+  const verb = queue.paused ? 'resume' : 'pause'
+  return (
+    <IconButton
+      icon={queue.paused ? 'play' : 'pause'}
+      label={queue.paused ? `Resume ${queue.key}` : `Pause ${queue.key}`}
+      size="sm"
+      variant="ghost"
+      disabled={action.pending}
+      onClick={() =>
+        action.run({ key: queue.key, verb }).then(
+          () => toast({ text: `Queue ${queue.key} ${queue.paused ? 'resumed' : 'paused'}.`, tone: 'ok' }),
+          (err: ApiError) => toast({ text: `${err.code} ${err.message}`, tone: 'danger' }),
+        )
+      }
+    />
+  )
+}
+
 // `devrounds queue set <key>` from the page: priority and the two caps. The job type list stays with the CLI (it takes
-// the whole list). There is no pause in the control plane yet; a queue drains by its cap only.
+// the whole list). Drain (`queue drain`, P5-T34) is here, behind a confirm, as it stops every queued run of the queue.
 function QueueDialog({ queue, onClose }: { queue: QueueJson; onClose: () => void }) {
   const [priority, setPriority] = useState(String(queue.priority))
   const [concurrency, setConcurrency] = useState(queue.concurrency === null ? '' : String(queue.concurrency))
@@ -107,7 +138,17 @@ function QueueDialog({ queue, onClose }: { queue: QueueJson; onClose: () => void
     queue.machineConcurrency === null ? '' : String(queue.machineConcurrency),
   )
   const settings = useQueueSettings()
+  const ops = useQueueAction()
   const toast = useToast()
+  const drain = () =>
+    ops.run({ key: queue.key, verb: 'drain' }).then(
+      (answer) => {
+        const stopped = 'stopped' in answer ? answer.stopped.length : 0
+        toast({ text: `Stopped ${stopped} queued run(s) of ${queue.key}.`, tone: 'ok' })
+        onClose()
+      },
+      () => {},
+    )
   const p = Number(priority)
   const cap = capOf(concurrency)
   const machineCap = capOf(perMachine)
@@ -130,6 +171,15 @@ function QueueDialog({ queue, onClose }: { queue: QueueJson; onClose: () => void
       subtitle="Higher priority is offered first. An empty cap means no cap."
       actions={
         <>
+          <Button
+            variant="danger"
+            icon="square"
+            confirm={`Stop the ${queue.depth} queued run(s)?`}
+            disabled={queue.depth === 0 || ops.pending}
+            onClick={drain}
+          >
+            Drain
+          </Button>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -175,7 +225,7 @@ function QueueDialog({ queue, onClose }: { queue: QueueJson; onClose: () => void
             />
           )}
         </Field>
-        <ErrorBox error={settings.error} />
+        <ErrorBox error={settings.error ?? ops.error} />
       </Stack>
     </Dialog>
   )

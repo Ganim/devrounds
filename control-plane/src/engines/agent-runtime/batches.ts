@@ -155,13 +155,16 @@ export class ModelBatches {
       from runs r
       join jobs j on j.id = r.job_id
       join job_types jt on jt.id = r.job_type_id
+      join queues q on q.id = j.queue_id
       where r.state = 'queued' and r.not_before <= now() and jt.agent is not null and ${BATCHED}
+        -- A paused queue holds its batch runs as claim_run holds the others (0057).
+        and not q.paused
         and not exists (
           select 1 from job_dependencies d join jobs dj on dj.id = d.depends_on_job_id
           where d.job_id = j.id and dj.state <> 'finished'
         )
         and not public.run_over_budget(r.id)
-      order by r.queued_at, r.id
+      order by r.prioritized_at desc nulls last, r.queued_at, r.id
       limit ${MAX_RUNS_PER_BATCH}
       for update of r skip locked`.execute(trx)
     const changed: string[] = []

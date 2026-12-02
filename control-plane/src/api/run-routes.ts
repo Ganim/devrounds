@@ -12,12 +12,18 @@ import { run } from '../planning/resolve.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
 import { readRunLog } from '../runs/log-store.ts'
+import { prioritizeRun } from '../runs/prioritize.ts'
 import { retryRun } from '../runs/record.ts'
+import { TERMINAL } from '../runs/states.ts'
+import { stepBaselines } from '../runs/step-baselines.ts'
+import { loadRunView } from '../runs/view.ts'
 import { unplacedReasons } from '../scheduler/placeable.ts'
 import { stopServiceOfRun } from '../scheduler/services.ts'
-import { ungrantedJobTypeSecrets } from '../secrets/service.ts'
+import { runRedactor, ungrantedJobTypeSecrets } from '../secrets/service.ts'
+import type { Vault } from '../secrets/vault.ts'
 import { mutateIdempotent } from './idempotency.ts'
-import { authenticateMembers, memberCtx } from './members.ts'
+import { HEARTBEAT_MS, RECHECK_MS } from './live-routes.ts'
+import { authenticateMembers, memberCtx, memberOf } from './members.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
@@ -32,8 +38,15 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
   db: Kysely<Database>
   sessions: Sessions
   logsRoot: string
-}> = async (app, { db, sessions, logsRoot }) => {
+  vault: Vault
+}> = async (app, { db, sessions, logsRoot, vault }) => {
   authenticateMembers(app, db)
+
+  // Open live log streams, ended before the server closes: Fastify never ends a hijacked response, so close would wait.
+  const open = new Set<() => void>()
+  app.addHook('preClose', async () => {
+    for (const end of open) end()
+  })
 
   app.put(
     '/job-types/:jobType',
@@ -143,6 +156,94 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
       // Seqs fit a JS number: the protocol refuses any past 2^53 (executor/protocol.ts).
       return { lines: page.lines, nextCursor: page.nextCursor === null ? null : Number(page.nextCursor) }
     },
+  )
+
+  // GET /runs/:id/logs/live: the lines a running run writes as its executor reads them (Server-Sent Events; each
+  // `data:` is {stream, lines}), ahead of the stored segments GET /runs/:id/logs pages through. Only what arrives while
+  // the stream is open: the web shows the stored log first and drops a live line once a stored segment holds it. Lines
+  // are redacted with the run's secret values, as stored lines are, and the stream ends when the run does. Member auth
+  // and the 60 s recheck as GET /live. An executor without LogChunk sends nothing; the stored tail still moves.
+  app.get('/runs/:id/logs/live', { schema: { params: RunParams } }, async (request, reply) => {
+    const ctx = memberCtx(db, request)
+    const runId = request.params.id
+    // Before the hijack, so a run of another project (or tenant) answers DR201 as JSON.
+    const target = await run(ctx, async (trx) => {
+      await loadRunView(trx, runId, request.params.key)
+      return trx.selectFrom('runs').select(['state', 'machine_id']).where('id', '=', runId).executeTakeFirstOrThrow()
+    })
+    const redact = await runRedactor(ctx, vault, runId)
+
+    reply.hijack()
+    const res = reply.raw
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+      connection: 'keep-alive',
+    })
+    res.write(': open\n\n')
+    let ended = false
+    const stops: (() => void)[] = []
+    const end = () => {
+      if (ended) return
+      ended = true
+      open.delete(end)
+      for (const stop of stops) stop()
+      res.end()
+    }
+    open.add(end)
+    res.on('close', end)
+    if (TERMINAL.includes(target.state)) return end()
+
+    stops.push(
+      sessions.logs.watch(runId, {
+        tenantId: ctx.tenantId,
+        machineId: target.machine_id,
+        send: (chunk) => {
+          // Values handed over after the Offer join the vault's remembered redactor, so it is asked again per chunk.
+          const redactLine = vault.remembered(runId) ?? redact
+          const lines = chunk.text.split('\n')
+          if (lines.at(-1) === '') lines.pop()
+          if (lines.length === 0) return
+          res.write(`data: ${JSON.stringify({ stream: chunk.stream, lines: lines.map(redactLine) })}\n\n`)
+        },
+      }),
+    )
+    // A change of the run is checked against the database; once it ended, nothing more comes.
+    const changed = (id: string) => {
+      if (id !== runId) return
+      run(ctx, (trx) => trx.selectFrom('runs').select('state').where('id', '=', runId).executeTakeFirst()).then(
+        (row) => {
+          if (!row || TERMINAL.includes(row.state)) end()
+        },
+        () => end(),
+      )
+    }
+    runEvents.on('changed', changed)
+    stops.push(() => runEvents.off('changed', changed))
+    const heartbeat = setInterval(() => res.write(': ping\n\n'), HEARTBEAT_MS)
+    const recheck = setInterval(() => {
+      memberOf(app, db, request).then(
+        (owner) => {
+          if (owner.tenantId !== ctx.tenantId) end()
+        },
+        () => end(),
+      )
+    }, RECHECK_MS)
+    stops.push(
+      () => clearInterval(heartbeat),
+      () => clearInterval(recheck),
+    )
+  })
+
+  // How long each step of the run took against the same steps of the job type's runs of the last 7 days.
+  app.get('/runs/:id/step-baselines', { schema: { params: RunParams } }, (request) =>
+    stepBaselines(memberCtx(db, request), request.params.id, request.params.key),
+  )
+
+  // Moves a queued run to the front of its queue (runs/prioritize.ts); any member, as stop and retry.
+  app.post('/runs/:id/prioritize', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) => prioritizeRun(ctx, request.params.id, request.params.key)),
   )
 
   // A person's retry of an ended run (runs/record.ts retryRun): the scheduler is woken at the commit.

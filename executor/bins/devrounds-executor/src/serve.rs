@@ -91,6 +91,7 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         machine_env,
         log_options: run_log_options(),
         telemetry: Telemetry::from_config(config.otlp_endpoint.as_deref()),
+        live: Some(connection.live()),
     });
     // Before the session exists, so nothing is offered or admitted ahead of
     // the report; the sweep then skips every orphan, which is still stored.

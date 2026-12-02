@@ -286,6 +286,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['pullRequest', 'reason'],
   },
+  DR335: {
+    text: 'Schedule {schedule} cannot fire now: {reason}.',
+    hint: 'A fire now makes what a due fire would, and waits for what a due fire waits for: let the previous job or flow run end (`devrounds schedule list` shows it), or pin the schedule to another machine with `devrounds schedule set`.',
+    httpStatus: 409,
+    keys: ['schedule', 'reason'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

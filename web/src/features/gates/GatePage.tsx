@@ -9,6 +9,8 @@ import { GateState } from './GateState.tsx'
 function unplacedText(u: GateJson['checks'][number]['unplaced']): string | null {
   if (u === null) return null
   switch (u.reason) {
+    case 'queue_paused':
+      return `queue ${u.queue} is paused`
     case 'no_machine':
       return 'no machine can take it'
     case 'budget':

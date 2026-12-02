@@ -104,6 +104,7 @@ async fn harness(log_options: SegmentOptions) -> Harness {
         machine_env: std::env::vars().collect::<BTreeMap<_, _>>(),
         log_options,
         telemetry: None,
+        live: None,
     });
     Harness {
         home,

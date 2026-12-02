@@ -4,13 +4,15 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { BatchInput } from '../jobs/batch-file.ts'
 import { batchView, submitBatch } from '../jobs/enqueue.ts'
-import { listQueues, putQueue, QueueSettings } from '../queues/service.ts'
-import { listSchedules, putSchedule, ScheduleSettings } from '../scheduler/schedules.ts'
+import { drainQueue, listQueues, putQueue, QueueSettings, setQueuePaused } from '../queues/service.ts'
+import { runEvents } from '../runs/dispatch.ts'
+import { fireSchedule, listSchedules, putSchedule, ScheduleSettings } from '../scheduler/schedules.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
+const QueueParams = Type.Object({ key: Key, queue: Key })
 
 // Queues and batches of one project. Enqueued runs wait for the scheduler; nothing is sent to an executor here.
 export const jobRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = async (app, { db }) => {
@@ -29,6 +31,30 @@ export const jobRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = as
     listQueues(memberCtx(db, request), request.params.key),
   )
 
+  // Ops actions on a queue (queues/service.ts): any member, as `queue set`; each is recorded in the project history.
+  for (const [verb, paused] of [
+    ['pause', true],
+    ['resume', false],
+  ] as const) {
+    app.post(`/queues/:queue/${verb}`, { schema: { params: QueueParams, headers: Headers } }, (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        setQueuePaused(ctx, request.params.key, request.params.queue, paused),
+      ),
+    )
+  }
+
+  app.post('/queues/:queue/drain', { schema: { params: QueueParams, headers: Headers } }, async (request, reply) => {
+    let changed: string[] = []
+    const answer = await mutateIdempotent(db, request, reply, async (ctx) => {
+      const drained = await drainQueue(ctx, request.params.key, request.params.queue)
+      changed = drained.changed
+      return { queue: drained.queue, stopped: drained.stopped }
+    })
+    // After the commit, and only when the drain ran (not a replayed key): a `run show --wait` on a stopped run returns.
+    for (const id of changed) runEvents.emit('changed', id)
+    return answer
+  })
+
   app.put(
     '/schedules/:schedule',
     { schema: { params: Type.Object({ key: Key, schedule: Key }), headers: Headers, body: ScheduleSettings } },
@@ -40,6 +66,14 @@ export const jobRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = as
 
   app.get('/schedules', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
     listSchedules(memberCtx(db, request), request.params.key),
+  )
+
+  // Fires a schedule once now (scheduler/schedules.ts fireSchedule): any member, as `schedule set`; recorded.
+  app.post(
+    '/schedules/:schedule/fire',
+    { schema: { params: Type.Object({ key: Key, schedule: Key }), headers: Headers } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) => fireSchedule(ctx, request.params.key, request.params.schedule)),
   )
 
   app.post(

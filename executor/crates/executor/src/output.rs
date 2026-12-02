@@ -19,7 +19,7 @@ use std::{
 use base64::Engine;
 use devrounds_core::RunOutput;
 use devrounds_logs::{Framer, LogOptions, SegmentMetadata, UnitLog, read_segment};
-use devrounds_protocol::RunEvent;
+use devrounds_protocol::{ClientMessage, LogChunk, LogStream, RunEvent};
 use devrounds_store::Store;
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -38,6 +38,10 @@ pub const TAIL_BYTES: usize = 8 * 1024;
 /// Read cap per stream and poll while the run is alive, so one poll never
 /// holds a blocking thread for long; the final read goes to the end.
 const POLL_BYTES: usize = 1024 * 1024;
+/// Live lines kept per stream and poll for the web's log tail; past it the
+/// poll sends none of the rest (the stored segments hold a fast writer's
+/// backlog), so a chunk stays far under the frame limit.
+const LIVE_BYTES: usize = 64 * 1024;
 
 /// How a run's output is cut into segments and shipped.
 #[derive(Debug, Clone)]
@@ -47,6 +51,16 @@ pub struct SegmentOptions {
     /// protocol's frame limit). A segment past it does not ship; the run's
     /// output then stays on disk.
     pub max_event_bytes: usize,
+}
+
+/// Where a run's framed lines go besides its tail and log.
+pub struct LineSinks {
+    /// Redacts each line before anything else sees it.
+    pub redactor: Arc<Redactor>,
+    /// The connection's live queue ([`crate::connection::Connection::live`]):
+    /// while the run is alive its new lines go there as `LogChunk`s for the
+    /// web's log tail. `None` sends none.
+    pub live: Option<mpsc::Sender<ClientMessage>>,
 }
 
 /// The task following one run's output. [`OutputTail::finish`] reads what is
@@ -98,18 +112,19 @@ struct Followed {
 
 impl OutputTail {
     /// `segments` is the directory the run's log segments are cut into,
-    /// with `options`. `redactor` is applied to each line before it reaches
-    /// the tail, a step name or a shipped segment; the files on disk keep the
-    /// raw output until the reaper removes them.
+    /// with `options`. `sinks.redactor` is applied to each line before it
+    /// reaches the tail, a step name, a shipped segment or `sinks.live`; the
+    /// files on disk keep the raw output until the reaper removes them.
     pub fn spawn(
         run: String,
         output: RunOutput,
         store: Store,
         segments: PathBuf,
         options: SegmentOptions,
-        redactor: Arc<Redactor>,
+        sinks: LineSinks,
         resume: Option<LogCursor>,
     ) -> Self {
+        let LineSinks { redactor, live } = sinks;
         let (stop, stopped) = oneshot::channel();
         let offsets = offsets_file(&segments);
         let mut raw = vec![output.stdout.clone(), offsets.clone()];
@@ -159,10 +174,11 @@ impl OutputTail {
             offsets,
             offsets_written: None,
             redactor,
+            live: live.is_some(),
             #[cfg(test)]
             largest_read: 0,
         };
-        let task = tokio::spawn(follow(run, state, store, reap, stopped));
+        let task = tokio::spawn(follow(run, state, store, reap, stopped, live));
         Self { stop, task }
     }
 
@@ -202,6 +218,7 @@ async fn follow(
     store: Store,
     reap: mpsc::UnboundedSender<Reap>,
     mut stopped: oneshot::Receiver<Drain>,
+    live: Option<mpsc::Sender<ClientMessage>>,
 ) -> Followed {
     let mut poll = tokio::time::interval(POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -236,6 +253,9 @@ async fn follow(
                 };
             }
         };
+        if let Some(live) = &live {
+            send_live(live, &run, polled.live);
+        }
         for change in polled.changes {
             let event = match change {
                 StepChange::Started { step, name } => RunEvent::StepStarted {
@@ -275,6 +295,31 @@ async fn follow(
                 tail: state.tail.lines.into(),
                 cursor,
             };
+        }
+    }
+}
+
+/// Sends each stream's new lines as one `LogChunk` on the connection's live
+/// queue, for the web's log tail. Never waits: with the queue full (no
+/// session, or a slow one) the lines are dropped, as the stored segments hold
+/// them.
+fn send_live(live: &mpsc::Sender<ClientMessage>, run: &str, lines: [Vec<String>; 2]) {
+    for (stream, lines) in [LogStream::Stdout, LogStream::Stderr]
+        .into_iter()
+        .zip(lines)
+    {
+        if lines.is_empty() {
+            continue;
+        }
+        let mut text = lines.join("\n");
+        text.push('\n');
+        let chunk = LogChunk {
+            run: run.to_owned(),
+            stream,
+            text,
+        };
+        if live.try_send(ClientMessage::LogChunk(chunk)).is_err() {
+            return;
         }
     }
 }
@@ -394,6 +439,9 @@ struct Shipment {
 #[derive(Default)]
 struct Polled {
     changes: Vec<StepChange>,
+    /// Redacted lines read while the run is alive, stdout then stderr, for
+    /// [`send_live`]; empty when nothing is sent live.
+    live: [Vec<String>; 2],
     segments: Vec<Shipment>,
     /// The final drain is complete: nothing is left to read.
     done: bool,
@@ -706,6 +754,8 @@ struct State {
     offsets: PathBuf,
     offsets_written: Option<Vec<u64>>,
     redactor: Arc<Redactor>,
+    /// Lines are kept for the live log tail ([`Polled::live`]).
+    live: bool,
     /// The largest chunk one read returned: with lines handed on per chunk,
     /// it bounds what a poll holds besides the tail.
     #[cfg(test)]
@@ -730,12 +780,18 @@ impl State {
             offsets,
             offsets_written,
             redactor,
+            live,
             #[cfg(test)]
             largest_read,
         } = self;
         log.open(run);
         let mut changes = Vec::new();
-        let mut take = |line: String| {
+        let mut lines: [Vec<String>; 2] = Default::default();
+        let mut sizes = [0usize; 2];
+        // Only while the run is alive: what the final read of an exit or a
+        // hand-over finds is stored by the time anyone reads it.
+        let live = *live && drain == Drain::Live;
+        let mut take = |index: usize, line: String| {
             let line = if redactor.is_empty() {
                 line
             } else {
@@ -744,10 +800,18 @@ impl State {
             if let Some(change) = parse_step_marker(&line).and_then(|marker| steps.apply(marker)) {
                 changes.push(change);
             }
+            if live && sizes[index] + line.len() < LIVE_BYTES {
+                sizes[index] += line.len() + 1;
+                lines[index].push(line.clone());
+            } else {
+                // A line past the budget closes it: the web never sees a gap
+                // inside one chunk.
+                sizes[index] = LIVE_BYTES;
+            }
             tail.push(line);
         };
         let now = unix_ms();
-        for stream in streams.iter_mut() {
+        for (index, stream) in streams.iter_mut().enumerate() {
             loop {
                 let bytes = match stream.read(POLL_BYTES) {
                     Ok(bytes) => bytes,
@@ -765,7 +829,7 @@ impl State {
                 }
                 let more = last && bytes.len() == POLL_BYTES;
                 let _ = stream.framer.ingest(&bytes, now, |frame| {
-                    take(frame.text);
+                    take(index, frame.text);
                     Ok::<(), ()>(())
                 });
                 if !bytes.is_empty() {
@@ -785,7 +849,7 @@ impl State {
             }
             // At a hand-over the successor's framer gets the rest of the line.
             if let Some(frame) = stream.framer.flush_partial(now, drain == Drain::Exited) {
-                take(frame.text);
+                take(index, frame.text);
             }
         }
         if last {
@@ -815,6 +879,7 @@ impl State {
         let segments = log.closed(run, redactor);
         Polled {
             changes,
+            live: lines,
             segments,
             done: last,
             sealed: drain == Drain::Exited && log.intact(),
@@ -883,9 +948,10 @@ mod tests {
     use std::io::Write;
 
     use super::{
-        Drain, POLL_BYTES, RunLog, State, Stream, TAIL_BYTES, TAIL_LINES, Tail, read_offsets,
-        start_offset,
+        Drain, LIVE_BYTES, POLL_BYTES, RunLog, State, Stream, TAIL_BYTES, TAIL_LINES, Tail,
+        read_offsets, start_offset,
     };
+    use crate::redact::Redactor;
     use crate::steps::{StepChange, Steps};
 
     #[test]
@@ -919,6 +985,7 @@ mod tests {
             offsets: dir.path().join("output.offsets"),
             offsets_written: None,
             redactor: std::sync::Arc::default(),
+            live: false,
             largest_read: 0,
         };
         let polled = state.poll("run", Drain::Exited);
@@ -938,6 +1005,47 @@ mod tests {
             Some("last line")
         );
         assert!(state.largest_read <= POLL_BYTES, "{}", state.largest_read);
+    }
+
+    #[test]
+    fn a_live_poll_keeps_redacted_lines_up_to_the_live_budget() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+        std::fs::create_dir_all(&root).expect("create target/tmp");
+        let dir = tempfile::tempdir_in(root).expect("tempdir");
+        let path = dir.path().join("stdout.raw");
+        let mut file = std::fs::File::create(&path).expect("create");
+        writeln!(file, "token hunter2").expect("write");
+        let long = "y".repeat(LIVE_BYTES);
+        writeln!(file, "{long}").expect("write");
+        writeln!(file, "after").expect("write");
+        drop(file);
+
+        let mut state = State {
+            streams: vec![Stream::new("stdout", path)],
+            tail: Tail::default(),
+            steps: Steps::default(),
+            log: RunLog::Off,
+            offsets: dir.path().join("output.offsets"),
+            offsets_written: None,
+            redactor: std::sync::Arc::new(Redactor::from_handover(vec![(
+                "hunter2".to_owned(),
+                "[secret:TOKEN]".to_owned(),
+            )])),
+            live: true,
+            largest_read: 0,
+        };
+        let polled = state.poll("run", Drain::Live);
+        // The first line past the budget closes it: no later line of the poll
+        // comes without the ones before it, while the tail still gets them.
+        let live = &polled.live[0];
+        assert!(
+            live[0].starts_with("token ") && !live[0].contains("hunter2"),
+            "{live:?}"
+        );
+        assert!(live.iter().map(|line| line.len() + 1).sum::<usize>() <= LIVE_BYTES);
+        assert_ne!(live.last().map(String::as_str), Some("after"));
+        assert_eq!(state.tail.lines.back().map(String::as_str), Some("after"));
+        assert!(polled.live[1].is_empty());
     }
 
     #[test]

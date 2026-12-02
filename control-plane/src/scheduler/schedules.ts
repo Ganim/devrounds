@@ -4,6 +4,7 @@ import type { Database, FlowRunState, JobState, SchedulesTable } from '../db/sch
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { FlowRunInput, flowPin, startFlowRunIn } from '../flows/service.ts'
 import { resolver } from '../jobs/enqueue.ts'
+import { recordOpsEvent } from '../planning/ops-event.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { validate } from '../validate.ts'
@@ -156,6 +157,23 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
       return false
     }
   }
+  const job = await insertScheduledJob(trx, tenantId, schedule, schedule.created_by)
+  await trx
+    .updateTable('schedules')
+    .set({ last_job_id: job.id, next_due_at: nextDueAt })
+    .where('id', '=', scheduleId)
+    .execute()
+  await notifyScheduler(trx, tenantId)
+  return true
+}
+
+// The job of one fire of a job schedule and its first run, made by member `createdBy`.
+async function insertScheduledJob(
+  trx: Trx,
+  tenantId: string,
+  schedule: ScheduleRow,
+  createdBy: string,
+): Promise<{ id: string; runId: string }> {
   const job = await trx
     .insertInto('jobs')
     .values({
@@ -166,12 +184,12 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
       queue_id: schedule.queue_id as string,
       machine_id: schedule.machine_id,
       cwd: schedule.cwd as string,
-      created_by: schedule.created_by,
-      schedule_id: scheduleId,
+      created_by: createdBy,
+      schedule_id: schedule.id,
     })
     .returning('id')
     .executeTakeFirstOrThrow()
-  await trx
+  const firstRun = await trx
     .insertInto('runs')
     .values({
       tenant_id: tenantId,
@@ -179,14 +197,9 @@ async function fireOne(trx: Trx, tenantId: string, scheduleId: string, now: Date
       job_id: job.id,
       job_type_id: schedule.job_type_id as string,
     })
-    .execute()
-  await trx
-    .updateTable('schedules')
-    .set({ last_job_id: job.id, next_due_at: nextDueAt })
-    .where('id', '=', scheduleId)
-    .execute()
-  await notifyScheduler(trx, tenantId)
-  return true
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  return { id: job.id, runId: firstRun.id }
 }
 
 type ScheduleRow = Selectable<SchedulesTable>
@@ -258,6 +271,93 @@ async function fireFlow(
 // Schedules a patrol owns (patrols/service.ts): only arming and disarming the patrol put them, so what a person armed
 // is what fires, and fires as that person.
 export const PATROL_SCHEDULE_PREFIX = 'patrol:'
+
+export type FiredSchedule = {
+  schedule: ScheduleView
+  // What the fire made: a job and its first run, or a flow run.
+  job: { id: string; runId: string } | null
+  flowRun: string | null
+}
+
+/**
+ * Fires schedule `key` now, once, as the clock would: a job schedule makes its job, a flow schedule starts its flow run
+ * (startFlowRunIn, which refuses with DR314 or DR330 as a clock fire would be). The clock is not moved, so the next due
+ * fire stays where it was, and a paused schedule may be fired too (pausing stops the clock, not a person). Where a clock
+ * fire would skip silently (its previous job still open, its flow run still running, its machine revoked), a person's
+ * fire answers DR335 with the reason. The fire is made by the member who asks, not the schedule's creator: it is that
+ * member's run, and their budget. Any member may, as with `schedule set`. Recorded in the project history. A patrol's
+ * schedule is refused (DR101): `devrounds patrol run` sweeps a patrol now.
+ */
+export function fireSchedule(ctx: Ctx, projectKey: string, key: string): Promise<FiredSchedule> {
+  if (key.startsWith(PATROL_SCHEDULE_PREFIX)) {
+    fail('DR101', { path: '/key', reason: 'is a patrol schedule: sweep the patrol now with devrounds patrol run' })
+  }
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    // Locked as a clock fire locks it, so a tick and a person's fire never both read the previous job as ended.
+    const schedule =
+      (await trx
+        .selectFrom('schedules')
+        .selectAll()
+        .where('project_id', '=', project.id)
+        .where('key', '=', key)
+        .forUpdate()
+        .executeTakeFirst()) ?? fail('DR201', { kind: 'schedule', key })
+    const refuse = (reason: string): never => fail('DR335', { schedule: key, reason })
+    let job: FiredSchedule['job'] = null
+    let flowRun: string | null = null
+    if (schedule.flow_key !== null) {
+      const previous =
+        schedule.last_flow_run_id === null
+          ? undefined
+          : await trx
+              .selectFrom('flow_runs')
+              .select('state')
+              .where('id', '=', schedule.last_flow_run_id)
+              .executeTakeFirst()
+      if (previous?.state === 'running') refuse(`its flow run ${schedule.last_flow_run_id} is still running`)
+      const task = await trx
+        .selectFrom('tasks')
+        .select('key')
+        .where('id', '=', schedule.task_id as string)
+        .executeTakeFirstOrThrow()
+      flowRun = await startFlowRunIn(
+        trx,
+        ctx.tenantId,
+        ctx.actor.id,
+        project.id,
+        schedule.flow_key,
+        { task: task.key, input: (schedule.input ?? {}) as Record<string, string> },
+        schedule.flow_id as string,
+      )
+      await trx.updateTable('schedules').set({ last_flow_run_id: flowRun }).where('id', '=', schedule.id).execute()
+    } else {
+      const previous =
+        schedule.last_job_id === null
+          ? undefined
+          : await trx.selectFrom('jobs').select('state').where('id', '=', schedule.last_job_id).executeTakeFirst()
+      if (previous?.state === 'open') refuse(`its previous job ${schedule.last_job_id} is still open`)
+      if (schedule.machine_id !== null) {
+        const machine = await trx
+          .selectFrom('machines')
+          .select(['name', 'revoked_at'])
+          .where('id', '=', schedule.machine_id)
+          .executeTakeFirst()
+        if (machine?.revoked_at) refuse(`machine ${machine.name}, which it is pinned to, is revoked`)
+      }
+      job = await insertScheduledJob(trx, ctx.tenantId, schedule, ctx.actor.id)
+      await trx.updateTable('schedules').set({ last_job_id: job.id }).where('id', '=', schedule.id).execute()
+      await notifyScheduler(trx, ctx.tenantId)
+    }
+    await recordOpsEvent(trx, ctx, {
+      projectId: project.id,
+      kind: 'schedule_fire',
+      data: { schedule: key, ...(job && { job: job.id }), ...(flowRun && { flowRun }) },
+    })
+    const [view] = await scheduleViews(trx, project.id, key)
+    return { schedule: view, job, flowRun }
+  })
+}
 
 /** Creates the schedule `i.key` of the project, or replaces its definition. Its clock restarts only when the timing
  * changes or it is enabled again, so saving the same schedule twice does not push the next fire out. Keys starting

@@ -396,7 +396,7 @@ const NODE_LOG_LINES = 2000
 
 /** One node's job log, loaded only once opened (useRunLog: first page, then "more", live tail while it runs). */
 function NodeLog({ runId, state }: { runId: string; state: string }) {
-  const { lines, error, loading, more } = useRunLog(runId, ENDED_RUN.has(state))
+  const { lines, live, error, loading, more } = useRunLog(runId, ENDED_RUN.has(state))
   const capped = lines.length >= NODE_LOG_LINES
   return (
     <div className="work-log">
@@ -404,7 +404,7 @@ function NodeLog({ runId, state }: { runId: string; state: string }) {
       <LogView
         label="Node log"
         height={220}
-        lines={lines.slice(0, NODE_LOG_LINES).map((line) => line.text)}
+        lines={[...lines.slice(0, NODE_LOG_LINES).map((line) => line.text), ...(capped ? [] : live)]}
         empty={loading ? 'Loading...' : 'No output yet.'}
       />
       <Text as="div" small muted>

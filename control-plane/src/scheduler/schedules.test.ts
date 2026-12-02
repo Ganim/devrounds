@@ -17,7 +17,7 @@ import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { type IsolatedTestDb, isolatedTestDb, TEST_APP_ROLE } from '../test-support/db.ts'
 import { Scheduler } from './scheduler.ts'
-import { fireDueSchedules, listSchedules, nextDue, putSchedule } from './schedules.ts'
+import { fireDueSchedules, fireSchedule, listSchedules, nextDue, putSchedule } from './schedules.ts'
 
 // due_schedules reads every tenant: in the shared test database the scheduler of another test file would fire these
 // schedules first, so this file has a database of its own.
@@ -140,6 +140,24 @@ test('a fire is skipped while the previous job is open', async () => {
     .execute()
   assert.equal(await fireDueSchedules(t.db, new Date(later.getTime() + 2 * HOUR), log), 1)
   assert.equal((await s.jobsOf('nightly')).length, 2)
+})
+
+test('fire now makes a job as the member, keeps the clock, works paused and refuses while the last job is open', async () => {
+  const s = await setup()
+  await s.put('nightly', { enabled: false })
+  const due = (await s.row('nightly')).next_due_at.getTime()
+
+  const fired = await fireSchedule(s.ctx, projectKey, 'nightly')
+  const jobs = await s.jobsOf('nightly')
+  assert.deepEqual(
+    jobs.map((j) => [j.id, j.created_by]),
+    [[fired.job?.id, s.ctx.actor.id]],
+  )
+  assert.equal((await s.row('nightly')).next_due_at.getTime(), due)
+  await assert.rejects(
+    fireSchedule(s.ctx, projectKey, 'nightly'),
+    (e: unknown) => e instanceof DevRoundsError && e.code === 'DR335',
+  )
 })
 
 test('a schedule missed twice while serve was down fires once', async () => {

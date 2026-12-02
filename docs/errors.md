@@ -378,6 +378,14 @@ Pull request {pullRequest} cannot be merged from here: {reason}.
 
 The merge box merges an open, non-draft pull request without a base conflict, at the head you saw. Reload it to see the new head, or resolve the conflict on the branch and push.
 
+## DR335
+
+Schedule {schedule} cannot fire now: {reason}.
+
+### Fix
+
+A fire now makes what a due fire would, and waits for what a due fire waits for: let the previous job or flow run end (`devrounds schedule list` shows it), or pin the schedule to another machine with `devrounds schedule set`.
+
 ## DR350
 
 Machine {machine} is not connected.

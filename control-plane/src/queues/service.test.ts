@@ -7,7 +7,7 @@ import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
-import { listQueues, putQueue } from './service.ts'
+import { drainQueue, listQueues, putQueue } from './service.ts'
 
 const projectKey = 'devrounds'
 
@@ -60,6 +60,7 @@ test('queue list reports depth, in flight and the oldest queued time', async () 
       depth: 0,
       inFlight: 0,
       oldestQueuedAt: null,
+      paused: false,
     },
     {
       key: 'default',
@@ -70,6 +71,7 @@ test('queue list reports depth, in flight and the oldest queued time', async () 
       depth: 2,
       inFlight: 1,
       oldestQueuedAt: older,
+      paused: false,
     },
   ])
 })
@@ -94,4 +96,31 @@ test('concurrency none clears the cap', async () => {
   assert.deepEqual([cleared.concurrency, cleared.jobTypes], [null, ['check']])
   const open = await putQueue(ctx, projectKey, { key: 'default', jobTypes: [] })
   assert.deepEqual([open.concurrency, open.jobTypes], [null, []])
+})
+
+test('drain stops the queued runs of one queue, cancelled and recorded, and leaves the queue open', async () => {
+  const { t, ctx } = await setup()
+  await putQueue(ctx, projectKey, { key: 'slow' })
+  const enqueue = (queueKey: string) => enqueueRun(ctx, { projectKey, jobTypeKey: 'check', cwd: 'C:work', queueKey })
+  const [a, b, other] = [await enqueue('slow'), await enqueue('slow'), await enqueue('default')]
+
+  const drained = await drainQueue(ctx, projectKey, 'slow')
+  assert.deepEqual(new Set(drained.stopped), new Set([a.id, b.id]))
+  assert.deepEqual([drained.queue.depth, drained.queue.paused], [0, false])
+  const runs = await t.admin
+    .selectFrom('runs')
+    .select(['id', 'state', 'failure_class'])
+    .where('id', 'in', [a.id, b.id, other.id])
+    .orderBy('id')
+    .execute()
+  for (const r of runs) {
+    assert.deepEqual([r.state, r.failure_class], r.id === other.id ? ['queued', null] : ['stopped', 'cancelled'])
+  }
+  const events = await t.admin
+    .selectFrom('plan_events')
+    .select(['actor_id', 'data'])
+    .where('tenant_id', '=', ctx.tenantId)
+    .where('kind', '=', 'queue_drain')
+    .execute()
+  assert.deepEqual(events, [{ actor_id: ctx.actor.id, data: { queue: 'slow', stopped: 2 } }])
 })

@@ -145,6 +145,7 @@ mod live {
                 machine_env: std::env::vars().collect::<BTreeMap<_, _>>(),
                 log_options: run_log_options(),
                 telemetry: Telemetry::from_config(Some(&endpoint)),
+                live: None,
             });
             runs.handle(ServerMessage::Offer(Box::new(Offer {
                 run: "run-traced".to_owned(),

@@ -102,6 +102,7 @@ async fn executor(home: &Path) -> Executor {
         machine_env: std::env::vars().collect::<BTreeMap<_, _>>(),
         log_options: run_log_options(),
         telemetry: None,
+        live: None,
     });
     Executor {
         store,

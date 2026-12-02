@@ -16,6 +16,8 @@ export type RunView = {
   cause: RunCause
   // The run is not placed before this time (a retry's backoff).
   notBefore: Date
+  // When a person moved it to the front of its queue (runs/prioritize.ts); null if never.
+  prioritizedAt: Date | null
   task: string | null
   // The run this one is a cache hit of (jobs/cache.ts): it ended at insert and nothing ran.
   cachedFrom: string | null
@@ -161,6 +163,7 @@ export async function loadRunView(trx: Trx, runId: string, projectKey?: string):
     queue: row.queue_key,
     cause: row.cause,
     notBefore: row.not_before,
+    prioritizedAt: row.prioritized_at,
     task: row.task_key,
     cachedFrom: row.cached_from_run_id,
     environment: row.environment as RunEnvironment | null,

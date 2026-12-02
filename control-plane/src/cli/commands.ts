@@ -572,6 +572,8 @@ function unplacedText(u: Unplaced): string {
       return fmt`machine ${u.machine} (pinned) is offline`
     case 'budget':
       return 'a daily agent budget is spent (see `devrounds budget list`)'
+    case 'queue_paused':
+      return fmt`queue ${u.queue} is paused (\`devrounds queue resume ${u.queue}\`)`
     case 'memory':
       return fmt`needs ${mib(u.needBytes)}, above the ${mib(Math.max(u.freeBytes, 0))} free on ${u.machine}`
     default:
@@ -2897,6 +2899,24 @@ export const COMMANDS: Spec[] = [
     },
   },
   {
+    path: ['run', 'prioritize'],
+    usage:
+      'run prioritize <id>   move a queued run to the front of its queue; queue priority still ranks the queues ' +
+      '(DR351 once it is past queued)',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const id = arg(inv, 0, '<id>')
+      const r = await api.send<RunJson>('POST', path('runs', id, 'prioritize'))
+      return {
+        failures: [],
+        body: [fmt`run ${r.id} is first in queue ${r.queue}`],
+        next: `devrounds run show ${shellArg(id)} --wait`,
+      }
+    },
+  },
+  {
     path: ['run', 'result'],
     usage:
       'run result --json \'{"label":"<label>","data":{...}}\' [--run <id>]   the one result an agent run reports; ' +
@@ -3079,6 +3099,39 @@ export const COMMANDS: Spec[] = [
       }
     },
   },
+  ...(['pause', 'resume'] as const).map((verb) => ({
+    path: ['queue', verb],
+    usage:
+      verb === 'pause'
+        ? 'queue pause <key>   place no run of the queue; queued runs wait and runs in flight finish'
+        : 'queue resume <key>   place the runs of a paused queue again',
+    args: 1,
+    options: {},
+    run: async (inv: Invocation, connect: () => Promise<Api>) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<key>')
+      const q = await api.send<QueueJson>('POST', path('queues', key, verb))
+      return { failures: [], body: [queueLine(q)], next: 'devrounds queue list' }
+    },
+  })),
+  {
+    path: ['queue', 'drain'],
+    usage:
+      'queue drain <key>   stop every queued run of the queue (class cancelled; their dependents are skipped); runs ' +
+      'in flight finish and the queue stays open unless paused',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<key>')
+      const r = await api.send<{ queue: QueueJson; stopped: string[] }>('POST', path('queues', key, 'drain'))
+      return {
+        failures: [],
+        body: [fmt`stopped ${r.stopped.length} queued run(s) of ${key}`, queueLine(r.queue)],
+        next: 'devrounds run list --state stopped',
+      }
+    },
+  },
   {
     path: ['schedule', 'set'],
     usage:
@@ -3140,6 +3193,33 @@ export const COMMANDS: Spec[] = [
         body: schedules.length > 0 ? schedules.map(scheduleLine) : ['no schedules'],
         next:
           schedules.length > 0 ? 'devrounds queue list' : 'devrounds schedule set <key> --job-type <jt> --cwd <path>',
+      }
+    },
+  },
+  {
+    path: ['schedule', 'fire'],
+    usage:
+      'schedule fire <key>   make what the schedule makes, once, now, as you; its next due fire stays; DR335 while ' +
+      'its previous job is open or its flow run is running',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const key = arg(inv, 0, '<key>')
+      const r = await api.send<{
+        schedule: ScheduleJson
+        job: { id: string; runId: string } | null
+        flowRun: string | null
+      }>('POST', path('schedules', key, 'fire'))
+      return {
+        failures: [],
+        body: [
+          r.job ? fmt`fired ${key}: job ${r.job.id}, run ${r.job.runId}` : fmt`fired ${key}: flow run ${r.flowRun}`,
+          scheduleLine(r.schedule),
+        ],
+        next: r.job
+          ? `devrounds run show ${shellArg(r.job.runId)} --wait`
+          : `devrounds flow show ${shellArg(String(r.flowRun))}`,
       }
     },
   },
@@ -3975,6 +4055,8 @@ type QueueJson = {
   priority: number
   concurrency: number | null
   machineConcurrency: number | null
+  // Absent from a control plane before 0057.
+  paused?: boolean
   jobTypes: string[]
   depth: number
   inFlight: number
@@ -3986,7 +4068,7 @@ type BatchJson = {
 }
 
 const queueLine = (q: QueueJson) =>
-  fmt`${q.key}  priority ${q.priority} · concurrency ${q.concurrency ?? 'none'} · ` +
+  fmt`${q.key}${q.paused ? ' (paused)' : ''}  priority ${q.priority} · concurrency ${q.concurrency ?? 'none'} · ` +
   fmt`per machine ${q.machineConcurrency ?? 'none'} · ` +
   fmt`job types ${q.jobTypes?.length ? q.jobTypes.join(', ') : 'any'} · depth ${q.depth} · in flight ${q.inFlight} · ` +
   fmt`oldest queued ${q.oldestQueuedAt}`

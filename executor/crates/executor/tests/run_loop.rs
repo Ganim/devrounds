@@ -105,6 +105,7 @@ async fn harness(config: AdmissionConfig) -> Harness {
         machine_env: std::env::vars().collect::<BTreeMap<_, _>>(),
         log_options: run_log_options(),
         telemetry: None,
+        live: None,
     });
     Harness {
         home,
