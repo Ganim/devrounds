@@ -149,6 +149,29 @@ test('the login owner merges at the head they saw, with their own token, audited
   }
 })
 
+test("the owner check reads the login the tool would use: the project's first, and no login refuses", async () => {
+  const s = await setup()
+  const id = await s.pull(7)
+  const merge = (ctx: Ctx) => mergePullRequest(t.db, vault, ctx, 'alpha', id, { method: 'merge', sha: HEAD })
+  // The tenant-wide login is the human's, but the project's own (which the tool reads first) is the other member's.
+  await setSecret(s.other, vault, {
+    name: 'github-user',
+    scope: { project: 'alpha', environment: 'default' },
+    value: 'other-login-token',
+  })
+  seen.length = 0
+  assert.equal(await codeOf(merge(s.human)), 'DR459')
+
+  await t.admin
+    .updateTable('secrets')
+    .set({ deleted_at: new Date() })
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('name', '=', 'github-user')
+    .execute()
+  assert.equal(await codeOf(merge(s.human)), 'DR459')
+  assert.equal(seen.length, 0)
+})
+
 test('the conflict map names pull requests that change the same file and orders the merges; files are read once per head', async () => {
   const s = await setup()
   const [a, b, c] = [await s.pull(7), await s.pull(8), await s.pull(9)]

@@ -44,7 +44,7 @@ async function openPullRequest(trx: Trx, projectKey: string, id: string) {
 
 /**
  * Merges pull request `id` of the project at head `sha` with `method`. DR453 for a non-human, DR459 when the code host
- * login belongs to another member, DR334 when it is not open, is a draft, conflicts with its base or its head is not
+ * login the tool would use (the project's, else the tenant-wide one) is missing or another member's, DR334 when it is not open, is a draft, conflicts with its base or its head is not
  * `sha`; the hub's codes (DR315, DR201/DR403 for the login's secret, DR506 with the host's refusal) past that.
  */
 export async function mergePullRequest(
@@ -68,10 +68,10 @@ export async function mergePullRequest(
     if (!findHubTool(tool)) refuse(`provider ${pr.provider} cannot merge`)
     const login = findUserLoginSource(pr.provider)
     if (!login) refuse(`provider ${pr.provider} has no user login to merge as`)
-    return { project, pr, tool, owner: await secretOwner(trx, (login as { token: string }).token) }
+    return { project, pr, tool, owner: await secretOwner(trx, (login as { token: string }).token, project.id) }
   })
-  // No login yet falls through: the tool's secret read answers DR201 naming the secret to set up.
-  if (owner !== null && owner !== ctx.actor.id) fail('DR459', { provider: pr.provider })
+  // Fails closed: with no login (owner null) nothing shows the token would act as this person.
+  if (owner !== ctx.actor.id) fail('DR459', { provider: pr.provider })
   const caller = memberActionCaller(ctx, tool, { projectId: project.id, taskId: pr.task_id })
   const answer = (await callTool(db, vault, caller, tool, {
     repo: pr.repo,

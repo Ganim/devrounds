@@ -419,8 +419,8 @@ export const WORDS: Record<ErrorCode, Words> = {
     keys: ['name', 'reason'],
   },
   DR459: {
-    text: 'The {provider} login DevRounds holds belongs to another member; merging would act as them.',
-    hint: "A merge goes out under the login's person, so only that member merges from the web. Ask them, or log in yourself with `devrounds vcs login` (it replaces their login for the whole tenant).",
+    text: 'The {provider} login DevRounds holds is missing or belongs to another member; merging would not act as you.',
+    hint: "A merge goes out under the login's person, so only that member merges from the web, and the project's own login comes before the tenant-wide one. Ask them, or log in yourself with `devrounds vcs login` (it replaces the tenant-wide login).",
     httpStatus: 403,
     keys: ['provider'],
   },

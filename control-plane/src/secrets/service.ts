@@ -931,15 +931,22 @@ export async function storeManagedSecret(
 }
 
 /**
- * The human whose login tenant-wide secret `name` holds (its rotator, else its creator: a refresh rotates it in that
- * member's name), or null when there is no such secret. What acts "as the person" checks it is that person.
+ * The member whose login secret `name` holds (its rotator, else its creator: a refresh rotates it in that member's
+ * name), or null when there is none. It reads the row resolveProviderSecret hands a hub tool called for `projectId`
+ * (the project's own secret first, else the tenant-wide one), so what acts "as the person" checks the very token
+ * that goes out.
  */
-export async function secretOwner(trx: Trx, name: string): Promise<string | null> {
+export async function secretOwner(trx: Trx, name: string, projectId: string | null): Promise<string | null> {
   const row = await liveSecrets(trx)
     .select(['created_by', 'rotated_by'])
     .where('name', '=', name)
     .where('environment', '=', 'default')
-    .where('project_id', 'is', null)
+    .where((eb) =>
+      projectId === null
+        ? eb('project_id', 'is', null)
+        : eb.or([eb('project_id', '=', projectId), eb('project_id', 'is', null)]),
+    )
+    .orderBy(sql`project_id is null`)
     .executeTakeFirst()
   return row ? (row.rotated_by ?? row.created_by) : null
 }
