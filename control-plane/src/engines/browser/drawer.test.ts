@@ -18,13 +18,14 @@ import type { Ctx } from '../../planning/resolve.ts'
 import { createProject } from '../../planning/service.ts'
 import { drawerLauncherFor } from '../../providers/playwright/drawer-driver.ts'
 import { verifiedBinary } from '../../providers/playwright/install.ts'
+import { putSchedule } from '../../scheduler/schedules.ts'
 import { kekFromBytes } from '../../secrets/kek.ts'
 import { grantSecret, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
 import { removeDir } from '../../test-support/remove-dir.ts'
-import { mintHubToken } from '../hub/tokens.ts'
+import { mintHubToken, resolveHubServer } from '../hub/tokens.ts'
 import type { BrowserLogin } from './contract.ts'
 import { Drawers, type HubChannel } from './drawer.ts'
 import {
@@ -375,6 +376,60 @@ test('one live hub run holds the machine; logins go only to a live hub run a hum
   const uses = await t.admin.selectFrom('secret_uses').select('id').where('tenant_id', '=', s.tenant.tenantId).execute()
   assert.deepEqual(uses, [])
   viewer.socket.close()
+})
+
+test("a hub job a schedule made is not a human's, even with a human's created_by", async () => {
+  const s = await setup()
+  assert.equal((await resolveHubServer(t.db, s.hubToken)).startedByHuman, true)
+  await putSchedule(s.human, 'alpha', { key: 'hub-hourly', jobType: 'hub', cwd: root, everyS: 3600 })
+  const schedule = await t.admin
+    .selectFrom('schedules')
+    .select('id')
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .executeTakeFirstOrThrow()
+  // A fire's job, as fireDueSchedules writes it: the schedule's author as created_by, the schedule's id beside it.
+  const fired = await s.hubRun(s.human)
+  const { job_id } = await t.admin
+    .selectFrom('runs')
+    .select('job_id')
+    .where('id', '=', fired.id)
+    .executeTakeFirstOrThrow()
+  await t.admin.updateTable('jobs').set({ schedule_id: schedule.id }).where('id', '=', job_id).execute()
+  assert.equal((await resolveHubServer(t.db, fired.token)).startedByHuman, false)
+})
+
+test("a hub service a human turned on with run start is a human's; one an agent turned on is not", async () => {
+  const s = await setup()
+  // As the live hub runs: roadmap/fixtures/job-types/hub.yaml is a restart-always service.
+  const service =
+    'key: hub-svc\ncommand: { program: devrounds-hub }\nhub: { serve: true }\nservice: { restart: always }\n'
+  await putJobType(s.human, 'alpha', parseJobTypeFile(service))
+  const started = async (by: Ctx) => {
+    const run = await enqueueRun(by, { projectKey: 'alpha', jobTypeKey: 'hub-svc', cwd: root, machineName: 'build-01' })
+    const { machine_id } = await t.admin
+      .selectFrom('jobs')
+      .innerJoin('runs', 'runs.job_id', 'jobs.id')
+      .select('jobs.machine_id')
+      .where('runs.id', '=', run.id)
+      .executeTakeFirstOrThrow()
+    await t.admin.updateTable('runs').set({ state: 'running', machine_id }).where('id', '=', run.id).execute()
+    const token = await withTenant(t.db, s.tenant.tenantId, (trx) =>
+      mintHubToken(
+        trx,
+        s.tenant.tenantId,
+        run.id,
+        { serve: true, families: [], max_risk: 'read', allow_publish: [] },
+        600,
+      ),
+    )
+    return { id: run.id, token }
+  }
+  const human = await started(s.human)
+  assert.equal((await resolveHubServer(t.db, human.token)).startedByHuman, true)
+  // An agent turning the service on again (after the human's run ended) makes it the agent's.
+  await t.admin.updateTable('runs').set({ state: 'finished' }).where('id', '=', human.id).execute()
+  const agent = await started(s.agent)
+  assert.equal((await resolveHubServer(t.db, agent.token)).startedByHuman, false)
 })
 
 test('a hub message that is not one of the hub protocol is dropped; an unknown code closes as DR501', async () => {

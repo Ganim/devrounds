@@ -87,6 +87,7 @@ function liveToken(trx: Trx, tokenId: string) {
       'r.project_id',
       'j.task_id',
       'j.created_by',
+      'j.id as job_id',
     ])
     .where('t.id', '=', tokenId)
     .executeTakeFirst()
@@ -126,9 +127,34 @@ export async function resolveHubCaller(
 }
 
 /** The machine's hub run itself, calling with its own token only (its browser pool report, engines/browser/pool.ts). */
-// `startedByHuman`: a human member enqueued the hub run, so its job's own args and env are a person's too (the job
-// type's launch is human-only for serving types, job-types/service.ts requireHumanForHub).
+// `startedByHuman`: what the hub run launches is a person's own (engines/browser/drawer.ts hands logins only to such
+// a run). The job type's launch is human-only for serving types (job-types/service.ts requireHumanForHub); see
+// enqueuedByHuman for the job's own args and env.
 export type HubServer = { tenantId: string; runId: string; machineId: string; startedByHuman: boolean }
+
+/**
+ * Whether job `jobId` was enqueued directly by a human member, so its own args and env (jobs.args, jobs.env, read by
+ * args_from_job and job_env) are that person's. created_by alone is not enough: a flow run's job and a schedule's
+ * job carry the human who started the flow or set the schedule, while the args, env and input came from a flow or
+ * schedule document an agent may have written. So a job a flow node or a schedule made never counts. A service's job
+ * counts when its started_by is a human: `run start` stores that person's args and env on the service with them
+ * (scheduler/services.ts claimService), and every restart copies both.
+ */
+async function enqueuedByHuman(trx: Trx, jobId: string): Promise<boolean> {
+  const job = await trx
+    .selectFrom('jobs as j')
+    .innerJoin('members as m', 'm.id', 'j.created_by')
+    .leftJoin('services as s', 's.id', 'j.service_id')
+    .leftJoin('members as sm', 'sm.id', 's.started_by')
+    .select(['m.kind', 'j.schedule_id', 'j.service_id', 'sm.kind as service_kind'])
+    .select((eb) =>
+      eb.exists(eb.selectFrom('flow_node_runs as f').select('f.id').whereRef('f.job_id', '=', 'j.id')).as('by_flow'),
+    )
+    .where('j.id', '=', jobId)
+    .executeTakeFirst()
+  if (job === undefined || job.kind !== 'human' || job.schedule_id !== null || job.by_flow) return false
+  return job.service_id === null || job.service_kind === 'human'
+}
 
 /** The live serving hub run behind `token`; DR454 for anything else, as for a hub call. */
 export async function resolveHubServer(db: Kysely<Database>, token: string | undefined): Promise<HubServer> {
@@ -138,12 +164,11 @@ export async function resolveHubServer(db: Kysely<Database>, token: string | und
     if (row?.role !== 'server' || !LIVE_RUN_STATES.includes(row.state) || row.machine_id === null) {
       return fail('DR454')
     }
-    const starter = await trx.selectFrom('members').select('kind').where('id', '=', row.created_by).executeTakeFirst()
     return {
       tenantId: found.tenant,
       runId: row.run_id,
       machineId: row.machine_id,
-      startedByHuman: starter?.kind === 'human',
+      startedByHuman: await enqueuedByHuman(trx, row.job_id),
     }
   })
 }
