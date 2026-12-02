@@ -33,6 +33,7 @@ import type { ArtifactView } from '../../../control-plane/src/engines/storage/ar
 import type { DeliveryIndicators } from '../../../control-plane/src/engines/webhooks/delivery.ts'
 import type { ConflictMapView, MergeMethod, MergeResult } from '../../../control-plane/src/engines/webhooks/merge.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
+import type { TriggerDef, TriggerDetail, TriggerView } from '../../../control-plane/src/engines/webhooks/triggers.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
 import type { MeasurementView } from '../../../control-plane/src/flows/correction.ts'
@@ -173,6 +174,12 @@ export type PullRequestListJson = { pullRequests: PullRequestJson[] }
 export type ConflictMapJson = ConflictMapView
 export type MergeResultJson = MergeResult
 export type MergeMethodJson = MergeMethod
+// The webhook triggers page (P5-T41): GET /triggers, /triggers/:trigger (engines/webhooks/triggers.ts) and POST
+// /triggers, which replaces the whole definition (`devrounds trigger set`), so pause and resume send it back.
+export type TriggerJson = Wire<TriggerView>
+export type TriggerDetailJson = Wire<TriggerDetail>
+export type TriggerFireJson = TriggerDetailJson['fires'][number]
+export type { TriggerDef }
 export type RepoJson = Wire<RepoView>
 // Terminal sessions (P4-T08 routes, P5-T16 page): the list, one session with its instructions and attaches, and the
 // terminal job types with the slash commands and models their runtime offers.
@@ -378,6 +385,10 @@ export const endpoints = {
   pullRequestConflicts: get<ConflictMapJson>('/pull-request-conflicts'),
   mergePullRequest: act<MergeResultJson>('/pull-requests/:id/merge'),
   repos: tenant<{ repos: RepoJson[] }>('GET', '/api/vcs/repos'),
+  // Webhook triggers (P5-T41): setting one is a human member's (DR453).
+  triggers: get<{ triggers: TriggerJson[] }>('/triggers'),
+  trigger: get<TriggerDetailJson>('/triggers/:trigger'),
+  setTrigger: act<TriggerJson>('/triggers'),
   system: get<SystemJson>('/api/system', false),
   projects: get<ProjectListJson>('/api/projects', false),
   // The work board (P5-T18).

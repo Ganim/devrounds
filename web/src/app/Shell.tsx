@@ -44,6 +44,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   gates: 'shield-check',
   batches: 'layers',
   schedules: 'clock',
+  triggers: 'hash',
   monitors: 'search',
   metrics: 'chart-column',
   messages: 'message-square',

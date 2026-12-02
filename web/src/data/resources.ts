@@ -35,6 +35,8 @@ import {
   type SessionJson,
   type SignedIn,
   type SpeechTextJson,
+  type TriggerDef,
+  type TriggerJson,
 } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
 import { onRunLog, useLiveConnected } from './live.ts'
@@ -112,6 +114,11 @@ export const useEnvironments = () => useEndpoint('environments')
 export const usePullRequests = (query: URLSearchParams) => useEndpoint('pullRequests', {}, query)
 export const usePullRequest = (id: string) => useEndpoint('pullRequest', { id })
 export const useRepos = () => useEndpoint('repos')
+// Webhook triggers (P5-T41). Triggers and their fires are not watched tables (0040_webhooks.ts), so a fire shows within
+// TRIGGERS_POLL_MS; a fire's flow run changing state notifies `flow` (topics.ts).
+const TRIGGERS_POLL_MS = 15_000
+export const useTriggers = () => usePolled('triggers', TRIGGERS_POLL_MS)
+export const useTrigger = (trigger: string) => usePolled('trigger', TRIGGERS_POLL_MS, { trigger })
 // The work board (P5-T18, P5-T28): a flow's latest version (or `version`), each task's newest run of it or its pull
 // request flow (one server query, its first page: the board's cap), one task's runs, one run with its node runs.
 const FLOW_BOARD_LIMIT = 500
@@ -169,6 +176,44 @@ export function useQueueSettings() {
     refresh: [projectKeyOf('queues')],
   })
   return { save: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * Pause or resume a webhook trigger. POST /triggers replaces the whole definition (`trigger set`), so the listed one
+ * goes back with only `enabled` changed; the list shows the new state at once and reverts on failure. Setting a
+ * trigger makes the member who sets it the one its flow runs act as (engines/webhooks/triggers.ts), as `trigger set`
+ * does.
+ */
+export function useTriggerToggle() {
+  const key = queryKeyOf('triggers')
+  const action = useWrite<TriggerJson, TriggerJson, { triggers: TriggerJson[] }>({
+    send: (t) =>
+      write<TriggerJson>(urlOf(endpoints.setTrigger), {
+        method: 'POST',
+        action: t.enabled ? 'trigger.resume' : 'trigger.pause',
+        body: {
+          key: t.key,
+          flow: t.flow,
+          on: t.on,
+          task: t.task,
+          throttle_per_h: t.throttlePerH,
+          debounce_s: t.debounceS,
+          enabled: t.enabled,
+        } satisfies TriggerDef,
+      }),
+    optimistic: {
+      key,
+      apply: (current, next) => ({
+        triggers: (current?.triggers ?? []).map((t) => (t.key === next.key ? next : t)),
+      }),
+    },
+    refresh: [key, projectKeyOf('trigger')],
+  })
+  return {
+    toggle: (t: TriggerJson) => action.write({ ...t, enabled: !t.enabled }),
+    pending: action.pending,
+    error: action.error,
+  }
 }
 
 /**

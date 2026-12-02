@@ -92,7 +92,11 @@ export type TriggerView = {
   enabled: boolean
   updatedBy: string
   updatedAt: string
+  // The flow's latest version, the one a fire starts (null: no version of it is stored).
+  flowVersion: number | null
   fires24h: number
+  // Fires waiting for their debounce or for a live run of the flow to end.
+  pending: number
   lastFire: { at: string; subject: string; outcome: TriggerFireOutcome; errorCode: string | null } | null
 }
 
@@ -163,6 +167,22 @@ async function triggerViews(trx: Trx, projectId: string): Promise<TriggerView[]>
         .where('f.at', '>', sql<Date>`now() - interval '24 hours'`)
         .as('fires24h'),
     )
+    .select((eb) =>
+      eb
+        .selectFrom('trigger_fires as f')
+        .select((e) => e.fn.countAll<string>().as('n'))
+        .whereRef('f.trigger_id', '=', 't.id')
+        .where('f.outcome', '=', 'pending')
+        .as('pending'),
+    )
+    .select((eb) =>
+      eb
+        .selectFrom('flows as fl')
+        .select((e) => e.fn.max('fl.version').as('v'))
+        .whereRef('fl.project_id', '=', 't.project_id')
+        .whereRef('fl.key', '=', 't.flow_key')
+        .as('flow_version'),
+    )
     .where('t.project_id', '=', projectId)
     .orderBy('t.key')
     .execute()
@@ -191,7 +211,9 @@ async function triggerViews(trx: Trx, projectId: string): Promise<TriggerView[]>
       enabled: r.enabled,
       updatedBy: r.updated_by,
       updatedAt: new Date(r.updated_at).toISOString(),
+      flowVersion: r.flow_version ?? null,
       fires24h: Number(r.fires24h ?? 0),
+      pending: Number(r.pending ?? 0),
       lastFire: last
         ? {
             at: new Date(last.at).toISOString(),
@@ -208,6 +230,78 @@ async function triggerViews(trx: Trx, projectId: string): Promise<TriggerView[]>
 /** The project's triggers with their use in the last 24 h and their last fire. */
 export function listTriggers(ctx: TenantCtx, projectKey: string): Promise<TriggerView[]> {
   return run(ctx, async (trx) => triggerViews(trx, (await findProject(trx, projectKey)).id))
+}
+
+export type TriggerFireView = {
+  id: string
+  at: string
+  subject: string
+  outcome: TriggerFireOutcome
+  errorCode: string | null
+  errorData: unknown
+  // A pending fire's: when it starts, unless a newer one supersedes it or a live run of the flow holds it.
+  dueAt: string | null
+  delivery: { event: string; action: string | null; repo: string | null }
+  task: string | null
+  flowRun: { id: string; version: number; state: string } | null
+}
+
+export type TriggerDetail = { trigger: TriggerView; fires: TriggerFireView[] }
+
+/** One trigger with its newest `limit` fires; DR201 for a key the project does not have. */
+export function getTrigger(ctx: TenantCtx, projectKey: string, key: string, limit: number): Promise<TriggerDetail> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const trigger = (await triggerViews(trx, project.id)).find((view) => view.key === key)
+    if (!trigger) fail('DR201', { kind: 'trigger', key })
+    const rows = await trx
+      .selectFrom('trigger_fires as f')
+      .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+      .innerJoin('webhook_deliveries as d', 'd.id', 'f.delivery_id')
+      .leftJoin('tasks as k', 'k.id', 'f.task_id')
+      .leftJoin('flow_runs as r', 'r.id', 'f.flow_run_id')
+      .leftJoin('flows as fl', 'fl.id', 'r.flow_id')
+      .select([
+        'f.id',
+        'f.at',
+        'f.subject',
+        'f.outcome',
+        'f.error_code',
+        'f.error_data',
+        'f.due_at',
+        'd.event',
+        'd.action',
+        'd.repo',
+        'k.key as task',
+        'r.id as run_id',
+        'r.state as run_state',
+        'fl.version as run_version',
+      ])
+      .where('t.project_id', '=', project.id)
+      .where('t.key', '=', key)
+      .orderBy('f.at', 'desc')
+      .orderBy('f.id', 'desc')
+      .limit(limit)
+      .execute()
+    const fires = rows.map(
+      (r): TriggerFireView => ({
+        id: r.id,
+        at: new Date(r.at).toISOString(),
+        subject: r.subject,
+        outcome: r.outcome,
+        errorCode: r.error_code,
+        errorData: r.error_data ?? null,
+        dueAt: r.due_at ? new Date(r.due_at).toISOString() : null,
+        delivery: { event: r.event, action: r.action, repo: r.repo },
+        task: r.task,
+        flowRun:
+          r.run_id && r.run_state && r.run_version !== null
+            ? { id: r.run_id, version: r.run_version, state: r.run_state }
+            : null,
+      }),
+    )
+    return { trigger, fires }
+  })
 }
 
 export type Routed = {

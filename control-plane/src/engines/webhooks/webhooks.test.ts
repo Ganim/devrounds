@@ -303,6 +303,35 @@ test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting 
   for (const id of [31, 32]) await s.deliver('check_suite', suiteEvent(5, 'ddd1', id, 'failure'))
   await loop().pullOnce()
   assert.deepEqual(await roundFires(), ['superseded', 'pending'])
+  // The web's triggers page reads the debounce state from GET /triggers/:trigger: the pending fire with its due time.
+  const app = buildServer({ db: t.db, logger: false, vault })
+  try {
+    const token = await createToken(t.admin, s.tenant.tenantId, 'human', 'human')
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/projects/alpha/triggers/round-on-red',
+      headers: { authorization: `Bearer ${token}` },
+    })
+    assert.equal(res.statusCode, 200)
+    const { trigger, fires } = res.json()
+    assert.deepEqual([trigger.flowVersion, trigger.debounceS, trigger.pending], [1, 5, 1])
+    assert.deepEqual(
+      fires.map((f: { outcome: string; dueAt: string | null }) => [f.outcome, f.dueAt !== null]),
+      [
+        ['pending', true],
+        ['superseded', true],
+      ],
+    )
+    assert.equal(fires[0].delivery.event, 'check_suite')
+    const missing = await app.inject({
+      method: 'GET',
+      url: '/api/projects/alpha/triggers/nope',
+      headers: { authorization: `Bearer ${token}` },
+    })
+    assert.equal(missing.json().code, 'DR201')
+  } finally {
+    await app.close()
+  }
   await fireDueTriggers(t.db, tick(1), log)
   assert.deepEqual(await roundRuns(), [], 'not due within the debounce')
   await fireDueTriggers(t.db, tick(10), log)

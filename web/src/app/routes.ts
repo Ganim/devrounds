@@ -33,6 +33,8 @@ export type RouteName =
   | 'batches'
   | 'batch'
   | 'schedules'
+  | 'triggers'
+  | 'trigger'
   | 'monitors'
   | 'monitor'
   | 'metrics'
@@ -132,6 +134,9 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
     title: 'Schedules',
     nav: { label: 'Schedules', group: 'operate', phone: 'more' },
   },
+  // P5-T41: webhook triggers, a trigger (its key) open beside the list; the list filters stay in the query.
+  triggers: { pattern: '/triggers', title: 'Triggers', nav: { label: 'Triggers', group: 'operate', phone: 'more' } },
+  trigger: { pattern: '/triggers/:id', title: 'Trigger', master: 'triggers' },
   // P5-T27: patrols armed in natural language. The compile run being confirmed stays in the query (`?compile=<run>`),
   // and an open patrol (its key) beside the list keeps it.
   monitors: { pattern: '/monitors', title: 'Monitors', nav: { label: 'Monitors', group: 'operate', phone: 'more' } },

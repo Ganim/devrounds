@@ -49,6 +49,8 @@ import { SessionPanel } from '../features/sessions/SessionPanel.tsx'
 import { SessionsPage } from '../features/sessions/SessionsPage.tsx'
 import { SystemPage } from '../features/system/SystemPage.tsx'
 import { TerminalPanel } from '../features/terminal/TerminalPanel.tsx'
+import { TriggerPanel } from '../features/triggers/TriggerPanel.tsx'
+import { TriggersPage } from '../features/triggers/TriggersPage.tsx'
 import { WorkBoardPage } from '../features/work/WorkBoardPage.tsx'
 import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
@@ -114,6 +116,8 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   batches: () => <BatchesPage selected={selectedId('batch')} />,
   batch: ({ params }) => <BatchPage batchId={params.id} />,
   schedules: () => <SchedulesPage />,
+  triggers: ({ query }) => <TriggersPage filters={query} selected={selectedId('trigger')} />,
+  trigger: ({ params }) => <TriggerPanel triggerKey={params.id} />,
   monitors: ({ query }) => <MonitorsPage filters={query} selected={selectedId('monitor')} />,
   monitor: ({ params }) => <MonitorPanel patrol={params.id} />,
   metrics: () => <MetricsPage />,

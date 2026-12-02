@@ -91,6 +91,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     // A measure node stores its verdict as a flow run moves on; a merged pull request's rework counts flow runs.
     'measurements',
     'deliveryIndicators',
+    // A trigger's fires show the state of the flow run each started (P5-T41).
+    'trigger',
   ],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
   // (0047_notifications.ts) notifies as its pull request.

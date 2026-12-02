@@ -15,7 +15,7 @@ import {
   repoViews,
   webhookStatus,
 } from '../engines/webhooks/service.ts'
-import { listTriggers, putTrigger } from '../engines/webhooks/triggers.ts'
+import { getTrigger, listTriggers, putTrigger } from '../engines/webhooks/triggers.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -128,6 +128,18 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
   app.get('/triggers', { schema: { params: Type.Object({ key: Key }) } }, async (r) => ({
     triggers: await listTriggers(memberCtx(db, r), r.params.key),
   }))
+
+  // One trigger with its newest fires, for the web's triggers page (P5-T41); setting one stays `trigger set`.
+  app.get(
+    '/triggers/:trigger',
+    {
+      schema: {
+        params: Type.Object({ key: Key, trigger: Key }),
+        querystring: Type.Object({ limit: Limit }, { additionalProperties: false }),
+      },
+    },
+    async (r) => getTrigger(memberCtx(db, r), r.params.key, r.params.trigger, r.query.limit ?? 50),
+  )
 
   app.get(
     '/pull-requests',
