@@ -29,6 +29,14 @@ export function pngHeaderRefusal(bytes: Buffer, maxPixels: number): string | nul
   if (width * height > maxPixels) return `is ${width}x${height}, over ${maxPixels} pixels`
   if (bytes[24] !== 8 || !COLOUR_TYPES.includes(bytes[25])) return 'is not an 8-bit PNG'
   if (bytes[28] !== 0) return 'is interlaced'
+  // pngjs takes a later IHDR as the image's header, so a second one would declare a size never bounded above.
+  for (let at = 33; at + 8 <= bytes.length; ) {
+    const length = bytes.readUInt32BE(at)
+    const type = bytes.toString('latin1', at + 4, at + 8)
+    if (type === 'IHDR') return 'has more than one header'
+    if (type === 'IEND') break
+    at += 12 + length
+  }
   return null
 }
 

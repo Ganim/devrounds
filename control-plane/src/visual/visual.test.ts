@@ -386,6 +386,9 @@ test('a picture is refused by its header before it is decoded, and a browser kin
   assert.match((await post(header(320, 200, { interlace: 1 }))).body.text, /is interlaced/)
   assert.match((await post(header(320, 200, { depth: 16 }))).body.text, /is not an 8-bit PNG/)
   assert.match((await post(Buffer.from('not a png at all, just some text bytes'))).body.text, /is not a PNG/)
+  // A second IHDR would redefine the size for pngjs after the first one passed.
+  const second = header(40_000, 40_000).subarray(8)
+  assert.match((await post(Buffer.concat([header(320, 200), second]))).body.text, /more than one header/)
   // Only the kinds the browser provider ships key a baseline.
   assert.equal((await post(picture(), 'full')).body.code, 'DR101')
   const stored = await t.admin
