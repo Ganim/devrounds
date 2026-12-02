@@ -46,7 +46,7 @@ export function attentionItems(c: AttentionCounts): AttentionItem[] {
       key: 'budget',
       tone: 'warn',
       title: plural(c.overBudget.length, 'agent budget holds runs', 'agent budgets hold runs'),
-      meta: `Queued runs of ${c.overBudget.join(', ')} wait for the next day or a higher cap`,
+      meta: `Queued runs of ${c.overBudget.join(', ')} wait for a release, the next day or a higher cap`,
       href: '#/overview',
     })
   }
@@ -90,12 +90,12 @@ export function attentionItems(c: AttentionCounts): AttentionItem[] {
 }
 
 /**
- * A cap typed in the budget form: blank is no cap (null), otherwise a number of at least 0; `invalid` for anything
- * else, so the form can refuse it before the server does.
+ * A cap typed in the budget form: blank is no cap (null), otherwise a number above 0; `invalid` for anything else, so
+ * the form can refuse it before the server does (holding runs is the hold, never a cap of 0).
  */
 export function capOf(text: string): number | null | 'invalid' {
   const trimmed = text.trim()
   if (trimmed === '') return null
   const n = Number(trimmed)
-  return Number.isFinite(n) && n >= 0 ? n : 'invalid'
+  return Number.isFinite(n) && n > 0 ? n : 'invalid'
 }

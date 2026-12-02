@@ -710,6 +710,8 @@ export interface AgentBudgetsTable {
   usd_per_day: NullableNumeric
   tokens_per_day: NullableInt8
   usd_per_run: NullableNumeric
+  // A person's hold (0055_budget_hold): queued runs wait whatever was spent; the caps are kept for the release.
+  held: Generated<boolean>
   updated_by: string
   updated_at: Generated<Date>
 }

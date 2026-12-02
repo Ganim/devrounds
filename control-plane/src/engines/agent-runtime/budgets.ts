@@ -5,16 +5,20 @@ import { type Ctx, findMember, findProject, run, type TenantCtx, type Trx } from
 
 // Agent budgets (P4 design §2.C 20): per project, for one job type or for the member who made the job. The daily caps
 // hold queued runs in placement (run_over_budget, migrations/0033), which delays a run and never kills one (manifesto
-// §6); usd_per_run reaches the runtime as its own per-run cap (engine.ts). Setting one is a human decision (DR453).
+// §6); usd_per_run reaches the runtime as its own per-run cap (engine.ts). `held` (0055_budget_hold) is the kill switch:
+// it holds queued runs like a spent cap, whatever was spent, and keeps the caps for the release. Setting one is a human
+// decision (DR453).
 
 export type BudgetInput = {
   projectKey: string
   jobType?: string
   member?: string
-  // null removes that cap; a budget with no cap left is removed.
+  // null removes that cap; a budget with no cap left and not held is removed.
   usdPerDay: number | null
   tokensPerDay: number | null
   usdPerRun: number | null
+  // Absent keeps the hold as it was, so changing the caps never releases a hold.
+  held?: boolean
 }
 
 export type BudgetView = {
@@ -24,12 +28,14 @@ export type BudgetView = {
   usdPerRun: number | null
   // Spent today, in the tenant's time zone, by the runs that finished.
   today: { usd: number; tokens: number }
+  // A daily cap is spent.
   overBudget: boolean
+  held: boolean
 }
 
 const num = (value: string | null): number | null => (value === null ? null : Number(value))
 
-/** Creates, changes or (with every cap null) removes the budget of one job type or member of the project. */
+/** Creates, changes, holds, releases or (with every cap null and no hold) removes the budget of one job type or member of the project. */
 export async function setBudget(ctx: Ctx, input: BudgetInput): Promise<BudgetView | null> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: 'set an agent budget' })
   if ((input.jobType === undefined) === (input.member === undefined)) {
@@ -42,13 +48,15 @@ export async function setBudget(ctx: Ctx, input: BudgetInput): Promise<BudgetVie
         ? { member_id: (await findMember(trx, input.member as string)).id, job_type_id: null }
         : { job_type_id: (await findJobType(trx, project.id, input.jobType)).id, member_id: null }
     // Replaced whole: a budget is its caps together, and the unique indexes allow one per subject.
-    await trx
+    const replaced = await trx
       .deleteFrom('agent_budgets')
       .where('project_id', '=', project.id)
       .$if(subject.job_type_id !== null, (query) => query.where('job_type_id', '=', subject.job_type_id as string))
       .$if(subject.member_id !== null, (query) => query.where('member_id', '=', subject.member_id as string))
-      .execute()
-    if (input.usdPerDay === null && input.tokensPerDay === null && input.usdPerRun === null) return null
+      .returning('held')
+      .executeTakeFirst()
+    const held = input.held ?? replaced?.held ?? false
+    if (input.usdPerDay === null && input.tokensPerDay === null && input.usdPerRun === null && !held) return null
     await trx
       .insertInto('agent_budgets')
       .values({
@@ -58,6 +66,7 @@ export async function setBudget(ctx: Ctx, input: BudgetInput): Promise<BudgetVie
         usd_per_day: input.usdPerDay,
         tokens_per_day: input.tokensPerDay,
         usd_per_run: input.usdPerRun,
+        held,
         updated_by: ctx.actor.id,
       })
       .execute()
@@ -81,11 +90,12 @@ async function loadBudgets(trx: Trx, projectId: string): Promise<BudgetView[]> {
     usd_per_day: string | null
     tokens_per_day: string | null
     usd_per_run: string | null
+    held: boolean
     usd: string
     tokens: string
   }>`
     select case when b.job_type_id is null then 'member' else 'job_type' end as kind,
-      coalesce(jt.key, m.name) as key, b.usd_per_day, b.tokens_per_day, b.usd_per_run, spent.usd, spent.tokens
+      coalesce(jt.key, m.name) as key, b.usd_per_day, b.tokens_per_day, b.usd_per_run, b.held, spent.usd, spent.tokens
     from agent_budgets b
     join tenants t on t.id = b.tenant_id
     left join job_types jt on jt.id = b.job_type_id
@@ -114,6 +124,7 @@ async function loadBudgets(trx: Trx, projectId: string): Promise<BudgetView[]> {
       usdPerRun: num(row.usd_per_run),
       today: { usd, tokens },
       overBudget: (usdPerDay !== null && usd >= usdPerDay) || (tokensPerDay !== null && tokens >= tokensPerDay),
+      held: row.held,
     }
   })
 }

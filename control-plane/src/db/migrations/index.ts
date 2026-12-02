@@ -53,6 +53,7 @@ import { services } from './0051_services.ts'
 import { patrols } from './0052_patrols.ts'
 import { flowPins } from './0053_flow_pins.ts'
 import { visual } from './0054_visual.ts'
+import { budgetHold } from './0055_budget_hold.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -114,5 +115,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0052_patrols': patrols,
     '0053_flow_pins': flowPins,
     '0054_visual': visual,
+    '0055_budget_hold': budgetHold,
   }
 }

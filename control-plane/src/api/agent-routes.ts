@@ -11,7 +11,8 @@ import { authenticateMembers, memberCtx } from './members.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
-const Cap = Type.Union([Type.Number({ minimum: 0, maximum: 1e9 }), Type.Null()])
+// A cap of 0 is refused here (DR101), as the table refuses it; holding runs is `held` (0055_budget_hold).
+const Cap = Type.Union([Type.Number({ exclusiveMinimum: 0, maximum: 1e9 }), Type.Null()])
 
 // Agent runs (engines/agent-runtime): the result a run reports, and the project's agent budgets.
 // The vault redacts the run's secret values from the result it reports (reportResult).
@@ -53,7 +54,7 @@ export const agentRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vaul
     listBudgets(memberCtx(db, request), request.params.key),
   )
 
-  // Replaces the budget of one job type or member; every cap null removes it.
+  // Replaces the budget of one job type or member; every cap null and no hold removes it. held absent keeps the hold.
   app.put(
     '/agent-budgets',
     {
@@ -65,8 +66,9 @@ export const agentRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vaul
             jobType: Type.Optional(Key),
             member: Type.Optional(Key),
             usdPerDay: Cap,
-            tokensPerDay: Type.Union([Type.Integer({ minimum: 0, maximum: 1e15 }), Type.Null()]),
+            tokensPerDay: Type.Union([Type.Integer({ minimum: 1, maximum: 1e15 }), Type.Null()]),
             usdPerRun: Cap,
+            held: Type.Optional(Type.Boolean()),
           },
           { additionalProperties: false },
         ),

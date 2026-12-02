@@ -534,9 +534,11 @@ export type BudgetInput = {
   usdPerDay: number | null
   tokensPerDay: number | null
   usdPerRun: number | null
+  // Absent keeps the hold as it was (budgets.ts).
+  held?: boolean
 }
 
-/** Replace or remove the agent budget of one job type or member (`devrounds budget set`); a human's only (DR453). */
+/** Replace, hold, release or remove the agent budget of one job type or member (`devrounds budget set`); a human's only (DR453). */
 export function useSetAgentBudget() {
   const action = useWrite<BudgetInput, { budget: AgentBudgetJson | null }, never>({
     send: (body) =>

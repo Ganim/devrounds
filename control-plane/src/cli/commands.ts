@@ -349,7 +349,7 @@ function usd(inv: Invocation, name: string): number | null {
   const value = text(inv, name)
   if (value === undefined || value === 'none') return null
   const n = Number(value)
-  if (value.trim() === '' || !Number.isFinite(n) || n < 0) fail('DR101', { path: `--${name}`, reason: 'must be >= 0' })
+  if (value.trim() === '' || !Number.isFinite(n) || n <= 0) fail('DR101', { path: `--${name}`, reason: 'must be > 0' })
   return n
 }
 
@@ -513,7 +513,7 @@ type BudgetJson = BudgetView
 function budgetLine(b: BudgetJson): string {
   const cap = (value: number | null, unit: (n: number) => string) => (value === null ? 'none' : unit(value))
   const dollars = (n: number) => `$${n}`
-  return fmt`${b.subject.kind === 'job_type' ? 'job type' : 'member'} ${b.subject.key}${b.overBudget ? ' over budget' : ''} · per day ${cap(b.usdPerDay, dollars)} / ${cap(b.tokensPerDay, String)} tokens · per run ${cap(b.usdPerRun, dollars)} · today ${dollars(b.today.usd)} / ${b.today.tokens} tokens`
+  return fmt`${b.subject.kind === 'job_type' ? 'job type' : 'member'} ${b.subject.key}${b.held ? ' held' : ''}${b.overBudget ? ' over budget' : ''} · per day ${cap(b.usdPerDay, dollars)} / ${cap(b.tokensPerDay, String)} tokens · per run ${cap(b.usdPerRun, dollars)} · today ${dollars(b.today.usd)} / ${b.today.tokens} tokens`
 }
 
 // GET /runs/:id/logs (runs/log-store.ts LogPage, with the cursor as a number).
@@ -2892,7 +2892,8 @@ export const COMMANDS: Spec[] = [
     usage:
       'budget set (--job-type <key> | --member <name>) [--usd-per-day <n>|none] [--tokens-per-day <n>|none] ' +
       '[--usd-per-run <n>|none]   replace the agent budget of a job type or of the member who makes the jobs; a ' +
-      'spent daily cap holds queued runs until the next day in the tenant time zone; all none removes it',
+      'spent daily cap holds queued runs until the next day in the tenant time zone; all none removes it (unless held); ' +
+      'a hold is kept',
     args: 0,
     options: { 'job-type': str, member: str, 'usd-per-day': str, 'tokens-per-day': str, 'usd-per-run': str },
     run: async (inv, connect) => {
@@ -2901,7 +2902,7 @@ export const COMMANDS: Spec[] = [
         jobType: text(inv, 'job-type'),
         member: text(inv, 'member'),
         usdPerDay: usd(inv, 'usd-per-day'),
-        tokensPerDay: tokens == null ? null : (integer(inv, 'tokens-per-day', 0) as number),
+        tokensPerDay: tokens == null ? null : (integer(inv, 'tokens-per-day', 1) as number),
         usdPerRun: usd(inv, 'usd-per-run'),
       }
       const api = await connect()
@@ -2916,17 +2917,76 @@ export const COMMANDS: Spec[] = [
   },
   {
     path: ['budget', 'list'],
-    usage: 'budget list   the agent budgets of the project with what they spent today; over = runs held',
+    usage: 'budget list   the agent budgets of the project with what they spent today; over or held = runs held',
     args: 0,
     options: {},
     run: async (_inv, connect) => {
       const api = await connect()
       const budgets = await api.get<BudgetJson[]>('/agent-budgets')
-      const over = budgets.filter((b) => b.overBudget)
+      const over = budgets.filter((b) => b.overBudget || b.held)
       return {
         failures: over.map(budgetLine),
-        body: budgets.length > 0 ? budgets.filter((b) => !b.overBudget).map(budgetLine) : ['no agent budgets'],
+        body:
+          budgets.length > 0 ? budgets.filter((b) => !b.overBudget && !b.held).map(budgetLine) : ['no agent budgets'],
         next: 'devrounds budget set --job-type <key> --usd-per-day <n>',
+      }
+    },
+  },
+  {
+    path: ['budget', 'hold'],
+    usage:
+      'budget hold (--job-type <key> | --member <name>)   hold every queued agent run of a job type or member until ' +
+      'released; running ones finish; the caps are kept',
+    args: 0,
+    options: { 'job-type': str, member: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const subject = { jobType: text(inv, 'job-type'), member: text(inv, 'member') }
+      const kind = subject.jobType === undefined ? 'member' : 'job_type'
+      const key = subject.jobType ?? subject.member
+      // The caps are sent as they are: PUT replaces them whole, and a hold must not change them.
+      const current = (await api.get<BudgetJson[]>('/agent-budgets')).find(
+        (b) => b.subject.kind === kind && b.subject.key === key,
+      )
+      const r = await api.send<{ budget: BudgetJson | null }>('PUT', '/agent-budgets', {
+        ...subject,
+        usdPerDay: current?.usdPerDay ?? null,
+        tokensPerDay: current?.tokensPerDay ?? null,
+        usdPerRun: current?.usdPerRun ?? null,
+        held: true,
+      })
+      return {
+        failures: [],
+        body: [r.budget === null ? `no agent budget left for ${key}` : budgetLine(r.budget)],
+        next: 'devrounds budget list',
+      }
+    },
+  },
+  {
+    path: ['budget', 'release'],
+    usage: 'budget release (--job-type <key> | --member <name>)   release a hold; the caps apply again',
+    args: 0,
+    options: { 'job-type': str, member: str },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const subject = { jobType: text(inv, 'job-type'), member: text(inv, 'member') }
+      const kind = subject.jobType === undefined ? 'member' : 'job_type'
+      const key = subject.jobType ?? subject.member
+      // The caps are sent as they are: PUT replaces them whole, and a hold must not change them.
+      const current = (await api.get<BudgetJson[]>('/agent-budgets')).find(
+        (b) => b.subject.kind === kind && b.subject.key === key,
+      )
+      const r = await api.send<{ budget: BudgetJson | null }>('PUT', '/agent-budgets', {
+        ...subject,
+        usdPerDay: current?.usdPerDay ?? null,
+        tokensPerDay: current?.tokensPerDay ?? null,
+        usdPerRun: current?.usdPerRun ?? null,
+        held: false,
+      })
+      return {
+        failures: [],
+        body: [r.budget === null ? `no agent budget left for ${key}` : budgetLine(r.budget)],
+        next: 'devrounds budget list',
       }
     },
   },

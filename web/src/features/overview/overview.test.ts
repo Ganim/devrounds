@@ -26,9 +26,9 @@ test('attention lists only what waits, held-up runs before decisions and finding
   )
 })
 
-test('a budget cap is blank for none, a number of at least 0, or invalid', () => {
+test('a budget cap is blank for none, a number above 0, or invalid', () => {
   assert.equal(capOf(' '), null)
-  assert.equal(capOf('0'), 0)
+  assert.equal(capOf('0'), 'invalid')
   assert.equal(capOf('2.5'), 2.5)
   assert.equal(capOf('-1'), 'invalid')
   assert.equal(capOf('ten'), 'invalid')

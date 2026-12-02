@@ -66,7 +66,7 @@ function Attention({ plan }: { plan: Remote<PlanView> }) {
     conventionsProposal: conventions.data?.proposal?.version ?? null,
     visualProposals: (visual.data?.targets ?? []).reduce((n, t) => n + t.proposed.length, 0),
     patrolsToConfirm: (patrols.data ?? []).filter((p) => p.pending).length,
-    overBudget: (budgets.data ?? []).filter((b) => b.overBudget).map((b) => b.subject.key),
+    overBudget: (budgets.data ?? []).filter((b) => b.held || b.overBudget).map((b) => b.subject.key),
     openFindings: (plan.data?.unphased ?? []).filter(
       (t) => t.key.startsWith('F-') && t.sourceKey !== null && OPEN_TASK.includes(t.state),
     ).length,
@@ -104,10 +104,6 @@ const capText = (b: AgentBudgetJson) =>
     .filter(Boolean)
     .join(' · ')
 
-// A daily cap of $0 is the hold: placement keeps every queued run of the subject waiting and running ones finish
-// (budgets.ts: a budget delays a run, it never kills one).
-const isHeld = (b: AgentBudgetJson) => b.usdPerDay === 0
-
 function Budgets() {
   const budgets = useAgentBudgets()
   const { set, pending, error } = useSetAgentBudget()
@@ -116,13 +112,19 @@ function Budgets() {
   const rows = budgets.data ?? []
   const subjectOf = (b: AgentBudgetJson) =>
     b.subject.kind === 'job_type' ? { jobType: b.subject.key } : { member: b.subject.key }
-  const hold = (b: AgentBudgetJson) =>
-    set({ ...subjectOf(b), usdPerDay: 0, tokensPerDay: b.tokensPerDay, usdPerRun: b.usdPerRun }).then(
-      () => toast({ text: `Runs of ${b.subject.key} are held.`, tone: 'ok' }),
+  // The hold keeps the caps (0055_budget_hold): placement keeps every queued run of the subject waiting and running
+  // ones finish (a budget delays a run, it never kills one); a release goes back to the caps.
+  const hold = (b: AgentBudgetJson, held: boolean) =>
+    set({ ...subjectOf(b), usdPerDay: b.usdPerDay, tokensPerDay: b.tokensPerDay, usdPerRun: b.usdPerRun, held }).then(
+      () =>
+        toast({
+          text: held ? `Runs of ${b.subject.key} are held.` : `Runs of ${b.subject.key} are released.`,
+          tone: 'ok',
+        }),
       () => undefined,
     )
   const remove = (b: AgentBudgetJson) =>
-    set({ ...subjectOf(b), usdPerDay: null, tokensPerDay: null, usdPerRun: null }).then(
+    set({ ...subjectOf(b), usdPerDay: null, tokensPerDay: null, usdPerRun: null, held: false }).then(
       () => toast({ text: `Budget of ${b.subject.key} removed.`, tone: 'ok' }),
       () => undefined,
     )
@@ -164,7 +166,7 @@ function Budgets() {
                     {formatUsd(b.today.usd)} · {formatTokens(b.today.tokens)}
                   </td>
                   <td>
-                    {isHeld(b) ? (
+                    {b.held ? (
                       <Badge tone="warn">held</Badge>
                     ) : b.overBudget ? (
                       <Badge tone="danger">spent</Badge>
@@ -175,15 +177,25 @@ function Budgets() {
                   <td>
                     <Toolbar label={`Budget of ${b.subject.key}`}>
                       <Button size="sm" variant="ghost" icon="pencil" disabled={pending} onClick={() => setEditing(b)}>
-                        {isHeld(b) ? 'Release' : 'Edit'}
+                        Edit
                       </Button>
-                      {isHeld(b) ? null : (
+                      {b.held ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="play"
+                          disabled={pending}
+                          onClick={() => void hold(b, false)}
+                        >
+                          Release
+                        </Button>
+                      ) : (
                         <Button
                           size="sm"
                           variant="danger"
                           disabled={pending}
                           confirm="Hold all its runs?"
-                          onClick={() => void hold(b)}
+                          onClick={() => void hold(b, true)}
                         >
                           Hold
                         </Button>
@@ -230,8 +242,7 @@ function BudgetDialog({ editing, onClose }: { editing: AgentBudgetJson | 'new' |
   const toast = useToast()
   const [kind, setKind] = useState<'jobType' | 'member'>(existing?.subject.kind === 'member' ? 'member' : 'jobType')
   const [key, setKey] = useState(existing?.subject.key ?? '')
-  // Releasing a hold starts from no daily cap: $0 is the hold itself.
-  const [usdPerDay, setUsdPerDay] = useState(existing?.usdPerDay === 0 ? '' : capField(existing?.usdPerDay ?? null))
+  const [usdPerDay, setUsdPerDay] = useState(capField(existing?.usdPerDay ?? null))
   const [tokensPerDay, setTokensPerDay] = useState(capField(existing?.tokensPerDay ?? null))
   const [usdPerRun, setUsdPerRun] = useState(capField(existing?.usdPerRun ?? null))
   const caps = { usdPerDay: capOf(usdPerDay), tokensPerDay: capOf(tokensPerDay), usdPerRun: capOf(usdPerRun) }
@@ -262,7 +273,7 @@ function BudgetDialog({ editing, onClose }: { editing: AgentBudgetJson | 'new' |
       open={editing !== null}
       onClose={onClose}
       title={existing ? `Budget of ${existing.subject.key}` : 'Add an agent budget'}
-      subtitle="Leave a cap blank for none; every cap blank removes the budget."
+      subtitle="Leave a cap blank for none; every cap blank removes the budget unless it is held. A hold is kept."
       actions={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -292,7 +303,7 @@ function BudgetDialog({ editing, onClose }: { editing: AgentBudgetJson | 'new' |
             </Field>
           </>
         )}
-        <Field label="Dollars a day" hint="$0 holds every queued run.">
+        <Field label="Dollars a day" hint="A spent day holds queued runs until the next day.">
           {({ id, describedBy }) => (
             <Input
               id={id}
