@@ -126,9 +126,10 @@ pub struct MachineReport {
     /// whole. Absent from older executors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<RunJob>>,
-    /// Feature `disk-scan`: the latest bounded, read-only scan of the
-    /// machine's watched paths and worktrees. Absent from older executors and
-    /// until the first scan ends.
+    /// Feature `disk-scan`: a bounded, read-only scan of the machine's watched
+    /// paths and worktrees. Sent once per new scan and once per session (after
+    /// `HelloAck`); the control plane keeps it across the reports without one.
+    /// Absent from older executors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<DiskReading>,
 }

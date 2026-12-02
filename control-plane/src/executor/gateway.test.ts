@@ -153,6 +153,32 @@ test('Hello gets HelloAck with last_seq and a MachineReport is kept', async () =
   }
   assert.deepEqual(row?.last_report, REPORT)
   assert.ok(row?.last_seen_at)
+
+  // A disk scan rides on one report only (feature disk-scan): the next reports without one keep it.
+  const disk = {
+    scanned_at: '2026-12-02T10:00:00Z',
+    duration_ms: 5,
+    complete: true,
+    volumes: [],
+    paths: [],
+    worktrees: [],
+  }
+  const stored = async (running: number) => {
+    for (let i = 0; i < 100; i++) {
+      const { last_report } = await t.admin
+        .selectFrom('machines')
+        .select('last_report')
+        .where('id', '=', machine.machineId)
+        .executeTakeFirstOrThrow()
+      if ((last_report as { running: number }).running === running) return last_report
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.fail(`no report with running ${running}`)
+  }
+  await session.send({ ...REPORT, running: 1, disk })
+  assert.deepEqual(await stored(1), { ...REPORT, running: 1, disk })
+  await session.send({ ...REPORT, running: 2 })
+  assert.deepEqual(await stored(2), { ...REPORT, running: 2, disk })
   session.close()
 })
 

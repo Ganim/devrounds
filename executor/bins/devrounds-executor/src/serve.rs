@@ -127,6 +127,7 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         pty,
         figures: figures(classifier),
         disk: disk_scans(disk_watch(&home).await, Arc::clone(&cwds)),
+        disk_sent: None,
         cwds,
     };
     connection.run(&config, &token, &mut machine).await
@@ -187,8 +188,24 @@ struct Machine {
     pty: PtyRelay,
     figures: watch::Receiver<Figures>,
     disk: watch::Receiver<Option<DiskReading>>,
+    /// The `scanned_at` of the reading this session already sent: a reading
+    /// rides on one report only, and the control plane keeps it until the
+    /// next. A new session (`HelloAck`) sends it again.
+    disk_sent: Option<String>,
     /// The working directories of the runs offered so far, newest last.
     cwds: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+impl Machine {
+    /// The latest disk reading when this session has not sent it yet.
+    fn unsent_disk(&mut self) -> Option<DiskReading> {
+        let reading = self.disk.borrow().clone()?;
+        if self.disk_sent.as_deref() == Some(reading.scanned_at.as_str()) {
+            return None;
+        }
+        self.disk_sent = Some(reading.scanned_at.clone());
+        Some(reading)
+    }
 }
 
 impl Handler for Machine {
@@ -213,11 +230,14 @@ impl Handler for Machine {
             executor_private_bytes: figures.executor_private_bytes,
             memory: figures.memory,
             jobs: Some(self.runs.jobs()),
-            disk: self.disk.borrow().clone(),
+            disk: self.unsent_disk(),
         }
     }
 
     fn on_message(&mut self, message: ServerMessage) {
+        if let ServerMessage::HelloAck(_) = &message {
+            self.disk_sent = None;
+        }
         if let ServerMessage::Offer(offer) = &message
             && let Ok(mut cwds) = self.cwds.lock()
         {

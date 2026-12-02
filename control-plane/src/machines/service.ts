@@ -149,12 +149,21 @@ export function recordHello(
   })
 }
 
-/** Keeps the latest MachineReport; `machines.last_seen_at` moves with it. */
+/**
+ * Keeps the latest MachineReport; `machines.last_seen_at` moves with it. The executor sends a disk scan once per scan
+ * and session (feature disk-scan), so a report without `disk` keeps the one already stored.
+ */
 export function recordReport(ctx: TenantCtx, machineId: string, report: MachineReport): Promise<void> {
+  const json = JSON.stringify(report)
+  const lastReport =
+    report.disk === undefined
+      ? sql<string>`case when last_report -> 'disk' is null then ${json}::jsonb
+          else ${json}::jsonb || jsonb_build_object('disk', last_report -> 'disk') end`
+      : json
   return run(ctx, async (trx) => {
     await trx
       .updateTable('machines')
-      .set({ last_report: JSON.stringify(report), last_seen_at: sql<Date>`now()` })
+      .set({ last_report: lastReport, last_seen_at: sql<Date>`now()` })
       .where('id', '=', machineId)
       .where('revoked_at', 'is', null)
       .execute()

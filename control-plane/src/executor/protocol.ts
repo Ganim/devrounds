@@ -223,7 +223,8 @@ export const EXECUTOR_MESSAGES = {
     // Feature run-jobs: each running run's job at its latest sample, so a run's own children (the hub's browsers) are
     // measured from the Job, never by walking process names. Absent from older executors.
     jobs: Type.Optional(Type.Array(RunJob)),
-    // Feature disk-scan: the latest finished scan; absent from older executors and until the first scan ends.
+    // Feature disk-scan: sent once per new scan and once per session; recordReport keeps the last one across the
+    // reports without it. Absent from older executors.
     disk: Type.Optional(DiskReading),
   }),
   // Live output only: no seq, never acked; the durable copy arrives as LogSegment events.
