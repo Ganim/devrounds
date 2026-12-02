@@ -74,6 +74,8 @@ export type TrackerIssue = {
   assignee: string | null
   project: string | null
   priority: string | null
+  // The tracker's priority number (save_issue's 0..4), null when it answered none.
+  priorityValue: number | null
   labels: string[]
   updatedAt: string | null
   description: string | null
@@ -99,6 +101,7 @@ export function issueOf(raw: unknown): TrackerIssue | null {
     assignee: str(field(field(raw, 'assignee'), 'name')),
     project: str(field(field(raw, 'project'), 'name')),
     priority: str(field(raw, 'priorityLabel')),
+    priorityValue: typeof field(raw, 'priority') === 'number' ? (field(raw, 'priority') as number) : null,
     labels: Array.isArray(labels) ? labels.filter((label): label is string => typeof label === 'string') : [],
     updatedAt: str(field(raw, 'updatedAt')),
     description: str(field(raw, 'description')),
@@ -123,17 +126,99 @@ const ISSUE_STATE: Record<string, Tone> = {
 }
 export const issueTone = (type: string | undefined): Tone => (type ? (ISSUE_STATE[type] ?? 'neutral') : 'neutral')
 
-/** The issue-tracking providers and their read tools for the issues page; a provider without both is left out. */
-export function trackersOf(providers: ProviderJson[]): { provider: ProviderJson; list: string; get: string }[] {
+/**
+ * An issue-tracking provider as the issues page uses it: its read tools (`<provider>_list_issues`,
+ * `<provider>_get_issue`), and, when the provider has them (else null), `<provider>_list_issue_statuses` (read) and the
+ * write tools `<provider>_save_issue` and `<provider>_save_comment` (write-internal, the only risk POST /api/hub/writes
+ * takes). A provider without both reads is left out.
+ */
+export type Tracker = {
+  provider: ProviderJson
+  list: string
+  get: string
+  statuses: string | null
+  save: string | null
+  comment: string | null
+}
+
+export function trackersOf(providers: ProviderJson[]): Tracker[] {
   return providers.flatMap((provider) => {
     if (provider.engine !== 'issue-tracking') return []
-    const read = (verb: string) =>
-      provider.tools.find((t) => t.name === `${provider.provider}_${verb}` && t.risk === 'read')?.name
-    const list = read('list_issues')
-    const get = read('get_issue')
-    return list && get ? [{ provider, list, get }] : []
+    const named = (verb: string, risk: string) =>
+      provider.tools.find((t) => t.name === `${provider.provider}_${verb}` && t.risk === risk)?.name ?? null
+    const list = named('list_issues', 'read')
+    const get = named('get_issue', 'read')
+    if (list === null || get === null) return []
+    const statuses = named('list_issue_statuses', 'read')
+    const save = named('save_issue', 'write-internal')
+    const comment = named('save_comment', 'write-internal')
+    return [{ provider, list, get, statuses, save, comment }]
   })
 }
+
+/**
+ * What `<provider>_save_issue` takes, the convention of the tracker write tools: `id` to edit (else `team` and `title`
+ * open one), `state` as a state name of the issue's team, `priority` 0..4 (none, urgent, high, medium, low), and
+ * `assignee` as "me", an email or "none".
+ */
+export const PRIORITIES = [
+  { value: '0', label: 'No priority' },
+  { value: '1', label: 'Urgent' },
+  { value: '2', label: 'High' },
+  { value: '3', label: 'Medium' },
+  { value: '4', label: 'Low' },
+]
+
+export type IssueForm = { title: string; description: string; state: string; priority: string }
+
+export const formOf = (issue: TrackerIssue): IssueForm => ({
+  title: issue.title,
+  description: issue.description ?? '',
+  state: issue.state?.name ?? '',
+  priority: issue.priorityValue === null ? '' : String(issue.priorityValue),
+})
+
+/**
+ * The save_issue arguments for what the edit form changed, nothing else: a field sent unchanged would still overwrite
+ * an edit someone made in the tracker since the panel read it. An emptied title is left as it was (a tracker refuses
+ * it); an emptied description clears it.
+ */
+export function issueEdits(issue: TrackerIssue, form: IssueForm): Record<string, unknown> {
+  const before = formOf(issue)
+  const edits: Record<string, unknown> = {}
+  const title = form.title.trim()
+  if (title !== '' && title !== before.title) edits.title = title
+  if (form.description !== before.description) edits.description = form.description
+  if (form.state !== '' && form.state !== before.state) edits.state = form.state
+  if (form.priority !== '' && form.priority !== before.priority) edits.priority = Number(form.priority)
+  return edits
+}
+
+/** The states of a `<provider>_list_issue_statuses` answer (`{ statuses: [{ name, type }] }`), in its order. */
+export function statusesOf(result: unknown): { name: string; type: string }[] {
+  const list = field(result, 'statuses')
+  if (!Array.isArray(list)) return []
+  return list.flatMap((s) => {
+    const name = str(field(s, 'name'))
+    return name === null ? [] : [{ name, type: str(field(s, 'type')) ?? '' }]
+  })
+}
+
+/** Issues by tracker project, projects by name and the issues with none ("loose") last, each group in list order. */
+export function byProject(issues: TrackerIssue[]): { project: string | null; issues: TrackerIssue[] }[] {
+  const groups = new Map<string | null, TrackerIssue[]>()
+  for (const issue of issues) groups.set(issue.project, [...(groups.get(issue.project) ?? []), issue])
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
+    .map(([project, list]) => ({ project, issues: list }))
+}
+
+/**
+ * The work board's "New task" for this issue (`#/work?new=<kind>&ref=<identifier>&title=<title>`, read by
+ * features/work): the play of the issue panel opens the task of the issue, prefilled, and the board starts it.
+ */
+export const dispatchHref = (provider: string, issue: Pick<TrackerIssue, 'identifier' | 'title'>) =>
+  `#/work?${new URLSearchParams({ new: provider, ref: issue.identifier, title: issue.title })}`
 
 /**
  * The id of an issue in the hash (`#/issues/<id>`): the provider and the issue's identifier. Provider ids never hold

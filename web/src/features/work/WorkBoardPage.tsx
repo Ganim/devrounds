@@ -55,11 +55,15 @@ const allTasks = (plan: PlanView): TaskView[] => [...plan.phases.flatMap((p) => 
  * task the delivery flow (`?flow=`, task-to-pr by default) or its pull request flow ran on, in the column of its newest
  * run, live through the `flow`, `plan` and `pull` topics; the T- tasks no run picked up wait in Triage, where Start
  * promotes one. A card opens the board-task modal (`?task=<key>`), so the open task is a link too; `?repo=` (the run's
- * repo input) and `?assignee=` narrow the cards.
+ * repo input) and `?assignee=` narrow the cards. `?new=<kind>&ref=<identifier>&title=<title>` opens "New task" for
+ * that issue (the issue panel's "Start task").
  */
 export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filters: URLSearchParams }) {
   const flow = filters.get('flow') ?? DEFAULT_FLOW
   const selected = filters.get('task')
+  const fromIssue = filters.get('new')
+    ? { kind: filters.get('new') ?? '', ref: filters.get('ref') ?? '', title: filters.get('title') ?? '' }
+    : undefined
   const filter: CardFilter = { repo: filters.get('repo') ?? '', assignee: filters.get('assignee') ?? '' }
   const flowRead = useFlow(flow)
   const doc = flowRead.data?.document ?? null
@@ -236,20 +240,25 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
         />
       ) : null}
       <Dialog
-        open={dispatching}
-        onClose={() => setDispatching(false)}
+        open={dispatching || fromIssue !== undefined}
+        onClose={() => {
+          setDispatching(false)
+          if (fromIssue) location.hash = hrefWith({ new: null, ref: null, title: null })
+        }}
         title="New task"
         subtitle={`A T- task, of an issue or not (devrounds task new|from-issue): triaged first, or started on ${flow}.`}
       >
-        {dispatching ? (
+        {dispatching || fromIssue ? (
           <DispatchForm
+            key={fromIssue ? `${fromIssue.kind}:${fromIssue.ref}` : ''}
             flow={flow}
             inputs={inputs}
             triageInputs={triageInputs}
             linkKind={doc?.requires_link ?? 'linear'}
+            issue={fromIssue}
             onOpened={(key) => {
               setDispatching(false)
-              location.hash = hrefWith({ task: key })
+              location.hash = hrefWith({ task: key, new: null, ref: null, title: null })
             }}
           />
         ) : null}

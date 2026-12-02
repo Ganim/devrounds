@@ -669,6 +669,26 @@ export function useHubRead<T>(tool: string, args: Record<string, unknown> | null
 }
 
 /**
+ * A human member's write to an issue tracker (POST /api/hub/writes, P5-T35): `tool` is the tracker's write tool
+ * (`<provider>_save_issue`, `<provider>_save_comment`). The tracker has no live stream here, so a done write refreshes
+ * the issue reads on screen (a new audited call each), and nothing else does.
+ */
+export function useHubWrite() {
+  const action = useWrite<{ tool: string; args: Record<string, unknown> }, unknown, never>({
+    send: async ({ tool, args }) =>
+      (
+        await write<HubReadJson>(urlOf(endpoints.hubWrite), {
+          method: 'POST',
+          action: 'hub.write',
+          body: { tool, args, project: getProject() },
+        })
+      ).result,
+    refresh: [['hubRead']],
+  })
+  return { write: action.write, pending: action.pending, error: action.error }
+}
+
+/**
  * Voice input for the composer (P5-T24): whether each step has a provider ready (refreshed by the vault topic, so a
  * secret granted elsewhere shows at once), and the two calls. The calls are outside the cache: each is billed by a
  * provider and its answer belongs to one recording, so nothing retries or keeps them.

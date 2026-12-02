@@ -156,7 +156,8 @@ export type WorktreeJson = EnvironmentsJson['worktrees'][number]
 export type RunFeedbackJson = Wire<RunFeedback>
 // The integrations, vault, hub audit and issues pages (P5-T21): GET /api/providers (engines/hub/settings.ts), GET
 // /api/secrets and /api/secrets/:name/uses (secrets/service.ts: names, grants and uses, never a value), GET
-// /api/hub/calls (engines/hub/calls.ts) and POST /api/hub/reads, a human member's read tool call.
+// /api/hub/calls (engines/hub/calls.ts) and POST /api/hub/reads, a human member's read tool call; POST /api/hub/writes,
+// a human member's write to an issue tracker (P5-T35), answers the same shape.
 export type ProviderJson = Wire<ProviderView>
 export type ProviderListJson = { providers: ProviderJson[] }
 export type SecretJson = Wire<SecretView>
@@ -371,6 +372,7 @@ export const endpoints = {
   secretUses: tenant<SecretUseJson[]>('GET', '/api/secrets/:name/uses'),
   hubCalls: tenant<HubCallListJson>('GET', '/api/hub/calls'),
   hubRead: tenant<HubReadJson>('POST', '/api/hub/reads'),
+  hubWrite: tenant<HubReadJson>('POST', '/api/hub/writes'),
   pullRequests: get<PullRequestListJson>('/pull-requests'),
   pullRequest: get<{ pullRequest: PullRequestJson }>('/pull-requests/:id'),
   pullRequestConflicts: get<ConflictMapJson>('/pull-request-conflicts'),

@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ProviderJson, SecretJson } from '../../data/contract.ts'
 import {
+  byProject,
   configChanges,
+  issueEdits,
   issueIdOf,
+  issueOf,
   issuesOf,
   parseIssueId,
   parseSecretId,
@@ -51,6 +54,7 @@ test('settings send only what differs from the defaults; issues and trackers rea
         assignee: null,
         project: null,
         priority: null,
+        priorityValue: null,
         labels: [],
         updatedAt: null,
         description: null,
@@ -66,7 +70,46 @@ test('settings send only what differs from the defaults; issues and trackers rea
     provider('vcs', 'vcs', ['vcs_list_issues', 'vcs_get_issue']),
   ])
   assert.deepEqual(
-    found.map((t) => [t.provider.provider, t.list, t.get]),
-    [['t1', 't1_list_issues', 't1_get_issue']],
+    found.map((t) => [t.provider.provider, t.list, t.get, t.save]),
+    [['t1', 't1_list_issues', 't1_get_issue', null]],
+  )
+})
+
+// Why: a field sent unchanged overwrites the tracker's newer value without anyone seeing it, and a group that drops
+// the issues with no project hides them from the page.
+test('an edit sends only the changed fields, and issues group by project with the loose ones last', () => {
+  const issue = issueOf({
+    id: 'i1',
+    identifier: 'ENG-1',
+    title: 'Fix it',
+    description: 'Steps',
+    state: { name: 'Todo', type: 'unstarted' },
+    priority: 2,
+  })
+  if (issue === null) return assert.fail('issue')
+  const same = { title: 'Fix it', description: 'Steps', state: 'Todo', priority: '2' }
+  assert.deepEqual(issueEdits(issue, same), {})
+  assert.deepEqual(issueEdits(issue, { ...same, title: ' ', state: 'Done', priority: '0' }), {
+    state: 'Done',
+    priority: 0,
+  })
+  assert.deepEqual(issueEdits(issue, { ...same, title: ' Fix it now ', description: '' }), {
+    title: 'Fix it now',
+    description: '',
+  })
+
+  const issues = [
+    { id: 'a', project: null },
+    { id: 'b', project: { name: 'Web' } },
+    { id: 'c', project: { name: 'Api' } },
+    { id: 'd', project: { name: 'Web' } },
+  ].flatMap((raw) => issueOf(raw) ?? [])
+  assert.deepEqual(
+    byProject(issues).map((g) => [g.project, g.issues.map((i) => i.id)]),
+    [
+      ['Api', ['c']],
+      ['Web', ['b', 'd']],
+      [null, ['a']],
+    ],
   )
 })

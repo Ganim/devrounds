@@ -562,6 +562,14 @@ The {provider} login DevRounds holds is missing or belongs to another member; me
 
 A merge goes out under the login's person, so only that member merges from the web, and the project's own login comes before the tenant-wide one. Ask them, or log in yourself with `devrounds vcs login` (it replaces the tenant-wide login).
 
+## DR460
+
+Tool {tool} cannot be called from the web: {reason}.
+
+### Fix
+
+From the web a member reads any provider and writes only to an issue tracker, with its write-internal tools. Any other write goes through a run whose job type `hub` block allows it; start one with `devrounds run start <jobType>`.
+
 ## DR501
 
 Internal error.

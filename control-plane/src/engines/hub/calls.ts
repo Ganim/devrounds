@@ -106,6 +106,40 @@ export function memberActionCaller(
   }
 }
 
+/**
+ * The caller of a human member's write to an issue tracker from the web (POST /api/hub/writes, P5-T35): the issues
+ * page's new issue, field edits and comments. Only a write-internal tool of an issue-tracking provider (DR460 for any
+ * other, reads included: they go through POST /api/hub/reads), so the route never turns the web into a general write
+ * path; a code host's or a chat's write stays a run's, or a service's one human action (memberActionCaller). Human
+ * only (DR453): the tracker credential is a person's, and an agent writes only through a job type a human allowed.
+ * The write goes out under the credential's person, as the messaging screen's do; the audit row names the member that
+ * clicked. `project` picks the secret as in memberReadCaller.
+ */
+export async function memberTrackerWriteCaller(
+  ctx: Ctx,
+  toolName: string,
+  project: string | undefined,
+): Promise<HubCaller> {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: 'write to an issue tracker from the web' })
+  const found = findHubTool(toolName) ?? fail('DR201', { kind: 'hub tool', key: toolName })
+  if (found.provider.manifest.engine !== 'issue-tracking') {
+    fail('DR460', { tool: toolName, reason: `provider ${found.provider.manifest.id} is not an issue tracker` })
+  }
+  if (found.tool.risk !== 'write-internal') {
+    fail('DR460', { tool: toolName, reason: `its risk is ${found.tool.risk}, not write-internal` })
+  }
+  return run(ctx, async (trx) => ({
+    tenantId: ctx.tenantId,
+    runId: null,
+    projectId: project === undefined ? null : (await findProject(trx, project)).id,
+    taskId: null,
+    memberId: ctx.actor.id,
+    machineId: null,
+    // allowPublish names the one non-read tool callTool lets this runless caller use (see its DR404 check).
+    scope: { families: [familyOf(toolName)], maxRisk: 'write-internal', allowPublish: [toolName] },
+  }))
+}
+
 function redactJson<T>(value: T, redact: Redactor): T {
   if (redact === NO_REDACTION) return value
   return JSON.parse(redact(JSON.stringify(value) ?? 'null')) as T
@@ -136,7 +170,8 @@ export async function callTool(
     const { provider, tool } = found
     const id = provider.manifest.id
     // A member's read from the web (no run): read tools only, unless a service built the scope for one human action
-    // and named that publish tool in it (memberActionCaller), so no route turns the web into a general write path.
+    // and named that tool in it (memberActionCaller, memberTrackerWriteCaller), so no route turns the web into a
+    // general write path.
     if (caller.runId === null && tool.risk !== 'read' && !caller.scope.allowPublish.includes(toolName)) {
       fail('DR404', { tool: toolName, risk: tool.risk })
     }

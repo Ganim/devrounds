@@ -424,6 +424,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 403,
     keys: ['provider'],
   },
+  DR460: {
+    text: 'Tool {tool} cannot be called from the web: {reason}.',
+    hint: 'From the web a member reads any provider and writes only to an issue tracker, with its write-internal tools. Any other write goes through a run whose job type `hub` block allows it; start one with `devrounds run start <jobType>`.',
+    httpStatus: 403,
+    keys: ['tool', 'reason'],
+  },
   DR501: {
     text: 'Internal error.',
     hint: 'Retry once; if it keeps failing, check the control plane log for the cause.',

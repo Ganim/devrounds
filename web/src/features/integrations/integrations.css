@@ -17,3 +17,15 @@
 .int-wrap {
   overflow-wrap: anywhere;
 }
+/* The issue panel's assignee: the name, then its two small actions on one line under it. */
+.int-assignee {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.int-assign {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}

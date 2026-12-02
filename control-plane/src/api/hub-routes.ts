@@ -6,10 +6,17 @@ import type { Database } from '../db/schema.ts'
 import { PoolReport, StorageState } from '../engines/browser/contract.ts'
 import { resolveBrowserLogin, saveBrowserLogin } from '../engines/browser/logins.ts'
 import { type PoolReports, recordPoolReport } from '../engines/browser/pool.ts'
-import { callTool, listHubCalls, listToolsFor, memberReadCaller } from '../engines/hub/calls.ts'
+import {
+  callTool,
+  listHubCalls,
+  listToolsFor,
+  memberReadCaller,
+  memberTrackerWriteCaller,
+} from '../engines/hub/calls.ts'
 import { auditMachineCall, authorizeMachineCall } from '../engines/hub/machine.ts'
 import { type HubCaller, type HubServer, resolveHubCaller, resolveHubServer } from '../engines/hub/tokens.ts'
 import type { Vault } from '../secrets/vault.ts'
+import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
 // The integration hub's side of the control plane (engines/hub). Three callers under one prefix, each in its own
@@ -18,7 +25,9 @@ import { authenticateMembers, memberCtx } from './members.ts'
 //   RUN_TOKEN_HEADER with the calling run's token; both must be live on one machine (DR454). No member token works
 //   here and no hub token works on a member route.
 // - members: the audit of calls, and a human member's read of a provider from the web (POST /reads, the issue-tracker
-//   page): read tools only, audited like a run's call with no run and no machine (calls.ts memberReadCaller).
+//   page): read tools only, audited like a run's call with no run and no machine (calls.ts memberReadCaller); and a
+//   human member's write to an issue tracker (POST /writes: the page's new issue, field edits and comments), its
+//   write-internal tools only (calls.ts memberTrackerWriteCaller).
 // - the hub process on its own behalf, with only its own run's token: its browser pool report (hubServerSide).
 //
 // POST /calls takes no Idempotency-Key: the caller is a run, not a member, MCP has no such key, and a stored replay
@@ -159,6 +168,32 @@ const memberSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault
     async (request) => ({ calls: await listHubCalls(memberCtx(db, request), request.query) }),
   )
 
+  // A human member's write to an issue tracker (the issues page: new issue, field edits, comments). Unlike /reads it
+  // takes an Idempotency-Key: a web retry of a create would otherwise open the issue twice. The key row is held while
+  // the tracker is asked (api/idempotency.ts), so a concurrent duplicate waits for the first answer; a failed write is
+  // not stored, and its hub_calls row stays (callTool writes it outside that transaction).
+  app.post(
+    '/writes',
+    {
+      schema: {
+        headers: Type.Object({ 'idempotency-key': Type.Optional(Type.String({ minLength: 1, maxLength: 200 })) }),
+        body: Type.Object(
+          {
+            tool: ToolName,
+            args: Type.Optional(Type.Object({}, { additionalProperties: true })),
+            project: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, async (ctx) => {
+        const caller = await memberTrackerWriteCaller(ctx, request.body.tool, request.body.project)
+        return { result: await callTool(db, vault, caller, request.body.tool, request.body.args ?? {}) }
+      }),
+  )
+
   app.post(
     '/reads',
     {
@@ -200,7 +235,7 @@ export const hubRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault:
   app,
   opts,
 ) => {
-  // GET /calls and POST /reads are the members'; GET /tools and POST /calls are the hub's.
+  // GET /calls, POST /reads and POST /writes are the members'; GET /tools and POST /calls are the hub's.
   await app.register(memberSide, { db: opts.db, vault: opts.vault })
   // Not `opts` itself: it carries this plugin's prefix, which the child would add a second time.
   await app.register(hubSide, { db: opts.db, vault: opts.vault })

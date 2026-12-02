@@ -125,11 +125,26 @@ const listStatuses = tool({
   },
 })
 
+// An assignee as save_issue takes it: 'me' (the key's person), an email, or 'none', which Linear reads as a null id.
+async function assigneeId(io: HubIo, who: string): Promise<string | null> {
+  if (who === 'none') return null
+  if (who === 'me') {
+    const data = await graphql(io, 'query { viewer { id } }', {})
+    return (data.viewer as { id: string } | null)?.id ?? io.failure('the key has no user')
+  }
+  const data = await graphql(
+    io,
+    'query($email: String!) { users(filter: { email: { eqIgnoreCase: $email } }) { nodes { id } } }',
+    { email: who },
+  )
+  return (data.users as { nodes: { id: string }[] }).nodes[0]?.id ?? io.failure(`no user ${who}`)
+}
+
 const saveIssue = tool({
   name: 'linear_save_issue',
   risk: 'write-internal',
   description:
-    'Creates a Linear issue (give team and title) or updates one (give id); state is a state name of its team. Returns the issue.',
+    'Creates a Linear issue (give team and title) or updates one (give id); state is a state name of its team, assignee "me", an email or "none". Returns the issue.',
   input: Type.Object(
     {
       id: Type.Optional(IssueRef),
@@ -138,6 +153,7 @@ const saveIssue = tool({
       description: Type.Optional(Type.String({ maxLength: 100_000 })),
       state: Type.Optional(Text(100)),
       priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4 })),
+      assignee: Type.Optional(Text(200)),
     },
     { additionalProperties: false },
   ),
@@ -146,6 +162,7 @@ const saveIssue = tool({
     if (args.title !== undefined) input.title = args.title
     if (args.description !== undefined) input.description = args.description
     if (args.priority !== undefined) input.priority = args.priority
+    if (args.assignee !== undefined) input.assigneeId = await assigneeId(io, args.assignee)
     if (args.id === undefined) {
       if (args.team === undefined || args.title === undefined) return io.failure('a new issue needs team and title')
       input.teamId = await teamId(io, args.team)

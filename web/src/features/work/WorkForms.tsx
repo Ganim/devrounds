@@ -106,21 +106,24 @@ export function DispatchForm({
   inputs,
   triageInputs,
   linkKind,
+  issue,
   onOpened,
 }: {
   flow: string
   inputs: string[]
   triageInputs: string[] | null
   linkKind: string
+  // An issue to open the task of, prefilled: the issue panel's "Start task" (`?new=<kind>&ref=<identifier>&title=<title>`).
+  issue?: { kind: string; ref: string; title: string }
   onOpened: (task: string) => void
 }) {
   const { openTask, start } = useWorkWrites()
   const toast = useToast()
   const [then, setThen] = useState<Then>(triageInputs ? 'triage' : 'start')
   const input = useFlowInput(then === 'start' ? inputs : then === 'triage' ? (triageInputs ?? []) : [])
-  const [kind, setKind] = useState(linkKind)
-  const [ref, setRef] = useState('')
-  const [title, setTitle] = useState('')
+  const [kind, setKind] = useState(issue?.kind ?? linkKind)
+  const [ref, setRef] = useState(issue?.ref ?? '')
+  const [title, setTitle] = useState(issue?.title ?? '')
   const [description, setDescription] = useState('')
   const [itemKind, setItemKind] = useState('')
   const pending = openTask.pending || start.pending
