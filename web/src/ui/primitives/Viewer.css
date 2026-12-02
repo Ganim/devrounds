@@ -1,0 +1,134 @@
+/* cx-env `.viewer`: an opaque surface (a wide table is read for a while), as large as the window allows; full screen on
+   phones. */
+.dr-viewer {
+  position: fixed;
+  inset: 0;
+  width: min(1400px, calc(100% - 48px));
+  max-width: none;
+  height: fit-content;
+  max-height: calc(100% - 48px);
+  margin: auto;
+  padding: 0;
+  border: var(--hair) solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+.dr-viewer[open] {
+  display: flex;
+  flex-direction: column;
+  animation: dr-viewer-in var(--dur-fast) var(--ease);
+}
+.dr-viewer::backdrop {
+  background: var(--overlay);
+  backdrop-filter: blur(6px);
+}
+.dr-viewer__frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.dr-viewer__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-6) var(--space-5) var(--space-8);
+  flex: none;
+}
+.dr-viewer__titles {
+  flex: 1;
+  min-width: 0;
+}
+.dr-viewer__kind {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.dr-viewer__head h2 {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: var(--text-lg);
+  font-weight: 650;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.dr-viewer__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--space-8) var(--space-8);
+  outline: none;
+}
+
+/* The table box is the scroller (not the body), so the sticky header holds on both axes. */
+.dr-viewer__table {
+  min-height: 0;
+  overflow: auto;
+  border: var(--hair) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+.dr-viewer__table .dr-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.dr-viewer__table .dr-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+.dr-viewer__table .dr-table td {
+  white-space: normal;
+}
+/* The first column is usually the key (an id, a name): one line, so rows scan down it. */
+.dr-viewer__table .dr-table td:first-child {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.dr-viewer__image {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+.dr-viewer__image img {
+  max-width: 100%;
+  max-height: calc(100dvh - 160px);
+  object-fit: contain;
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 640px) {
+  .dr-viewer {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  .dr-viewer__head {
+    padding: calc(var(--space-5) + env(safe-area-inset-top)) var(--space-4) var(--space-4) var(--space-6);
+  }
+  .dr-viewer__body {
+    padding: 0 var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dr-viewer[open] {
+    animation: none;
+  }
+}
+@keyframes dr-viewer-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}

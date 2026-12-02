@@ -98,6 +98,10 @@ export const useBatches = (query: URLSearchParams) => useEndpoint('batches', {},
 export const useBatch = (id: string) => useEndpoint('batch', { id })
 export const useSchedules = () => useEndpoint('schedules')
 export const useSystem = () => useEndpoint('system')
+// The live stream carries only the selected project's events (its `run` topic refreshes this list), so the other
+// projects' counts in the switcher are polled.
+const PROJECTS_POLL_MS = 30_000
+export const useProjects = () => usePolled('projects', PROJECTS_POLL_MS)
 export const useEnvironments = () => useEndpoint('environments')
 export const usePullRequests = (query: URLSearchParams) => useEndpoint('pullRequests', {}, query)
 export const usePullRequest = (id: string) => useEndpoint('pullRequest', { id })

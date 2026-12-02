@@ -56,11 +56,14 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'notifications',
     'patrolMonitor',
     'patrolReview',
+    // The header's project switcher counts each project's live sessions and running runs (P5-T32).
+    'projects',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
   queue: ['queues', 'jobs', 'schedules', 'patrolMonitor', 'patrolReview'],
-  machine: ['machines', 'indicatorsNow'],
+  // A machine report rewrites its row: the System page and the header's CPU/RAM rings read it (P5-T32).
+  machine: ['machines', 'indicatorsNow', 'system'],
   gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
   conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
   // A pull request lists its flow runs.

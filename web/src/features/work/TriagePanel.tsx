@@ -15,6 +15,7 @@ import {
   Textarea,
   Time,
   useToast,
+  ZoomImage,
 } from '../../ui/index.ts'
 import { refusal, useFlowInput } from './WorkForms.tsx'
 import { awaitsAnswers, flowRunTone, ITEM_KINDS, isImage, missingLink, TRIAGE_FLOW } from './work.ts'
@@ -89,9 +90,7 @@ export function TriageFacts({ task, item }: { task: string; item: TriageItemJson
           {item.attachments.map((a) => (
             <li key={a.id} className="work-file">
               {isImage(a.mediaType) ? (
-                <a href={attachmentUrl(task, a.id)} target="_blank" rel="noreferrer">
-                  <img className="work-file__image" src={attachmentUrl(task, a.id)} alt={a.name} loading="lazy" />
-                </a>
+                <ZoomImage className="work-file__image" src={attachmentUrl(task, a.id)} alt={a.name} />
               ) : null}
               <span className="work-file__row">
                 <a className="work-wrap" href={attachmentUrl(task, a.id)} download={a.name}>

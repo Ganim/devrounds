@@ -34,6 +34,10 @@ const TONES: Record<string, Tone> = {
   editors: 'danger',
 }
 
+/** cx-env's ring thresholds (`level()` in page-v2.html): warn from 75 %, danger from 90 %. */
+export const levelTone = (share: number): Tone | undefined =>
+  share >= 0.9 ? 'danger' : share >= 0.75 ? 'warn' : undefined
+
 export const categoryLabel = (key: string): string => LABELS[key] ?? key
 export const categoryTone = (key: string): Tone => TONES[key] ?? 'neutral'
 

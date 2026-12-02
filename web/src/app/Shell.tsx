@@ -1,8 +1,11 @@
 import { type ReactNode, useState } from 'react'
-import { setDevicePref } from '../data/prefs.ts'
+import type { ProjectSummaryJson } from '../data/contract.ts'
+import { setDevicePref, setProject } from '../data/prefs.ts'
 import { Dock } from '../features/notifications/Dock.tsx'
+import { LiveStatus, ProjectStack, ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
+import { HeaderMeters } from '../features/system/HeaderMeters.tsx'
 import { shortId } from '../lib/format.ts'
-import { Icon, type IconName, ThemeToggle } from '../ui/index.ts'
+import { Icon, type IconName, ThemeToggle, useToast } from '../ui/index.ts'
 import { ASIDE_DEFAULT, clampAside, saveAside, savedAside } from './aside.ts'
 import { useEscapeLayer } from './layers.ts'
 import { hrefOf, NAV, type NavEntry, navOf, ROUTES, type Route, type RouteName } from './routes.ts'
@@ -79,6 +82,17 @@ export function Shell({ route, render, project, summary, onSignOut }: ShellProps
   const mainName = main.name ?? 'roadmap'
   const active = navOf(name) ?? 'roadmap'
   const theme = useTheme()
+  const toast = useToast()
+
+  // The API paths and every cache key name the project (data/http.ts, data/query.tsx), so the pref alone switches the
+  // view; the live stream reopens on it (data/live.ts). An open detail or a page keyed by an id (a phase) belongs to
+  // the old project, so the view falls back to its list, or to the roadmap.
+  const switchProject = (to: ProjectSummaryJson) => {
+    setProject(to.key)
+    if (master) location.hash = hrefOf(master, {}, main.query)
+    else if (Object.keys(route.params).length > 0) location.hash = hrefOf('roadmap')
+    toast({ text: `Switched to ${to.name}.`, tone: 'ok' })
+  }
 
   return (
     <div className={`app-shell${master ? ' has-detail' : ''}`} style={{ ['--aside' as string]: `${aside}px` }}>
@@ -95,6 +109,7 @@ export function Shell({ route, render, project, summary, onSignOut }: ShellProps
           />
         ))}
         <span className="app-spacer" />
+        <ProjectStack onSwitch={switchProject} />
         <button type="button" className="app-navbtn" onClick={onSignOut} title="Sign out">
           <span className="app-ico">
             <Icon name="log-out" />
@@ -106,11 +121,15 @@ export function Shell({ route, render, project, summary, onSignOut }: ShellProps
       <main className="app-main">
         <header className="app-title">
           <div className="app-heading">
-            <div className="app-project">{project}</div>
+            <ProjectSwitcher name={project} onSwitch={switchProject} />
             <h1>{ROUTES[mainName].title}</h1>
           </div>
           <span className="app-summary">{summary}</span>
-          <ThemeToggle theme={theme} onChange={(next) => setDevicePref('theme', next)} />
+          <span className="app-status">
+            <LiveStatus />
+            <HeaderMeters />
+            <ThemeToggle theme={theme} onChange={(next) => setDevicePref('theme', next)} />
+          </span>
         </header>
         {render(main)}
       </main>

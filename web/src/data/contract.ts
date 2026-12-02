@@ -50,6 +50,7 @@ import type { PatrolMonitorRow, PatrolReview } from '../../../control-plane/src/
 import type { PatrolVersionView, PatrolView } from '../../../control-plane/src/patrols/service.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
+import type { ProjectSummary } from '../../../control-plane/src/planning/projects.ts'
 import type {
   AttachmentView,
   PlanVersionView,
@@ -105,6 +106,9 @@ export type MachineJson = Wire<MachineView> & { connected: boolean }
 // GET /api/system (machines/system.ts), each machine with whether it has a live session.
 export type SystemMachineJson = Wire<SystemMachine> & { connected: boolean }
 export type SystemJson = Omit<Wire<SystemView>, 'machines'> & { machines: SystemMachineJson[] }
+// GET /api/projects (planning/projects.ts): the tenant's projects with their live counts, for the header switcher.
+export type ProjectSummaryJson = Wire<ProjectSummary>
+export type ProjectListJson = { projects: ProjectSummaryJson[] }
 export type RunJson = Wire<RunView>
 // GET /runs/:id/logs: the cursor is a line seq.
 export type LogPageJson = { lines: LogLine[]; nextCursor: number | null }
@@ -334,6 +338,7 @@ export const endpoints = {
   pullRequest: get<{ pullRequest: PullRequestJson }>('/pull-requests/:id'),
   repos: tenant<{ repos: RepoJson[] }>('GET', '/api/vcs/repos'),
   system: get<SystemJson>('/api/system', false),
+  projects: get<ProjectListJson>('/api/projects', false),
   // The work board (P5-T18).
   flow: get<FlowJson>('/flows/:flow'),
   flowBoard: get<FlowBoardJson>('/flows/:flow/board'),

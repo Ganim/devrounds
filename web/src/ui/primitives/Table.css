@@ -40,3 +40,18 @@
 .dr-table .dr-nowrap {
   white-space: nowrap;
 }
+
+/* The expand button of a table wider than its frame sits over the frame's top-right corner, on the header row, so it
+   stays in view however far the table is scrolled sideways. */
+.dr-table-box {
+  position: relative;
+  min-width: 0;
+}
+.dr-table-box .dr-table-expand {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
