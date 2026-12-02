@@ -281,10 +281,14 @@ fn silent_control_plane(
     withdrawn: Vec<String>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("accept");
-        let mut socket = tokio_tungstenite::accept_async(stream)
-            .await
-            .expect("handshake");
+        // Only a WebSocket handshake counts: a process of another test run can
+        // still reach this ephemeral port with a plain HTTP request.
+        let mut socket = loop {
+            let (stream, _) = listener.accept().await.expect("accept");
+            if let Ok(socket) = tokio_tungstenite::accept_async(stream).await {
+                break socket;
+            }
+        };
         assert!(matches!(
             next_message(&mut socket).await,
             ClientMessage::Hello(_)

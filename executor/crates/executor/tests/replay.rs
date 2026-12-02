@@ -59,12 +59,22 @@ impl Handler for Quiet {
 
 type Socket = WebSocketStream<TcpStream>;
 
+/// The next connection that completes a WebSocket handshake. The listener
+/// is on an ephemeral port, and a process of another test run can still
+/// reach a port it used before: its plain HTTP request is dropped
+/// instead of failing the test.
+async fn handshake(listener: &TcpListener) -> Socket {
+    loop {
+        let (stream, _) = listener.accept().await.expect("accept");
+        if let Ok(socket) = tokio_tungstenite::accept_async(stream).await {
+            return socket;
+        }
+    }
+}
+
 /// Accepts one session, reads its `Hello` and answers `HelloAck { last_seq }`.
 async fn accept(listener: &TcpListener, last_seq: u64) -> Socket {
-    let (stream, _) = listener.accept().await.expect("accept");
-    let mut socket = tokio_tungstenite::accept_async(stream)
-        .await
-        .expect("handshake");
+    let mut socket = handshake(listener).await;
     assert!(matches!(
         next(&mut socket).await,
         Some(ClientMessage::Hello(_))
@@ -198,10 +208,7 @@ async fn hello_carries_the_seq_this_store_was_acked_through() {
     let client = tokio::spawn(async move { connection.run(&config, TOKEN, &mut Quiet).await });
 
     bounded(async {
-        let (stream, _) = listener.accept().await.expect("accept");
-        let mut socket = tokio_tungstenite::accept_async(stream)
-            .await
-            .expect("handshake");
+        let mut socket = handshake(&listener).await;
         let Some(ClientMessage::Hello(hello)) = next(&mut socket).await else {
             panic!("the first message must be Hello");
         };
