@@ -11,6 +11,7 @@ import type { TokenOwner } from '../auth/tokens.ts'
 import { defaultArtifactsRoot, defaultLogsRoot } from '../config.ts'
 import { toDevRoundsError } from '../convert-error.ts'
 import type { Database } from '../db/schema.ts'
+import { Drawers } from '../engines/browser/drawer.ts'
 import { PoolReports } from '../engines/browser/pool.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { executorRoutes, MAX_PAYLOAD, type SchedulerPoke, Sessions } from '../executor/gateway.ts'
@@ -20,6 +21,7 @@ import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { agentRoutes } from './agent-routes.ts'
 import { artifactRoutes, artifactUploadRoutes } from './artifact-routes.ts'
+import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
@@ -179,6 +181,10 @@ export function buildServer(opts: ServerOptions) {
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions, pools })
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
   app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault, pools })
+  // The browser drawer (P5-T22): each machine's hub keeps a socket here, and members' drawers are relayed over it.
+  const drawers = new Drawers()
+  app.register(browserHubRoutes, { prefix: '/api/hub', db: opts.db, drawers })
+  app.register(browserRoutes, { prefix: '/api/projects/:key', db: opts.db, drawers, vault })
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot()
   app.register(artifactUploadRoutes, { prefix: '/api/artifacts', db: opts.db, vault, artifactsRoot })
   app.register(artifactRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })

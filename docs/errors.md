@@ -426,6 +426,22 @@ The machine's browser pool has no room for run {run}: {reason}.
 
 The pool keeps the hub within its budget (the need its run was admitted with, or the hub job type's need_mb if larger), and serves at most 4 runs at once. Retry once another run that uses the browser ends; read the pool with `devrounds machine browser <machine>`. If the budget is too low for the runs it should serve, raise `need_mb` in the hub job type (`devrounds jobtype set`); the next report uses it.
 
+## DR358
+
+Machine {machine} has no hub serving the browser drawer.
+
+### Fix
+
+The drawer reaches a machine's browser through its hub run (a job type with `hub: {serve: true}`), which connects back to the control plane when it starts. Start the hub there with `devrounds run start hub --cwd <dir> --machine {machine}`; read its pool with `devrounds machine browser {machine}`.
+
+## DR359
+
+The browser drawer on machine {machine} cannot open: {reason}.
+
+### Fix
+
+A hub runs a few drawer browsers at once, one per person and apart from the agents' pool. Close the drawer in another tab or wait for an idle one to close (10 minutes after its last viewer left), then open it again.
+
 ## DR401
 
 Missing or invalid API token.

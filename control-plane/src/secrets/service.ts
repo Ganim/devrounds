@@ -743,12 +743,12 @@ export async function grantedSecret(
   return { id: row.id, kind: row.kind, version: row.version, value }
 }
 
-/** One secret_uses row: `secret` was handed to a provider's tool for a run. */
+/** One secret_uses row: `secret` was handed to a provider's tool for a run, or (no run) to a member's browser drawer. */
 export async function recordSecretUse(
   trx: Trx,
   tenantId: string,
   secret: Pick<GrantedSecret, 'id' | 'version'>,
-  use: { runId: string; taskId: string | null; memberId: string; provider: string; tool: string },
+  use: { runId: string | null; taskId: string | null; memberId: string; provider: string; tool: string },
 ): Promise<void> {
   await trx
     .insertInto('secret_uses')

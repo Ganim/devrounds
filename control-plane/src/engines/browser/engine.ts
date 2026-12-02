@@ -169,7 +169,7 @@ function exactForms(value: string): string[] {
 
 // `base`, then every form of each of `exact` (longest first) replaced, whatever its length: a login's own username and
 // password. Over-redaction (a short username inside an ordinary word) is the accepted cost.
-function withExact(base: Redactor, exact: readonly string[]): Redactor {
+export function withExact(base: Redactor, exact: readonly string[]): Redactor {
   const values = [...new Set(exact.flatMap(exactForms))]
     .filter((value) => value !== '')
     .sort((a, b) => b.length - a.length)

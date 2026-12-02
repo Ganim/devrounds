@@ -2,13 +2,16 @@
 import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { DrawerHost } from '../engines/browser/drawer-host.ts'
 import { BrowserEngine } from '../engines/browser/engine.ts'
 import { HUB_PORT, HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
 import { DevRoundsError, explain } from '../errors/error.ts'
 import { restrictDirToOwner } from '../owner-only.ts'
+import { drawerLauncherFor } from '../providers/playwright/drawer-driver.ts'
 import { launcherFor } from '../providers/playwright/driver.ts'
 import { browsersDir, installBrowser, verifiedBinary } from '../providers/playwright/install.ts'
 import { playwrightBrowser } from '../providers/playwright/provider.ts'
+import { connectDrawerChannel } from './drawer-channel.ts'
 import { createHubServer, poolLink } from './server.ts'
 
 // The `devrounds-hub` bin: what a job type with `hub: {serve: true}` runs on each machine. The executor starts it as
@@ -66,9 +69,14 @@ const browser = new BrowserEngine({
   pool: poolLink(controlPlane, token),
 })
 const server = createHubServer({ controlPlane, token, machineTools: browser })
+// The people's browser drawers (P5-T22): apart from the pool, children of this process like it, reached through a
+// socket this hub keeps open to the control plane.
+const drawers = new DrawerHost({ launch: drawerLauncherFor(), provider: playwrightBrowser.manifest.id })
+const drawerChannel = connectDrawerChannel(controlPlane, token, drawers)
 
 const stop = () => {
-  void browser.close().finally(() => server.close(() => process.exit(0)))
+  drawerChannel.close()
+  void Promise.all([browser.close(), drawers.close()]).finally(() => server.close(() => process.exit(0)))
 }
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)

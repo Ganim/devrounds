@@ -30,7 +30,7 @@ function locatorOf(page: Page, ref: string) {
   return page.locator(`[${REF_ATTRIBUTE}="${ref}"]`)
 }
 
-class PlaywrightPage implements PageDriver {
+export class PlaywrightPage implements PageDriver {
   readonly page: Page
 
   constructor(page: Page) {
@@ -160,7 +160,7 @@ function findUsernameField(root: Element, hasPassword: boolean): Element | null 
   return [...document.querySelectorAll<HTMLInputElement>(selector)].find(textLike) ?? null
 }
 
-class PlaywrightContext implements ContextDriver {
+export class PlaywrightContext implements ContextDriver {
   readonly context: BrowserContext
   readonly #wrapped = new Map<Page, PlaywrightPage>()
 

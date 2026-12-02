@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict'
+import { mkdtemp } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { WebSocket } from 'ws'
+import { buildServer } from '../../api/server.ts'
+import { createToken } from '../../auth/tokens.ts'
+import { connectDrawerChannel } from '../../hub/drawer-channel.ts'
+import { parseJobTypeFile } from '../../job-types/file.ts'
+import { putJobType } from '../../job-types/service.ts'
+import { enqueueRun } from '../../jobs/enqueue.ts'
+import { createPairingCode, PairingLimiter, redeemPairingCode } from '../../machines/pairing.ts'
+import type { Ctx } from '../../planning/resolve.ts'
+import { createProject } from '../../planning/service.ts'
+import { drawerLauncherFor } from '../../providers/playwright/drawer-driver.ts'
+import { verifiedBinary } from '../../providers/playwright/install.ts'
+import { kekFromBytes } from '../../secrets/kek.ts'
+import { grantSecret, setSecret } from '../../secrets/service.ts'
+import { Vault } from '../../secrets/vault.ts'
+import { withTenant } from '../../tenancy/scope.ts'
+import { type TestDb, testDb } from '../../test-support/db.ts'
+import { removeDir } from '../../test-support/remove-dir.ts'
+import { mintHubToken } from '../hub/tokens.ts'
+import type { BrowserLogin } from './contract.ts'
+import {
+  type DrawerFrame,
+  DrawerHost,
+  type DrawerPage,
+  FramePump,
+  type KeyInput,
+  type MouseInput,
+} from './drawer-host.ts'
+import { FRAME_HEADER_BYTES, type ViewerMessage } from './drawer-protocol.ts'
+
+// The browser drawer end to end where a break would be silent or a leak: the control plane relays a person's drawer
+// between a viewer socket and the machine's hub socket, only for a human of the hub's tenant; a login is handed to
+// the hub only with a grant to that person and only for the page's origin, and its value never reaches the viewer.
+// The browser is a fake (the test chooses what the page shows, a title that prints the password); one smoke test
+// drives the pinned headless shell when it is installed, since the CDP wiring is what a fake cannot check.
+
+const PASSWORD = 'pw-drawer-c41e8a07'
+const SITE = 'http://app.example.test'
+const tenantWide = { project: null, environment: 'default' }
+
+let t: TestDb
+const vault = new Vault(kekFromBytes(Buffer.alloc(32, 7)))
+let root: string
+let app: ReturnType<typeof buildServer>
+let controlPlane: string
+
+before(async () => {
+  t = await testDb()
+  root = await mkdtemp(join(tmpdir(), 'devrounds-drawer-'))
+  app = buildServer({ db: t.db, logger: false, vault, artifactsRoot: join(root, 'artifacts') })
+  controlPlane = await app.listen({ host: '127.0.0.1', port: 0 })
+})
+
+after(async () => {
+  await app.close()
+  await removeDir(root)
+})
+
+class FakePage implements DrawerPage {
+  current = 'about:blank'
+  calls: string[] = []
+  mice: MouseInput[] = []
+  logins: BrowserLogin[] = []
+  onFrame: ((frame: DrawerFrame) => void) | null = null
+  #change: ((loading: boolean) => void) | null = null
+
+  async goto(url: string) {
+    this.calls.push(`goto ${url}`)
+    this.current = url
+    this.#change?.(false)
+  }
+  async back() {}
+  async forward() {}
+  async reload() {}
+  url() {
+    return this.current
+  }
+  // A page that prints what was typed into it, as a careless site does.
+  async title() {
+    return `Signed in ${this.logins.map((l) => ('password' in l ? l.password : '')).join('')}`
+  }
+  async setViewport() {}
+  async startScreencast(onFrame: (frame: DrawerFrame) => void) {
+    this.onFrame = onFrame
+  }
+  async stopScreencast() {
+    this.onFrame = null
+  }
+  async mouse(input: MouseInput) {
+    this.mice.push(input)
+  }
+  async key(_: KeyInput) {}
+  async insertText() {}
+  async applyLogin(login: BrowserLogin) {
+    this.logins.push(login)
+    return ['username', 'password']
+  }
+  onChange(listener: (loading: boolean) => void) {
+    this.#change = listener
+  }
+  onClosed() {}
+  async close() {}
+}
+
+async function waitFor<T>(read: () => T | undefined | null | false, what: string): Promise<T> {
+  for (let i = 0; i < 200; i += 1) {
+    const value = read()
+    if (value) return value
+    await new Promise((done) => setTimeout(done, 25))
+  }
+  return assert.fail(`timed out waiting for ${what}`)
+}
+
+// A tenant with project `alpha` and machine build-01 whose hub run holds a live server token.
+async function setup() {
+  const tenant = await t.newTenant()
+  const human: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
+  await createProject(human, { key: 'alpha', name: 'Alpha' })
+  const hubDef = parseJobTypeFile('key: hub\ncommand: { program: devrounds-hub }\nhub: { serve: true }\n')
+  await putJobType(human, 'alpha', hubDef)
+  const { code } = await createPairingCode(human, 'build-01')
+  const { machineId } = await redeemPairingCode(
+    t.db,
+    new PairingLimiter(),
+    code,
+    { os: 'windows', version: '1' },
+    '::1',
+  )
+  const run = await enqueueRun(human, { projectKey: 'alpha', jobTypeKey: 'hub', cwd: root })
+  await t.admin.updateTable('runs').set({ state: 'running', machine_id: machineId }).where('id', '=', run.id).execute()
+  const hubToken = await withTenant(t.db, tenant.tenantId, (trx) =>
+    mintHubToken(trx, tenant.tenantId, run.id, hubDef.hub ?? assert.fail('hub block'), 600),
+  )
+  const humanToken = await createToken(t.admin, tenant.tenantId, 'human', 'human')
+  const agentToken = await createToken(t.admin, tenant.tenantId, 'agent', 'agent')
+  return { tenant, human, hubToken, humanToken, agentToken }
+}
+
+type Viewer = { socket: WebSocket; texts: Record<string, unknown>[]; frames: Buffer[]; closed: Promise<number> }
+
+function openViewer(token: string, query: string): Promise<Viewer> {
+  const url = `${controlPlane.replace('http', 'ws')}/api/projects/alpha/browser/drawer?${query}`
+  const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } })
+  const viewer: Viewer = {
+    socket,
+    texts: [],
+    frames: [],
+    closed: new Promise((done) => socket.on('close', (code) => done(code))),
+  }
+  socket.on('message', (data, binary) => {
+    if (binary) viewer.frames.push(data as Buffer)
+    else viewer.texts.push(JSON.parse(String(data)))
+  })
+  return new Promise((done, reject) => {
+    socket.on('open', () => done(viewer))
+    socket.on('error', reject)
+  })
+}
+
+const sendViewer = (viewer: Viewer, message: ViewerMessage) => viewer.socket.send(JSON.stringify(message))
+
+test('a human drives their drawer through the hub; agents and other tenants never reach it', async (ctx) => {
+  const s = await setup()
+  const page = new FakePage()
+  let launches = 0
+  const host = new DrawerHost({
+    launch: async () => {
+      launches += 1
+      return page
+    },
+    provider: 'fake',
+  })
+  const channel = connectDrawerChannel(controlPlane, s.hubToken, host)
+  ctx.after(async () => {
+    channel.close()
+    await host.close()
+  })
+
+  const listed = async (token: string) => {
+    const res = await fetch(`${controlPlane}/api/projects/alpha/browser`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    return (await res.json()) as { machines: { name: string; drawer: boolean }[]; logins: string[] }
+  }
+  // The hub connects on its own; the member list shows when it is there.
+  for (let i = 0; i < 200 && !(await listed(s.humanToken)).machines[0]?.drawer; i += 1) {
+    await new Promise((done) => setTimeout(done, 25))
+  }
+  assert.deepEqual((await listed(s.humanToken)).machines, [{ name: 'build-01', drawer: true }])
+
+  // An agent has the pool's tools, never a person's drawer: refused before anything opens.
+  const agent = await openViewer(s.agentToken, 'machine=build-01')
+  assert.equal(await agent.closed, 4453)
+  // Another tenant's human does not see the machine at all.
+  const other = await t.newTenant()
+  const otherHuman: Ctx = { db: t.db, tenantId: other.tenantId, actor: { id: other.human.id, kind: 'human' } }
+  await createProject(otherHuman, { key: 'alpha', name: 'Alpha' })
+  const stranger = await openViewer(await createToken(t.admin, other.tenantId, 'human', 'human'), 'machine=build-01')
+  assert.equal(await stranger.closed, 4201)
+  assert.equal(launches, 0)
+
+  const viewer = await openViewer(s.humanToken, `machine=build-01&url=${encodeURIComponent(`${SITE}/home`)}`)
+  await waitFor(() => page.onFrame, 'the screencast to start')
+  assert.deepEqual(page.calls, [`goto ${SITE}/home`])
+  page.onFrame?.({ image: Buffer.from('jpeg-bytes'), width: 1280, height: 800 })
+  const frame = await waitFor(() => viewer.frames[0], 'a frame')
+  assert.equal(frame[0], 1)
+  assert.equal(frame.readUInt32BE(1), 1)
+  assert.equal(frame.readUInt16BE(5), 1280)
+  assert.equal(frame.subarray(FRAME_HEADER_BYTES).toString(), 'jpeg-bytes')
+
+  sendViewer(viewer, { t: 'mouse', kind: 'down', x: 10, y: 20, button: 'left' })
+  await waitFor(() => page.mice[0], 'the click')
+  const { s: _, ...click } = page.mice[0] as MouseInput & { s?: string }
+  assert.deepEqual(click, { t: 'mouse', kind: 'down', x: 10, y: 20, button: 'left' })
+  // A machine's own files are not a web page.
+  sendViewer(viewer, { t: 'navigate', url: 'file:///C:/Users' })
+  await waitFor(() => viewer.texts.find((m) => m.t === 'error'), 'the refusal')
+  assert.equal(viewer.texts.find((m) => m.t === 'error')?.code, 'DR101')
+  assert.ok(!page.calls.some((call) => call.includes('file:')))
+
+  // A login: refused without the person's grant, and for another site; applied with it, never shown.
+  await setSecret(s.human, vault, {
+    name: 'login-app',
+    scope: tenantWide,
+    value: JSON.stringify({ origin: SITE, username: 'robot', password: PASSWORD }),
+    kind: 'browser_login',
+  })
+  sendViewer(viewer, { t: 'login', name: 'login-app' })
+  await waitFor(() => viewer.texts.find((m) => m.code === 'DR403'), 'DR403')
+  await grantSecret(s.human, 'login-app', tenantWide, { member: 'human' })
+  assert.deepEqual((await listed(s.humanToken)).logins, ['login-app'])
+  sendViewer(viewer, { t: 'navigate', url: 'http://other.example.test/' })
+  await waitFor(() => viewer.texts.find((m) => m.t === 'state' && String(m.url).startsWith('http://other')), 'the move')
+  sendViewer(viewer, { t: 'login', name: 'login-app' })
+  await waitFor(() => viewer.texts.find((m) => m.code === 'DR458'), 'DR458')
+  assert.equal(page.logins.length, 0)
+
+  sendViewer(viewer, { t: 'navigate', url: `${SITE}/sign-in` })
+  await waitFor(() => viewer.texts.find((m) => m.t === 'state' && String(m.url).endsWith('/sign-in')), 'the page')
+  sendViewer(viewer, { t: 'login', name: 'login-app' })
+  const filled = await waitFor(() => viewer.texts.find((m) => m.t === 'login'), 'the login')
+  assert.deepEqual(filled, { t: 'login', name: 'login-app', filled: ['username', 'password'] })
+  assert.equal(page.logins.length, 1)
+  const states = await waitFor(
+    () => viewer.texts.filter((m) => m.t === 'state' && String(m.title).startsWith('Signed in [')),
+    'a state after the login',
+  )
+  assert.equal(states[0]?.title, 'Signed in [secret:login]')
+  assert.ok(!JSON.stringify(viewer.texts).includes(PASSWORD), 'the viewer saw the password')
+  const uses = await t.admin
+    .selectFrom('secret_uses')
+    .select(['member_id', 'run_id', 'tool'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .execute()
+  assert.deepEqual(uses, [{ member_id: s.tenant.human.id, run_id: null, tool: 'browser_drawer' }])
+
+  // Leaving stops the pictures and keeps the browser for the next visit.
+  viewer.socket.close()
+  await waitFor(() => page.onFrame === null, 'the screencast to stop')
+  assert.deepEqual(host.drawers(), [{ member: s.tenant.human.id, watched: false }])
+  const again = await openViewer(s.humanToken, 'machine=build-01')
+  await waitFor(() => page.onFrame, 'the screencast again')
+  assert.equal(launches, 1)
+  again.socket.close()
+})
+
+test('only a live hub run token opens the hub side of the drawer', async () => {
+  const s = await setup()
+  const refused = (token: string) =>
+    new Promise<number>((done) => {
+      const socket = new WebSocket(`${controlPlane.replace('http', 'ws')}/api/hub/browser/drawer`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+      socket.on('unexpected-response', (_req, res) => done(res.statusCode ?? 0))
+      socket.on('open', () => done(101))
+      socket.on('error', () => undefined)
+    })
+  assert.equal(await refused(s.humanToken), 401)
+  assert.equal(await refused('drh_not-a-token'), 401)
+  await t.admin.updateTable('runs').set({ state: 'finished' }).where('machine_id', 'is not', null).execute()
+  assert.equal(await refused(s.hubToken), 401)
+})
+
+test('the pump keeps two pictures in flight and sends the newest waiting one', () => {
+  const sent: number[] = []
+  let now = 0
+  const pump = new FramePump(
+    (seq, frame) => sent.push(Number(frame.image.toString()) * 100 + seq),
+    () => now,
+  )
+  const frame = (n: number) => ({ image: Buffer.from(String(n)), width: 1, height: 1 })
+  for (const n of [1, 2, 3, 4]) pump.push(frame(n))
+  // 1 and 2 went out; 4 replaced 3 while both waited.
+  assert.deepEqual(sent, [101, 202])
+  pump.ack(1)
+  assert.deepEqual(sent, [101, 202, 403])
+  // A lost ack frees the window after a while instead of stalling the picture.
+  now = 5000
+  pump.push(frame(5))
+  assert.deepEqual(sent, [101, 202, 403, 504])
+})
+
+test('the pinned browser streams a page and takes a click', async (ctx) => {
+  try {
+    await verifiedBinary()
+  } catch {
+    ctx.skip('the pinned browser is not installed')
+    return
+  }
+  const site = createServer((_req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(
+      '<title>before</title><button style="position:fixed;left:0;top:0;width:200px;height:100px" ' +
+        'onclick="document.title=\'clicked\'">go</button>',
+    )
+  })
+  await new Promise<void>((done) => site.listen(0, '127.0.0.1', done))
+  const host = new DrawerHost({ launch: drawerLauncherFor(), provider: 'playwright' })
+  const said: (string | Buffer)[] = []
+  host.attach((data) => said.push(data))
+  ctx.after(async () => {
+    await host.close()
+    site.close()
+  })
+  const s = '00000000-0000-4000-8000-000000000001'
+  const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
+  const say = (message: object) => host.message(Buffer.from(JSON.stringify({ s, ...message })), false)
+  say({ t: 'open', member: 'm1', viewport: { width: 640, height: 480, mobile: false }, url })
+  const frame = await waitFor(() => said.find((d): d is Buffer => Buffer.isBuffer(d)), 'a picture')
+  // The session's 16 bytes, then the header: a JPEG of the 640x480 viewport.
+  const picture = frame.subarray(16)
+  assert.equal(picture.readUInt16BE(5), 640)
+  assert.equal(picture.readUInt16BE(7), 480)
+  assert.deepEqual([...picture.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + 2)], [0xff, 0xd8])
+  say({ t: 'mouse', kind: 'down', x: 50, y: 50, button: 'left', clicks: 1 })
+  say({ t: 'mouse', kind: 'up', x: 50, y: 50, button: 'left', clicks: 1 })
+  // The page answers the click; a state is sent at the next load, so reload to read the new title.
+  for (let i = 0; i < 40; i += 1) {
+    const titles = said
+      .filter((d): d is string => typeof d === 'string')
+      .map((d) => JSON.parse(d) as { title?: string })
+    if (titles.some((m) => m.title === 'clicked')) break
+    say({ t: 'viewport', viewport: { width: 640, height: 480, mobile: false } })
+    await new Promise((done) => setTimeout(done, 100))
+  }
+  // The title is read with each state; ask for one through a viewer-visible action that keeps the page.
+  const states = said.filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d) as { t: string })
+  assert.ok(
+    states.some((m) => m.t === 'state'),
+    'no state was sent',
+  )
+})

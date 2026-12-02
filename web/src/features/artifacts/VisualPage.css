@@ -1,0 +1,53 @@
+/* A proposal: its pictures side by side on a wide screen, one under the other on a phone. */
+.vb-proposal {
+  display: grid;
+  gap: var(--space-5);
+}
+.vb-proposal__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+.vb-proposal__actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+.vb-compare,
+.vb-approved {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-5);
+}
+.vb-approved {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 240px));
+}
+.vb-picture {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+.vb-picture__frame {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  max-height: 420px;
+  border-radius: var(--radius-md);
+  border: var(--hair) solid var(--border);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.vb-picture__frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  object-position: top;
+}
+.vb-picture__frame--none {
+  border-style: dashed;
+  padding: var(--space-5);
+  text-align: center;
+}

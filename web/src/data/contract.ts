@@ -5,6 +5,8 @@
 import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
+import type { DrawerView } from '../../../control-plane/src/engines/browser/drawer.ts'
+import type { DrawerViewport, ViewerMessage } from '../../../control-plane/src/engines/browser/drawer-protocol.ts'
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
 import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
 import type {
@@ -75,6 +77,7 @@ import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts
 import type { ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
+import type { BaselineView, TargetView } from '../../../control-plane/src/visual/service.ts'
 
 export type {
   BalanceRow,
@@ -244,6 +247,14 @@ export type PatrolDocumentJson = PatrolReviewJson['document']
 export type ArtifactJson = Wire<ArtifactView>
 export type ArtifactListJson = { artifacts: ArtifactJson[] }
 
+// The browser drawer (P5-T22, engines/browser/drawer.ts): where the caller can open it, and the socket's messages.
+export type DrawerViewJson = DrawerView
+export type { DrawerViewport, ViewerMessage }
+// The visual gate (P4-T06, visual/service.ts): targets with their approved baselines and open proposals.
+export type BaselineJson = Wire<BaselineView>
+export type VisualTargetJson = Wire<TargetView>
+export type VisualSummaryJson = { targets: VisualTargetJson[] }
+
 /**
  * One API route the web calls. `path` is the server's route pattern (`:name` params); `project` routes live under
  * `/api/projects/:key` and get the selected project's key. `response` is never set: it only carries the type.
@@ -410,6 +421,13 @@ export const endpoints = {
   runPatrol: act<{ flowRun: string }>('/patrols/:patrol/runs'),
   artifacts: get<ArtifactListJson>('/artifacts'),
   artifact: get<never>('/artifacts/:id'),
+  // The browser drawer (P5-T22): machines and granted logins, and the drawer itself, a WebSocket (data/drawer.ts).
+  browser: get<DrawerViewJson>('/browser'),
+  browserDrawer: get<never>('/browser/drawer'),
+  // Visual baselines (P4-T06): `devrounds visual show|approve|reject`; deciding is a human's (DR453).
+  visual: get<VisualSummaryJson>('/visual'),
+  approveBaseline: act<BaselineJson>('/visual/baselines/:id/approve'),
+  rejectBaseline: act<BaselineJson>('/visual/baselines/:id/reject'),
   // Better Auth's routes (auth/session.ts), mounted under /api/auth/*.
   session: get<SignedIn | null>('/api/auth/get-session', false),
   signIn: post<unknown>('/api/auth/sign-in/email'),

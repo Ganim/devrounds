@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatBytes, shortId, when } from '../lib/format.ts'
 import {
   type ArtifactJson,
+  type BaselineJson,
   type ChatMessageJson,
   type ConversationPageJson,
   type Endpoint,
@@ -456,6 +457,31 @@ export const galleryItem = (a: ArtifactJson) => ({
   ].join(' · '),
   ...(a.visibility === 'unlisted' ? { flag: 'unlisted' } : {}),
 })
+
+// The browser drawer (P5-T22): which machines have a hub serving it and which logins the caller may apply there.
+export const useBrowserView = () => useEndpoint('browser')
+
+// Visual baselines (P4-T06): the targets with their approved baselines and the proposals waiting for a person.
+export const useVisual = () => useEndpoint('visual')
+/** Where a private artifact's bytes load from by id (the session cookie goes along), as an <img> src. */
+export const artifactSrc = (id: string) => urlOf(endpoints.artifact, { id })
+
+/** Approve a proposed baseline, or reject it with a reason (`devrounds visual approve|reject`); a human's only. */
+export function useBaselineDecision() {
+  const action = useWrite<{ id: string; decision: 'approve' | 'reject'; reason?: string }, BaselineJson, never>({
+    send: ({ id, decision, reason }) =>
+      write<BaselineJson>(
+        urlOf(decision === 'approve' ? endpoints.approveBaseline : endpoints.rejectBaseline, { id }),
+        {
+          method: 'POST',
+          action: `visual.${decision}`,
+          body: reason?.trim() ? { reason: reason.trim() } : {},
+        },
+      ),
+    refresh: [projectKeyOf('visual'), projectKeyOf('artifacts')],
+  })
+  return { decide: action.write, pending: action.pending, error: action.error }
+}
 
 /** Where a secret lives: a project's (its key) or the tenant-wide one (null), in one environment. */
 export type SecretScope = { project: string | null; environment: string }

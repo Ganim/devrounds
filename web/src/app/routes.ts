@@ -24,6 +24,8 @@ export type RouteName =
   | 'session'
   | 'terminal'
   | 'artifacts'
+  | 'visual'
+  | 'browser'
   | 'findings'
   | 'gates'
   | 'gate'
@@ -113,6 +115,10 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
     title: 'Artifacts',
     nav: { label: 'Artifacts', group: 'operate', phone: 'more' },
   },
+  // P5-T22: the visual gate's proposals beside their baselines, approved or rejected by a person (`?show=all`).
+  visual: { pattern: '/visual', title: 'Visual baselines', nav: { label: 'Visual', group: 'operate', phone: 'more' } },
+  // P5-T22: the person's own browser on a machine's hub; the machine stays in the query (`?machine=`).
+  browser: { pattern: '/browser', title: 'Browser', nav: { label: 'Browser', group: 'operate', phone: 'more' } },
   // P5-T13 ops pages; on a phone they sit in "More".
   gates: { pattern: '/gates', title: 'Gates', nav: { label: 'Gates', group: 'operate', phone: 'more' } },
   gate: { pattern: '/gates/:id', title: 'Gate', master: 'gates' },

@@ -322,6 +322,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['run', 'reason'],
   },
+  DR358: {
+    text: 'Machine {machine} has no hub serving the browser drawer.',
+    hint: "The drawer reaches a machine's browser through its hub run (a job type with `hub: {serve: true}`), which connects back to the control plane when it starts. Start the hub there with `devrounds run start hub --cwd <dir> --machine {machine}`; read its pool with `devrounds machine browser {machine}`.",
+    httpStatus: 409,
+    keys: ['machine'],
+  },
+  DR359: {
+    text: 'The browser drawer on machine {machine} cannot open: {reason}.',
+    hint: "A hub runs a few drawer browsers at once, one per person and apart from the agents' pool. Close the drawer in another tab or wait for an idle one to close (10 minutes after its last viewer left), then open it again.",
+    httpStatus: 409,
+    keys: ['machine', 'reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',
