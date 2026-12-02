@@ -252,16 +252,15 @@ export function usePatrolCompile() {
   return { compile: action.write, pending: action.pending, error: action.error }
 }
 
-type ArmVars = { patrol: string; version: number; sha: string }
+// Everything the person saw: the version, its sha, and the sweep and act flow versions the sheet showed, which the arm
+// pins (P4-T22 round 2; DR329 or DR330 when any of them is no longer the latest).
+type ArmFlows = { flowVersion: number; actFlowVersion?: number }
+type ArmVars = { patrol: string; version: number; sha: string } & ArmFlows
 
-const armPatrol = ({ patrol, version, sha }: ArmVars) =>
-  write<PatrolViewJson>(urlOf(endpoints.armPatrol, { patrol }), {
-    method: 'POST',
-    action: 'patrol.arm',
-    body: { version, sha },
-  })
+const armPatrol = ({ patrol, ...body }: ArmVars) =>
+  write<PatrolViewJson>(urlOf(endpoints.armPatrol, { patrol }), { method: 'POST', action: 'patrol.arm', body })
 
-/** Arm (a person, the version and sha on screen), disarm, run a sweep now. */
+/** Arm (a person, the version, sha and flow versions on screen), disarm, run a sweep now. */
 export function usePatrolActions() {
   const arm = useWrite<ArmVars, PatrolViewJson, never>({ send: armPatrol, refresh: patrolKeys() })
   const disarm = useWrite<string, PatrolViewJson, never>({
@@ -285,12 +284,13 @@ export function usePatrolActions() {
 
 /**
  * Changes the level of the version on screen in one click: the document as shown with only `level` changed is stored
- * as a new version, then armed with the version and sha the store answered when `rearm` (the version on screen was
- * the armed one), so a running patrol never runs a document nobody read. Otherwise the new version waits for its arm.
+ * as a new version, then armed with the version and sha the store answered and the flow versions on screen when
+ * `rearm` is given (the version on screen was the armed one, pinned to those flows), so a running patrol never runs a
+ * document or a flow nobody read. Otherwise the new version waits for its arm.
  */
 export function usePatrolLevel() {
   const action = useWrite<
-    { document: PatrolDocumentJson; level: PatrolDocumentJson['level']; rearm: boolean },
+    { document: PatrolDocumentJson; level: PatrolDocumentJson['level']; rearm: ArmFlows | null },
     PatrolVersionJson,
     never
   >({
@@ -300,7 +300,7 @@ export function usePatrolLevel() {
         action: 'patrol.level',
         body: { document: { ...document, level }, request: `Set the level to ${level} (monitors screen).` },
       })
-      if (rearm) await armPatrol({ patrol: stored.key, version: stored.version, sha: stored.sha })
+      if (rearm) await armPatrol({ patrol: stored.key, version: stored.version, sha: stored.sha, ...rearm })
       return stored
     },
     refresh: patrolKeys(),

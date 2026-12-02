@@ -31,7 +31,15 @@ import {
   Textarea,
   useToast,
 } from '../../ui/index.ts'
-import { cadenceText, compileStatus, hashWithCompile, patrolState, spendText } from './monitors.ts'
+import {
+  armFlows,
+  cadenceText,
+  compileStatus,
+  flowsChanged,
+  hashWithCompile,
+  patrolState,
+  spendText,
+} from './monitors.ts'
 import { PatrolSheet } from './PatrolSheet.tsx'
 import './monitors.css'
 
@@ -300,9 +308,10 @@ function CompileCard({ runId }: { runId: string }) {
 }
 
 /**
- * The one confirmation: what the compiler understood, every field a run uses, and Arm with this version and its sha.
- * A version stored after it (by the compiler again, or a level change) makes the arm fail with DR329, and the screen
- * says so instead of arming something else.
+ * The one confirmation: what the compiler understood, every field a run uses, and Arm with this version, its sha and
+ * the sweep and act flow versions shown. A version stored after it (by the compiler again, or a level change) makes
+ * the arm fail with DR329, and the screen says so instead of arming something else; a flow set after the sheet loaded
+ * fails it with DR330.
  */
 function ConfirmVersion({ patrol, version, onClose }: { patrol: string; version: number; onClose: () => void }) {
   const review = usePatrolReview(patrol, version)
@@ -311,6 +320,23 @@ function ConfirmVersion({ patrol, version, onClose }: { patrol: string; version:
   const r = review.data
   const armed = r?.armedVersion === version
   const latest = r?.versions[0]?.version ?? version
+  const flows = r ? armFlows(r.flows) : null
+  // Confirmed: the card folds to one line instead of staying open above the list (the list keeps `?compile=` while a
+  // patrol is open beside it).
+  if (r && armed && !flowsChanged(r)) {
+    return (
+      <Card>
+        <div className="monitors-row">
+          <Banner tone="ok">
+            {r.key} runs version {r.version}. <a href={`#/monitors/${encodeURIComponent(r.key)}`}>Open it</a>.
+          </Banner>
+          <Button size="sm" variant="ghost" icon="x" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </Card>
+    )
+  }
   return (
     <Loading data={r} error={review.error}>
       {r ? (
@@ -325,9 +351,10 @@ function ConfirmVersion({ patrol, version, onClose }: { patrol: string; version:
               <Button
                 variant="primary"
                 icon="shield-check"
-                disabled={armed || latest > r.version || actions.pending}
+                disabled={latest > r.version || flows === null || actions.pending}
                 onClick={() =>
-                  actions.arm({ patrol: r.key, version: r.version, sha: r.sha }).then(
+                  flows &&
+                  actions.arm({ patrol: r.key, version: r.version, sha: r.sha, ...flows }).then(
                     () => {
                       toast({ text: `${r.key} armed at version ${r.version}.`, tone: 'ok' })
                       location.hash = `#/monitors/${encodeURIComponent(r.key)}`
@@ -336,7 +363,7 @@ function ConfirmVersion({ patrol, version, onClose }: { patrol: string; version:
                   )
                 }
               >
-                {armed ? 'Armed' : `Arm version ${r.version}`}
+                Arm version {r.version}
               </Button>
             </>
           }
@@ -347,6 +374,9 @@ function ConfirmVersion({ patrol, version, onClose }: { patrol: string; version:
               Version {latest} was stored after this one, so this one can no longer be armed.{' '}
               <a href={`#/monitors/${encodeURIComponent(r.key)}`}>Read version {latest}</a>.
             </Banner>
+          ) : null}
+          {flows === null ? (
+            <Banner tone="danger">A flow of this patrol does not exist, so it cannot be armed.</Banner>
           ) : null}
           <Card>
             <PatrolSheet review={r} />

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PatrolReviewJson, RunJson } from '../../data/contract.ts'
-import { compileStatus, extraViewRows, hashWithCompile, sheetRows } from './monitors.ts'
+import { armFlows, compileStatus, extraViewRows, flowsChanged, hashWithCompile, sheetRows } from './monitors.ts'
 
 // Why: the confirmation is the only place a person reads a patrol before it runs on its own. A field that drives a run
 // and does not show (an act input, a hold, a field the server adds later) would be armed unread, and nothing else
@@ -27,6 +27,8 @@ const review = (extra: Record<string, unknown> = {}, docExtra: Record<string, un
     },
     armedVersion: 2,
     armedAt: null,
+    flows: { sweep: { flow: 'patrol', version: 4 }, act: { flow: 'kody-curation', version: 2 } },
+    armedFlows: { sweep: { flow: 'patrol', version: 4 }, act: { flow: 'kody-curation', version: 1 } },
     versions: [],
     task: null,
     schedule: null,
@@ -43,8 +45,9 @@ const review = (extra: Record<string, unknown> = {}, docExtra: Record<string, un
 test('the confirmation shows every field that drives a run, and fields it does not know as generic rows', () => {
   const rows = Object.fromEntries(sheetRows(review({}, { pinned: { patrol: 4 } })).map((r) => [r.key, r.value]))
   assert.equal(rows.sha, 'a'.repeat(64))
-  assert.equal(rows.flow, 'patrol')
-  assert.equal(rows.act, 'kody-curation')
+  assert.equal(rows.flow, 'patrol version 4')
+  assert.equal(rows.act, 'kody-curation version 2')
+  assert.equal(rows.armedFlows, 'patrol version 4 · kody-curation version 1')
   assert.equal(rows['act.input.doc'], '.claude/checklist.md')
   assert.equal(rows['act.input.cwd'], 'C:\\src\\app')
   assert.equal(rows.held, 'authz, migrations, payments')
@@ -55,6 +58,16 @@ test('the confirmation shows every field that drives a run, and fields it does n
     extraViewRows(review({ flowVersions: { patrol: 4, 'kody-curation': 2 } })).map((r) => [r.label, r.value]),
     [['flowVersions', 'patrol: 4; kody-curation: 2']],
   )
+})
+
+test('arming sends the flow versions the sheet showed, and a changed pin needs a new arm', () => {
+  const r = review()
+  assert.deepEqual(armFlows(r.flows), { flowVersion: 4, actFlowVersion: 2 })
+  assert.deepEqual(armFlows({ ...r.flows, act: null }), { flowVersion: 4 })
+  assert.equal(armFlows({ ...r.flows, act: { flow: 'gone', version: null } }), null)
+  assert.equal(flowsChanged(r), true)
+  assert.equal(flowsChanged({ flows: r.flows, armedFlows: r.flows }), false)
+  assert.equal(flowsChanged({ flows: r.flows, armedFlows: null }), false)
 })
 
 test('a compile run is waiting until it reports, then names its version, its reason or its failure', () => {

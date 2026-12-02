@@ -89,6 +89,33 @@ export function valueText(value: unknown): string {
   return String(value)
 }
 
+type PatrolFlows = PatrolReviewJson['flows']
+type FlowVersion = PatrolFlows['sweep']
+
+const flowText = (f: FlowVersion) =>
+  f.version === null ? `${f.flow} (no such flow)` : `${f.flow} version ${f.version}`
+
+/**
+ * What arming sends with the version and sha: the sweep and act flow versions the sheet showed (P4-T22 round 2: the
+ * arm pins them, DR330 when either is no longer the latest). Null when a flow is missing, so nothing can be armed.
+ */
+export function armFlows(flows: PatrolFlows): { flowVersion: number; actFlowVersion?: number } | null {
+  if (flows.sweep.version === null || (flows.act !== null && flows.act.version === null)) return null
+  return { flowVersion: flows.sweep.version, ...(flows.act ? { actFlowVersion: flows.act.version as number } : {}) }
+}
+
+/**
+ * True when the armed patrol is pinned to other flow versions than the latest ones: its sweeps and act runs are
+ * refused (DR330) until a person reads the new versions and arms again.
+ */
+export function flowsChanged(review: Pick<PatrolReviewJson, 'flows' | 'armedFlows'>): boolean {
+  const pinned = review.armedFlows
+  if (pinned === null) return false
+  const same = (a: FlowVersion | null, b: FlowVersion | null) =>
+    a === null || b === null ? a === b : a.flow === b.flow && a.version === b.version
+  return !same(pinned.sweep, review.flows.sweep) || !same(pinned.act, review.flows.act)
+}
+
 export type SheetRow = { key: string; label: string; value: string; mono?: boolean }
 
 // The document fields the rows below lay out; any other one gets a generic row.
@@ -119,12 +146,17 @@ export function sheetRows(review: PatrolReviewJson): SheetRow[] {
     { key: 'source', label: 'Source', value: valueText(doc.source) },
     { key: 'cadence', label: 'Cadence', value: cadenceText(doc.cadence) },
     { key: 'level', label: 'Level', value: `${doc.level}: ${LEVEL_TEXT[doc.level] ?? ''}` },
-    { key: 'flow', label: 'Sweep flow', value: review.resolved.flow, mono: true },
+    { key: 'flow', label: 'Sweep flow', value: flowText(review.flows.sweep), mono: true },
   ]
   for (const [name, value] of Object.entries(doc.scope ?? {})) {
     rows.push({ key: `scope.${name}`, label: `Scope ${name.replace(/_/g, ' ')}`, value: valueText(value) })
   }
-  rows.push({ key: 'act', label: 'Act flow', value: doc.act ? doc.act.flow : 'none', mono: Boolean(doc.act) })
+  rows.push({
+    key: 'act',
+    label: 'Act flow',
+    value: review.flows.act ? flowText(review.flows.act) : 'none',
+    mono: review.flows.act !== null,
+  })
   for (const [name, value] of Object.entries(doc.act?.input ?? {})) {
     rows.push({ key: `act.input.${name}`, label: `Act input ${name}`, value, mono: true })
   }
@@ -156,6 +188,15 @@ export function sheetRows(review: PatrolReviewJson): SheetRow[] {
     if (DOCUMENT_FIELDS.has(name)) continue
     rows.push({ key: `doc.${name}`, label: name, value: valueText(value), mono: true })
   }
+  const pinned = review.armedFlows
+  if (pinned !== null && flowsChanged(review)) {
+    rows.push({
+      key: 'armedFlows',
+      label: 'Pinned while armed',
+      value: [flowText(pinned.sweep), ...(pinned.act ? [flowText(pinned.act)] : [])].join(' · '),
+      mono: true,
+    })
+  }
   return rows
 }
 
@@ -177,6 +218,8 @@ const VIEW_FIELDS = new Set([
   'sweeps',
   'findings',
   'resolved',
+  'flows',
+  'armedFlows',
 ])
 
 export function extraViewRows(review: PatrolReviewJson): SheetRow[] {

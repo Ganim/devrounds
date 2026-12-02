@@ -19,7 +19,7 @@ import {
   useToast,
 } from '../../ui/index.ts'
 import { useCompilerSettings } from './MonitorsPage.tsx'
-import { changeRequest, hashWithCompile, LEVEL_TEXT, LEVELS, sweepCounts } from './monitors.ts'
+import { armFlows, changeRequest, flowsChanged, hashWithCompile, LEVEL_TEXT, LEVELS, sweepCounts } from './monitors.ts'
 import { PatrolSheet } from './PatrolSheet.tsx'
 
 /**
@@ -35,9 +35,12 @@ export function MonitorPanel({ patrol }: { patrol: string }) {
   const armed = r?.armedVersion !== null && r?.armedVersion !== undefined
   // The latest version is not the one that runs: it waits for a person to read and arm it.
   const pending = r !== null && r.armedVersion !== r.version
+  // A flow set after the arm: the pinned versions no longer run (DR330) until a person arms the latest ones.
+  const changed = r ? flowsChanged(r) : false
+  const flows = r ? armFlows(r.flows) : null
   const arm = () => {
-    if (!r) return
-    actions.arm({ patrol: r.key, version: r.version, sha: r.sha }).then(
+    if (!r || !flows) return
+    actions.arm({ patrol: r.key, version: r.version, sha: r.sha, ...flows }).then(
       () => toast({ text: `${r.key} armed at version ${r.version}.`, tone: 'ok' }),
       () => {},
     )
@@ -106,15 +109,15 @@ export function MonitorPanel({ patrol }: { patrol: string }) {
               options={LEVELS.map((l) => ({ value: l, label: l }))}
               onChange={(next) => {
                 if (next === r.document.level || level.pending) return
-                // Re-armed at once only when the version on screen is the one running; otherwise the new version
-                // joins the one already waiting for a person.
-                level.setLevel({ document: r.document, level: next, rearm: armed && !pending }).then(
+                // Re-armed at once only when the version and flows on screen are the ones running; otherwise the
+                // new version joins what already waits for a person.
+                const rearm = armed && !pending && !changed ? flows : null
+                level.setLevel({ document: r.document, level: next, rearm }).then(
                   (stored) =>
                     toast({
-                      text:
-                        armed && !pending
-                          ? `${r.key} runs at ${next} (version ${stored.version}).`
-                          : `Version ${stored.version} at ${next} waits for you to arm it.`,
+                      text: rearm
+                        ? `${r.key} runs at ${next} (version ${stored.version}).`
+                        : `Version ${stored.version} at ${next} waits for you to arm it.`,
                       tone: 'ok',
                     }),
                   () => {},
@@ -127,8 +130,14 @@ export function MonitorPanel({ patrol }: { patrol: string }) {
             title={`Version ${r.version}`}
             meta={`Stored ${when(r.createdAt)}`}
             actions={
-              pending ? (
-                <Button size="sm" variant="primary" icon="shield-check" disabled={actions.pending} onClick={arm}>
+              pending || changed ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="shield-check"
+                  disabled={actions.pending || flows === null}
+                  onClick={arm}
+                >
                   Arm version {r.version}
                 </Button>
               ) : (
@@ -142,6 +151,15 @@ export function MonitorPanel({ patrol }: { patrol: string }) {
                   ? `Version ${r.armedVersion} runs. Read version ${r.version} below; it runs once you arm it.`
                   : 'Nothing runs. Read the version below; it runs once you arm it.'}
               </Banner>
+            ) : null}
+            {changed ? (
+              <Banner tone="warn">
+                A flow changed since version {r.armedVersion} was armed, so its runs are refused. Read the flow versions
+                below; arming again pins them.
+              </Banner>
+            ) : null}
+            {flows === null ? (
+              <Banner tone="danger">A flow of this patrol does not exist, so it cannot be armed.</Banner>
             ) : null}
             <PatrolSheet review={r} />
           </Section>
