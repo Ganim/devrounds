@@ -16,3 +16,7 @@ hub:
   serve: true
 service:
   restart: always
+# The hub's browser pool (engines/browser/engine.ts) admits contexts within this need until the learned need replaces
+# it. Measured on 2026-12-01 with 4 contexts on a 2000-node page: the Job peaked at 673 MiB (browser 401 MiB, the
+# hub's node 270 MiB); the 512 MiB default would refuse the fourth context.
+need_mb: 768

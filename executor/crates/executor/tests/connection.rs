@@ -70,6 +70,7 @@ fn report() -> MachineReport {
         running: 0,
         executor_private_bytes: 20_000_000,
         memory: None,
+        jobs: None,
     }
 }
 

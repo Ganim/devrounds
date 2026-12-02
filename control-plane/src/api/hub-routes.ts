@@ -3,21 +3,23 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import { bearer } from '../auth/tokens.ts'
 import type { Database } from '../db/schema.ts'
-import { StorageState } from '../engines/browser/contract.ts'
+import { PoolReport, StorageState } from '../engines/browser/contract.ts'
 import { resolveBrowserLogin, saveBrowserLogin } from '../engines/browser/logins.ts'
+import { type PoolReports, recordPoolReport } from '../engines/browser/pool.ts'
 import { callTool, listHubCalls, listToolsFor, memberReadCaller } from '../engines/hub/calls.ts'
 import { auditMachineCall, authorizeMachineCall } from '../engines/hub/machine.ts'
-import { type HubCaller, resolveHubCaller } from '../engines/hub/tokens.ts'
+import { type HubCaller, type HubServer, resolveHubCaller, resolveHubServer } from '../engines/hub/tokens.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
-// The integration hub's side of the control plane (engines/hub). Two audiences under one prefix, each in its own
+// The integration hub's side of the control plane (engines/hub). Three callers under one prefix, each in its own
 // plugin so their auth hooks never mix:
 // - the machine's hub process (hub/server.ts): `Authorization: Bearer <its own run's hub token>` plus
 //   RUN_TOKEN_HEADER with the calling run's token; both must be live on one machine (DR454). No member token works
 //   here and no hub token works on a member route.
 // - members: the audit of calls, and a human member's read of a provider from the web (POST /reads, the issue-tracker
 //   page): read tools only, audited like a run's call with no run and no machine (calls.ts memberReadCaller).
+// - the hub process on its own behalf, with only its own run's token: its browser pool report (hubServerSide).
 //
 // POST /calls takes no Idempotency-Key: the caller is a run, not a member, MCP has no such key, and a stored replay
 // would keep a tool's answer for 24 h. A retried tool call is the agent's decision, and each one is audited. POST /reads
@@ -31,6 +33,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     // Set by the hub auth hook on the hub's routes; null elsewhere.
     hubCaller: HubCaller | null
+    // Set on the hub run's own routes (its pool report); null elsewhere.
+    hubServer: HubServer | null
   }
 }
 
@@ -176,9 +180,29 @@ const memberSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault
   )
 }
 
-export const hubRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (app, opts) => {
+// The hub run on its own, with no calling run: its browser pool report (engines/browser/pool.ts), sent every
+// REPORT_MS while it has a browser. Only a live serving hub run's token works (DR454).
+const hubServerSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; pools: PoolReports }> = async (
+  app,
+  { db, pools },
+) => {
+  app.decorateRequest('hubServer', null)
+  app.addHook('onRequest', async (request) => {
+    request.hubServer = await resolveHubServer(db, bearer(request.headers.authorization))
+  })
+  // No Idempotency-Key: a report replaces the previous one, and its answer must be current, never a stored replay.
+  app.post('/browser/pool', { schema: { body: PoolReport } }, (request) =>
+    recordPoolReport(db, pools, request.hubServer as HubServer, request.body),
+  )
+}
+
+export const hubRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault; pools: PoolReports }> = async (
+  app,
+  opts,
+) => {
   // GET /calls and POST /reads are the members'; GET /tools and POST /calls are the hub's.
   await app.register(memberSide, { db: opts.db, vault: opts.vault })
   // Not `opts` itself: it carries this plugin's prefix, which the child would add a second time.
   await app.register(hubSide, { db: opts.db, vault: opts.vault })
+  await app.register(hubServerSide, { db: opts.db, pools: opts.pools })
 }

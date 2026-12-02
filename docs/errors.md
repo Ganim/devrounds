@@ -402,6 +402,14 @@ Service {jobType} already has a live run on {machine}: run {run}.
 
 The control plane keeps one run of a service job type per machine and starts the next one by itself. Read it with `devrounds run show {run}`. To restart it by hand, stop it with `devrounds run stop {run}`, which turns the service off, then start it again with `devrounds run start {jobType} --cwd <dir> --machine {machine}`.
 
+## DR357
+
+The machine's browser pool has no room for run {run}: {reason}.
+
+### Fix
+
+The pool keeps the hub within the memory need its run was admitted with, and serves at most 4 runs at once. Retry once another run that uses the browser ends; read the pool with `devrounds machine browser <machine>`. If the hub's need is too low for the runs it should serve, raise `need_mb` in the hub job type (`devrounds jobtype set`) and restart the hub's run.
+
 ## DR401
 
 Missing or invalid API token.

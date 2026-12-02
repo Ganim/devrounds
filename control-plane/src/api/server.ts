@@ -11,6 +11,7 @@ import type { TokenOwner } from '../auth/tokens.ts'
 import { defaultArtifactsRoot, defaultLogsRoot } from '../config.ts'
 import { toDevRoundsError } from '../convert-error.ts'
 import type { Database } from '../db/schema.ts'
+import { PoolReports } from '../engines/browser/pool.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { executorRoutes, MAX_PAYLOAD, type SchedulerPoke, Sessions } from '../executor/gateway.ts'
 import { LiveHub } from '../live/hub.ts'
@@ -171,9 +172,11 @@ export function buildServer(opts: ServerOptions) {
   )
   app.addHook('onClose', async () => unwatch())
   app.register(liveRoutes, { prefix: '/api/projects/:key', db: opts.db, live })
-  app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions })
+  // The machines' browser pool reports (engines/browser/pool.ts): written by each hub, read by members.
+  const pools = new PoolReports()
+  app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions, pools })
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
-  app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault })
+  app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault, pools })
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot()
   app.register(artifactUploadRoutes, { prefix: '/api/artifacts', db: opts.db, vault, artifactsRoot })
   app.register(artifactRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })

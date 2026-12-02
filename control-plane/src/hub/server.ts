@@ -4,8 +4,8 @@ import { Value } from '@sinclair/typebox/value'
 import pkg from '../../package.json' with { type: 'json' }
 import { RUN_TOKEN_HEADER } from '../api/hub-routes.ts'
 import { bearer } from '../auth/tokens.ts'
-import type { BrowserLogin } from '../engines/browser/contract.ts'
-import { type BrowserEngine, type BrowserLink, failureError } from '../engines/browser/engine.ts'
+import type { BrowserLogin, PoolAnswer } from '../engines/browser/contract.ts'
+import { type BrowserEngine, type BrowserLink, failureError, type PoolLink } from '../engines/browser/engine.ts'
 import type { ListedTool } from '../engines/hub/calls.ts'
 import { ARTIFACT_TOOL, type ArtifactPutArgs, ArtifactPutInput } from '../engines/storage/tool.ts'
 import { ERROR_CODES, type ErrorCode } from '../errors/codes.ts'
@@ -325,6 +325,40 @@ export function createHubServer(opts: HubServerOptions): Server {
       else res.end()
     })
   })
+}
+
+// How long one pool report may take: it is resent every REPORT_MS, so a slow one is better dropped than waited for.
+const POOL_TIMEOUT_MS = 10_000
+
+/**
+ * The browser engine's pool link (engine.ts PoolLink): POST /api/hub/browser/pool with this hub run's token alone, as
+ * no calling run is involved. A refusal or a transport failure throws; the engine keeps its previous answer.
+ */
+export function poolLink(controlPlane: string, token: string): PoolLink {
+  const url = `${controlPlane.replace(/\/+$/, '')}/api/hub/browser/pool`
+  return {
+    async report(report) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(report),
+        redirect: 'error',
+        signal: AbortSignal.timeout(POOL_TIMEOUT_MS),
+      })
+      const body = (await res.json().catch(() => null)) as PoolAnswer | { code?: unknown; data?: unknown } | null
+      if (!res.ok || body === null || !('ended' in body)) {
+        const failure = body as { code?: unknown; data?: unknown } | null
+        throw failureError({
+          code: typeof failure?.code === 'string' ? failure.code : 'DR558',
+          data:
+            typeof failure?.data === 'object' && failure.data !== null
+              ? (failure.data as Record<string, unknown>)
+              : { url: controlPlane, reason: `HTTP ${res.status}` },
+        })
+      }
+      return body
+    },
+  }
 }
 
 function failureOf(error: DevRoundsError): CallFailure {

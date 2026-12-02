@@ -188,6 +188,7 @@ impl Handler for Machine {
             running: self.runs.running(),
             executor_private_bytes: figures.executor_private_bytes,
             memory: figures.memory,
+            jobs: Some(self.runs.jobs()),
         }
     }
 

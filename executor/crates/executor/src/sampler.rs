@@ -13,10 +13,11 @@ use std::{
 use devrounds_core::{ProcessIdentity, gate::StartSlot};
 use devrounds_metrics::{JobTotals, RunSample, RunSummary, RunTracker, Sample, Subject, unix_ms};
 use devrounds_metrics_windows::WindowsSource;
+use devrounds_protocol::RunJob;
 use devrounds_runner_windows::WindowsUnit;
 use devrounds_store::Store;
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     task::JoinHandle,
 };
 
@@ -37,6 +38,7 @@ pub struct Sampler {
     started_ms: u64,
     stop: oneshot::Sender<()>,
     task: JoinHandle<RunTracker>,
+    job: watch::Receiver<Option<RunJob>>,
 }
 
 impl Sampler {
@@ -86,6 +88,7 @@ impl Sampler {
         let mut tracker = RunTracker::default();
         tracker.start(run.clone(), started_ms);
         let (stop, stopped) = oneshot::channel();
+        let (job_tx, job) = watch::channel(None);
         let task = tokio::spawn(sample_loop(
             run.clone(),
             Arc::clone(&unit),
@@ -93,7 +96,7 @@ impl Sampler {
             tx,
             stopped,
             tracker,
-            store,
+            Outputs { store, job: job_tx },
         ));
         Self {
             run,
@@ -101,7 +104,14 @@ impl Sampler {
             started_ms,
             stop,
             task,
+            job,
         }
+    }
+
+    /// The run's job at the latest sample (`MachineReport.jobs`); `None`
+    /// until the first sample with a live member.
+    pub fn job(&self) -> watch::Receiver<Option<RunJob>> {
+        self.job.clone()
     }
 
     /// Stops sampling (if the run has not ended it already) and returns the
@@ -141,6 +151,13 @@ impl Sampler {
     }
 }
 
+/// Where a reading goes besides the sample channel: the store's member
+/// record (when the run is recorded) and the run's latest job figures.
+struct Outputs {
+    store: Option<Store>,
+    job: watch::Sender<Option<RunJob>>,
+}
+
 /// Samples until the unit has finished, `stopped` fires or its sender is
 /// dropped; returns the tracker with every sample taken. Returning drops
 /// `slot` and `tx`.
@@ -151,7 +168,7 @@ async fn sample_loop(
     tx: mpsc::UnboundedSender<Sample>,
     mut stopped: oneshot::Receiver<()>,
     mut tracker: RunTracker,
-    store: Option<Store>,
+    Outputs { store, job }: Outputs,
 ) -> RunTracker {
     // One source per run: its CPU cache holds only this run's members.
     let source = WindowsSource::new();
@@ -159,6 +176,15 @@ async fn sample_loop(
     let mut recorded: Option<(Instant, Vec<ProcessIdentity>)> = None;
     loop {
         if let Some((reading, members)) = read(&run, &source, &unit).await {
+            // The job's own peak, which the kernel keeps exactly; a failed
+            // read reports the sampled footprint instead.
+            let peak_bytes = unit.peak_memory().await.unwrap_or(reading.footprint_bytes);
+            job.send_replace(Some(RunJob {
+                run: run.clone(),
+                members: u32::try_from(members.len()).unwrap_or(u32::MAX),
+                private_bytes: reading.footprint_bytes,
+                peak_bytes,
+            }));
             if let Some(store) = &store {
                 // A member the store lacks is written on this reading: until
                 // then a crash leaves it out of the orphan stop, and the

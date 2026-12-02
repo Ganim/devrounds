@@ -18,7 +18,8 @@
     "agent-session",
     "memory-categories",
     "pty",
-    "json-set"
+    "json-set",
+    "run-jobs"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41,

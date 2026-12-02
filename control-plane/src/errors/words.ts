@@ -304,6 +304,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['jobType', 'machine', 'run'],
   },
+  DR357: {
+    text: "The machine's browser pool has no room for run {run}: {reason}.",
+    hint: "The pool keeps the hub within the memory need its run was admitted with, and serves at most 4 runs at once. Retry once another run that uses the browser ends; read the pool with `devrounds machine browser <machine>`. If the hub's need is too low for the runs it should serve, raise `need_mb` in the hub job type (`devrounds jobtype set`) and restart the hub's run.",
+    httpStatus: 409,
+    keys: ['run', 'reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

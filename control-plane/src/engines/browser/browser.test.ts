@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { buildServer } from '../../api/server.ts'
+import { createToken } from '../../auth/tokens.ts'
 import type { DevRoundsError } from '../../errors/error.ts'
-import { createHubServer } from '../../hub/server.ts'
+import { createHubServer, poolLink } from '../../hub/server.ts'
 import { parseJobTypeFile } from '../../job-types/file.ts'
 import { putJobType } from '../../job-types/service.ts'
 import { enqueueRun } from '../../jobs/enqueue.ts'
@@ -152,7 +153,10 @@ class FakeContext implements ContextDriver {
     // A trace carries the context's cookies, which is why it may only ever be private.
     await writeFile(path, `PK trace with sid=${COOKIE}`)
   }
-  async close() {}
+  closed = false
+  async close() {
+    this.closed = true
+  }
 }
 
 class FakeBrowser implements BrowserDriver {
@@ -228,6 +232,8 @@ async function setup(workHub = 'hub: { families: [browser, artifact], max_risk: 
     },
     workDir,
     provider: 'playwright',
+    // The pool reports with the hub run's token, as hub/main.ts wires it.
+    pool: poolLink(controlPlane, hubRun.token),
   })
   const hub = createHubServer({ controlPlane, token: hubRun.token, machineTools: engine })
   const hubUrl = await listen(hub)
@@ -236,18 +242,18 @@ async function setup(workHub = 'hub: { families: [browser, artifact], max_risk: 
     await engine.close()
   })
   let id = 0
-  const rpc = async (method: string, params: unknown) => {
+  const rpc = async (method: string, params: unknown, token = work.token) => {
     const res = await fetch(`${hubUrl}/mcp`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${work.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     })
     return (await res.json()) as { result?: Record<string, unknown> }
   }
   // Every answer as the agent reads it: the content text and the structured copy.
   const answers: string[] = []
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const result = (await rpc('tools/call', { name, arguments: args })).result as {
+  const call = async (name: string, args: Record<string, unknown>, token = work.token) => {
+    const result = (await rpc('tools/call', { name, arguments: args }, token)).result as {
       isError: boolean
       content: { text: string }[]
       structuredContent: Record<string, unknown>
@@ -260,7 +266,24 @@ async function setup(workHub = 'hub: { families: [browser, artifact], max_risk: 
   const setLogin = (name: string, value: unknown, kind: 'browser_login' | 'value' = 'browser_login') =>
     setSecret(human, vault, { name, scope: tenantWide, value: JSON.stringify(value), kind })
   const grant = (name: string) => grantSecret(human, name, tenantWide, { jobType: { project: 'alpha', key: 'work' } })
-  return { tenant, human, work, rpc, call, calls, answers, browser, launches: () => launches, workDir, setLogin, grant }
+  return {
+    tenant,
+    human,
+    work,
+    rpc,
+    call,
+    calls,
+    answers,
+    browser,
+    launches: () => launches,
+    workDir,
+    setLogin,
+    grant,
+    start,
+    engine,
+    machineId,
+    hubRun,
+  }
 }
 
 const login = { origin: SITE, username: 'robot', password: PASSWORD }
@@ -492,7 +515,7 @@ test('a browser binary that differs from the pin is refused', async () => {
   const dir = join(fake, 'chromium_headless_shell-1255', 'chrome-headless-shell-win64')
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, 'chrome-headless-shell.exe'), 'MZ not the pinned build')
-  await assert.rejects(launcherFor(fake)(), (err: DevRoundsError) => err.code === 'DR560')
+  await assert.rejects(launcherFor(fake)('shell'), (err: DevRoundsError) => err.code === 'DR560')
   await assert.rejects(verifiedBinary(join(root, 'nothing-here')), (err: DevRoundsError) => err.code === 'DR560')
 
   if (!installed) return
@@ -562,5 +585,141 @@ test('smoke: the pinned headless shell masks a filled password field', { skip: !
   } finally {
     await engine.close()
     page.close()
+  }
+})
+
+const MIB = 1024 * 1024
+
+// A context closes on the engine's own queue, after the report that named its run; this waits a bounded number of
+// turns of the event loop for it.
+async function until(done: () => boolean) {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(done(), 'not reached in 200 turns')
+}
+
+test('four runs share one browser, each in its own context, and a run that ends closes only its own', async () => {
+  const s = await setup()
+  // Admitted with room for the hub, one browser and four contexts at the spike's costs (520 MiB).
+  await t.admin
+    .updateTable('runs')
+    .set({ memory_need: String(600 * MIB) })
+    .where('id', '=', s.hubRun.runId)
+    .execute()
+  const runs = [s.work, await s.start('work'), await s.start('work'), await s.start('work')]
+  const opened = await Promise.all(runs.map((run, i) => s.call('browser_open', { url: `${SITE}/p${i}` }, run.token)))
+  for (const answer of opened) assert.equal(answer.isError, false, JSON.stringify(answer))
+  assert.equal(s.launches(), 1)
+  assert.equal(s.browser.contexts.length, 4)
+  // Each run sees its own tab only.
+  for (const [i, run] of runs.entries()) {
+    const tabs = (await s.call('browser_tabs', {}, run.token)).structuredContent.tabs as { url: string }[]
+    assert.deepEqual(
+      tabs.map((tab) => tab.url),
+      [`${SITE}/p${i}`],
+    )
+  }
+  const fifth = await s.start('work')
+  const full = await s.call('browser_open', { url: SITE }, fifth.token)
+  assert.equal(full.structuredContent.code, 'DR357', JSON.stringify(full))
+
+  // A member reads the pool as the hub reported it.
+  await s.engine.report()
+  const human = await createToken(t.admin, s.tenant.tenantId, 'human', 'human')
+  const read = async () => {
+    const res = await fetch(`${controlPlane}/api/machines/build-01/browser`, {
+      headers: { authorization: `Bearer ${human}` },
+    })
+    assert.equal(res.status, 200)
+    return (await res.json()) as {
+      hub: { run: string; needBytes: number }
+      browsers: { contexts: { run: string }[] }[]
+    }
+  }
+  const pool = await read()
+  assert.equal(pool.hub.run, s.hubRun.runId)
+  assert.equal(pool.hub.needBytes, 600 * MIB)
+  assert.deepEqual(
+    pool.browsers.map((browser) => browser.contexts.map((context) => context.run).sort()),
+    [runs.map((run) => run.runId).sort()],
+  )
+
+  // The first run ends: the next report closes its context, and only its. Contexts open in the order the calls
+  // arrived, so the first run's is the one holding its page.
+  const first = s.browser.contexts.find((context) => context.open[0]?.current === `${SITE}/p0`)
+  assert.ok(first)
+  await t.admin.updateTable('runs').set({ state: 'finished' }).where('id', '=', runs[0].runId).execute()
+  await s.engine.report()
+  await until(() => first.closed)
+  assert.deepEqual(
+    s.browser.contexts.map((context) => context.closed),
+    s.browser.contexts.map((context) => context === first),
+  )
+  assert.equal((await s.call('browser_open', { url: SITE }, fifth.token)).isError, false)
+  assert.equal(s.launches(), 1)
+  await s.engine.report()
+  assert.equal((await read()).browsers[0].contexts.length, 4)
+})
+
+test('a new context is admitted only within the need the hub run was admitted with, as its Job measures it', async () => {
+  const s = await setup()
+  // One browser and one context fit 300 MiB at the spike's costs (250 MiB); a second context does not (340 MiB).
+  await t.admin
+    .updateTable('runs')
+    .set({ memory_need: String(300 * MIB) })
+    .where('id', '=', s.hubRun.runId)
+    .execute()
+  const second = await s.start('work')
+  assert.equal((await s.call('browser_open', { url: SITE })).isError, false)
+  const refused = await s.call('browser_open', { url: SITE }, second.token)
+  assert.equal(refused.structuredContent.code, 'DR357')
+  assert.match(String((refused.structuredContent.data as { reason: string }).reason), /340 MiB, over the 300 MiB/)
+
+  // With room by the estimate, the Job's measured private bytes still decide: the executor reported the hub run's
+  // job at 560 MiB, so 90 MiB more is over a 600 MiB need.
+  await t.admin
+    .updateTable('runs')
+    .set({ memory_need: String(600 * MIB) })
+    .where('id', '=', s.hubRun.runId)
+    .execute()
+  const job = { run: s.hubRun.runId, members: 9, private_bytes: 560 * MIB, peak_bytes: 590 * MIB }
+  await t.admin
+    .updateTable('machines')
+    .set({ last_report: JSON.stringify({ jobs: [job] }) })
+    .where('id', '=', s.machineId)
+    .execute()
+  await s.engine.report()
+  assert.equal((await s.call('browser_open', { url: SITE }, second.token)).structuredContent.code, 'DR357')
+  assert.deepEqual(s.engine.pool().job, { members: 9, privateBytes: 560 * MIB, peakBytes: 590 * MIB })
+})
+
+test('runs of different tenants never share a browser', async () => {
+  const launched: FakeBrowser[] = []
+  const engine = new BrowserEngine({
+    launch: async () => {
+      const browser = new FakeBrowser()
+      launched.push(browser)
+      return browser
+    },
+    workDir: await mkdtemp(join(root, 'work-')),
+    provider: 'playwright',
+  })
+  const link = {} as BrowserLink
+  try {
+    await engine.call('browser_open', { url: SITE }, { run: 'run-a1', tenant: 'tenant-a', link })
+    await engine.call('browser_open', { url: SITE }, { run: 'run-b1', tenant: 'tenant-b', link })
+    await engine.call('browser_open', { url: SITE }, { run: 'run-a2', tenant: 'tenant-a', link })
+    assert.deepEqual(
+      launched.map((browser) => browser.contexts.length),
+      [2, 1],
+    )
+    assert.deepEqual(
+      engine.pool().browsers.map((browser) => [browser.tenant, browser.contexts.map((context) => context.run)]),
+      [
+        ['tenant-a', ['run-a1', 'run-a2']],
+        ['tenant-b', ['run-b1']],
+      ],
+    )
+  } finally {
+    await engine.close()
   }
 })

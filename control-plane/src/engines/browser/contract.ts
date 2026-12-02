@@ -297,4 +297,57 @@ export interface BrowserDriver {
 }
 
 /** Starts a browser: the provider verifies the pinned binary first and refuses a changed one (DR560). */
-export type BrowserLauncher = () => Promise<BrowserDriver>
+export type BrowserLauncher = (kind: BinaryKind) => Promise<BrowserDriver>
+
+/**
+ * Browser binary classes a pool keeps apart (P4 design §2.D 25). Only the headless shell ships; full Chrome for
+ * Testing of the same revision would be a second class with its own browser, never a second binary under one key.
+ */
+export type BinaryKind = 'shell'
+
+const UUID = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+const RunId = Type.String({ pattern: UUID })
+const Bytes = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
+
+/**
+ * What the hub reports of its browser pool (engine.ts), every REPORT_MS while it has one and once after it empties:
+ * one entry per browser, keyed by tenant and binary class, with the runs that hold a context in it. Bytes are the
+ * pool's own estimate from the spike's starting costs; the measured figures come from the hub run's Job
+ * (MachineReport.jobs), never from here.
+ */
+export const PoolReport = Type.Object(
+  {
+    browsers: Type.Array(
+      Type.Object(
+        {
+          tenant: Type.String({ pattern: UUID }),
+          kind: Type.Literal('shell'),
+          startedAt: Type.String({ minLength: 1, maxLength: 40 }),
+          contexts: Type.Array(
+            Type.Object(
+              { run: RunId, tabs: Type.Integer({ minimum: 0, maximum: 1000 }) },
+              { additionalProperties: false },
+            ),
+            { maxItems: 64 },
+          ),
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: 16 },
+    ),
+    estimatedBytes: Bytes,
+  },
+  { additionalProperties: false },
+)
+export type PoolReport = Static<typeof PoolReport>
+
+/**
+ * The control plane's answer to a pool report: runs whose context the hub closes now (ended, or not the hub's to
+ * serve), the need the scheduler admitted the hub run with (its budget), and the hub run's Job at the executor's
+ * latest report, null until the executor reported one.
+ */
+export type PoolAnswer = {
+  ended: string[]
+  needBytes: number | null
+  job: { members: number; privateBytes: number; peakBytes: number } | null
+}

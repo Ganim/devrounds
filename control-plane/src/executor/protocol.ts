@@ -24,6 +24,7 @@ export const FEATURES = [
   'memory-categories',
   'pty',
   'json-set',
+  'run-jobs',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -105,6 +106,10 @@ const MemoryReading = Type.Object({
   top: Type.Array(Type.Object({ name: Type.String(), category: Category, bytes: U64, processes: U32 })),
 })
 export type MemoryReading = Static<typeof MemoryReading>
+
+// One run's job: live members, their private bytes, and the most it ever committed at once (the kernel's own peak).
+const RunJob = Type.Object({ run: Type.String(), members: U32, private_bytes: U64, peak_bytes: U64 })
+export type RunJob = Static<typeof RunJob>
 
 export const RUN_EVENTS = {
   Admitted: Type.Object({ kind: Type.Literal('Admitted'), run: Type.String() }),
@@ -193,6 +198,9 @@ export const EXECUTOR_MESSAGES = {
     // Feature memory-categories: every process's private working set (Task Manager's Memory column) by category.
     // Absent from older executors and when the executor could not read the process table.
     memory: Type.Optional(MemoryReading),
+    // Feature run-jobs: each running run's job at its latest sample, so a run's own children (the hub's browsers) are
+    // measured from the Job, never by walking process names. Absent from older executors.
+    jobs: Type.Optional(Type.Array(RunJob)),
   }),
   // Live output only: no seq, never acked; the durable copy arrives as LogSegment events.
   LogChunk: Type.Object({

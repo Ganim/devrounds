@@ -23,6 +23,7 @@ import { applyBlock, type Drift, driftOf, readBlock, removeBlock, renderBlocks }
 import type { ConventionIndicators } from '../conventions/results.ts'
 import { parseUnifiedDiff } from '../conventions/unified-diff.ts'
 import type { BudgetView } from '../engines/agent-runtime/budgets.ts'
+import type { BrowserPoolView } from '../engines/browser/pool.ts'
 import type { HubCallView } from '../engines/hub/calls.ts'
 import { HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
 import type { ProviderView } from '../engines/hub/settings.ts'
@@ -2437,6 +2438,37 @@ export const COMMANDS: Spec[] = [
         body: body.length > 0 ? body : ['no machines'],
         next: body.length > 0 ? 'devrounds plan show' : 'devrounds machine pair-code --name <machine>',
       }
+    },
+  },
+  {
+    path: ['machine', 'browser'],
+    usage: 'machine browser <name>   the browser pool of the machine hub: browsers, contexts by run, memory',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const name = arg(inv, 0, '<name>')
+      const r = await api.machines().get<BrowserPoolView>(path(name, 'browser'))
+      const mb = (bytes: number | null | undefined) => (bytes == null ? '?' : `${Math.round(bytes / 1048576)} MiB`)
+      if (r.hub === null) {
+        return {
+          failures: [fmt`machine ${r.machine} has no running hub`],
+          body: [],
+          next: fmt`devrounds run start hub --cwd <dir> --machine ${r.machine}`,
+        }
+      }
+      const job = r.job
+        ? `job ${r.job.members} processes, ${mb(r.job.privateBytes)} now, peak ${mb(r.job.peakBytes)}`
+        : 'job not reported yet'
+      const body = [
+        fmt`hub run ${r.hub.run}: need ${mb(r.hub.needBytes)}, pool estimate ${mb(r.estimatedBytes)}; ${job}`,
+        ...r.browsers.flatMap((b) => [
+          fmt`browser ${b.kind} of tenant ${b.tenant}, started ${b.startedAt}: ${b.contexts.length} contexts`,
+          ...b.contexts.map((c) => fmt`  run ${c.run}: ${c.tabs} tabs`),
+        ]),
+      ]
+      if (r.browsers.length === 0) body.push(r.reportedAt === null ? 'no pool reported' : 'no browser running')
+      return { failures: [], body, next: fmt`devrounds run show ${r.hub.run}` }
     },
   },
   {

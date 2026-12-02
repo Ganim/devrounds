@@ -19,7 +19,7 @@ use devrounds_core::{
 };
 use devrounds_logs::LogOptions;
 use devrounds_protocol::{
-    EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, SecretEnv, ServerMessage,
+    EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, RunJob, SecretEnv, ServerMessage,
 };
 use devrounds_runner_windows::{ExitReport, UnitHandles, WindowsRunner, WindowsUnit};
 use devrounds_store::{HandedRun, RunIdentity, Store, StoredRun};
@@ -110,6 +110,9 @@ struct Shared {
     handed: Mutex<Vec<Handed>>,
     /// The redactor of each run with a live process, for its terminal relay.
     redactors: Mutex<HashMap<String, Arc<Redactor>>>,
+    /// The latest job reading of each run being sampled, for
+    /// `MachineReport.jobs`.
+    jobs: Mutex<HashMap<String, watch::Receiver<Option<RunJob>>>>,
 }
 
 /// One run handed to the successor executor: its store record, the job and
@@ -220,6 +223,7 @@ impl RunLoop {
                 tasks: watch::channel(0).0,
                 handed: Mutex::new(Vec::new()),
                 redactors: Mutex::new(HashMap::new()),
+                jobs: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -342,6 +346,21 @@ impl RunLoop {
     /// Runs with a live process, for `MachineReport.running`.
     pub fn running(&self) -> u32 {
         self.shared.running.load(Ordering::SeqCst)
+    }
+
+    /// Each sampled run's job at its latest sample, for `MachineReport.jobs`
+    /// (feature `run-jobs`), ordered by run; a run not sampled yet is left out.
+    pub fn jobs(&self) -> Vec<RunJob> {
+        let mut jobs: Vec<RunJob> = self
+            .shared
+            .jobs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter_map(|job| job.borrow().clone())
+            .collect();
+        jobs.sort_by(|a, b| a.run.cmp(&b.run));
+        jobs
     }
 
     /// Acts on one control plane message; returns at once. `Offer` starts a
@@ -1006,6 +1025,7 @@ async fn follow(
     let (samples, _) = mpsc::unbounded_channel();
     let sampler =
         Sampler::spawn_recording(run, Arc::clone(&unit), slot, samples, shared.store.clone());
+    let _job = JobEntry::new(shared, run, sampler.job());
     let output_files = [output.stdout.clone(), output.stderr.clone()];
     let tail = OutputTail::spawn(
         run.to_owned(),
@@ -1119,6 +1139,34 @@ impl Drop for RedactorEntry<'_> {
     fn drop(&mut self) {
         self.shared
             .redactors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(self.run);
+    }
+}
+
+/// Lists a run's latest job reading in [`Shared::jobs`] while [`follow`]
+/// samples it.
+struct JobEntry<'a> {
+    shared: &'a Shared,
+    run: &'a str,
+}
+
+impl<'a> JobEntry<'a> {
+    fn new(shared: &'a Shared, run: &'a str, job: watch::Receiver<Option<RunJob>>) -> Self {
+        shared
+            .jobs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(run.to_owned(), job);
+        Self { shared, run }
+    }
+}
+
+impl Drop for JobEntry<'_> {
+    fn drop(&mut self) {
+        self.shared
+            .jobs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(self.run);

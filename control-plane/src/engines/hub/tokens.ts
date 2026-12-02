@@ -125,6 +125,21 @@ export async function resolveHubCaller(
   })
 }
 
+/** The machine's hub run itself, calling with its own token only (its browser pool report, engines/browser/pool.ts). */
+export type HubServer = { tenantId: string; runId: string; machineId: string }
+
+/** The live serving hub run behind `token`; DR454 for anything else, as for a hub call. */
+export async function resolveHubServer(db: Kysely<Database>, token: string | undefined): Promise<HubServer> {
+  const found = await tenantOf(db, token)
+  return withTenant(db, found.tenant, async (trx) => {
+    const row = await liveToken(trx, found.id)
+    if (row?.role !== 'server' || !LIVE_RUN_STATES.includes(row.state) || row.machine_id === null) {
+      return fail('DR454')
+    }
+    return { tenantId: found.tenant, runId: row.run_id, machineId: row.machine_id }
+  })
+}
+
 /** A run calling the control plane with its own hub token (sessions/service.ts): the run, its project and member. */
 export type RunCaller = { tenantId: string; runId: string; projectId: string; memberId: string }
 

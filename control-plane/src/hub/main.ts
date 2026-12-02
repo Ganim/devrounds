@@ -9,7 +9,7 @@ import { restrictDirToOwner } from '../owner-only.ts'
 import { launcherFor } from '../providers/playwright/driver.ts'
 import { browsersDir, installBrowser, verifiedBinary } from '../providers/playwright/install.ts'
 import { playwrightBrowser } from '../providers/playwright/provider.ts'
-import { createHubServer } from './server.ts'
+import { createHubServer, poolLink } from './server.ts'
 
 // The `devrounds-hub` bin: what a job type with `hub: {serve: true}` runs on each machine. The executor starts it as
 // a run, so its token arrives in HUB_TOKEN_VAR through secret_env. DEVROUNDS_URL (the job type's env_set) names the
@@ -56,12 +56,16 @@ await rm(workDir, { recursive: true, force: true })
 await mkdir(workDir, { recursive: true, mode: 0o700 })
 await restrictDirToOwner(workDir)
 
-const browser = new BrowserEngine({ launch: launcherFor(), workDir, provider: playwrightBrowser.manifest.id })
-const server = createHubServer({
-  controlPlane: process.env.DEVROUNDS_URL ?? 'http://127.0.0.1:4992',
-  token,
-  machineTools: browser,
+const controlPlane = process.env.DEVROUNDS_URL ?? 'http://127.0.0.1:4992'
+// The machine's browser pool (engine.ts): its browsers are this process's children, so they live in this run's Job
+// and die with it; it reports to the control plane with this run's token, which learns which runs ended from it.
+const browser = new BrowserEngine({
+  launch: launcherFor(),
+  workDir,
+  provider: playwrightBrowser.manifest.id,
+  pool: poolLink(controlPlane, token),
 })
+const server = createHubServer({ controlPlane, token, machineTools: browser })
 
 const stop = () => {
   void browser.close().finally(() => server.close(() => process.exit(0)))

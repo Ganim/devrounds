@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 16] = [
+pub const FEATURES: [&str; 17] = [
     "seq",
     "steps",
     "log-segments",
@@ -32,6 +32,7 @@ pub const FEATURES: [&str; 16] = [
     "memory-categories",
     "pty",
     "json-set",
+    "run-jobs",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -119,6 +120,21 @@ pub struct MachineReport {
     /// could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryReading>,
+    /// Feature `run-jobs`: each running run's job as the kernel counts it, so
+    /// a run that starts processes of its own (the hub's browsers) is measured
+    /// whole. Absent from older executors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<Vec<RunJob>>,
+}
+
+/// One run's job at its latest sample: its live members, their private
+/// bytes, and the most the job ever committed at once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunJob {
+    pub run: String,
+    pub members: u32,
+    pub private_bytes: u64,
+    pub peak_bytes: u64,
 }
 
 /// The machine's process memory by category, largest first, and the largest
