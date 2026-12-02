@@ -1,0 +1,42 @@
+# The visual gate as a gate check (P4 design §2.D 26): `visual check <file>` with this repo's CLI, the file as the
+# job's args (gates/visual.yaml). It captures every target with the pinned headless shell (~/.devrounds/browsers, or
+# DEVROUNDS_BROWSERS_DIR; `devrounds-hub browser install`), compares it with its approved baseline and exits 1 when a
+# picture changed or a target has no approved baseline for this browser revision; a human approves the proposals with
+# `devrounds visual approve`. The hub block gives the run its own DEVROUNDS_HUB_TOKEN, which ties the pictures to this
+# run and lets it store them as artifacts; it calls no hub tool. DEVROUNDS_URL and DEVROUNDS_PROJECT are user
+# variables on the machine. No cache_key: a green cached before an approval would hide the approval's effect.
+key: visual-check
+command:
+  program: node
+  args: [control-plane/src/cli/main.ts, visual, check, --cwd, .]
+args_from_job: true
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    DEVROUNDS_URL,
+    DEVROUNDS_PROJECT,
+    DEVROUNDS_BROWSERS_DIR,
+  ]
+hub: { families: [artifact], max_risk: write-internal }
+timeout_s: 600
+# One headless shell (~60 MiB) with one context at a time (~90 MiB) beside node.
+need_mb: 512
+# CLI exit codes (AGENTS.md):
+#   1 a target changed or waits for an approved baseline: check_red
+#   2 a bad targets file or a page that failed to load, 3 project not found, 5 auth or permission: environment
+#   4 control plane unreachable, 6 internal (a missing or changed browser is DR560): infra
+classify:
+  - class: check_red
+    exit_codes: [1]
+  - class: environment
+    exit_codes: [2, 3, 5]
+  - class: infra
+    exit_codes: [4, 6]

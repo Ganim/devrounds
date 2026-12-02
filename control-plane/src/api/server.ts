@@ -42,6 +42,7 @@ import { speechRoutes } from './speech-routes.ts'
 import { systemRoutes } from './system-routes.ts'
 import { triageRoutes } from './triage-routes.ts'
 import { viewRoutes } from './view-routes.ts'
+import { visualCheckRoutes, visualRoutes } from './visual-routes.ts'
 import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
 
 declare module 'fastify' {
@@ -180,6 +181,8 @@ export function buildServer(opts: ServerOptions) {
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot()
   app.register(artifactUploadRoutes, { prefix: '/api/artifacts', db: opts.db, vault, artifactsRoot })
   app.register(artifactRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
+  app.register(visualCheckRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
+  app.register(visualRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
   app.register(speechRoutes, { prefix: '/api/speech', db: opts.db, vault })
   app.register(messagingRoutes, { prefix: '/api/messaging', db: opts.db, vault })

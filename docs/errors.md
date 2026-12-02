@@ -346,6 +346,14 @@ Flow {flow} changed since it was confirmed: version {latest} is not the confirme
 
 A schedule or an armed patrol runs only the flow version a person confirmed. Read the new version with `devrounds flow show {flow}`, then put the schedule again (`devrounds schedule set`) or arm the patrol again with the versions `devrounds patrol show` prints.
 
+## DR331
+
+Visual baseline {id} is {state}; only a proposed baseline can be approved or rejected.
+
+### Fix
+
+Read the open proposals with `devrounds visual show`: a newer check of the same target withdraws an older proposal, and a decided baseline stays as it is. Approve the proposal it lists, or run the check again for a new one.
+
 ## DR350
 
 Machine {machine} is not connected.

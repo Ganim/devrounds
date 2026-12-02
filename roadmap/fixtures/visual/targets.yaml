@@ -1,0 +1,10 @@
+# The visual gate's fixture targets (gates/visual.yaml, job type visual-check): one static page of this repo in both
+# themes, at a small viewport. Thresholds are the default 0.1 % of pixels.
+targets:
+  - key: fixture-light
+    file: roadmap/fixtures/visual/page.html
+    viewport: { width: 640, height: 400 }
+  - key: fixture-dark
+    file: roadmap/fixtures/visual/page.html
+    viewport: { width: 640, height: 400 }
+    theme: dark

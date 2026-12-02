@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- The visual gate's fixture page (roadmap/fixtures/visual/targets.yaml): static, no web font, no animation, so the
+     pinned browser draws the same pixels every time on one machine. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DevRounds visual fixture</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f4f4f0; --fg: #1d2330; --accent: #2b6cb0; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #14171f; --fg: #e6e8ee; --accent: #63b3ed; } }
+      body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 sans-serif; }
+      main { padding: 32px; }
+      .bar { height: 48px; width: 320px; background: var(--accent); border-radius: 8px; }
+      .grid { display: grid; grid-template-columns: repeat(4, 64px); gap: 12px; margin-top: 24px; }
+      .grid div { height: 64px; background: var(--fg); opacity: 0.2; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Visual gate fixture</h1>
+      <div class="bar"></div>
+      <div class="grid"><div></div><div></div><div></div><div></div></div>
+    </main>
+  </body>
+</html>

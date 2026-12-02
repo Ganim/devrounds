@@ -512,6 +512,41 @@ export async function readArtifact(
   return { view: found.view, bytes: await provider.get(found.row.object_key, io) }
 }
 
+/**
+ * The bytes of private artifact `id` of the caller's project, read for the caller's run: the visual check reads the
+ * approved baseline it compares with (visual/service.ts). DR201 kind `artifact` for another project's, an unlisted
+ * one or an object already gone.
+ */
+export async function readRunArtifact(
+  db: Kysely<Database>,
+  vault: Vault,
+  dataDir: string,
+  caller: HubCaller,
+  id: string,
+): Promise<Buffer> {
+  const { projectId } = caller
+  if (projectId === null) return fail('DR454')
+  const row = await withTenant(db, caller.tenantId, (trx) =>
+    trx
+      .selectFrom('artifacts')
+      .select(['provider', 'object_key', 'visibility'])
+      .where('id', '=', id)
+      .where('project_id', '=', projectId)
+      .executeTakeFirst(),
+  )
+  const provider = row && findStorageProvider(row.provider)
+  if (row?.visibility !== 'private' || !provider?.get) return fail('DR201', { kind: 'artifact', key: id })
+  const settings = await withTenant(db, caller.tenantId, (trx) => providerSettings(trx, provider))
+  const who: Who = {
+    runId: caller.runId,
+    projectId: caller.projectId,
+    taskId: caller.taskId,
+    memberId: caller.memberId,
+  }
+  const io = ioFor(db, vault, caller.tenantId, provider, settings, 'artifact_read', who, dataDir, [], [])
+  return provider.get(row.object_key, io)
+}
+
 export type SweepLog = { warn(data: Record<string, unknown>, message: string): void }
 
 /**

@@ -1,0 +1,8 @@
+# The visual gate on DevRounds's own fixture page: devrounds gate run roadmap/fixtures/gates/visual.yaml --cwd <repo>
+# --wait. The first run proposes a baseline per target and fails; after `devrounds visual approve` it passes until the
+# page or the browser revision changes.
+key: visual
+checks:
+  - ref: visual
+    job_type: visual-check
+    args: [roadmap/fixtures/visual/targets.yaml]

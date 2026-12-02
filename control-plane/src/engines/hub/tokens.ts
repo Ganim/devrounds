@@ -156,5 +156,27 @@ export async function resolveRunToken(db: Kysely<Database>, token: string | unde
   })
 }
 
+/**
+ * A client run calling the control plane itself with its own hub token, not through its machine's hub: the visual
+ * check uploads the screenshots it took (visual/service.ts). Same caller as a hub call, scope included, so
+ * putArtifact's family and risk checks and its audit apply unchanged. DR454 for anything but a live client token.
+ */
+export async function resolveClientCaller(db: Kysely<Database>, token: string | undefined): Promise<HubCaller> {
+  const found = await tenantOf(db, token)
+  return withTenant(db, found.tenant, async (trx) => {
+    const run = await liveToken(trx, found.id)
+    if (run?.role !== 'client' || !LIVE_RUN_STATES.includes(run.state)) return fail('DR454')
+    return {
+      tenantId: found.tenant,
+      runId: run.run_id,
+      projectId: run.project_id,
+      taskId: run.task_id,
+      memberId: run.created_by,
+      machineId: run.machine_id,
+      scope: { families: run.families, maxRisk: run.max_risk as MaxRisk, allowPublish: run.allow_publish },
+    }
+  })
+}
+
 /** Whether `token` has the shape of a hub token, which a member route must never take as a member token. */
 export const isHubToken = (token: string | undefined): boolean => token?.startsWith(PREFIX) === true

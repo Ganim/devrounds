@@ -463,6 +463,28 @@ answers DR356. `restart: on-failure` does not restart after a clean exit. A serv
 let_finish` answers DR101), and only `run start` starts it: a batch, gate, flow or schedule refuses it. Each start,
 restart, stop and turn-off is a plan event (`service_start`, `service_restart`, `service_stop`, `service_off`).
 
+## Visual gate
+
+`devrounds visual check <file>` captures the targets named in a repo file (a route under `base_url`, a Storybook story
+under `storybook_url` or a static file of the repo, each with a viewport, a theme and an optional threshold in % of
+pixels, default 0.1) with the pinned headless shell, and compares each picture with pixelmatch against its approved
+baseline. A picture over its threshold, or a target with no approved baseline yet, exits 1 and stores the current
+picture, the baseline and the diff as artifacts of the run. A baseline belongs to one browser revision, binary kind and
+target spec: a browser bump proposes new baselines, it never reuses the old ones. Only a human member approves or
+rejects a proposal (agents get DR453). A context never holds a login, so pages behind sign-in are out of scope, as are
+project E2E suites.
+
+The check runs inside a run with the `artifact` hub family (its `DEVROUNDS_HUB_TOKEN` ties the pictures to the run).
+Setup, as a human member, with the browser installed (`devrounds-hub browser install`):
+
+```
+devrounds jobtype set roadmap/fixtures/job-types/visual-check.yaml
+devrounds gate run roadmap/fixtures/gates/visual.yaml --cwd <repo> --wait
+devrounds visual show
+devrounds visual approve <baseline>
+devrounds visual reject <baseline> --reason "<why>"
+```
+
 ## Terminal sessions
 
 A job type with a `terminal` block runs its agent interactively in a hidden pseudo console (executor feature `pty`,

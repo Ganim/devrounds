@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { type ParseArgsOptionsConfig, parseArgs } from 'node:util'
 import type { TSchema } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
@@ -55,10 +56,13 @@ import {
 } from '../patrols/document.ts'
 import type { ImportResult } from '../planning/import.ts'
 import type { EventView, PlanView } from '../planning/view.ts'
+import type { Capture, CaptureJob } from '../providers/playwright/capture.ts'
 import type { ImprovementReport } from '../runs/improvement.ts'
 import type { IndicatorRow } from '../runs/indicators.ts'
 import type { RunView } from '../runs/view.ts'
 import type { Unplaced } from '../scheduler/placeable.ts'
+import { parseVisualFile, specLine, targetUrl, visualTargets } from '../visual/file.ts'
+import type { BaselineView, CheckView, TargetView } from '../visual/service.ts'
 import { failYamlIssue, parseYamlFile } from '../yaml-file.ts'
 import {
   type AgentOutput,
@@ -291,6 +295,8 @@ type Deps = {
   stdin?: NodeJS.ReadableStream
   // How `vcs login` waits between polls (setTimeout by default); tests pass one that returns at once.
   sleep?: (ms: number) => Promise<void>
+  // How `visual check` takes its pictures (the pinned browser by default); tests pass synthetic ones.
+  capture?: (jobs: CaptureJob[]) => Promise<Capture>
 }
 // `nextFor` gets the index one past the last body line printed, for a next step that depends on what was shown.
 // `exitCode` is for a command that completes its output but failed part of its work (default 0).
@@ -1504,6 +1510,188 @@ const sessionCommands: Spec[] = [
       return { failures: [], body: [], next: '', raw: '' }
     },
   },
+]
+
+// A file target's address: its path under `cwd`, resolved through links and refused when it leaves the worktree (a
+// committed link to a page elsewhere on the machine).
+async function repoFileUrl(cwd: string, ref: string): Promise<string> {
+  const unreadable = (err: NodeJS.ErrnoException) =>
+    fail('DR101', { path: ref, reason: `cannot be read (${err.code ?? err.message})` })
+  const root = await realpath(cwd).catch(unreadable)
+  const file = await realpath(join(cwd, ref)).catch(unreadable)
+  const rel = relative(root, file)
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) fail('DR101', { path: ref, reason: 'is outside the repo' })
+  return pathToFileURL(file).href
+}
+
+const pct = (n: number | null) => (n === null ? '-' : `${n} %`)
+
+// `visual check`: what failed first (a changed picture, a target without an approved baseline for this browser), with
+// every artifact id a reviewer needs and the proposal a human approves.
+function visualCheckShow(results: CheckView[]): Result {
+  const failures: string[] = []
+  const body: string[] = []
+  for (const r of results) {
+    const spec = specLine(r.spec)
+    const browser = `${r.engine.binary} ${r.engine.revision}`
+    const sized =
+      r.baselineSize && (r.baselineSize.width !== r.size.width || r.baselineSize.height !== r.size.height)
+        ? fmt` (size ${r.baselineSize.width}x${r.baselineSize.height} -> ${r.size.width}x${r.size.height})`
+        : ''
+    const pictures =
+      fmt`current ${r.current}` +
+      (r.baseline ? fmt`, baseline ${r.baseline.artifact}` : '') +
+      (r.diff ? fmt`, diff ${r.diff}` : '')
+    if (r.outcome === 'pass') {
+      body.push(fmt`target ${r.target} passed: ${pct(r.ratio)} of pixels differ, within ${r.threshold} % (${spec})`)
+    } else if (r.outcome === 'changed') {
+      failures.push(
+        fmt`target ${r.target} changed: ${pct(r.ratio)} of pixels differ, over its ${r.threshold} %${sized} (${spec}); ${pictures}; proposed baseline ${r.proposal}`,
+      )
+    } else if (r.baseline) {
+      // Approved only under another browser or spec: the bump is a re-approval, with what it changed.
+      failures.push(
+        fmt`target ${r.target} has no approved baseline for ${browser} (${spec}), only for ${r.baseline.binary} ${r.baseline.revision} or another spec: ${pct(r.ratio)} of pixels differ from it${sized}; ${pictures}; proposed baseline ${r.proposal}`,
+      )
+    } else {
+      failures.push(
+        fmt`target ${r.target} has no approved baseline yet for ${browser} (${spec}); ${pictures}; proposed baseline ${r.proposal}`,
+      )
+    }
+  }
+  const passed = results.filter((r) => r.outcome === 'pass').length
+  if (failures.length > 0) {
+    failures.push('a human member looks at each proposed picture and approves it with `devrounds visual approve <id>`')
+  }
+  const engine = results[0]?.engine
+  body.push(
+    fmt`checked ${results.length} targets with ${engine?.binary} ${engine?.revision}: ${passed} passed, ` +
+      `${results.length - passed} need a human approval`,
+  )
+  return {
+    failures,
+    body,
+    next: failures.length > 0 ? 'devrounds visual show' : 'devrounds plan show',
+    exitCode: failures.length > 0 ? 1 : 0,
+  }
+}
+
+const baselineLine = (b: BaselineView) =>
+  fmt`  ${b.state} ${b.id} ${b.engine.binary} ${b.engine.revision} · picture ${b.artifact}` +
+  (b.diff === null ? '' : fmt` · diff ${b.diff} (${pct(b.diffRatio)})`) +
+  (b.state === 'approved' ? fmt` · by ${b.decidedBy} ${b.decidedAt}` : fmt` · from run ${b.run} ${b.createdAt}`)
+
+function visualDecision(decision: 'approve' | 'reject'): Spec {
+  const reason = decision === 'approve' ? '[--reason <text>]' : '--reason <text>'
+  return {
+    path: ['visual', decision],
+    usage: `visual ${decision} <baseline> ${reason}   ${decision} a proposed visual baseline; needs a human member token`,
+    args: 1,
+    options: { reason: str },
+    run: async (inv, connect) => {
+      const id = arg(inv, 0, '<baseline>')
+      const api = await connect()
+      const b = await api.send<BaselineView>('POST', path('visual', 'baselines', id, decision), {
+        reason: text(inv, 'reason'),
+      })
+      return {
+        failures: [],
+        body: [fmt`baseline ${b.id} of ${b.target} ${b.state} by ${b.decidedBy}`],
+        next: 'devrounds visual show',
+      }
+    },
+  }
+}
+
+// The visual gate (visual/service.ts, P4 design §2.D 26): a run of a job type like roadmap/fixtures/job-types/
+// visual-check.yaml checks the targets of a repo file; members read them, and only a human approves a baseline.
+const visualCommands: Spec[] = [
+  {
+    path: ['visual', 'check'],
+    usage:
+      'visual check <file> --cwd <repo> [--target <key>]...   capture the targets of a visual file with the pinned ' +
+      'browser and compare each with its approved baseline; runs inside a run whose job type has the artifact hub ' +
+      'family (its DEVROUNDS_HUB_TOKEN); exits 1 when a target changed or has no approved baseline for this browser',
+    args: 1,
+    options: { cwd: str, target: many },
+    run: async (inv, _connect, deps) => {
+      const cwd = await repoDir(inv)
+      const name = arg(inv, 0, '<file>')
+      const source = await readFile(resolve(cwd, name), 'utf8').catch((err: NodeJS.ErrnoException) =>
+        fail('DR101', { path: name, reason: `cannot be read (${err.code ?? err.message})` }),
+      )
+      const file = parseVisualFile(source)
+      let targets = visualTargets(file)
+      const only = list(inv, 'target')
+      if (only) {
+        const unknown = only.filter((key) => !targets.some((t) => t.key === key))
+        if (unknown.length > 0) fail('DR101', { path: '--target', reason: `${unknown.join(', ')} is not in ${name}` })
+        targets = targets.filter((t) => only.includes(t.key))
+      }
+      // The run's own token is what ties the pictures to this run; an agent's member token holds no run.
+      const token =
+        deps.env[HUB_TOKEN_VAR] ??
+        fail('DR101', {
+          path: HUB_TOKEN_VAR,
+          reason: 'is not set; visual check runs inside a run whose job type has `hub: { families: [artifact] }`',
+        })
+      const jobs = await Promise.all(
+        targets.map(async (t) => ({
+          key: t.key,
+          spec: t.spec,
+          url: t.spec.kind === 'file' ? await repoFileUrl(cwd, t.spec.ref) : targetUrl(file, t.spec),
+        })),
+      )
+      // Loaded here: the browser driver is the only heavy module of the CLI.
+      const capture =
+        deps.capture ?? (async (j) => (await import('../providers/playwright/capture.ts')).captureTargets(j))
+      const shot = await capture(jobs)
+      const config = await loadCliConfig({ ...deps.env, [ENV.token]: token }, deps.configPath, text(inv, 'project'))
+      const api = apiFor(config, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+      const results: CheckView[] = []
+      for (const t of targets) {
+        const png = shot.shots.get(t.key) ?? fail('DR101', { path: `target ${t.key}`, reason: 'was not captured' })
+        results.push(
+          await api.send<CheckView>('POST', '/visual/checks', {
+            target: t.key,
+            spec: t.spec,
+            threshold: t.threshold,
+            engine: shot.engine,
+            png: png.toString('base64'),
+          }),
+        )
+      }
+      return visualCheckShow(results)
+    },
+  },
+  {
+    path: ['visual', 'show'],
+    usage: 'visual show   visual targets with their last result, approved baselines and open proposals',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const { targets } = await api.get<{ targets: TargetView[] }>('/visual')
+      const body: string[] = []
+      for (const t of targets) {
+        const last =
+          t.last === null
+            ? 'never checked'
+            : fmt`last ${t.last.outcome} ${pct(t.last.ratio)} run ${t.last.run} ${t.last.at}`
+        body.push(fmt`${t.key} · ${specLine(t.spec)} · threshold ${t.threshold} % · ${last}`)
+        body.push(...t.approved.map(baselineLine), ...t.proposed.map(baselineLine))
+      }
+      const open = targets.flatMap((t) => t.proposed)
+      return {
+        failures: open.map((b) => fmt`baseline ${b.id} of ${b.target} waits for a human approval`),
+        body: body.length > 0 ? body : ['no visual targets checked yet'],
+        next:
+          open.length > 0 ? `devrounds visual approve ${shellArg(open[0].id)} --reason <text>` : 'devrounds plan show',
+      }
+    },
+  },
+  visualDecision('approve'),
+  visualDecision('reject'),
 ]
 
 // The integration hub (engines/hub): providers and their settings, and the audit of calls. Never a value: calls show
@@ -3628,6 +3816,7 @@ export const COMMANDS: Spec[] = [
   },
   ...secretCommands,
   ...hubCommands,
+  ...visualCommands,
   ...webhookCommands,
   ...sessionCommands,
 ]

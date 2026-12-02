@@ -262,6 +262,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['flow', 'pinned', 'latest'],
   },
+  DR331: {
+    text: 'Visual baseline {id} is {state}; only a proposed baseline can be approved or rejected.',
+    hint: 'Read the open proposals with `devrounds visual show`: a newer check of the same target withdraws an older proposal, and a decided baseline stays as it is. Approve the proposal it lists, or run the check again for a new one.',
+    httpStatus: 409,
+    keys: ['id', 'state'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

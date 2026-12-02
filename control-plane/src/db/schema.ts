@@ -1100,6 +1100,44 @@ export interface ArtifactsTable {
   expires_at: NullableTimestamp
 }
 
+export type VisualOutcome = 'pass' | 'changed' | 'new'
+export type BaselineState = 'proposed' | 'approved' | 'superseded' | 'rejected' | 'withdrawn'
+
+export interface VisualTargetsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  key: string
+  spec: Json
+  threshold: number
+  last_run_id: string | null
+  last_outcome: VisualOutcome | null
+  last_ratio: number | null
+  last_checked_at: NullableTimestamp
+  created_at: Timestamp
+}
+
+export interface VisualBaselinesTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  target_id: string
+  artifact_id: string
+  engine_revision: string
+  binary_kind: string
+  spec_digest: string
+  state: BaselineState
+  run_id: string
+  compared_to_id: string | null
+  diff_artifact_id: string | null
+  diff_ratio: number | null
+  proposed_by: string
+  created_at: Timestamp
+  decided_by: string | null
+  decided_at: NullableTimestamp
+  reason: string | null
+}
+
 export interface TaskPlansTable {
   id: Generated<string>
   tenant_id: string
@@ -1196,6 +1234,8 @@ export interface Database {
   notification_reads: NotificationReadsTable
   pull_request_review_posts: PullRequestReviewPostsTable
   artifacts: ArtifactsTable
+  visual_targets: VisualTargetsTable
+  visual_baselines: VisualBaselinesTable
   task_plans: TaskPlansTable
   task_attachments: TaskAttachmentsTable
   task_attachment_contents: TaskAttachmentContentsTable
