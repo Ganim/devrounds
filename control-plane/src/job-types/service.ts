@@ -107,23 +107,43 @@ export async function jobTypeDefs(trx: Trx, projectId: string): Promise<Map<stri
   return new Map(rows.map((row) => [row.key, toDef(row)]))
 }
 
+// What a serving hub runs and with what: an agent changing any of it would put its own process where the browser
+// drawer's logins are handed over (engines/browser/drawer.ts).
+const serveLaunch = (def: JobTypeDef) =>
+  JSON.stringify([
+    def.command,
+    def.env,
+    def.env_set,
+    def.job_env,
+    def.args_from_job,
+    def.secrets,
+    def.environment,
+    def.agent,
+  ])
+
 /**
  * What only a human may give a job type's hub block (P4 design §2.B 12): a publish-external tool in allow_publish the
- * stored job type does not already list, or `serve` (the machine's hub process) where it is not already set.
+ * stored job type does not already list, `serve` (the machine's hub process) where it is not already set, and any
+ * change to what a serving job type launches (command, args, env), so a serving hub only ever runs what a human set.
  */
 async function requireHumanForHub(trx: Trx, projectId: string, def: JobTypeDef): Promise<void> {
   if (def.hub === null) return
   const stored = await trx
     .selectFrom('job_types')
-    .select('hub')
+    .select(COLUMNS)
     .where('project_id', '=', projectId)
     .where('key', '=', def.key)
     .executeTakeFirst()
-  const before = (stored?.hub ?? null) as JobTypeHub | null
-  if (def.hub.allow_publish.some((tool) => !(before?.allow_publish ?? []).includes(tool))) {
+  const before = stored === undefined ? null : toDef(stored)
+  if (def.hub.allow_publish.some((tool) => !(before?.hub?.allow_publish ?? []).includes(tool))) {
     fail('DR453', { action: 'let a job type publish externally (hub.allow_publish)' })
   }
-  if (def.hub.serve && before?.serve !== true) fail('DR453', { action: 'make a job type serve the hub (hub.serve)' })
+  if (def.hub.serve && before?.hub?.serve !== true) {
+    fail('DR453', { action: 'make a job type serve the hub (hub.serve)' })
+  }
+  if (def.hub.serve && before !== null && serveLaunch(def) !== serveLaunch(before)) {
+    fail('DR453', { action: 'change what a hub-serving job type runs (command, args or env)' })
+  }
 }
 
 /**

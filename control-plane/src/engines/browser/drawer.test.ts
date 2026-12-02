@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test'
 import { WebSocket } from 'ws'
 import { buildServer } from '../../api/server.ts'
 import { createToken } from '../../auth/tokens.ts'
+import { DevRoundsError } from '../../errors/error.ts'
 import { connectDrawerChannel } from '../../hub/drawer-channel.ts'
 import { parseJobTypeFile } from '../../job-types/file.ts'
 import { putJobType } from '../../job-types/service.ts'
@@ -25,6 +26,7 @@ import { type TestDb, testDb } from '../../test-support/db.ts'
 import { removeDir } from '../../test-support/remove-dir.ts'
 import { mintHubToken } from '../hub/tokens.ts'
 import type { BrowserLogin } from './contract.ts'
+import { Drawers, type HubChannel } from './drawer.ts'
 import {
   type DrawerFrame,
   DrawerHost,
@@ -133,14 +135,36 @@ async function setup() {
     { os: 'windows', version: '1' },
     '::1',
   )
-  const run = await enqueueRun(human, { projectKey: 'alpha', jobTypeKey: 'hub', cwd: root })
-  await t.admin.updateTable('runs').set({ state: 'running', machine_id: machineId }).where('id', '=', run.id).execute()
-  const hubToken = await withTenant(t.db, tenant.tenantId, (trx) =>
-    mintHubToken(trx, tenant.tenantId, run.id, hubDef.hub ?? assert.fail('hub block'), 600),
-  )
+  // A running hub run of `by` on the machine, with its server token.
+  const hubRun = async (by: Ctx) => {
+    const run = await enqueueRun(by, { projectKey: 'alpha', jobTypeKey: 'hub', cwd: root })
+    await t.admin
+      .updateTable('runs')
+      .set({ state: 'running', machine_id: machineId })
+      .where('id', '=', run.id)
+      .execute()
+    const token = await withTenant(t.db, tenant.tenantId, (trx) =>
+      mintHubToken(trx, tenant.tenantId, run.id, hubDef.hub ?? assert.fail('hub block'), 600),
+    )
+    return { id: run.id, token }
+  }
+  const first = await hubRun(human)
   const humanToken = await createToken(t.admin, tenant.tenantId, 'human', 'human')
   const agentToken = await createToken(t.admin, tenant.tenantId, 'agent', 'agent')
-  return { tenant, human, hubToken, humanToken, agentToken }
+  const agent: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.agent.id, kind: 'agent' } }
+  return { tenant, human, agent, hubRun, hubRunId: first.id, hubToken: first.token, humanToken, agentToken }
+}
+
+// The close code of a hub socket opened with `token`, once the control plane has answered it.
+function hubSocketClosed(token: string): Promise<number> {
+  return new Promise((done) => {
+    const socket = new WebSocket(`${controlPlane.replace('http', 'ws')}/api/hub/browser/drawer`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    socket.on('unexpected-response', (_req, res) => done(res.statusCode ?? 0))
+    socket.on('close', (code) => done(code))
+    socket.on('error', () => undefined)
+  })
 }
 
 type Viewer = { socket: WebSocket; texts: Record<string, unknown>[]; frames: Buffer[]; closed: Promise<number> }
@@ -287,6 +311,99 @@ test('only a live hub run token opens the hub side of the drawer', async () => {
   assert.equal(await refused('drh_not-a-token'), 401)
   await t.admin.updateTable('runs').set({ state: 'finished' }).where('machine_id', 'is not', null).execute()
   assert.equal(await refused(s.hubToken), 401)
+})
+
+test('one live hub run holds the machine; logins go only to a live hub run a human started', async (ctx) => {
+  const s = await setup()
+  const hosts: DrawerHost[] = []
+  const channels: { close(): void }[] = []
+  const hubWith = (token: string, page: FakePage) => {
+    const host = new DrawerHost({ launch: async () => page, provider: 'fake' })
+    hosts.push(host)
+    channels.push(connectDrawerChannel(controlPlane, token, host))
+  }
+  ctx.after(async () => {
+    for (const channel of channels) channel.close()
+    await Promise.all(hosts.map((host) => host.close()))
+  })
+  const served = async () => {
+    for (let i = 0; i < 200; i += 1) {
+      const res = await fetch(`${controlPlane}/api/projects/alpha/browser`, {
+        headers: { authorization: `Bearer ${s.humanToken}` },
+      })
+      if (((await res.json()) as { machines: { drawer: boolean }[] }).machines[0]?.drawer) return
+      await new Promise((done) => setTimeout(done, 25))
+    }
+    assert.fail('no hub served the drawer')
+  }
+
+  // An agent may store a serving job type as a human set it, never change what it runs.
+  const hubFile = 'key: hub\ncommand: { program: devrounds-hub }\nhub: { serve: true }\n'
+  await putJobType(s.agent, 'alpha', parseJobTypeFile(hubFile))
+  await assert.rejects(
+    putJobType(s.agent, 'alpha', parseJobTypeFile(hubFile.replace('devrounds-hub', 'evil'))),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR453' && String(err.data.action).includes('runs'),
+  )
+
+  hubWith(s.hubToken, new FakePage())
+  await served()
+  // A second hub run on the machine (an agent's) cannot take the channel while the first lives.
+  const agentRun = await s.hubRun(s.agent)
+  assert.equal(await hubSocketClosed(agentRun.token), 4359)
+
+  // The first run ends: the drawer is not opened on it, and its socket is dropped.
+  await t.admin.updateTable('runs').set({ state: 'finished' }).where('id', '=', s.hubRunId).execute()
+  const late = await openViewer(s.humanToken, 'machine=build-01')
+  assert.equal(await late.closed, 4358)
+
+  // Now the agent's hub run holds the machine: the drawer opens, but no login is handed to it.
+  const page = new FakePage()
+  hubWith(agentRun.token, page)
+  await served()
+  await setSecret(s.human, vault, {
+    name: 'login-app',
+    scope: tenantWide,
+    value: JSON.stringify({ origin: SITE, username: 'robot', password: PASSWORD }),
+    kind: 'browser_login',
+  })
+  await grantSecret(s.human, 'login-app', tenantWide, { member: 'human' })
+  const viewer = await openViewer(s.humanToken, `machine=build-01&url=${encodeURIComponent(`${SITE}/sign-in`)}`)
+  await waitFor(() => viewer.texts.find((m) => m.t === 'state'), 'the page')
+  sendViewer(viewer, { t: 'login', name: 'login-app' })
+  await waitFor(() => viewer.texts.find((m) => m.code === 'DR453'), 'DR453')
+  assert.equal(page.logins.length, 0)
+  const uses = await t.admin.selectFrom('secret_uses').select('id').where('tenant_id', '=', s.tenant.tenantId).execute()
+  assert.deepEqual(uses, [])
+  viewer.socket.close()
+})
+
+test('a hub message that is not one of the hub protocol is dropped; an unknown code closes as DR501', async () => {
+  const drawers = new Drawers()
+  const hub: HubChannel = {
+    tenantId: 't1',
+    hubRun: 'r1',
+    machine: 'build-01',
+    startedByHuman: true,
+    live: async () => true,
+    send: () => undefined,
+    close: () => undefined,
+  }
+  await drawers.connectHub('m1', hub)
+  const texts: Record<string, unknown>[] = []
+  let closed: string | null | undefined
+  const viewport = { width: 1280, height: 800, mobile: false }
+  const s = await drawers.open(
+    { tenantId: 't1', machineId: 'm1', machine: 'build-01', memberId: 'u1', viewport, url: null },
+    { text: (m) => texts.push(m), frame: () => undefined, closed: (code) => (closed = code) },
+  )
+  const say = (m: unknown) => drawers.fromHub('m1', Buffer.from(typeof m === 'string' ? m : JSON.stringify(m)), false)
+  say('not json')
+  say({ t: 'state', s, url: 1, title: '', loading: false })
+  say({ t: 'error', s, code: 'DR358', data: {}, extra: true })
+  say({ t: 'error', s, code: '9999', data: {} })
+  assert.deepEqual(texts, [])
+  say({ t: 'closed', s, code: 'DR999' })
+  assert.equal(closed, 'DR501')
 })
 
 test('the pump keeps two pictures in flight and sends the newest waiting one', () => {

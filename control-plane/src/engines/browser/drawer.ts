@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto'
+import type { Kysely } from 'kysely'
+import type { Database } from '../../db/schema.ts'
 import { fail } from '../../errors/error.ts'
 import { findProject, run as inTenant, type TenantCtx } from '../../planning/resolve.ts'
 import { grantedSecret, recordSecretUse } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
+import { withTenant } from '../../tenancy/scope.ts'
+import { type HubServer, resolveHubServer } from '../hub/tokens.ts'
 import { listBrowserProviders } from '../registry.ts'
 import { type BrowserLogin, browserLoginProblem, originOf, stateForOrigin } from './contract.ts'
 import {
   type ControlMessage,
   type DrawerViewport,
-  type HubMessage,
+  parseHubMessage,
   SESSION_BYTES,
   sessionOf,
   type ViewerMessage,
@@ -25,11 +29,21 @@ import {
 //   agents' pool (engine.ts), and a session is opened only for a human member (api/browser-routes.ts, DR453).
 // - Logins: a viewer names a login; the control plane checks the member's grant and the page's origin, records the use
 //   and hands the value to the hub only. The viewer gets the filled field names back, never a value.
+// - The hub is vetted: the first live hub run holds a machine's channel (no newest-wins), a login goes only to a hub
+//   run a human started (whose serving job type only a human may change, job-types/service.ts requireHumanForHub),
+//   and the run is read again before a session opens or a login goes out, besides the routes' periodic check.
 
 /** A connected hub's socket, as the routes wrap it. */
 export type HubChannel = {
   tenantId: string
   hubRun: string
+  // The machine's name, for the words of a refusal.
+  machine: string
+  // A human enqueued the hub run (engines/hub/tokens.ts HubServer): only then are logins handed to it.
+  startedByHuman: boolean
+  // Whether the hub run is still live with its token and its machine is not revoked: read again before a session
+  // opens or a login goes out, as the socket was authenticated only when it opened.
+  live(): Promise<boolean>
   send(data: string | Buffer): void
   close(code: string | null): void
 }
@@ -58,13 +72,25 @@ export class Drawers {
   readonly #hubs = new Map<string, HubChannel>()
   readonly #sessions = new Map<string, Session>()
 
-  /** Hub `channel` now serves machine `machineId`; a previous hub of the machine (an earlier run) is dropped. */
-  connectHub(machineId: string, channel: HubChannel): void {
-    const old = this.#hubs.get(machineId)
+  /**
+   * Hub `channel` now serves machine `machineId`. The machine's channel is held by the first live hub run: another
+   * run's socket is refused (DR359) while it lives, so a second hub run on the machine (one an agent started, say)
+   * cannot take the channel and the logins sent through it. A channel whose run ended, or the same run's reconnect,
+   * is replaced.
+   */
+  async connectHub(machineId: string, channel: HubChannel): Promise<void> {
+    const held = this.#hubs.get(machineId)
+    if (held && held.hubRun !== channel.hubRun && (await held.live())) {
+      return fail('DR359', { machine: channel.machine, reason: `hub run ${held.hubRun} already serves it` })
+    }
+    // Another socket may have connected while the old one was checked: the first one in keeps the machine.
+    if (this.#hubs.get(machineId) !== held) {
+      return fail('DR359', { machine: channel.machine, reason: 'another hub run connected at the same time' })
+    }
     this.#hubs.set(machineId, channel)
-    if (old && old !== channel) {
+    if (held) {
       this.#endSessions(machineId, 'DR358')
-      old.close(null)
+      held.close(null)
     }
   }
 
@@ -81,10 +107,10 @@ export class Drawers {
   }
 
   /**
-   * Opens a drawer session for member `memberId` on machine `machineId`; DR358 when no hub of the member's tenant
-   * serves it. Answers the session id.
+   * Opens a drawer session for member `memberId` on machine `machineId`; DR358 when no live hub of the member's
+   * tenant serves it. Answers the session id.
    */
-  open(
+  async open(
     input: {
       tenantId: string
       machineId: string
@@ -94,8 +120,8 @@ export class Drawers {
       url: string | null
     },
     viewer: DrawerViewer,
-  ): string {
-    const hub = this.#hubs.get(input.machineId)
+  ): Promise<string> {
+    const hub = await this.#liveHub(input.machineId)
     if (hub?.tenantId !== input.tenantId) return fail('DR358', { machine: input.machine })
     const id = randomUUID()
     this.#sessions.set(id, {
@@ -132,27 +158,40 @@ export class Drawers {
     return found ? { url: found.url, tenantId: found.tenantId, memberId: found.memberId } : null
   }
 
-  /** Hands a resolved login to the hub of `session`; the viewer never gets it. */
-  applyLogin(session: string, name: string, login: BrowserLogin): void {
+  /**
+   * Resolves a login with `resolve` and hands it to the hub of `session`; the viewer never gets it. Only a live hub run
+   * a human started receives one (DR453 otherwise, before anything is resolved or recorded), and the hub is read again
+   * after the resolve, so a login never goes to a channel that changed meanwhile.
+   */
+  async applyLogin(session: string, name: string, resolve: () => Promise<BrowserLogin>): Promise<void> {
     const found = this.#sessions.get(session)
-    const hub = found && this.#hubs.get(found.machineId)
-    if (hub) send(hub, { t: 'login', s: session, name, login })
+    if (!found) return
+    const hub = this.#hubs.get(found.machineId)
+    if (hub && !hub.startedByHuman) {
+      return fail('DR453', { action: 'start the hub run a drawer login is handed to' })
+    }
+    if (!hub || !(await this.#liveHub(found.machineId)))
+      return fail('DR358', { machine: hub?.machine ?? 'this machine' })
+    const login = await resolve()
+    if (this.#hubs.get(found.machineId) !== hub || !this.#sessions.has(session)) {
+      return fail('DR358', { machine: hub.machine })
+    }
+    send(hub, { t: 'login', s: session, name, login })
   }
 
-  /** A message from the hub of `machineId`: a picture for one session, or what the hub says about one. */
+  /**
+   * A message from the hub of `machineId`: a picture for one session, or what the hub says about one. A message that
+   * is not one of the hub's (drawer-protocol.ts parseHubMessage) is dropped.
+   */
   fromHub(machineId: string, data: Buffer, binary: boolean): void {
     if (binary) {
       const session = this.#own(machineId, sessionOf(data))
       session?.viewer.frame(data.subarray(SESSION_BYTES))
       return
     }
-    let message: HubMessage
-    try {
-      message = JSON.parse(data.toString('utf8')) as HubMessage
-    } catch {
-      return
-    }
-    const session = this.#own(machineId, typeof message?.s === 'string' ? message.s : null)
+    const message = parseHubMessage(data.toString('utf8'))
+    if (message === null) return
+    const session = this.#own(machineId, message.s)
     if (!session) return
     const { s: _, ...rest } = message
     if (rest.t === 'closed') {
@@ -160,8 +199,18 @@ export class Drawers {
       session.viewer.closed(rest.code)
       return
     }
-    if (rest.t === 'state') session.url = typeof rest.url === 'string' ? rest.url : null
+    if (rest.t === 'state') session.url = rest.url
     session.viewer.text(rest)
+  }
+
+  /** The hub of `machineId` when it is still live; one that is not is dropped with its sessions. */
+  async #liveHub(machineId: string): Promise<HubChannel | undefined> {
+    const hub = this.#hubs.get(machineId)
+    if (!hub) return undefined
+    if (await hub.live()) return this.#hubs.get(machineId) === hub ? hub : undefined
+    this.hubGone(machineId, hub)
+    hub.close('DR454')
+    return undefined
   }
 
   #own(machineId: string, id: string | null): Session | undefined {
@@ -256,6 +305,26 @@ export function drawerView(
       logins: logins.map((l) => l.name),
     }
   })
+}
+
+/**
+ * The serving hub run behind `token` when it may serve the drawer now: its run live (resolveHubServer) and its
+ * machine not revoked. DR454 otherwise, as for any hub call. Read when the hub's socket opens and again while it lives.
+ */
+export async function liveDrawerHub(
+  db: Kysely<Database>,
+  token: string | undefined,
+): Promise<HubServer & { machine: string }> {
+  const server = await resolveHubServer(db, token)
+  const machine = await withTenant(db, server.tenantId, (trx) =>
+    trx
+      .selectFrom('machines')
+      .select('name')
+      .where('id', '=', server.machineId)
+      .where('revoked_at', 'is', null)
+      .executeTakeFirst(),
+  )
+  return machine ? { ...server, machine: machine.name } : fail('DR454')
 }
 
 /** The live machine `name` of the caller's tenant; DR201 for a revoked, unknown or other tenant's machine. */

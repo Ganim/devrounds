@@ -1,5 +1,6 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
+import { ERROR_CODES } from '../../errors/codes.ts'
 
 // The browser drawer's wire (P5-T22; P4 design §3.D "Screencast for the P5 drawer"): a person's own browser on a
 // machine, streamed to the web view and driven from it. Two sockets meet in the control plane (drawer.ts):
@@ -109,14 +110,64 @@ export function parseViewerMessage(text: string): ViewerMessage | null {
   return Value.Check(ViewerMessage, value) ? value : null
 }
 
+const Session = Type.String({ pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' })
+const Code = Type.String({ pattern: '^DR[0-9]{3}$' })
+
 /** What the hub says about a drawer session; relayed to its viewer without `s`. */
-export type HubMessage =
+export const HubMessage = Type.Union([
   // The page the drawer shows; its strings are redacted of every login the hub applied to it.
-  | { t: 'state'; s: string; url: string; title: string; loading: boolean }
-  | { t: 'login'; s: string; name: string; filled: string[] }
-  | { t: 'error'; s: string; code: string; data: Record<string, unknown> }
+  Type.Object(
+    {
+      t: Type.Literal('state'),
+      s: Session,
+      url: Type.String({ maxLength: 16_384 }),
+      title: Type.String({ maxLength: 4096 }),
+      loading: Type.Boolean(),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      t: Type.Literal('login'),
+      s: Session,
+      name: Type.String({ maxLength: 64 }),
+      filled: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 16 }),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    { t: Type.Literal('error'), s: Session, code: Code, data: Type.Record(Type.String(), Type.Unknown()) },
+    { additionalProperties: false },
+  ),
   // The hub closed the session: its browser failed (`code`) or another tab of the same person took it over (null).
-  | { t: 'closed'; s: string; code: string | null }
+  Type.Object(
+    { t: Type.Literal('closed'), s: Session, code: Type.Union([Code, Type.Null()]) },
+    { additionalProperties: false },
+  ),
+])
+export type HubMessage = Static<typeof HubMessage>
+
+/**
+ * The hub message in `text`, or null for anything else. A code the control plane does not know becomes DR501, as the
+ * viewer's words and its socket's close code are built from it.
+ */
+export function parseHubMessage(text: string): HubMessage | null {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!Value.Check(HubMessage, value)) return null
+  if (
+    (value.t === 'error' || value.t === 'closed') &&
+    value.code !== null &&
+    !(ERROR_CODES as readonly string[]).includes(value.code)
+  ) {
+    return { ...value, code: 'DR501' }
+  }
+  return value
+}
 
 /** What the control plane sends the hub: a session opens or closes, a viewer's message, or a resolved login. */
 export type ControlMessage =

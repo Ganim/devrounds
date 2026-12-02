@@ -126,7 +126,9 @@ export async function resolveHubCaller(
 }
 
 /** The machine's hub run itself, calling with its own token only (its browser pool report, engines/browser/pool.ts). */
-export type HubServer = { tenantId: string; runId: string; machineId: string }
+// `startedByHuman`: a human member enqueued the hub run, so its job's own args and env are a person's too (the job
+// type's launch is human-only for serving types, job-types/service.ts requireHumanForHub).
+export type HubServer = { tenantId: string; runId: string; machineId: string; startedByHuman: boolean }
 
 /** The live serving hub run behind `token`; DR454 for anything else, as for a hub call. */
 export async function resolveHubServer(db: Kysely<Database>, token: string | undefined): Promise<HubServer> {
@@ -136,7 +138,13 @@ export async function resolveHubServer(db: Kysely<Database>, token: string | und
     if (row?.role !== 'server' || !LIVE_RUN_STATES.includes(row.state) || row.machine_id === null) {
       return fail('DR454')
     }
-    return { tenantId: found.tenant, runId: row.run_id, machineId: row.machine_id }
+    const starter = await trx.selectFrom('members').select('kind').where('id', '=', row.created_by).executeTakeFirst()
+    return {
+      tenantId: found.tenant,
+      runId: row.run_id,
+      machineId: row.machine_id,
+      startedByHuman: starter?.kind === 'human',
+    }
   })
 }
 

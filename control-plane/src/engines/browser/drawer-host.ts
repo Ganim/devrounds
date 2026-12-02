@@ -371,7 +371,13 @@ export class DrawerHost {
     const redact = this.#redactor(drawer)
     const title = await page.title().catch(() => '')
     if (drawer.session !== session) return
-    this.#say({ t: 'state', s: session, url: redact(page.url()), title: redact(title).slice(0, 300), loading })
+    this.#say({
+      t: 'state',
+      s: session,
+      url: redact(page.url()).slice(0, 16_384),
+      title: redact(title).slice(0, 300),
+      loading,
+    })
   }
 
   // Runs `fn` on the drawer's page after everything queued before it; a failure goes to the viewer, redacted.
