@@ -137,3 +137,74 @@ test('the system view carries the report, its memory by category and the runs he
     [[null, null, 0]],
   )
 })
+
+test('the system view sums run jobs per project and tells the scanned worktrees no run used', async () => {
+  const { ctx, machineId, get } = await setup()
+  await createProject(ctx, { key: 'beta', name: 'Beta' })
+  await putJobType(ctx, 'beta', { key: 'check', command: { program: 'pnpm', args: ['check'] } })
+  const place = async (projectKey: string, cwd: string) => {
+    const r = await enqueueRun(ctx, { projectKey, jobTypeKey: 'check', cwd })
+    await t.admin
+      .updateTable('runs')
+      .set({ state: 'running', machine_id: machineId, started_at: sql<Date>`now()` })
+      .where('id', '=', r.id)
+      .execute()
+    return r.id
+  }
+  const a1 = await place('alpha', 'C:/code/repo')
+  const a2 = await place('alpha', 'c:\\code\\repo\\')
+  const b1 = await place('beta', 'C:/code/lanes/feature')
+  const job = (run: string, mb: number) => ({ run, members: 2, private_bytes: mb * GIB, peak_bytes: 2 * mb * GIB })
+  const disk = {
+    scanned_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+    duration_ms: 1500,
+    complete: true,
+    volumes: [{ root: 'C:/', total_bytes: 1000 * GIB, free_bytes: 30 * GIB }],
+    paths: [{ name: 'containers', path: 'C:/vm/disk.vhdx', bytes: 150 * GIB, complete: true }],
+    worktrees: [
+      { path: 'C:/code/repo', branch: 'main', bytes: 2 * GIB, entries: 1000, complete: true },
+      { path: 'C:/code/lanes/old', branch: 'gone', bytes: 5 * GIB, entries: 9000, complete: true },
+    ],
+  }
+  await t.admin
+    .updateTable('machines')
+    .set({
+      last_report: JSON.stringify({
+        type: 'MachineReport',
+        total_memory: 32 * GIB,
+        available_memory: 8 * GIB,
+        commit_total: 20 * GIB,
+        commit_limit: 64 * GIB,
+        cpu_percent: 12.5,
+        memory_pressure: 'normal',
+        running: 3,
+        executor_private_bytes: 18_000_000,
+        // A run id that is no uuid, or no run of this tenant, is left out.
+        jobs: [job(a1, 1), job(a2, 2), job(b1, 4), job('not-a-uuid', 8), job(crypto.randomUUID(), 8)],
+        disk,
+      }),
+      last_seen_at: sql<Date>`now()`,
+    })
+    .where('id', '=', machineId)
+    .execute()
+
+  const { status, body } = await get()
+  assert.equal(status, 200, JSON.stringify(body))
+  const [machine] = body.machines
+  assert.deepEqual(machine.projects, [
+    { projectKey: 'beta', runs: 1, privateBytes: 4 * GIB, peakBytes: 8 * GIB },
+    { projectKey: 'alpha', runs: 2, privateBytes: 3 * GIB, peakBytes: 6 * GIB },
+  ])
+  // Largest first; the two spellings of the repo's cwd are one worktree.
+  assert.deepEqual(
+    machine.disk.worktrees.map((w: { path: string; runs: number }) => [w.path, w.runs]),
+    [
+      ['C:/code/lanes/old', 0],
+      ['C:/code/repo', 2],
+    ],
+  )
+  assert.equal(machine.disk.paths[0].bytes, 150 * GIB)
+  // 3 % free on the volume fails the health check.
+  assert.equal(machine.health.verdict, 'bad')
+  assert.equal(machine.health.checks.find((c: { key: string }) => c.key === 'volume:C:/').verdict, 'bad')
+})

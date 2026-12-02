@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 17] = [
+pub const FEATURES: [&str; 18] = [
     "seq",
     "steps",
     "log-segments",
@@ -33,6 +33,7 @@ pub const FEATURES: [&str; 17] = [
     "pty",
     "json-set",
     "run-jobs",
+    "disk-scan",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -125,6 +126,60 @@ pub struct MachineReport {
     /// whole. Absent from older executors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<Vec<RunJob>>,
+    /// Feature `disk-scan`: the latest bounded, read-only scan of the
+    /// machine's watched paths and worktrees. Absent from older executors and
+    /// until the first scan ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskReading>,
+}
+
+/// One disk scan (`devrounds_executor::disk`): the volumes that hold what it
+/// measured, the named paths of the machine's watch file, and the worktrees
+/// it found. A scan stops at its time and entry budgets; what it did not
+/// finish says `complete: false`, and its bytes are a lower bound.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskReading {
+    /// When the scan ended, RFC 3339 UTC.
+    pub scanned_at: String,
+    pub duration_ms: u64,
+    /// False when the scan hit a budget.
+    pub complete: bool,
+    pub volumes: Vec<DiskVolume>,
+    pub paths: Vec<DiskPath>,
+    pub worktrees: Vec<DiskWorktree>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskVolume {
+    /// The volume's root, `C:\`.
+    pub root: String,
+    pub total_bytes: u64,
+    /// Free to this user, quotas applied.
+    pub free_bytes: u64,
+}
+
+/// A named file or directory of the watch file (a VM disk image, a cache).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskPath {
+    /// The rule's key, `[a-z][a-z0-9-]*`, at most 32 characters.
+    pub name: String,
+    pub path: String,
+    pub bytes: u64,
+    pub complete: bool,
+}
+
+/// A worktree on disk: one of a known repository's git worktrees, or a
+/// directory under a watched root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskWorktree {
+    pub path: String,
+    /// The branch its `HEAD` names, a short commit when detached; `None` for
+    /// a directory that is not a git worktree.
+    pub branch: Option<String>,
+    /// Bytes of its files; links and junctions are never followed.
+    pub bytes: u64,
+    pub entries: u64,
+    pub complete: bool,
 }
 
 /// One run's job at its latest sample: its live members, their private

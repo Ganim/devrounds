@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { WorktreeJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import { useEnvironments, useStartRun } from '../../data/resources.ts'
-import { shortId } from '../../lib/format.ts'
+import { formatBytes, shortId } from '../../lib/format.ts'
 import { runTone } from '../../lib/tones.ts'
 import {
   Badge,
@@ -38,7 +38,22 @@ export function WorktreePanel({ worktreeId }: { worktreeId: string }) {
             label="Worktree"
             items={[
               { key: 'machine', label: 'Machine', value: w.machine },
-              { key: 'branch', label: 'Branch', value: w.environment?.lane?.branch ?? '' },
+              { key: 'branch', label: 'Branch', value: w.environment?.lane?.branch ?? w.disk?.branch ?? '' },
+              {
+                key: 'disk',
+                label: 'On disk',
+                value: w.disk ? (
+                  <>
+                    {formatBytes(w.disk.bytes)}
+                    {w.disk.complete ? '' : '+'}{' '}
+                    <Text as="span" muted>
+                      scanned <Time at={w.disk.scannedAt} />
+                    </Text>
+                  </>
+                ) : (
+                  ''
+                ),
+              },
               { key: 'runs', label: 'Runs', value: String(w.runs) },
               {
                 key: 'last',

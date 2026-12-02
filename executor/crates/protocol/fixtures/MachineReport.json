@@ -21,5 +21,16 @@
   },
   "jobs": [
     { "run": "0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c", "members": 9, "private_bytes": 512000000, "peak_bytes": 598000000 }
-  ]
+  ],
+  "disk": {
+    "scanned_at": "2026-12-02T10:15:00Z",
+    "duration_ms": 8421,
+    "complete": false,
+    "volumes": [{ "root": "C:\\", "total_bytes": 1000202039296, "free_bytes": 212000000000 }],
+    "paths": [{ "name": "containers", "path": "C:\\vm\\disk.vhdx", "bytes": 161950000000, "complete": true }],
+    "worktrees": [
+      { "path": "C:\\code\\repo", "branch": "main", "bytes": 2400000000, "entries": 180000, "complete": true },
+      { "path": "C:\\code\\lanes\\old", "branch": null, "bytes": 900000000, "entries": 250000, "complete": false }
+    ]
+  }
 }

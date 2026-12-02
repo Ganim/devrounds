@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { SystemMachineJson } from '../../data/contract.ts'
 import { useSystem } from '../../data/resources.ts'
 import { formatBytes } from '../../lib/format.ts'
@@ -5,6 +6,7 @@ import type { Tone } from '../../lib/tones.ts'
 import {
   Badge,
   Banner,
+  Button,
   Card,
   Dot,
   EmptyState,
@@ -16,6 +18,7 @@ import {
   Table,
   Time,
 } from '../../ui/index.ts'
+import { atLeast, checkLabel, unused, verdictLabel, verdictTone, WORKTREES_SHOWN } from './disk.ts'
 import { categoryLabel, categoryTone, FREE, levelTone, memoryRows } from './memory.ts'
 import './SystemPage.css'
 
@@ -78,6 +81,9 @@ function MachineSection({ machine }: { machine: SystemMachineJson }) {
         <MemoryCard machine={machine} />
         <ConsumersCard machine={machine} />
         <AdmissionCard machine={machine} />
+        <ProjectsCard machine={machine} />
+        <HealthCard machine={machine} />
+        <DiskCard machine={machine} />
       </div>
     </section>
   )
@@ -262,6 +268,194 @@ function AdmissionCard({ machine }: { machine: SystemMachineJson }) {
             ))}
           </tbody>
         </Table>
+      )}
+    </Card>
+  )
+}
+
+// The memory of the runs running here, per project (feature run-jobs: each run's job as the kernel counts it).
+function ProjectsCard({ machine }: { machine: SystemMachineJson }) {
+  const projects = machine.projects
+  return (
+    <Card className="sys-card">
+      <h3>By project</h3>
+      {projects.length === 0 ? (
+        <p className="sys-muted">{machine.figures === null ? 'No report yet.' : 'No run of a project runs here.'}</p>
+      ) : (
+        <Table dense>
+          <thead>
+            <tr>
+              <th>Project</th>
+              <th className="dr-num">Runs</th>
+              <th className="dr-num">Memory</th>
+              <th className="dr-num">Peak</th>
+            </tr>
+          </thead>
+          <tbody>
+            {projects.map((p) => (
+              <tr key={p.projectKey}>
+                <td>
+                  <Mono>{p.projectKey}</Mono>
+                </td>
+                <td className="dr-num">{p.runs}</td>
+                <td className="dr-num">{formatBytes(p.privateBytes)}</td>
+                <td className="dr-num">{formatBytes(p.peakBytes)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Card>
+  )
+}
+
+function HealthCard({ machine }: { machine: SystemMachineJson }) {
+  const { verdict, checks } = machine.health
+  return (
+    <Card className="sys-card">
+      <div className="sys-card__head">
+        <h3>Health</h3>
+        <Badge tone={verdictTone(verdict)} dot>
+          {verdictLabel(verdict)}
+        </Badge>
+      </div>
+      <Table dense>
+        <tbody>
+          {checks.map((c) => (
+            <tr key={c.key}>
+              <td>
+                {checkLabel(c.key)}
+                <div className="sys-muted">{c.detail}</div>
+              </td>
+              <td className="dr-num">
+                <Badge tone={verdictTone(c.verdict)}>{verdictLabel(c.verdict)}</Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Card>
+  )
+}
+
+// Volumes, the watched paths (a VM's disk image) and the worktrees on disk, from the executor's own scan. A worktree
+// no run used is listed here only: the Environments page knows worktrees through runs.
+function DiskCard({ machine }: { machine: SystemMachineJson }) {
+  const [all, setAll] = useState(false)
+  const disk = machine.disk
+  if (disk === null) {
+    return (
+      <Card className="sys-card sys-card--wide">
+        <h3>Disk</h3>
+        <p className="sys-muted">
+          {machine.figures === null
+            ? 'No report yet.'
+            : 'No disk scan yet. The executor scans a minute after it starts; an older executor does not scan, so upgrade it to see volumes, VM disks and worktrees.'}
+        </p>
+      </Card>
+    )
+  }
+  const idle = unused(disk)
+  const worktrees = all ? disk.worktrees : disk.worktrees.slice(0, WORKTREES_SHOWN)
+  return (
+    <Card className="sys-card sys-card--wide">
+      <div className="sys-card__head">
+        <h3>Disk</h3>
+        <span className="sys-muted">
+          scanned <Time at={disk.scanned_at} /> in {(disk.duration_ms / 1000).toFixed(1)} s
+          {disk.complete ? '' : ' · cut by its budget, sizes with + are lower bounds'}
+        </span>
+      </div>
+      {disk.volumes.map((v) => {
+        const share = v.total_bytes > 0 ? (v.total_bytes - v.free_bytes) / v.total_bytes : 0
+        return (
+          <div key={v.root} className="sys-volume">
+            <span className="sys-volume__label">
+              <Mono>{v.root}</Mono>{' '}
+              <span className="sys-muted">
+                {formatBytes(v.free_bytes)} free of {formatBytes(v.total_bytes)}
+              </span>
+            </span>
+            <ProgressBar label={`${v.root} in use`} value={share} tone={levelTone(share) ?? 'ok'} />
+          </div>
+        )
+      })}
+      {disk.paths.length > 0 ? (
+        <Table dense>
+          <thead>
+            <tr>
+              <th>Watched</th>
+              <th>Path</th>
+              <th className="dr-num">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {disk.paths.map((p) => (
+              <tr key={p.path}>
+                <td>
+                  <Badge tone={categoryTone(p.name)}>{categoryLabel(p.name)}</Badge>
+                </td>
+                <td>
+                  <Mono>{p.path}</Mono>
+                </td>
+                <td className="dr-num">{atLeast(formatBytes(p.bytes), p.complete)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      ) : null}
+      <div className="sys-card__head">
+        <h3>Worktrees on disk</h3>
+        <span className="sys-muted">
+          {disk.worktrees.length} found
+          {idle.count > 0 ? ` · ${idle.count} no run used, ${formatBytes(idle.bytes)}` : ''}
+        </span>
+      </div>
+      {disk.worktrees.length === 0 ? (
+        <p className="sys-muted">
+          None found. The executor lists the git worktrees of the repositories its runs used, and the folders under the
+          roots of <Mono>disk-watch.json</Mono> in its home.
+        </p>
+      ) : (
+        <>
+          <Table dense>
+            <thead>
+              <tr>
+                <th>Worktree</th>
+                <th>Branch</th>
+                <th>Used by</th>
+                <th className="dr-num">Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              {worktrees.map((w) => (
+                <tr key={w.path}>
+                  <td>
+                    <Mono>{w.path}</Mono>
+                  </td>
+                  <td>{w.branch ? <Mono muted>{w.branch}</Mono> : <span className="sys-muted">not git</span>}</td>
+                  <td>
+                    {w.runs === 0 ? (
+                      <Badge tone="warn">no run</Badge>
+                    ) : (
+                      <span className="sys-muted">
+                        {w.runs} {w.runs === 1 ? 'run' : 'runs'} · <Time at={w.lastRunAt} />
+                      </span>
+                    )}
+                  </td>
+                  <td className="dr-num">{atLeast(formatBytes(w.bytes), w.complete)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {disk.worktrees.length > WORKTREES_SHOWN ? (
+            <div>
+              <Button size="sm" variant="ghost" onClick={() => setAll(!all)}>
+                {all ? 'Show the largest' : `Show all ${disk.worktrees.length}`}
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </Card>
   )

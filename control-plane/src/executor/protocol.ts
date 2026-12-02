@@ -25,6 +25,7 @@ export const FEATURES = [
   'pty',
   'json-set',
   'run-jobs',
+  'disk-scan',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -110,6 +111,27 @@ export type MemoryReading = Static<typeof MemoryReading>
 // One run's job: live members, their private bytes, and the most it ever committed at once (the kernel's own peak).
 const RunJob = Type.Object({ run: Type.String(), members: U32, private_bytes: U64, peak_bytes: U64 })
 export type RunJob = Static<typeof RunJob>
+
+// Feature disk-scan: the executor's latest bounded, read-only scan (executor/crates/executor/src/disk.rs): the volumes
+// holding what it measured, the named paths of its watch file, and the worktrees of the repositories it ran in. A
+// measurement cut by the scan's budget says complete false; its bytes are a lower bound.
+const DiskReading = Type.Object({
+  scanned_at: RFC3339_UTC,
+  duration_ms: U64,
+  complete: Type.Boolean(),
+  volumes: Type.Array(Type.Object({ root: Type.String(), total_bytes: U64, free_bytes: U64 })),
+  paths: Type.Array(Type.Object({ name: Category, path: Type.String(), bytes: U64, complete: Type.Boolean() })),
+  worktrees: Type.Array(
+    Type.Object({
+      path: Type.String(),
+      branch: Nullable(Type.String()),
+      bytes: U64,
+      entries: U64,
+      complete: Type.Boolean(),
+    }),
+  ),
+})
+export type DiskReading = Static<typeof DiskReading>
 
 export const RUN_EVENTS = {
   Admitted: Type.Object({ kind: Type.Literal('Admitted'), run: Type.String() }),
@@ -201,6 +223,8 @@ export const EXECUTOR_MESSAGES = {
     // Feature run-jobs: each running run's job at its latest sample, so a run's own children (the hub's browsers) are
     // measured from the Job, never by walking process names. Absent from older executors.
     jobs: Type.Optional(Type.Array(RunJob)),
+    // Feature disk-scan: the latest finished scan; absent from older executors and until the first scan ends.
+    disk: Type.Optional(DiskReading),
   }),
   // Live output only: no seq, never acked; the durable copy arrives as LogSegment events.
   LogChunk: Type.Object({

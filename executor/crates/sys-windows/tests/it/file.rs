@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use devrounds_sys_windows::file::{
     file_identity, is_held, path_identity, remove_dir_all_retrying, remove_file_retrying,
-    rename_retrying, retry_while_held, system_directory,
+    rename_retrying, retry_while_held, system_directory, volume_space,
 };
 
 /// `FILE_SHARE_READ` only: other opens may read, but not write, rename or delete.
@@ -147,5 +147,16 @@ fn system_directory_holds_tools() -> io::Result<()> {
     let dir = system_directory()?;
     assert!(dir.is_absolute(), "{}", dir.display());
     assert!(dir.join("cmd.exe").is_file(), "{}", dir.display());
+    Ok(())
+}
+
+/// The volume of a directory has room on it; a missing path is an error.
+#[test]
+fn volume_space_reads_the_volume() -> io::Result<()> {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let space = volume_space(temp.path())?;
+    assert!(space.total_bytes > 0);
+    assert!(space.free_bytes <= space.total_bytes);
+    assert!(volume_space(&temp.path().join("missing").join("deeper")).is_err());
     Ok(())
 }

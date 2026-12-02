@@ -14,8 +14,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_ID_INFO, FILE_READ_ATTRIBUTES, FileIdInfo, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, GetShortPathNameW,
+    FILE_ID_INFO, FILE_READ_ATTRIBUTES, FileIdInfo, GetDiskFreeSpaceExW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetShortPathNameW,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
@@ -200,4 +200,35 @@ pub fn short_path(path: &Path) -> io::Result<PathBuf> {
         buffer.truncate(len as usize);
         return Ok(PathBuf::from(OsString::from_wide(&buffer)));
     }
+}
+
+/// The size of a volume and the bytes on it free to this user
+/// (`GetDiskFreeSpaceExW`, quotas applied).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeSpace {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// [`VolumeSpace`] of the volume holding the existing directory `path`.
+pub fn volume_space(path: &Path) -> io::Result<VolumeSpace> {
+    let wide = crate::util::wide(path.as_os_str())?;
+    let (mut free, mut total) = (0_u64, 0_u64);
+    // SAFETY: `wide` is NUL-terminated and outlives the call; both outputs are
+    // writable u64s, and the optional third output is null.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &raw mut free,
+            &raw mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(VolumeSpace {
+        total_bytes: total,
+        free_bytes: free,
+    })
 }

@@ -2,7 +2,12 @@
 //! admission and the run loop of one executor process, and the hand-over
 //! pipe an upgrade goes through (`devrounds_executor::handover`).
 
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use devrounds_core::{
     DrError,
@@ -13,6 +18,7 @@ use devrounds_executor::{
     admission::Admission,
     config::{self, HomeLock, STORE_FILE},
     connection::{Connection, Handler},
+    disk::{self, Budget, Watch},
     handover::{self, HandedHandles, PipeServer},
     memory::{self, Classifier, ProcessReading},
     orphans,
@@ -21,10 +27,10 @@ use devrounds_executor::{
     telemetry::Telemetry,
 };
 use devrounds_metrics_windows::WindowsPressure;
-use devrounds_protocol::{MachineReport, MemoryReading, ServerMessage};
+use devrounds_protocol::{DiskReading, MachineReport, MemoryReading, ServerMessage};
 use devrounds_runner_windows::WindowsRunner;
 use devrounds_store::Store;
-use devrounds_sys_windows::{proc, usage};
+use devrounds_sys_windows::{file, proc, usage};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -35,6 +41,18 @@ const HOME_WAIT: Duration = Duration::from_secs(30);
 /// Memory by category is read every this many figure readings: every 10 s,
 /// the report interval, so each report carries a reading of its own.
 const MEMORY_EVERY: u32 = 2;
+/// The first disk scan waits for the start's own work; then one scan every
+/// [`DISK_EVERY`]. Each report carries the latest finished scan.
+const DISK_FIRST: Duration = Duration::from_secs(60);
+const DISK_EVERY: Duration = Duration::from_secs(30 * 60);
+/// One scan's budget: a minute, a million entries in all, 250 000 under one
+/// worktree (a dependency tree is the bulk of it), 100 worktrees.
+const DISK_TIME: Duration = Duration::from_secs(60);
+const DISK_ENTRIES: u64 = 1_000_000;
+const DISK_PER_TREE: u64 = 250_000;
+const DISK_WORKTREES: usize = 100;
+/// Working directories of offered runs kept for the scan; the oldest goes.
+const MAX_CWDS: usize = 200;
 
 /// `take_over`: this process is the successor of an upgrade and takes the
 /// runs of the `run` holding the home first.
@@ -101,12 +119,15 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         .map_err(|error| internal(&error))?;
     let classifier = memory_classifier(&home).await;
     let pty = PtyRelay::new(runs.clone(), home.join("runs"), connection.live());
+    let cwds = Arc::new(Mutex::new(Vec::new()));
     let mut machine = Machine {
         boot_id,
         adopted,
         runs,
         pty,
         figures: figures(classifier),
+        disk: disk_scans(disk_watch(&home).await, Arc::clone(&cwds)),
+        cwds,
     };
     connection.run(&config, &token, &mut machine).await
 }
@@ -165,6 +186,9 @@ struct Machine {
     runs: RunLoop,
     pty: PtyRelay,
     figures: watch::Receiver<Figures>,
+    disk: watch::Receiver<Option<DiskReading>>,
+    /// The working directories of the runs offered so far, newest last.
+    cwds: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl Handler for Machine {
@@ -189,10 +213,21 @@ impl Handler for Machine {
             executor_private_bytes: figures.executor_private_bytes,
             memory: figures.memory,
             jobs: Some(self.runs.jobs()),
+            disk: self.disk.borrow().clone(),
         }
     }
 
     fn on_message(&mut self, message: ServerMessage) {
+        if let ServerMessage::Offer(offer) = &message
+            && let Ok(mut cwds) = self.cwds.lock()
+        {
+            let cwd = PathBuf::from(&offer.job.cwd);
+            cwds.retain(|seen| seen != &cwd);
+            cwds.push(cwd);
+            if cwds.len() > MAX_CWDS {
+                cwds.remove(0);
+            }
+        }
         self.pty.handle(&message);
         self.runs.handle(message);
     }
@@ -304,6 +339,70 @@ fn figures(classifier: Classifier) -> watch::Receiver<Figures> {
                     }
                 }
                 Err(error) => eprintln!("devrounds-executor: machine figures not read: {error}"),
+            }
+        }
+    });
+    rx
+}
+
+/// `<home>/disk-watch.json` when it exists, else the embedded watch file; a
+/// file that does not parse is logged and the embedded one stands.
+async fn disk_watch(home: &Path) -> Watch {
+    let path = home.join(disk::WATCH_FILE);
+    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+        return Watch::embedded();
+    };
+    Watch::from_json(&text).unwrap_or_else(|reason| {
+        eprintln!(
+            "devrounds-executor: {}: {reason}; the embedded disk watch stands",
+            path.display()
+        );
+        Watch::embedded()
+    })
+}
+
+/// Scans the disk after [`DISK_FIRST`], then every [`DISK_EVERY`], off the
+/// async threads; the receiver holds the latest finished scan.
+fn disk_scans(
+    watch: Watch,
+    cwds: Arc<Mutex<Vec<PathBuf>>>,
+) -> watch::Receiver<Option<DiskReading>> {
+    let (tx, rx) = watch::channel(None);
+    let watch = Arc::new(watch);
+    tokio::spawn(async move {
+        tokio::time::sleep(DISK_FIRST).await;
+        let mut every = tokio::time::interval(DISK_EVERY);
+        loop {
+            every.tick().await;
+            let watch = Arc::clone(&watch);
+            let cwds = cwds.lock().map(|cwds| cwds.clone()).unwrap_or_default();
+            let read = tokio::task::spawn_blocking(move || {
+                let env = |name: &str| std::env::var(name).ok();
+                let volume = |root: &Path| {
+                    file::volume_space(root)
+                        .ok()
+                        .map(|space| (space.total_bytes, space.free_bytes))
+                };
+                let machine = disk::Machine {
+                    env: &env,
+                    volume: &volume,
+                };
+                let budget = Budget {
+                    entries: DISK_ENTRIES,
+                    per_tree: DISK_PER_TREE,
+                    worktrees: DISK_WORKTREES,
+                    deadline: Instant::now() + DISK_TIME,
+                };
+                disk::scan(&watch, &cwds, &machine, budget)
+            })
+            .await;
+            match read {
+                Ok(reading) => {
+                    if tx.send(Some(reading)).is_err() {
+                        return;
+                    }
+                }
+                Err(error) => eprintln!("devrounds-executor: disk not scanned: {error}"),
             }
         }
     });

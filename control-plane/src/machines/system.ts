@@ -1,7 +1,10 @@
+import { sql } from 'kysely'
 import type { DelayReason } from '../db/schema.ts'
-import type { MachineReport, MemoryReading } from '../executor/protocol.ts'
+import type { DiskReading, MachineReport, MemoryReading } from '../executor/protocol.ts'
+import { normalizeCwd } from '../gates/file.ts'
 import { run, type TenantCtx } from '../planning/resolve.ts'
 import { listMachines } from './service.ts'
+import { type Health, machineHealth } from './system-health.ts'
 
 // The System view (GET /api/system): each machine's latest report read as figures, its memory by category (feature
 // memory-categories), and its admission state: the room the scheduler sees and the runs it holds that have not
@@ -50,7 +53,23 @@ export type SystemMachine = {
     roomBytes: number | null
     waiting: WaitingRun[]
   }
+  // The running runs of the report's jobs (feature run-jobs) summed per project, largest first; empty without them.
+  projects: ProjectUse[]
+  // The executor's latest disk scan (feature disk-scan); null from an executor that predates it or before its first.
+  disk: SystemDisk | null
+  health: Health
 }
+
+export type ProjectUse = { projectKey: string; runs: number; privateBytes: number; peakBytes: number }
+
+export type DiskWorktree = DiskReading['worktrees'][number] & {
+  // Runs of any project this tenant ran in that cwd on this machine (normalizeCwd), and the newest one's time. A
+  // worktree with 0 is on disk but no run used it, so the Environments page cannot list it.
+  runs: number
+  lastRunAt: Date | null
+}
+
+export type SystemDisk = Omit<DiskReading, 'worktrees'> & { worktrees: DiskWorktree[] }
 
 export type SystemView = {
   machines: SystemMachine[]
@@ -58,9 +77,39 @@ export type SystemView = {
   queued: number
 }
 
-export async function systemView(ctx: TenantCtx): Promise<SystemView> {
+// A run id from the report is only looked up when it is a uuid; anything else would fail the cast in Postgres.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export async function systemView(ctx: TenantCtx, now = new Date()): Promise<SystemView> {
   const machines = await listMachines(ctx)
-  const { waiting, queued } = await run(ctx, async (trx) => {
+  const reports = new Map(machines.map((m) => [m.id, m.lastReport as MachineReport | null]))
+  const jobRuns = [...reports.values()].flatMap((r) => (r?.jobs ?? []).map((j) => j.run)).filter((id) => UUID.test(id))
+  const scanned = [...reports.entries()].filter(([, r]) => r?.disk).map(([id]) => id)
+  const { waiting, queued, runProjects, cwdRuns } = await run(ctx, async (trx) => {
+    const projectRows =
+      jobRuns.length === 0
+        ? []
+        : await trx
+            .selectFrom('runs as r')
+            .innerJoin('projects as p', 'p.id', 'r.project_id')
+            .select(['r.id', 'p.key'])
+            .where('r.id', 'in', jobRuns)
+            .execute()
+    // Runs per (machine, cwd) on the machines with a scan, to tell the worktrees no run used.
+    const cwdRows =
+      scanned.length === 0
+        ? []
+        : await trx
+            .selectFrom('runs as r')
+            .innerJoin('jobs as j', 'j.id', 'r.job_id')
+            .select(['r.machine_id', 'j.cwd'])
+            .select((eb) => [
+              eb.fn.countAll<string>().as('n'),
+              eb.fn.max(sql<Date>`coalesce(r.finished_at, r.started_at, r.queued_at)`).as('at'),
+            ])
+            .where('r.machine_id', 'in', scanned)
+            .groupBy(['r.machine_id', 'j.cwd'])
+            .execute()
     const rows = await trx
       .selectFrom('runs as r')
       .innerJoin('projects as p', 'p.id', 'r.project_id')
@@ -100,12 +149,31 @@ export async function systemView(ctx: TenantCtx): Promise<SystemView> {
       .select((eb) => eb.fn.countAll<string>().as('n'))
       .where('state', '=', 'queued')
       .executeTakeFirstOrThrow()
-    return { waiting: rows, queued: Number(count.n) }
+    return { waiting: rows, queued: Number(count.n), runProjects: projectRows, cwdRuns: cwdRows }
   })
+  const projectOf = new Map(runProjects.map((r) => [r.id, r.key]))
   return {
     queued,
     machines: machines.map((m) => {
-      const report = m.lastReport as MachineReport | null
+      const report = reports.get(m.id) ?? null
+      const figures = report
+        ? {
+            totalBytes: report.total_memory,
+            availableBytes: report.available_memory,
+            commitBytes: report.commit_total,
+            commitLimitBytes: report.commit_limit,
+            cpuPercent: report.cpu_percent,
+            pressure: report.memory_pressure,
+            running: report.running,
+            executorPrivateBytes: report.executor_private_bytes,
+          }
+        : null
+      const disk = report?.disk
+        ? systemDisk(
+            report.disk,
+            cwdRuns.filter((r) => r.machine_id === m.id),
+          )
+        : null
       const room =
         m.freeBytes === null || m.reserveBytes === null ? null : m.freeBytes - m.reserveBytes - m.reservedBytes
       return {
@@ -113,18 +181,7 @@ export async function systemView(ctx: TenantCtx): Promise<SystemView> {
         name: m.name,
         executorVersion: m.executorVersion,
         reportAt: m.reportAt,
-        figures: report
-          ? {
-              totalBytes: report.total_memory,
-              availableBytes: report.available_memory,
-              commitBytes: report.commit_total,
-              commitLimitBytes: report.commit_limit,
-              cpuPercent: report.cpu_percent,
-              pressure: report.memory_pressure,
-              running: report.running,
-              executorPrivateBytes: report.executor_private_bytes,
-            }
-          : null,
+        figures,
         memory: report?.memory ?? null,
         admission: {
           freeBytes: m.freeBytes,
@@ -152,7 +209,46 @@ export async function systemView(ctx: TenantCtx): Promise<SystemView> {
                   : null,
             })),
         },
+        projects: projectUse(report?.jobs ?? [], projectOf),
+        disk,
+        health: machineHealth({ reportAt: m.reportAt, figures, disk: report?.disk ?? null }, now),
       }
     }),
+  }
+}
+
+function projectUse(jobs: NonNullable<MachineReport['jobs']>, projectOf: Map<string, string>): ProjectUse[] {
+  const byKey = new Map<string, ProjectUse>()
+  for (const job of jobs) {
+    const projectKey = projectOf.get(job.run)
+    // A run of another tenant cannot be on this machine; one not found yet (just finished, or not stored) is left out.
+    if (projectKey === undefined) continue
+    const use = byKey.get(projectKey) ?? { projectKey, runs: 0, privateBytes: 0, peakBytes: 0 }
+    use.runs += 1
+    use.privateBytes += job.private_bytes
+    use.peakBytes += job.peak_bytes
+    byKey.set(projectKey, use)
+  }
+  return [...byKey.values()].sort((a, b) => b.privateBytes - a.privateBytes || a.projectKey.localeCompare(b.projectKey))
+}
+
+function systemDisk(disk: DiskReading, cwdRuns: { cwd: string; n: string; at: Date | null }[]): SystemDisk {
+  const used = new Map<string, { runs: number; at: Date | null }>()
+  for (const r of cwdRuns) {
+    const key = normalizeCwd(r.cwd)
+    const seen = used.get(key) ?? { runs: 0, at: null }
+    seen.runs += Number(r.n)
+    if (r.at && (seen.at === null || r.at > seen.at)) seen.at = r.at
+    used.set(key, seen)
+  }
+  return {
+    ...disk,
+    // Largest first: the unused ones there are the space worth reclaiming.
+    worktrees: disk.worktrees
+      .map((w) => {
+        const seen = used.get(normalizeCwd(w.path))
+        return { ...w, runs: seen?.runs ?? 0, lastRunAt: seen?.at ?? null }
+      })
+      .sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)),
   }
 }

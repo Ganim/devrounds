@@ -1,13 +1,15 @@
 import { sql } from 'kysely'
 import type { GateState, RunState } from '../db/schema.ts'
+import type { MachineReport } from '../executor/protocol.ts'
 import { normalizeCwd } from '../gates/file.ts'
 import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
 import type { RunEnvironment } from './index.ts'
 
 // The Environments view (GET /environments): every worktree a project's runs and gates used, per machine, as
 // DevRounds saw it. A worktree is a machine and a cwd, keyed by normalizeCwd (the gate lock's key), so `C:/x` and
-// `c:\x\` are one. DevRounds never scans a machine's disk: what it knows of a worktree is what its runs read there,
-// the lane above all, which is the latest environment reading of a run in that cwd (environments/index.ts). Reading
+// `c:\x\` are one. The control plane never reads a machine's disk: what it knows of a worktree is what its runs read
+// there, the lane above all, which is the latest environment reading of a run in that cwd (environments/index.ts),
+// and its size from the executor's own bounded, read-only disk scan (feature disk-scan, machines/system.ts). Reading
 // a lane again, starting or stopping it and removing a worktree are runs of the tenant's own job types, started from
 // the page (POST /runs pinned to the machine and cwd), so the engine names no tool.
 
@@ -40,6 +42,9 @@ export type WorktreeView = {
   } | null
   // The latest run in it that read its environment, and what it read; null: no run here had a job type environment.
   environment: (RunEnvironment & { runId: string; at: Date }) | null
+  // What the machine's latest disk scan (feature disk-scan) measured at this cwd; null when it has no scan or the scan
+  // did not find this worktree. Worktrees no run used are listed by the System page.
+  disk: { bytes: number; complete: boolean; branch: string | null; scannedAt: string } | null
   lastActivity: Date
 }
 
@@ -104,10 +109,24 @@ export function environmentsView(ctx: TenantCtx, projectKey: string): Promise<En
         .orderBy('g.created_at', 'desc')
         .execute(),
       trx.selectFrom('job_types').select('key').where('project_id', '=', project.id).orderBy('key').execute(),
-      trx.selectFrom('machines').select(['id', 'name']).execute(),
+      trx.selectFrom('machines').select(['id', 'name', 'last_report']).execute(),
     ])
 
     const names = new Map(machines.map((m) => [m.id, m.name]))
+    // (machine id, cwd key) → what the machine's latest disk scan measured there.
+    const scanned = new Map<string, NonNullable<WorktreeView['disk']>>()
+    for (const m of machines) {
+      const disk = (m.last_report as MachineReport | null)?.disk
+      if (!disk) continue
+      for (const w of disk.worktrees) {
+        scanned.set(`${m.id}:${normalizeCwd(w.path)}`, {
+          bytes: w.bytes,
+          complete: w.complete,
+          branch: w.branch,
+          scannedAt: disk.scanned_at,
+        })
+      }
+    }
     const byKey = new Map<string, WorktreeView & { spelledAt: number }>()
     // The worktree of (machine, cwd), created at its first sighting; `at` keeps the newest spelling of its cwd.
     const worktree = (machineId: string, cwd: string, at: Date) => {
@@ -126,6 +145,7 @@ export function environmentsView(ctx: TenantCtx, projectKey: string): Promise<En
           lastRun: null,
           lastGate: null,
           environment: null,
+          disk: null,
           lastActivity: at,
           spelledAt: at.getTime(),
         }
@@ -177,7 +197,7 @@ export function environmentsView(ctx: TenantCtx, projectKey: string): Promise<En
           a.id.localeCompare(b.id),
       )
       .slice(0, MAX_WORKTREES)
-      .map(({ spelledAt: _, ...w }) => w)
+      .map(({ spelledAt: _, ...w }) => ({ ...w, disk: scanned.get(w.id) ?? null }))
     return { worktrees, jobTypes: jobTypes.map((j) => j.key) }
   })
 }

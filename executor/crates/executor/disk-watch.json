@@ -1,0 +1,9 @@
+{
+  "paths": [
+    { "name": "containers", "path": "%LOCALAPPDATA%\\Docker\\wsl\\disk\\docker_data.vhdx" },
+    { "name": "containers", "path": "%LOCALAPPDATA%\\Docker\\wsl\\data\\ext4.vhdx" },
+    { "name": "containers", "path": "%LOCALAPPDATA%\\Docker\\wsl\\main\\ext4.vhdx" }
+  ],
+  "repos": [],
+  "roots": []
+}

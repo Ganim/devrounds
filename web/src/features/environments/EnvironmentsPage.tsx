@@ -1,4 +1,5 @@
 import { useEnvironments } from '../../data/resources.ts'
+import { formatBytes } from '../../lib/format.ts'
 import { runTone } from '../../lib/tones.ts'
 import { Badge, EmptyState, ListCard, Loading, Mono, Section, Stack, Text, Time } from '../../ui/index.ts'
 import { byMachine, laneTone } from './worktrees.ts'
@@ -13,7 +14,8 @@ export function EnvironmentsPage({ selected }: { selected?: string }) {
       {groups.length === 0 ? (
         <EmptyState title="No worktrees yet." icon="git-branch">
           A worktree appears here once a run or a gate of this project runs in it (
-          <Mono>devrounds run start &lt;jobType&gt; --cwd &lt;path&gt;</Mono>).
+          <Mono>devrounds run start &lt;jobType&gt; --cwd &lt;path&gt;</Mono>). The <a href="#/system">System</a> page
+          lists every worktree the machine's disk scan found, used or not.
         </EmptyState>
       ) : (
         <Stack gap="lg">
@@ -47,6 +49,7 @@ export function EnvironmentsPage({ selected }: { selected?: string }) {
                           <>
                             {live ? `${w.live.length} running · ` : ''}
                             {w.runs} {w.runs === 1 ? 'run' : 'runs'}
+                            {w.disk ? ` · ${formatBytes(w.disk.bytes)}${w.disk.complete ? '' : '+'}` : ''}
                             {w.lastRun ? ` · last ${w.lastRun.jobType} ${w.lastRun.state}` : ''}
                             {w.lastGate ? ` · gate ${w.lastGate.key} ${w.lastGate.state}` : ''} ·{' '}
                             <Time at={w.lastActivity} />

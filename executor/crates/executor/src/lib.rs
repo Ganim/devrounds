@@ -6,6 +6,7 @@ pub mod admission;
 pub mod config;
 #[cfg(windows)]
 pub mod connection;
+pub mod disk;
 #[cfg(windows)]
 mod environment;
 #[cfg(windows)]
