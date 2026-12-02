@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -17,7 +17,7 @@ import { createPairingCode, PairingLimiter, redeemPairingCode } from '../../mach
 import type { Ctx } from '../../planning/resolve.ts'
 import { createProject } from '../../planning/service.ts'
 import { launcherFor } from '../../providers/playwright/driver.ts'
-import { verifiedBinary } from '../../providers/playwright/install.ts'
+import { browsersDir, REVISION, verifiedBinary } from '../../providers/playwright/install.ts'
 import { kekFromBytes } from '../../secrets/kek.ts'
 import { grantSecret, resolveRunSecrets, runRedactor, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
@@ -520,19 +520,37 @@ test('a browser binary that differs from the pin is refused', async () => {
 
   if (!installed) return
   // The real download: a DLL planted next to the executable (the loader's search order) is refused, then accepted
-  // again once removed.
-  const exe = await verifiedBinary()
+  // again once removed. Planted in a private copy of the tree, never in the machine's own: every browser that starts
+  // from there loads it, so this test once crashed the other files' launches (exit 0xC0000130, "Target crashed")
+  // and would crash a live hub's (F-0040). Hard links: the same bytes without copying 288 MB, and a new file in the
+  // copy is not one in the original.
+  const copy = join(await mkdtemp(join(root, 'pinned-')), REVISION_DIR)
+  await linkTree(join(browsersDir(), REVISION_DIR), copy)
+  const exe = await verifiedBinary(join(copy, '..'))
   const planted = join(exe, '..', 'version.dll')
-  try {
-    await appendFile(planted, 'MZ')
-    await assert.rejects(verifiedBinary(), (err: DevRoundsError) =>
-      /differ from the pinned build/.test(String(err.data.reason)),
-    )
-  } finally {
-    await rm(planted, { force: true })
-  }
-  assert.equal(await verifiedBinary(), exe)
+  await writeFile(planted, 'MZ')
+  await assert.rejects(verifiedBinary(join(copy, '..')), (err: DevRoundsError) =>
+    /differ from the pinned build/.test(String(err.data.reason)),
+  )
+  await rm(planted)
+  assert.equal(await verifiedBinary(join(copy, '..')), exe)
 })
+
+const REVISION_DIR = `chromium_headless_shell-${REVISION}`
+
+// `to` with the tree of `from`, every file a hard link (a copy where the volume differs).
+async function linkTree(from: string, to: string): Promise<void> {
+  await mkdir(to, { recursive: true })
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    const [source, target] = [join(from, entry.name), join(to, entry.name)]
+    if (entry.isDirectory()) await linkTree(source, target)
+    else
+      await link(source, target).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EXDEV') throw err
+        return copyFile(source, target)
+      })
+  }
+}
 
 test('smoke: the pinned headless shell masks a filled password field', { skip: !installed }, async () => {
   const page = createServer((_req, res) => {

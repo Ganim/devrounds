@@ -112,8 +112,9 @@ class FakePage implements DrawerPage {
   async close() {}
 }
 
-async function waitFor<T>(read: () => T | undefined | null | false, what: string): Promise<T> {
-  for (let i = 0; i < 200; i += 1) {
+// `ms` bounds a hang only: a fake answers within milliseconds, the real browser's launch is a ceiling of its own.
+async function waitFor<T>(read: () => T | undefined | null | false, what: string, ms = 5_000): Promise<T> {
+  for (let i = 0; i < ms / 25; i += 1) {
     const value = read()
     if (value) return value
     await new Promise((done) => setTimeout(done, 25))
@@ -508,7 +509,16 @@ test('the pinned browser streams a page and takes a click', async (ctx) => {
   const url = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
   const say = (message: object) => host.message(Buffer.from(JSON.stringify({ s, ...message })), false)
   say({ t: 'open', member: 'm1', viewport: { width: 640, height: 480, mobile: false }, url })
-  const frame = await waitFor(() => said.find((d): d is Buffer => Buffer.isBuffer(d)), 'a picture')
+  // The first picture or the host's error, whichever comes. The picture waits on a verified launch (the whole
+  // binary tree hashed) and the first screencast frame, which took over 5 s under a full suite's load; an error
+  // fails at once with its code instead of as a timeout.
+  const first = await waitFor(
+    () => said.find((d) => Buffer.isBuffer(d) || (JSON.parse(d) as { t: string }).t === 'error'),
+    'a picture or an error',
+    60_000,
+  )
+  assert.ok(Buffer.isBuffer(first), `the drawer answered ${first}`)
+  const frame = first
   // The session's 16 bytes, then the header: a JPEG of the 640x480 viewport.
   const picture = frame.subarray(16)
   assert.equal(picture.readUInt16BE(5), 640)
