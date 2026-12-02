@@ -32,6 +32,7 @@ import { messagingRoutes } from './messaging-routes.ts'
 import { notificationRoutes, pushRoutes } from './notification-routes.ts'
 import { patrolRoutes } from './patrol-routes.ts'
 import { prefRoutes } from './pref-routes.ts'
+import { projectListRoutes } from './project-list-routes.ts'
 import { providerRoutes } from './provider-routes.ts'
 import { reportRoutes } from './report-routes.ts'
 import { projectRoutes } from './routes.ts'
@@ -193,6 +194,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(webhookRoutes, { prefix: '/api', db: opts.db, vault })
   app.register(projectWebhookRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })
+  app.register(projectListRoutes, { prefix: '/api/projects', db: opts.db })
   app.register(executorRoutes, {
     prefix: '/api/executor',
     db: opts.db,
