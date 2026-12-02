@@ -129,7 +129,7 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
     triggers: await listTriggers(memberCtx(db, r), r.params.key),
   }))
 
-  // Pause or resume only: the member its flow runs act as stays who set it (setTriggerEnabled).
+  // Pause or resume only, nothing else of the trigger; resuming makes its runs act as the caller (setTriggerEnabled).
   app.post(
     '/triggers/:trigger/enabled',
     {

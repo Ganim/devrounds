@@ -178,8 +178,9 @@ export function useQueueSettings() {
 }
 
 /**
- * Pause or resume a webhook trigger (POST /triggers/:trigger/enabled). Only `enabled` changes: the member its flow runs
- * act as stays who set it last. The list shows the new state at once and reverts on failure.
+ * Pause or resume a webhook trigger (POST /triggers/:trigger/enabled). Pausing keeps the member its flow runs act as;
+ * resuming makes them act as the signed-in member (TriggerToggle confirms it first). The list shows the new state at once
+ * and reverts on failure.
  */
 export function useTriggerToggle() {
   const key = queryKeyOf('triggers')

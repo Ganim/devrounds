@@ -20,7 +20,7 @@ import { type TestDb, testDb } from '../../test-support/db.ts'
 import { setProvider } from '../hub/settings.ts'
 import { WebhookLoop } from './loop.ts'
 import { linkRepo, webhookStatus } from './service.ts'
-import { fireDueTriggers, putTrigger } from './triggers.ts'
+import { fireDueTriggers, putTrigger, setTriggerEnabled } from './triggers.ts'
 
 // The intake end to end with fakes only: the real relay handler (the Worker's) behind a local server, signed fake
 // deliveries, a fake code host API for the reconciliation. The control plane opens no route for deliveries; it pulls.
@@ -67,9 +67,11 @@ type FakeHost = {
 }
 
 // A tenant with project alpha (task T-1), a relay and a code host fake, both providers set up with vault secrets,
-// acme/app linked to alpha, a flow that holds its run open, and a trigger on failed CI.
+// acme/app linked to alpha, a flow that holds its run open, and a trigger on failed CI. The human holds a token: a
+// trigger fires only for an active member (triggers.ts ensureMemberActive).
 async function setup() {
   const tenant = await t.newTenant()
+  await createToken(t.admin, tenant.tenantId, 'human', 'human')
   const human: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
   await createProject(human, { key: 'alpha', name: 'Alpha' })
   await addTask(human, { projectKey: 'alpha', key: 'T-1', title: 'ship it' })
@@ -365,9 +367,9 @@ test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting 
   )
 })
 
-// Why: a trigger's flow runs act as the member who set it (updated_by). Pausing from the web must not hand them to
-// whoever clicked, and resuming starts runs, so it stays a human's while pausing is any member's.
-test('pausing and resuming a trigger keeps the member its runs act as; resuming is a human member', async () => {
+// Why: a trigger's flow runs act as `updated_by`. Pausing must not move them to whoever clicked; resuming starts runs,
+// so it is a human's and they then act as that human, never as a member who may have paused it on purpose.
+test("pausing keeps the member a trigger's runs act as; resuming is a human's and makes them act as that human", async () => {
   const s = await setup()
   const app = buildServer({ db: t.db, logger: false, vault })
   try {
@@ -395,7 +397,10 @@ test('pausing and resuming a trigger keeps the member its runs act as; resuming 
     assert.deepEqual(await actingMember(), { updated_by: s.human.actor.id, enabled: false })
     assert.equal((await set(true, agent)).json().code, 'DR453')
     assert.equal((await set(true, other)).statusCode, 200)
-    assert.deepEqual(await actingMember(), { updated_by: s.human.actor.id, enabled: true })
+    const resumer = await s.inTenant((trx) =>
+      trx.selectFrom('members').select('id').where('name', '=', 'other-human').executeTakeFirstOrThrow(),
+    )
+    assert.deepEqual(await actingMember(), { updated_by: resumer.id, enabled: true })
 
     const history = await s.inTenant((trx) =>
       trx
@@ -424,6 +429,46 @@ test('pausing and resuming a trigger keeps the member its runs act as; resuming 
   } finally {
     await app.close()
   }
+})
+
+// Why: a member whose tokens were revoked or whose login was removed must not keep starting runs through a trigger it
+// set, nor have one turned back on in its name.
+test('a trigger whose member is no longer active fails its fires and cannot be resumed as that member', async () => {
+  const s = await setup()
+  await t.admin
+    .updateTable('api_tokens')
+    .set({ revoked_at: sql<Date>`now()` })
+    .where('member_id', '=', s.human.actor.id)
+    .execute()
+  await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(4, 'eee1') })
+  await s.deliver('check_suite', suiteEvent(4, 'eee1', 41, 'failure'))
+  await loop().pullOnce()
+  const fires = await s.inTenant((trx) => trx.selectFrom('trigger_fires').select(['outcome', 'error_code']).execute())
+  assert.deepEqual(fires, [{ outcome: 'failed', error_code: 'DR201' }])
+  assert.deepEqual(await s.inTenant((trx) => trx.selectFrom('flow_runs').select('id').execute()), [])
+
+  // Paused, it cannot come back on as the removed member; any active human resuming it takes the runs over.
+  await setTriggerEnabled(s.human, 'alpha', 'red-ci', false)
+  await assert.rejects(setTriggerEnabled(s.human, 'alpha', 'red-ci', true), { code: 'DR201' })
+  const other = await createToken(t.admin, s.tenant.tenantId, 'other-human', 'human')
+  const app = buildServer({ db: t.db, logger: false, vault })
+  try {
+    const resumed = await app.inject({
+      method: 'POST',
+      url: '/api/projects/alpha/triggers/red-ci/enabled',
+      headers: { authorization: `Bearer ${other}`, 'x-devrounds-action': 'trigger.resume' },
+      payload: { enabled: true },
+    })
+    assert.equal(resumed.statusCode, 200)
+  } finally {
+    await app.close()
+  }
+  await s.deliver('check_suite', suiteEvent(4, 'eee1', 42, 'failure'))
+  await loop().pullOnce()
+  const runs = await s.inTenant((trx) =>
+    trx.selectFrom('flow_runs as r').innerJoin('members as m', 'm.id', 'r.created_by').select('m.name').execute(),
+  )
+  assert.deepEqual(runs, [{ name: 'other-human' }])
 })
 
 test('reconciliation makes up a dropped CI result and a dropped close', async () => {

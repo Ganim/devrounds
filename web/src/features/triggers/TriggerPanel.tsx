@@ -3,7 +3,6 @@ import { useTrigger, useTriggerToggle } from '../../data/resources.ts'
 import { shortId, when } from '../../lib/format.ts'
 import {
   Badge,
-  Button,
   EmptyState,
   ErrorBox,
   KeyValues,
@@ -14,9 +13,9 @@ import {
   Stack,
   Text,
   useNow,
-  useToast,
 } from '../../ui/index.ts'
 import { CLI_HINT } from './TriggersPage.tsx'
+import { TriggerToggle } from './TriggerToggle.tsx'
 import {
   flowHref,
   flowRunTone,
@@ -36,7 +35,6 @@ import {
 export function TriggerPanel({ triggerKey }: { triggerKey: string }) {
   const detail = useTrigger(triggerKey)
   const action = useTriggerToggle()
-  const toast = useToast()
   const now = useNow()
   const d = detail.data
   return (
@@ -51,21 +49,7 @@ export function TriggerPanel({ triggerKey }: { triggerKey: string }) {
               </>
             }
             meta={<Mono muted>{matchText(d.trigger)}</Mono>}
-            actions={
-              <Button
-                size="sm"
-                icon={d.trigger.enabled ? 'pause' : 'play'}
-                disabled={action.pending}
-                onClick={() =>
-                  action.toggle(d.trigger).then(
-                    (saved) => toast({ text: `${saved.key} ${saved.enabled ? 'resumed' : 'paused'}.`, tone: 'ok' }),
-                    () => {},
-                  )
-                }
-              >
-                {d.trigger.enabled ? 'Pause' : 'Resume'}
-              </Button>
-            }
+            actions={<TriggerToggle trigger={d.trigger} action={action} />}
           >
             <ErrorBox error={action.error} />
           </Section>
@@ -97,7 +81,8 @@ export function TriggerPanel({ triggerKey }: { triggerKey: string }) {
             ]}
           />
           <Text muted small>
-            Its flow runs act as the member who set it last; pausing or resuming here keeps them so. {CLI_HINT}
+            Its flow runs act as the member who set or resumed it last: pausing keeps that member, resuming makes it
+            you. {CLI_HINT}
           </Text>
           <Section title="Recent fires" meta="Newest first; every match of an event, whatever came of it.">
             {d.fires.length === 0 ? (

@@ -2,7 +2,6 @@ import { useTriggers, useTriggerToggle } from '../../data/resources.ts'
 import { when } from '../../lib/format.ts'
 import {
   Badge,
-  Button,
   EmptyState,
   ErrorBox,
   Field,
@@ -15,8 +14,8 @@ import {
   Stack,
   Text,
   Toolbar,
-  useToast,
 } from '../../ui/index.ts'
+import { TriggerToggle } from './TriggerToggle.tsx'
 import { eventOf, matchesFilters, matchText, outcomeLabel, outcomeTone, STATES, triggerStatus } from './triggers.ts'
 
 export const CLI_HINT =
@@ -31,7 +30,6 @@ export const CLI_HINT =
 export function TriggersPage({ filters, selected }: { filters: URLSearchParams; selected?: string }) {
   const triggers = useTriggers()
   const action = useTriggerToggle()
-  const toast = useToast()
   const state = STATES.find((s) => s.value === filters.get('state'))?.value ?? 'all'
   const event = filters.get('event') ?? ''
   const q = filters.get('q') ?? ''
@@ -123,23 +121,7 @@ export function TriggersPage({ filters, selected }: { filters: URLSearchParams; 
                       )}
                     </>
                   }
-                  trailing={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={t.enabled ? 'pause' : 'play'}
-                      disabled={action.pending}
-                      onClick={() =>
-                        action.toggle(t).then(
-                          (saved) =>
-                            toast({ text: `${saved.key} ${saved.enabled ? 'resumed' : 'paused'}.`, tone: 'ok' }),
-                          () => {},
-                        )
-                      }
-                    >
-                      {t.enabled ? 'Pause' : 'Resume'}
-                    </Button>
-                  }
+                  trailing={<TriggerToggle trigger={t} action={action} variant="ghost" />}
                 />
               </li>
             ))}

@@ -233,17 +233,19 @@ export function listTriggers(ctx: TenantCtx, projectKey: string): Promise<Trigge
 }
 
 /**
- * Pauses or resumes trigger `key` without setting it again: `updated_by`, the member its flow runs act as, stays who
- * set it last, so pausing a trigger never moves its runs to whoever clicked (P5-T41). Resuming starts flow runs, so it is
- * a human's like `trigger set` (DR453); pausing only stops them, so any member may. Recorded in the project history.
+ * Pauses or resumes trigger `key` without setting it again (P5-T41). Pausing keeps `updated_by`, the member its flow
+ * runs act as, and any member may pause: it only stops runs. Resuming starts runs again, so it is a human's like
+ * `trigger set` (DR453) and the runs then act as that human: the member who set it may have paused it on purpose, and
+ * someone else turning it back on must not act in their name. Recorded in the project history.
  */
 export function setTriggerEnabled(ctx: Ctx, projectKey: string, key: string, enabled: boolean): Promise<TriggerView> {
   if (enabled && ctx.actor.kind !== 'human') fail('DR453', { action: 'resume a trigger' })
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
+    if (enabled) await ensureMemberActive(trx, ctx.actor.id)
     const row = await trx
       .updateTable('triggers')
-      .set({ enabled })
+      .set(enabled ? { enabled, updated_by: ctx.actor.id, updated_at: sql<Date>`now()` } : { enabled })
       .where('project_id', '=', project.id)
       .where('key', '=', key)
       .returning('id')
@@ -261,6 +263,33 @@ export function setTriggerEnabled(ctx: Ctx, projectKey: string, key: string, ena
       .execute()
     return (await triggerViews(trx, project.id)).find((view) => view.key === key) as TriggerView
   })
+}
+
+// A member is active while it can still sign in: a web login (`devrounds-admin login remove` clears it) or an API
+// token not revoked (`devrounds-admin token revoke`). Members are never deleted, so one left with neither is a removed
+// one, and a trigger must not start runs, or come back on, in its name. DR201 names it as an active member not found.
+async function ensureMemberActive(trx: Trx, memberId: string): Promise<void> {
+  const member = await trx
+    .selectFrom('members as m')
+    .select([
+      'm.name',
+      (eb) =>
+        eb
+          .or([
+            eb('m.user_id', 'is not', null),
+            eb.exists(
+              eb
+                .selectFrom('api_tokens as k')
+                .select('k.id')
+                .whereRef('k.member_id', '=', 'm.id')
+                .where('k.revoked_at', 'is', null),
+            ),
+          ])
+          .as('active'),
+    ])
+    .where('m.id', '=', memberId)
+    .executeTakeFirst()
+  if (!member?.active) fail('DR201', { kind: 'active member', key: member?.name ?? memberId })
 }
 
 export type TriggerFireView = {
@@ -486,6 +515,7 @@ async function startFor(trx: Trx, ctx: Ctx, trigger: TriggerRow, subject: Subjec
   await sql`savepoint trigger_fire`.execute(trx)
   const linkedBefore = subject.pr?.task_id ?? null
   try {
+    await ensureMemberActive(trx, trigger.updated_by)
     const taskKey = await taskFor(trx, ctx, trigger, subject)
     if (taskKey === null) {
       await sql`release savepoint trigger_fire`.execute(trx)
