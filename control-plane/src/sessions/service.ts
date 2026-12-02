@@ -254,7 +254,8 @@ export async function openSession(caller: SessionCaller, projectKey: string, inp
   })
 }
 
-export function listSessions(ctx: TenantCtx, projectKey: string, opts: { parent?: string } = {}) {
+/** The project's sessions, newest first; `task` keeps those opened on that task (the task panel's sessions). */
+export function listSessions(ctx: TenantCtx, projectKey: string, opts: { parent?: string; task?: string } = {}) {
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     let query = sessionRows(trx).where('s.project_id', '=', project.id)
@@ -262,6 +263,7 @@ export function listSessions(ctx: TenantCtx, projectKey: string, opts: { parent?
       if (!isUuid(opts.parent)) fail('DR201', { kind: 'session', key: opts.parent })
       query = query.where('s.parent_session_id', '=', opts.parent)
     }
+    if (opts.task !== undefined) query = query.where('k.key', '=', opts.task)
     const rows = await query.orderBy('s.created_at', 'desc').limit(200).execute()
     return { sessions: rows.map(viewOf) }
   })

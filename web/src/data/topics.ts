@@ -58,6 +58,9 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'patrolReview',
     // The header's project switcher counts each project's live sessions and running runs (P5-T32).
     'projects',
+    // A run's recorded cost: today's spend of each agent budget, and a merged pull request's spend (P5-T33).
+    'agentBudgets',
+    'deliveryIndicators',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
@@ -85,11 +88,22 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'triageItem',
     'patrolMonitor',
     'patrolReview',
+    // A measure node stores its verdict as a flow run moves on; a merged pull request's rework counts flow runs.
+    'measurements',
+    'deliveryIndicators',
   ],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
   // (0047_notifications.ts) notifies as its pull request.
   // The conflict map re-reads a pull request's files only when its head moved (engines/webhooks/merge.ts).
-  pull: ['pullRequests', 'pullRequest', 'pullRequestConflicts', 'reviewRequest', 'patrolMonitor', 'patrolReview'],
+  pull: [
+    'pullRequests',
+    'pullRequest',
+    'pullRequestConflicts',
+    'reviewRequest',
+    'patrolMonitor',
+    'patrolReview',
+    'deliveryIndicators',
+  ],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.
   // A secret set or granted, or a provider set, can make voice input, messages or mail ready (speechStatus,

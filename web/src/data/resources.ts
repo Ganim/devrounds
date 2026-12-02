@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 import { formatBytes, shortId, when } from '../lib/format.ts'
 import { MERGE_METHOD_PREF, type MergeFacts, type MergeMethodName, mergeReadiness, methodOf } from '../lib/merge.ts'
 import {
+  type AgentBudgetJson,
   type ArtifactJson,
   type BaselineJson,
   type ChatMessageJson,
+  type ConventionsDecidedJson,
   type ConversationPageJson,
   type Endpoint,
   endpoints,
@@ -484,6 +486,68 @@ export function useBaselineDecision() {
     refresh: [projectKeyOf('visual'), projectKeyOf('artifacts')],
   })
   return { decide: action.write, pending: action.pending, error: action.error }
+}
+
+/**
+ * Approve or reject a conventions proposal (`devrounds conventions approve|reject`, P5-T33). Deciding is a human's
+ * (DR453); a rejection needs a reason (DR104); approving a proposal not based on the active version answers DR310.
+ */
+export function useConventionsDecision() {
+  const action = useWrite<
+    { version: number; decision: 'approve' | 'reject'; reason?: string },
+    ConventionsDecidedJson,
+    never
+  >({
+    send: ({ version, decision, reason }) =>
+      write<ConventionsDecidedJson>(
+        urlOf(decision === 'approve' ? endpoints.approveConventions : endpoints.rejectConventions, { version }),
+        {
+          method: 'POST',
+          action: `conventions.${decision}`,
+          body: reason?.trim() ? { reason: reason.trim() } : {},
+        },
+      ),
+    refresh: [projectKeyOf('conventions'), projectKeyOf('conventionsVersion'), projectKeyOf('conventionsDiff')],
+  })
+  return { decide: action.write, pending: action.pending, error: action.error }
+}
+
+// The overview (P5-T33): agent budgets, the improvement report of one local day (default yesterday), and measured
+// changes. Budgets are not a watched table, so a change made elsewhere shows at the next `run` notification.
+export const useAgentBudgets = () => useEndpoint('agentBudgets')
+// Parked flow runs: each waits for a person to resume it (the overview's attention list).
+export const useParkedFlowRuns = () =>
+  useEndpoint('flowRuns', {}, new URLSearchParams({ state: 'parked', limit: String(FLOW_RUNS_LIMIT) }))
+export const useImprovementReport = () => useEndpoint('improvementReport')
+const MEASUREMENTS_LIMIT = 10
+export const useMeasurements = () =>
+  useEndpoint('measurements', {}, new URLSearchParams({ limit: String(MEASUREMENTS_LIMIT) }))
+export const useDeliveryIndicators = (period: string) =>
+  useEndpoint('deliveryIndicators', {}, new URLSearchParams({ period }))
+// The task panel's sessions: those opened on the task (`session open --task`).
+export const useTaskSessions = (task: string) => useEndpoint('sessions', {}, new URLSearchParams({ task }))
+
+/** What `devrounds budget set` sends: one subject, every cap; all caps null removes the budget. */
+export type BudgetInput = {
+  jobType?: string
+  member?: string
+  usdPerDay: number | null
+  tokensPerDay: number | null
+  usdPerRun: number | null
+}
+
+/** Replace or remove the agent budget of one job type or member (`devrounds budget set`); a human's only (DR453). */
+export function useSetAgentBudget() {
+  const action = useWrite<BudgetInput, { budget: AgentBudgetJson | null }, never>({
+    send: (body) =>
+      write<{ budget: AgentBudgetJson | null }>(urlOf(endpoints.setAgentBudget), {
+        method: 'PUT',
+        action: 'budget.set',
+        body,
+      }),
+    refresh: [projectKeyOf('agentBudgets')],
+  })
+  return { set: action.write, pending: action.pending, error: action.error }
 }
 
 /** Where a secret lives: a project's (its key) or the tenant-wide one (null), in one environment. */

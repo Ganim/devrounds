@@ -33,6 +33,10 @@ export type IndicatorRow = {
   peakP50Bytes: number | null
   peakMaxBytes: number | null
   cpuSeconds: number | null
+  // Agent spend the runtime recorded on the runs (runs.cost_usd, tokens_in + tokens_out); null when no run of the row
+  // recorded any, so "no agent ran" reads apart from "free".
+  costUsd: number | null
+  tokens: number | null
 }
 
 export type IndicatorsNow = {
@@ -62,6 +66,8 @@ type Row = {
   peak_p50: number | null
   peak_max: string | null
   cpu_seconds: number | null
+  cost_usd: string | null
+  tokens: string | null
 }
 
 const round = (n: number | null): number | null => (n === null ? null : Math.round(n))
@@ -133,7 +139,10 @@ export function runIndicators(
         ${p(0.9, ms(sql.ref('e.started_at'), sql.ref('e.finished_at')))} as run_time_p90,
         ${p(0.5, sql`e.peak_private_bytes::float8`)} as peak_p50,
         max(e.peak_private_bytes) as peak_max,
-        sum(e.cpu_seconds) as cpu_seconds
+        sum(e.cpu_seconds) as cpu_seconds,
+        sum(e.cost_usd) as cost_usd,
+        sum(coalesce(e.tokens_in, 0) + coalesce(e.tokens_out, 0))
+          filter (where e.tokens_in is not null or e.tokens_out is not null) as tokens
       from ended e left join classes c using (local_period, job_type) left join verdicts v on v.run_id = e.id
       group by e.local_period, e.job_type, c.failure_classes
       order by e.local_period, e.job_type`.execute(trx)
@@ -158,6 +167,8 @@ export function runIndicators(
       peakP50Bytes: round(r.peak_p50),
       peakMaxBytes: r.peak_max === null ? null : Number(r.peak_max),
       cpuSeconds: r.cpu_seconds,
+      costUsd: r.cost_usd === null ? null : Number(r.cost_usd),
+      tokens: r.tokens === null ? null : Number(r.tokens),
     }))
   })
 }

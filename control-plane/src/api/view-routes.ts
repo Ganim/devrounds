@@ -3,6 +3,7 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import { before, type Cursor, decodeCursor, micros, paged } from '../db/keyset.ts'
 import type { Database, GateState, JobState, RunState } from '../db/schema.ts'
+import { deliveryIndicators } from '../engines/webhooks/delivery.ts'
 import { environmentsView } from '../environments/inventory.ts'
 import { gateIndicators } from '../gates/indicators.ts'
 import type { JobSummary } from '../jobs/enqueue.ts'
@@ -426,6 +427,30 @@ export const viewRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = a
     },
     (request) =>
       gateIndicators(memberCtx(db, request), request.params.key, periodWindow('gate indicators', request.query)),
+  )
+
+  // Pull request delivery (P5-T33, metrics page): merged per period, lead time, rework and spend.
+  app.get(
+    '/indicators/pull-requests',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object(
+          {
+            period: Type.Unsafe<'day' | 'week'>({ type: 'string', enum: ['day', 'week'], default: 'day' }),
+            from: Type.Optional(Type.String()),
+            to: Type.Optional(Type.String()),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) =>
+      deliveryIndicators(
+        memberCtx(db, request),
+        request.params.key,
+        periodWindow('delivery indicators', request.query),
+      ),
   )
 
   app.get('/indicators/now', { schema: { params: Type.Object({ key: Key }) } }, (request) =>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { IndicatorRow } from '../../data/contract.ts'
-import { useGateIndicators, useIndicators } from '../../data/resources.ts'
-import { formatDuration } from '../../lib/format.ts'
+import { useDeliveryIndicators, useGateIndicators, useIndicators } from '../../data/resources.ts'
+import { formatDuration, formatTokens, formatUsd, sumSet } from '../../lib/format.ts'
 import { percent, rate, sumBy } from '../../lib/ops.ts'
 import type { Tone } from '../../lib/tones.ts'
 import { Loading, ProgressBar, Section, Segmented, Stack, type Stat, StatStrip, Table, Text } from '../../ui/index.ts'
@@ -22,8 +22,9 @@ const toneOf = (r: number | null, worse: 'high' | 'low'): Tone | undefined => {
   return bad > 2 * WARN ? 'danger' : bad > WARN ? 'warn' : 'ok'
 }
 
-// Delivery-side numbers of the window: runs (GET /indicators), gates and their checks (GET /indicators/gates). Per job
-// type and percentile detail per period stays on Balance; this page sums the window and shows the trend per period.
+// Delivery-side numbers of the window: merged pull requests (GET /indicators/pull-requests), runs with their agent
+// spend (GET /indicators), gates and their checks (GET /indicators/gates). Per job type and percentile detail per
+// period stays on Balance; this page sums the window and shows the trend per period.
 export function MetricsPage() {
   const [period, setPeriod] = useState<Period>('day')
   const runs = useIndicators(period)
@@ -76,6 +77,12 @@ export function MetricsPage() {
       of: `${ratedBad} of ${rated} rated`,
       ring: badRate === null ? undefined : { value: badRate, tone: toneOf(badRate, 'high') },
     },
+    {
+      key: 'spend',
+      label: 'Agent spend',
+      value: formatUsd(sumSet(runRows.map((r) => r.costUsd))),
+      of: `${formatTokens(sumSet(runRows.map((r) => r.tokens)))} tokens`,
+    },
   ]
 
   return (
@@ -85,7 +92,9 @@ export function MetricsPage() {
       </div>
       <Loading data={runs.data && gates.data} error={runs.error ?? gates.error}>
         <StatStrip label="Window totals" stats={stats} />
+        <Delivery period={period} />
         <RunTrend rows={runRows} period={period} />
+        <SpendTable rows={runRows} />
         <FeedbackTable rows={runRows} />
         <GateTable rows={gateRows} />
         <CheckTable rows={checkRows} />
@@ -133,6 +142,126 @@ function RunTrend({ rows, period }: { rows: IndicatorRow[]; period: Period }) {
                 </td>
                 <td className="dr-num">{percent(rate(p.failed, p.runs))}</td>
                 <td className="dr-num">{p.retries}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Section>
+  )
+}
+
+// Pull requests merged per period (GET /indicators/pull-requests, P5-T33): how many, how long from the task's start to
+// the merge, how many came back for another round, and what the agents spent on their tasks.
+function Delivery({ period }: { period: Period }) {
+  const delivery = useDeliveryIndicators(period)
+  const rows = [...(delivery.data?.periods ?? [])].sort((a, b) => b.period.localeCompare(a.period))
+  const merged = rows.reduce((n, r) => n + r.merged, 0)
+  const reworked = rows.reduce((n, r) => n + r.reworked, 0)
+  const spent = sumSet(rows.map((r) => r.costUsd))
+  const days = period === 'day' ? 14 : 84
+  const stats: Stat[] = [
+    { key: 'merged', label: 'Pull requests merged', value: merged, of: `${(merged / days).toFixed(1)} a day` },
+    { key: 'open', label: 'Open now', value: delivery.data?.open ?? '—' },
+    {
+      key: 'rework',
+      label: 'Came back',
+      value: percent(rate(reworked, merged)),
+      of: `${reworked} of ${merged}`,
+      ring: merged === 0 ? undefined : { value: reworked / merged, tone: toneOf(rate(reworked, merged), 'high') },
+    },
+    {
+      key: 'spend',
+      label: 'Spend per merged',
+      value: spent === null || merged === 0 ? '—' : formatUsd(spent / merged),
+    },
+  ]
+  return (
+    <Section title="Delivery" meta="Lead time: task started to merged. Came back: more than one flow run or a rerun">
+      <Loading data={delivery.data} error={delivery.error}>
+        <Stack>
+          <StatStrip label="Delivery totals" stats={stats} />
+          {rows.length === 0 ? (
+            <Text muted>No pull request was merged in this window.</Text>
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <th>{period === 'day' ? 'Day' : 'Week of (Monday)'}</th>
+                  <th className="dr-num">Merged</th>
+                  <th className="dr-num">Lead time p50 / p90</th>
+                  <th className="dr-num">Came back</th>
+                  <th className="dr-num">Spend</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.period}>
+                    <td className="dr-nowrap">{r.period}</td>
+                    <td className="dr-num">{r.merged}</td>
+                    <td className="dr-num">
+                      {formatDuration(r.leadTimeP50Ms)} / {formatDuration(r.leadTimeP90Ms)}
+                    </td>
+                    <td className="dr-num">{r.reworked}</td>
+                    <td className="dr-num">{formatUsd(r.costUsd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </Stack>
+      </Loading>
+    </Section>
+  )
+}
+
+// Agent spend by job type over the window (runs.cost_usd and tokens as the runtime recorded them); job types whose runs
+// recorded nothing are left out, they ran no agent.
+function SpendTable({ rows }: { rows: IndicatorRow[] }) {
+  const byType = new Map<string, { runs: number; usd: number | null; tokens: number | null }>()
+  for (const r of rows) {
+    if (r.costUsd === null && r.tokens === null) continue
+    const t = byType.get(r.jobType) ?? { runs: 0, usd: null, tokens: null }
+    byType.set(r.jobType, {
+      runs: t.runs + r.runs,
+      usd: sumSet([t.usd, r.costUsd]),
+      tokens: sumSet([t.tokens, r.tokens]),
+    })
+  }
+  const sorted = [...byType].sort(([a, x], [b, y]) => (y.usd ?? 0) - (x.usd ?? 0) || a.localeCompare(b))
+  const most = Math.max(0, ...sorted.map(([, t]) => t.usd ?? 0))
+  return (
+    <Section title="Spend" meta="Agent cost the runtime recorded on each run; budgets on Overview">
+      {sorted.length === 0 ? (
+        <Text muted>No run recorded a cost in this window.</Text>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <th>Job type</th>
+              <th className="dr-num">Runs</th>
+              <th className="dr-num">Spend</th>
+              <th />
+              <th className="dr-num">Per run</th>
+              <th className="dr-num">Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map(([key, t]) => (
+              <tr key={key}>
+                <td>
+                  <a href={`#/runs?jobType=${encodeURIComponent(key)}`}>{key}</a>
+                </td>
+                <td className="dr-num">{t.runs}</td>
+                <td className="dr-num">{formatUsd(t.usd)}</td>
+                <td>
+                  <ProgressBar
+                    label={`${formatUsd(t.usd)} of ${formatUsd(most)}`}
+                    value={most > 0 ? (t.usd ?? 0) / most : 0}
+                  />
+                </td>
+                <td className="dr-num">{t.usd === null ? '—' : formatUsd(t.usd / t.runs)}</td>
+                <td className="dr-num">{formatTokens(t.tokens)}</td>
               </tr>
             ))}
           </tbody>

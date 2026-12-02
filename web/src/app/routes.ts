@@ -14,6 +14,7 @@ export type RouteName =
   | 'balance'
   | 'history'
   | 'conventions'
+  | 'overview'
   | 'machines'
   | 'system'
   | 'queues'
@@ -91,6 +92,8 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   },
   // Here, not with the other P5-T13 pages below: the rail draws a group's entries together, in this order.
   findings: { pattern: '/findings', title: 'Findings', nav: { label: 'Findings', group: 'plan', phone: 'more' } },
+  // P5-T33: the flow home, what waits for a person, what got worse, measured fixes and agent budgets.
+  overview: { pattern: '/overview', title: 'Overview', nav: { label: 'Overview', group: 'operate', phone: 'more' } },
   machines: { pattern: '/machines', title: 'Machines', nav: { label: 'Machines', group: 'operate', phone: 'bar' } },
   system: { pattern: '/system', title: 'System', nav: { label: 'System', group: 'operate', phone: 'more' } },
   // A worktree's id is `<machine id>:<cwd key>` (environments/inventory.ts); hrefOf encodes its backslashes.

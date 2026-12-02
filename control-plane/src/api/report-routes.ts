@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
-import { findingMeasurements } from '../flows/correction.ts'
+import { findingMeasurements, projectMeasurements } from '../flows/correction.ts'
 import { improvementReport } from '../runs/improvement.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
@@ -35,6 +35,23 @@ export const reportRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> =
     { schema: { params: Type.Object({ key: Key, task: Key }) } },
     async (request) => ({
       measurements: await findingMeasurements(memberCtx(db, request), request.params.key, request.params.task),
+    }),
+  )
+
+  // Every finding's measurements, newest first: the overview's measured changes (P5-T33).
+  app.get(
+    '/measurements',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object(
+          { limit: Type.Integer({ minimum: 1, maximum: 100, default: 20 }) },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    async (request) => ({
+      measurements: await projectMeasurements(memberCtx(db, request), request.params.key, request.query.limit),
     }),
   )
 }

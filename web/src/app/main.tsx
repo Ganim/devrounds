@@ -34,6 +34,7 @@ import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
 import { MonitorPanel } from '../features/monitors/MonitorPanel.tsx'
 import { MonitorsPage } from '../features/monitors/MonitorsPage.tsx'
 import { NotificationsPage } from '../features/notifications/NotificationsPage.tsx'
+import { OverviewPage } from '../features/overview/OverviewPage.tsx'
 import { BoardPage } from '../features/planning/BoardPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
 import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
@@ -82,6 +83,7 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   balance: () => <BalancePage />,
   history: () => <HistoryPage />,
   conventions: () => <ConventionsPage />,
+  overview: (_, plan) => <OverviewPage plan={plan} />,
   machines: () => <MachinesPage />,
   system: () => <SystemPage />,
   environments: () => <EnvironmentsPage selected={selectedId('environment')} />,
@@ -90,7 +92,9 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   jobs: () => <JobsPage />,
   runs: ({ query }) => <RunsPage filters={query} />,
   run: ({ params }) => <RunPage runId={params.id} />,
-  sessions: () => <SessionsPage selected={selectedId('session') ?? selectedId('terminal')} />,
+  sessions: ({ query }) => (
+    <SessionsPage selected={selectedId('session') ?? selectedId('terminal')} askTask={query.get('ask') ?? undefined} />
+  ),
   session: ({ params }) => <SessionPanel sessionId={params.id} />,
   terminal: ({ params }) => (
     <TerminalPanel

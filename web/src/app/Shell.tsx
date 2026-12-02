@@ -29,6 +29,7 @@ const NAV_ICONS: Partial<Record<RouteName, IconName>> = {
   balance: 'scale',
   history: 'history',
   conventions: 'book-check',
+  overview: 'inbox',
   machines: 'server',
   system: 'gauge',
   environments: 'git-branch',

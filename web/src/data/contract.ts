@@ -4,7 +4,8 @@
 
 import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
-import type { ConventionsSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
+import type { ConventionsSummary, VersionSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
+import type { BudgetView } from '../../../control-plane/src/engines/agent-runtime/budgets.ts'
 import type { DrawerView } from '../../../control-plane/src/engines/browser/drawer.ts'
 import type { DrawerViewport, ViewerMessage } from '../../../control-plane/src/engines/browser/drawer-protocol.ts'
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
@@ -29,10 +30,12 @@ import type {
 } from '../../../control-plane/src/engines/messaging/service.ts'
 import type { SpeechStatus } from '../../../control-plane/src/engines/speech/service.ts'
 import type { ArtifactView } from '../../../control-plane/src/engines/storage/artifacts.ts'
+import type { DeliveryIndicators } from '../../../control-plane/src/engines/webhooks/delivery.ts'
 import type { ConflictMapView, MergeMethod, MergeResult } from '../../../control-plane/src/engines/webhooks/merge.ts'
 import type { PullRequestView, RepoView } from '../../../control-plane/src/engines/webhooks/service.ts'
 import type { EnvironmentsView } from '../../../control-plane/src/environments/inventory.ts'
 import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
+import type { MeasurementView } from '../../../control-plane/src/flows/correction.ts'
 import type { FlowPlan, FlowVersionSummary } from '../../../control-plane/src/flows/editor.ts'
 import type {
   FlowBoard,
@@ -71,6 +74,7 @@ import type {
 import type { Pref } from '../../../control-plane/src/prefs/service.ts'
 import type { QueueView } from '../../../control-plane/src/queues/service.ts'
 import type { RunFeedback } from '../../../control-plane/src/runs/feedback.ts'
+import type { ImprovementReport } from '../../../control-plane/src/runs/improvement.ts'
 import type { IndicatorRow, IndicatorsNow } from '../../../control-plane/src/runs/indicators.ts'
 import type { LogLine } from '../../../control-plane/src/runs/log-store.ts'
 import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
@@ -120,6 +124,14 @@ export type LogPageJson = { lines: LogLine[]; nextCursor: number | null }
 export type ConventionsSummaryJson = Wire<ConventionsSummary>
 export type ConventionsVersionJson = Wire<VersionView>
 export type ConventionsDiffJson = VersionDiff & { version: number; against: number | null }
+// POST /conventions/:version/approve|reject: the decided version.
+export type ConventionsDecidedJson = Wire<VersionSummary>
+// The overview (P5-T33): agent budgets with today's spend, yesterday's improvement report, measured changes.
+export type AgentBudgetJson = BudgetView
+export type ImprovementReportJson = ImprovementReport
+export type MeasurementJson = Wire<MeasurementView>
+// GET /indicators/pull-requests (engines/webhooks/delivery.ts): merged, lead time, rework and spend per period.
+export type DeliveryIndicatorsJson = DeliveryIndicators
 // GET/PUT /prefs/:name (prefs/service.ts): an unset pref reads as value null.
 export type PrefJson = Wire<Pref>
 // What a planning write answers (planning/service.ts Mutation, plus `delivered` on moves that can deliver a phase).
@@ -293,6 +305,15 @@ export const endpoints = {
   conventions: get<ConventionsSummaryJson>('/conventions'),
   conventionsVersion: get<ConventionsVersionJson>('/conventions/:version'),
   conventionsDiff: get<ConventionsDiffJson>('/conventions/:version/diff'),
+  // Deciding a proposal is a human's (DR453); a rejection needs a reason (DR104). P5-T33.
+  approveConventions: act<ConventionsDecidedJson>('/conventions/:version/approve'),
+  rejectConventions: act<ConventionsDecidedJson>('/conventions/:version/reject'),
+  // The overview and metrics (P5-T33): setting a budget is a human's (DR453).
+  agentBudgets: get<AgentBudgetJson[]>('/agent-budgets'),
+  setAgentBudget: put<{ budget: AgentBudgetJson | null }>('/agent-budgets'),
+  improvementReport: get<ImprovementReportJson>('/reports/improvement'),
+  measurements: get<{ measurements: MeasurementJson[] }>('/measurements'),
+  deliveryIndicators: get<DeliveryIndicatorsJson>('/indicators/pull-requests'),
   queues: get<QueueJson[]>('/queues'),
   jobs: get<JobListJson>('/jobs'),
   runs: get<RunListJson>('/runs'),

@@ -26,8 +26,9 @@ const FILTERS: { value: SessionFilter; label: string }[] = [
 
 // The project's terminal sessions (GET /sessions, `devrounds session list`): cx-env's Terminais list. Each card shows
 // the state the agent last reported through its hooks, what it last said and how many instructions wait for it;
-// children sit under their parent. The rows notify as `run`, so the list follows the agents live.
-export function SessionsPage({ selected }: { selected?: string }) {
+// children sit under their parent. The rows notify as `run`, so the list follows the agents live. `askTask` (the
+// query's `ask`, the task panel's "Ask an agent", P5-T33) opens the dialog on that task.
+export function SessionsPage({ selected, askTask }: { selected?: string; askTask?: string }) {
   const sessions = useSessions()
   const [filter, setFilter] = useState<SessionFilter>('open')
   const [opening, setOpening] = useState(false)
@@ -92,7 +93,16 @@ export function SessionsPage({ selected }: { selected?: string }) {
           </Section>
         )}
       </Loading>
-      <OpenSessionDialog open={opening} onClose={() => setOpening(false)} />
+      {/* Keyed by the task asked for, so a second "Ask an agent" from another task starts with that task. */}
+      <OpenSessionDialog
+        key={askTask ?? ''}
+        open={opening || askTask !== undefined}
+        task={askTask}
+        onClose={() => {
+          setOpening(false)
+          if (askTask !== undefined) location.hash = '#/sessions'
+        }}
+      />
     </Stack>
   )
 }

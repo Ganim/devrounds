@@ -306,45 +306,62 @@ export function findingMeasurements(ctx: TenantCtx, projectKey: string, taskKey:
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const task = await findTask(trx, project.id, taskKey)
-    const rows = await trx
-      .selectFrom('measurements as m')
-      .innerJoin('pull_requests as p', 'p.id', 'm.pull_request_id')
-      .leftJoin('tasks as r', 'r.id', 'm.revert_task_id')
-      .select([
-        'm.id',
-        'm.indicator',
-        'm.threshold_pct',
-        'p.provider',
-        'p.repo',
-        'p.number',
-        'p.url',
-        'm.merged_at',
-        'm.merge_commit_sha',
-        'm.before',
-        'm.after',
-        'm.verdict',
-        'r.key as revert_key',
-        'm.flow_run_id',
-        'm.measured_at',
-      ])
-      .where('m.task_id', '=', task.id)
-      .orderBy('m.measured_at', 'desc')
-      .orderBy('m.id')
-      .execute()
-    return rows.map((r) => ({
-      id: r.id,
-      task: task.key,
-      indicator: r.indicator,
-      thresholdPct: r.threshold_pct,
-      pullRequest: { provider: r.provider, repo: r.repo, number: r.number, url: r.url },
-      mergedAt: r.merged_at,
-      mergeCommit: r.merge_commit_sha,
-      before: r.before as Window,
-      after: r.after as Window,
-      verdict: r.verdict,
-      revertTask: r.revert_key,
-      flowRun: r.flow_run_id,
-      measuredAt: r.measured_at,
-    }))
+    return measurementRows(trx, project.id, { taskId: task.id })
   })
+}
+
+/** GET /measurements: the project's newest measurements across its findings (the overview's measured changes). */
+export function projectMeasurements(ctx: TenantCtx, projectKey: string, limit: number): Promise<MeasurementView[]> {
+  return run(ctx, async (trx) => measurementRows(trx, (await findProject(trx, projectKey)).id, { limit }))
+}
+
+async function measurementRows(
+  trx: Trx,
+  projectId: string,
+  opts: { taskId?: string; limit?: number },
+): Promise<MeasurementView[]> {
+  const rows = await trx
+    .selectFrom('measurements as m')
+    .innerJoin('pull_requests as p', 'p.id', 'm.pull_request_id')
+    .innerJoin('tasks as k', 'k.id', 'm.task_id')
+    .leftJoin('tasks as r', 'r.id', 'm.revert_task_id')
+    .select([
+      'm.id',
+      'k.key as task_key',
+      'm.indicator',
+      'm.threshold_pct',
+      'p.provider',
+      'p.repo',
+      'p.number',
+      'p.url',
+      'm.merged_at',
+      'm.merge_commit_sha',
+      'm.before',
+      'm.after',
+      'm.verdict',
+      'r.key as revert_key',
+      'm.flow_run_id',
+      'm.measured_at',
+    ])
+    .where('m.project_id', '=', projectId)
+    .$if(opts.taskId !== undefined, (q) => q.where('m.task_id', '=', opts.taskId as string))
+    .orderBy('m.measured_at', 'desc')
+    .orderBy('m.id')
+    .$if(opts.limit !== undefined, (q) => q.limit(opts.limit as number))
+    .execute()
+  return rows.map((r) => ({
+    id: r.id,
+    task: r.task_key,
+    indicator: r.indicator,
+    thresholdPct: r.threshold_pct,
+    pullRequest: { provider: r.provider, repo: r.repo, number: r.number, url: r.url },
+    mergedAt: r.merged_at,
+    mergeCommit: r.merge_commit_sha,
+    before: r.before as Window,
+    after: r.after as Window,
+    verdict: r.verdict,
+    revertTask: r.revert_key,
+    flowRun: r.flow_run_id,
+    measuredAt: r.measured_at,
+  }))
 }

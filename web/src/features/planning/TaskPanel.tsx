@@ -1,9 +1,10 @@
 import { type FormEvent, useState } from 'react'
 import type { CriterionView, PlanView, TaskView } from '../../data/contract.ts'
 import { usePlanWrites } from '../../data/planning.ts'
-import { type Remote, useEvents, useRuns } from '../../data/resources.ts'
+import { type Remote, useEvents, useRuns, useTaskSessions } from '../../data/resources.ts'
 import { BOARD_STATES, type BoardState } from '../../lib/board.ts'
 import { shortId, when } from '../../lib/format.ts'
+import { lastReportText, stateOf } from '../../lib/sessions.ts'
 import { runTone } from '../../lib/tones.ts'
 import {
   Badge,
@@ -46,7 +47,8 @@ function findTask(plan: PlanView, key: string): { task: TaskView; phase: string 
 
 /**
  * The task panel beside the board (P5 design §2 rows 26-27): state, rename, criteria with their check, links, and the
- * task's runs and events. Every write goes through the planning routes with the CLI's rules.
+ * task's sessions (with "Ask an agent"), runs and events. Every write goes through the planning routes with the CLI's
+ * rules.
  */
 export function TaskPanel({ taskKey, plan }: { taskKey: string; plan: Remote<PlanView> }) {
   const found = plan.data ? findTask(plan.data, taskKey) : null
@@ -165,6 +167,7 @@ function TaskDetail({ task, phase }: { task: TaskView; phase: string | null }) {
         {task.links.length === 0 ? <Text muted>No links.</Text> : <Links items={task.links} />}
       </Section>
 
+      <TaskSessions taskKey={task.key} />
       <TaskRuns taskKey={task.key} />
       <TaskEvents taskKey={task.key} />
 
@@ -214,6 +217,54 @@ function TaskLinks({ keys }: { keys: string[] }) {
         </span>
       ))}
     </>
+  )
+}
+
+// The agents working on the task: sessions opened on it (`session open --task`), newest first, each with the state its
+// hooks last reported. "Ask an agent" opens the sessions page's dialog with this task filled in (`?ask=`), since a
+// feature never imports another's dialog.
+function TaskSessions({ taskKey }: { taskKey: string }) {
+  const sessions = useTaskSessions(taskKey)
+  const rows = sessions.data?.sessions ?? []
+  return (
+    <Section
+      title="Sessions"
+      level={3}
+      actions={
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="square-terminal"
+          onClick={() => {
+            location.hash = `#/sessions?ask=${encodeURIComponent(taskKey)}`
+          }}
+        >
+          Ask an agent
+        </Button>
+      }
+    >
+      <Loading data={sessions.data} error={sessions.error}>
+        {rows.length === 0 ? (
+          <Text muted>No session was opened on this task.</Text>
+        ) : (
+          <Stack as="ul" gap="xs">
+            {rows.map((s) => {
+              const state = stateOf(s.state)
+              const report = lastReportText(s)
+              return (
+                <li key={s.id}>
+                  <Badge tone={state.tone}>{state.label}</Badge> <a href={`#/sessions/${s.id}`}>{s.jobType}</a>{' '}
+                  <Text as="span" muted small>
+                    {s.run.machine ?? 'no machine yet'} {when(s.stateAt)}
+                    {report ? ` · ${report}` : ''}
+                  </Text>
+                </li>
+              )
+            })}
+          </Stack>
+        )}
+      </Loading>
+    </Section>
   )
 }
 

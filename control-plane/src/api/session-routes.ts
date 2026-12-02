@@ -78,7 +78,10 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
     {
       schema: {
         params: Type.Object({ key: Key }),
-        querystring: Type.Object({ parent: Type.Optional(Key) }, { additionalProperties: false }),
+        querystring: Type.Object(
+          { parent: Type.Optional(Key), task: Type.Optional(Key) },
+          { additionalProperties: false },
+        ),
       },
     },
     (request) => listSessions(memberCtx(db, request), request.params.key, request.query),

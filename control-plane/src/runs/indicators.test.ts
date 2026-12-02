@@ -53,6 +53,8 @@ async function setup() {
     cpu?: number
     // The run it is a cache hit of.
     cachedFrom?: string
+    cost?: number
+    tokens?: number
   }
   // Attempts are unique per job; the queued run holds attempt 1.
   let attempt = 1
@@ -85,6 +87,8 @@ async function setup() {
         peak_private_bytes: e.peak ?? null,
         cpu_seconds: e.cpu ?? null,
         cached_from_run_id: e.cachedFrom ?? null,
+        cost_usd: e.cost === undefined ? null : String(e.cost),
+        tokens_in: e.tokens ?? null,
       })
       .returning('id')
       .executeTakeFirstOrThrow()
@@ -107,7 +111,8 @@ test('p50 and p90 of queue wait and run time per job type per local day', async 
       cpu: i / 2,
     })
   }
-  await ended({ jobType: 'lint', finishedAt: '2026-11-10T16:00:00Z', runS: 3 })
+  await ended({ jobType: 'lint', finishedAt: '2026-11-10T16:00:00Z', runS: 3, cost: 0.5, tokens: 1000 })
+  await ended({ jobType: 'lint', finishedAt: '2026-11-10T16:05:00Z', runS: 3, cost: 0.25, tokens: 500 })
 
   const rows = await runIndicators(ctx, projectKey, DAY_10)
   assert.deepEqual(rows, [
@@ -131,12 +136,14 @@ test('p50 and p90 of queue wait and run time per job type per local day', async 
       peakP50Bytes: 5.5 * MIB,
       peakMaxBytes: 10 * MIB,
       cpuSeconds: 27.5,
+      costUsd: null,
+      tokens: null,
     },
     {
       period: '2026-11-10',
       jobType: 'lint',
-      runs: 1,
-      finished: 1,
+      runs: 2,
+      finished: 2,
       failed: 0,
       skipped: 0,
       failureClasses: {},
@@ -153,6 +160,9 @@ test('p50 and p90 of queue wait and run time per job type per local day', async 
       peakP50Bytes: null,
       peakMaxBytes: null,
       cpuSeconds: null,
+      // Agent spend the runtime recorded on its runs.
+      costUsd: 0.75,
+      tokens: 1500,
     },
   ])
 })

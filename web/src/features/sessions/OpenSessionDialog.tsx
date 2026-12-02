@@ -21,7 +21,16 @@ import { modelInstruction } from './sessions.ts'
  * other than the job type's is queued as the runtime's model command, so it applies from the second turn: the first
  * runs on the job type's model (sessions open with the job type's agent block as is).
  */
-export function OpenSessionDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function OpenSessionDialog({
+  open,
+  onClose,
+  task: initialTask = '',
+}: {
+  open: boolean
+  onClose: () => void
+  /** The task to open the session on, prefilled (the task panel's "Ask an agent"). */
+  task?: string
+}) {
   const jobTypes = useSessionJobTypes()
   const machines = useMachines()
   const opener = useOpenSession()
@@ -30,7 +39,7 @@ export function OpenSessionDialog({ open, onClose }: { open: boolean; onClose: (
   const [jobTypeKey, setJobTypeKey] = useState('')
   const [cwd, setCwd] = useState('')
   const [machine, setMachine] = useState('')
-  const [task, setTask] = useState('')
+  const [task, setTask] = useState(initialTask)
   const [model, setModel] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   // Values for the {{input.<key>}} placeholders of the job type's prompt; `prompt` is the session's first instruction.

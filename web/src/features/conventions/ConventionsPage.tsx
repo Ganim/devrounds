@@ -1,10 +1,32 @@
+import { useState } from 'react'
 import type { ConventionsSummaryJson, ConventionsVersionJson } from '../../data/contract.ts'
-import { getProject } from '../../data/prefs.ts'
-import { useConventions, useConventionsDiff, useConventionsVersion } from '../../data/resources.ts'
+import {
+  useConventions,
+  useConventionsDecision,
+  useConventionsDiff,
+  useConventionsVersion,
+} from '../../data/resources.ts'
 import { bySection, diffEntries } from '../../lib/conventions.ts'
 import { when } from '../../lib/format.ts'
 import type { Tone } from '../../lib/tones.ts'
-import { Badge, Banner, Card, CodeBlock, Loading, Mono, Section, Stack, Table, Text } from '../../ui/index.ts'
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  Dialog,
+  ErrorBox,
+  Field,
+  Loading,
+  Mono,
+  Section,
+  Stack,
+  Table,
+  Text,
+  Textarea,
+  Toolbar,
+  useToast,
+} from '../../ui/index.ts'
 
 type Rule = ConventionsVersionJson['document']['rules'][number]
 
@@ -128,6 +150,16 @@ function Proposal({
   const diff = useConventionsDiff(proposal.version)
   const d = diff.data
   const entries = d ? diffEntries(d) : []
+  const toast = useToast()
+  const { decide, pending, error } = useConventionsDecision()
+  const [rejecting, setRejecting] = useState(false)
+  // The server answers DR310 for it (conventions/service.ts decide); the button says so before the click.
+  const stale = proposal.basedOn !== active
+  const approve = () =>
+    decide({ version: proposal.version, decision: 'approve' }).then(
+      () => toast({ text: `Conventions version ${proposal.version} is active.`, tone: 'ok' }),
+      () => undefined,
+    )
   return (
     <Section
       title={
@@ -142,29 +174,37 @@ function Proposal({
         </>
       }
     >
-      {proposal.basedOn !== active ? (
+      {stale ? (
         <Banner tone="danger">
           Based on {proposal.basedOn === null ? 'no version' : `version ${proposal.basedOn}`}, but{' '}
-          {active === null ? 'none' : `version ${active}`} is active: approving answers DR310. Propose again from the
-          active version.
+          {active === null ? 'none' : `version ${active}`} is active, so it cannot be approved. Propose again from the
+          active version, or reject this one.
         </Banner>
       ) : null}
       <Card padding="sm">
         <Stack gap="sm">
-          <Text>Approve with a human token (the web view only reads):</Text>
-          <CodeBlock>
-            DEVROUNDS_TOKEN=&lt;human token&gt; devrounds conventions approve {proposal.version} --project{' '}
-            {getProject()}
-          </CodeBlock>
           <Text>
-            or reject with{' '}
-            <Mono>
-              devrounds conventions reject {proposal.version} --project {getProject()} --reason &lt;text&gt;
-            </Mono>
-            .
+            Approving makes version {proposal.version} the active conventions in place of{' '}
+            {active === null ? 'none' : `version ${active}`}. Only a person can decide; an agent's token is refused.
           </Text>
+          <Toolbar label="Decide">
+            <Button variant="ghost" icon="x" disabled={pending} onClick={() => setRejecting(true)}>
+              Reject
+            </Button>
+            <Button
+              variant="primary"
+              icon="check"
+              disabled={pending || stale}
+              title={stale ? 'Not based on the active version' : undefined}
+              onClick={approve}
+            >
+              Approve version {proposal.version}
+            </Button>
+          </Toolbar>
+          <ErrorBox error={error} />
         </Stack>
       </Card>
+      <RejectDialog version={rejecting ? proposal.version : null} onClose={() => setRejecting(false)} />
       <Loading data={d} error={diff.error}>
         {d ? (
           <>
@@ -231,7 +271,63 @@ function Proposal({
   )
 }
 
-// Read-only (design call 3): approving stays in the CLI with a human token, so the page prints the command instead.
+/** One reason, kept on the rejected version; the server refuses a blank one (DR104). */
+function RejectDialog({ version, onClose }: { version: number | null; onClose: () => void }) {
+  const toast = useToast()
+  const { decide, pending, error } = useConventionsDecision()
+  const [reason, setReason] = useState('')
+  const close = () => {
+    setReason('')
+    onClose()
+  }
+  const reject = () => {
+    if (version === null) return
+    decide({ version, decision: 'reject', reason }).then(
+      () => {
+        toast({ text: `Conventions proposal ${version} rejected.`, tone: 'ok' })
+        close()
+      },
+      () => undefined,
+    )
+  }
+  return (
+    <Dialog
+      open={version !== null}
+      onClose={close}
+      title={`Reject proposal ${version ?? ''}`}
+      subtitle="The active version stays as it is."
+      actions={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={pending || reason.trim() === ''} onClick={reject}>
+            Reject
+          </Button>
+        </>
+      }
+    >
+      <Stack>
+        <Field label="Reason" hint="Kept with the rejected version.">
+          {({ id, describedBy }) => (
+            <Textarea
+              id={id}
+              aria-describedby={describedBy}
+              value={reason}
+              maxLength={2000}
+              rows={3}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          )}
+        </Field>
+        <ErrorBox error={error} />
+      </Stack>
+    </Dialog>
+  )
+}
+
+// Web writes since P5-T10; P5-T33 moved approve and reject here from the CLI hint. Deciding stays a human's: the
+// server refuses an agent (DR453), whatever the page shows.
 export function ConventionsPage() {
   const summary = useConventions()
   const s = summary.data
