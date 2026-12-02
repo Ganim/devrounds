@@ -17,7 +17,7 @@ async function setup() {
   const ctx: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
   await createProject(ctx, { key: projectKey, name: 'DevRounds' })
   await putJobType(ctx, projectKey, { key: 'check', command: { program: 'pnpm', args: ['check'] } })
-  return { t, ctx }
+  return { t, tenant, ctx }
 }
 
 test('queue list reports depth, in flight and the oldest queued time', async () => {
@@ -98,11 +98,15 @@ test('concurrency none clears the cap', async () => {
   assert.deepEqual([open.concurrency, open.jobTypes], [null, []])
 })
 
-test('drain stops the queued runs of one queue, cancelled and recorded, and leaves the queue open', async () => {
-  const { t, ctx } = await setup()
+test('only a human drains: drain stops the queued runs of one queue, cancelled and recorded, and leaves it open', async () => {
+  const { t, tenant, ctx } = await setup()
   await putQueue(ctx, projectKey, { key: 'slow' })
   const enqueue = (queueKey: string) => enqueueRun(ctx, { projectKey, jobTypeKey: 'check', cwd: 'C:work', queueKey })
   const [a, b, other] = [await enqueue('slow'), await enqueue('slow'), await enqueue('default')]
+
+  // An agent is refused before anything changes; the single queue_drain event below is the human's.
+  const agent: Ctx = { ...ctx, actor: { id: tenant.agent.id, kind: 'agent' } }
+  await assert.rejects(drainQueue(agent, projectKey, 'slow'), { code: 'DR453' })
 
   const drained = await drainQueue(ctx, projectKey, 'slow')
   assert.deepEqual(new Set(drained.stopped), new Set([a.id, b.id]))

@@ -3118,7 +3118,7 @@ export const COMMANDS: Spec[] = [
     path: ['queue', 'drain'],
     usage:
       'queue drain <key>   stop every queued run of the queue (class cancelled; their dependents are skipped); runs ' +
-      'in flight finish and the queue stays open unless paused',
+      'in flight finish and the queue stays open unless paused; human members only',
     args: 1,
     options: {},
     run: async (inv, connect) => {

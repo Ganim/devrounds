@@ -210,7 +210,7 @@ A paused queue places none of its runs (batch runs included); queued runs wait a
 `queue drain` stops every queued run of the queue (class `cancelled`, so their dependents are skipped) and leaves the
 queue open: pause it first to stop new runs landing behind. `devrounds run prioritize <id>` moves a queued run to the
 front of its own queue; the queue priority still decides between queues. Each of these is recorded in the project
-history with who did it, and any member may run them.
+history with who did it. Any member may pause, resume or prioritize; only a human member may drain (DR453).
 
 A batch queues several jobs at once, all or nothing, with dependencies by `ref` inside the file (a cycle answers DR152).
 Each job also takes `machine`, `queue` and `task`:

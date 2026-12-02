@@ -31,7 +31,8 @@ export const jobRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = as
     listQueues(memberCtx(db, request), request.params.key),
   )
 
-  // Ops actions on a queue (queues/service.ts): any member, as `queue set`; each is recorded in the project history.
+  // Ops actions on a queue (queues/service.ts): pause and resume are any member's, as `queue set`; drain is a human's
+  // (DR453). Each is recorded in the project history.
   for (const [verb, paused] of [
     ['pause', true],
     ['resume', false],

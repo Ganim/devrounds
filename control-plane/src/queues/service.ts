@@ -177,13 +177,15 @@ export const DRAINED_STOP_SUMMARY = 'stopped while queued; the queue was drained
  * ends here and its job is settled (a job that depended on it is skipped). Runs offered, admitted or running are left
  * to finish, and the queue's paused state does not change: drain and pause are separate actions. A run another
  * transaction holds (a claim offering it right now) is skipped, as the claim wins it. `changed` lists every run the
- * drain changed, for the caller to wake their waiters after the commit. Any member may, as with `run stop`.
+ * drain changed, for the caller to wake their waiters after the commit. Only a human may (DR453): unlike stopping one
+ * run, a drain cancels queued work it never names, so an agent must not throw away a whole queue.
  */
-export function drainQueue(
+export async function drainQueue(
   ctx: Ctx,
   projectKey: string,
   key: string,
 ): Promise<{ queue: QueueView; stopped: string[]; changed: string[] }> {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: 'drain a queue' })
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const queue = await lockQueue(trx, project.id, key)
