@@ -268,6 +268,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['id', 'state'],
   },
+  DR332: {
+    text: 'Project {project} already has {count} open visual baseline proposals, the most it keeps.',
+    hint: 'Each target keeps one open proposal, and a project at most {count}. A human member approves or rejects them with `devrounds visual approve <baseline>` or `devrounds visual reject <baseline> --reason <text>` (`devrounds visual show` lists them); then run the check again.',
+    httpStatus: 409,
+    keys: ['project', 'count'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

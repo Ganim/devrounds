@@ -304,6 +304,7 @@ export type BrowserLauncher = (kind: BinaryKind) => Promise<BrowserDriver>
  * Testing of the same revision would be a second class with its own browser, never a second binary under one key.
  */
 export type BinaryKind = 'shell'
+export const BINARY_KINDS: readonly BinaryKind[] = ['shell']
 
 const UUID = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 const RunId = Type.String({ pattern: UUID })

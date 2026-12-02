@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { PNG } from 'pngjs'
 import { buildServer } from '../api/server.ts'
 import { createToken } from '../auth/tokens.ts'
@@ -17,7 +17,7 @@ import { enqueueRun } from '../jobs/enqueue.ts'
 import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machines/pairing.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
-import type { Capture, CaptureJob } from '../providers/playwright/capture.ts'
+import { type Capture, type CaptureJob, captureTargets, serveRepo } from '../providers/playwright/capture.ts'
 import { verifiedBinary } from '../providers/playwright/install.ts'
 import { kekFromBytes } from '../secrets/kek.ts'
 import { Vault } from '../secrets/vault.ts'
@@ -159,8 +159,20 @@ test('a changed picture fails the check with its current, baseline and diff, and
     body: '{}',
   })
   assert.equal(byRun.status, 401)
+  // A proposal's picture expires like any upload; only the human's approval keeps it.
+  const expiry = async (baselineId: string) =>
+    (
+      await t.admin
+        .selectFrom('visual_baselines as b')
+        .innerJoin('artifacts as a', 'a.id', 'b.artifact_id')
+        .select('a.expires_at')
+        .where('b.id', '=', baselineId)
+        .executeTakeFirstOrThrow()
+    ).expires_at
+  assert.ok((await expiry(proposed)) !== null)
   const approved = await s.as(s.humanToken, ['visual', 'approve', proposed, '--reason', 'looked at it'])
   assert.equal(approved.code, 0, approved.out)
+  assert.equal(await expiry(proposed), null)
   assert.match(approved.out, new RegExp(`baseline ${proposed} of home approved by human`))
   const again = await s.as(s.humanToken, ['visual', 'approve', proposed])
   assert.equal(again.code, 1, again.out)
@@ -203,7 +215,7 @@ test('a changed picture fails the check with its current, baseline and diff, and
   assert.match(shown.out, new RegExp(`approved ${next} shell 1255`))
 })
 
-test('a baseline counts only for its browser revision, binary kind and spec: a bump needs a new approval', async () => {
+test('a baseline counts only for its browser revision and spec: a bump needs a new approval', async () => {
   const s = await setup()
   const png = picture()
   const approve = async (out: string) =>
@@ -218,11 +230,6 @@ test('a baseline counts only for its browser revision, binary kind and spec: a b
     bumped.out,
     /^target home has no approved baseline for shell 1256 \(route \/ · 320x200 light\), only for shell 1255 or another spec: 0 % of pixels differ from it/,
   )
-  // Full Chromium of the same revision is another key as well.
-  const full = await s.check(camera(png, { revision: '1255', binary: 'full' }))
-  assert.equal(full.code, 1, full.out)
-  assert.match(full.out, /no approved baseline for full 1255/)
-
   // A second check of the bump withdraws the first proposal, so only the latest can be approved.
   const again = await s.check(camera(png, { revision: '1256', binary: 'shell' }))
   const withdrawn = await s.as(s.humanToken, ['visual', 'approve', proposalOf(bumped.out)])
@@ -335,4 +342,157 @@ test('the pinned browser fails the gate on a changed fixture page', async (ctx) 
   assert.match(changed.out, /^target fixture-dark changed: /m)
   const diff = idAfter(changed.out, 'diff')
   assert.equal((await s.read(diff)).headers.get('content-type'), 'image/png')
+})
+
+// A PNG's first 33 bytes: the signature and an IHDR chunk declaring `width` x `height`. Nothing follows, so a decoder
+// would fail; the header check must refuse it first, by its declared size alone.
+function header(width: number, height: number, opts: { depth?: number; interlace?: number } = {}): Buffer {
+  const out = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(out, 0)
+  out.writeUInt32BE(13, 8)
+  out.write('IHDR', 12, 'latin1')
+  out.writeUInt32BE(width, 16)
+  out.writeUInt32BE(height, 20)
+  out[24] = opts.depth ?? 8
+  out[25] = 6
+  out[28] = opts.interlace ?? 0
+  return out
+}
+
+test('a picture is refused by its header before it is decoded, and a browser kind must be known', async () => {
+  const s = await setup()
+  const run = await s.startRun()
+  const post = async (png: Buffer, binary = 'shell') => {
+    const res = await fetch(`${url}/api/projects/alpha/visual/checks`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${run.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        target: 'home',
+        spec: { kind: 'route', ref: '/', width: 320, height: 200, theme: 'light', fullPage: false },
+        threshold: 0.1,
+        engine: { revision: '1255', binary },
+        png: png.toString('base64'),
+      }),
+    })
+    return { status: res.status, body: (await res.json()) as { code: string; text: string } }
+  }
+  // A 40000x40000 RGBA image would inflate to 6.4 GB: refused from its 33 bytes.
+  const bomb = await post(header(40_000, 40_000))
+  assert.equal(bomb.status, 400)
+  assert.equal(bomb.body.code, 'DR101')
+  assert.match(bomb.body.text, /is 40000x40000, over 16384 pixels a side/)
+  assert.match((await post(header(16_384, 16_384))).body.text, /over 16777216 pixels/)
+  // pngjs does not bound the inflated size of an interlaced image, and a 16-bit one doubles it.
+  assert.match((await post(header(320, 200, { interlace: 1 }))).body.text, /is interlaced/)
+  assert.match((await post(header(320, 200, { depth: 16 }))).body.text, /is not an 8-bit PNG/)
+  assert.match((await post(Buffer.from('not a png at all, just some text bytes'))).body.text, /is not a PNG/)
+  // Only the kinds the browser provider ships key a baseline.
+  assert.equal((await post(picture(), 'full')).body.code, 'DR101')
+  const stored = await t.admin
+    .selectFrom('artifacts')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .executeTakeFirstOrThrow()
+  assert.equal(Number(stored.n), 0)
+})
+
+test('a project keeps at most 100 open proposals, and a target one', async () => {
+  const s = await setup()
+  const proposed = proposalOf((await s.check(camera(picture()))).out)
+  const row = await t.admin
+    .selectFrom('visual_baselines')
+    .selectAll()
+    .where('id', '=', proposed)
+    .executeTakeFirstOrThrow()
+  // 100 other targets with an open proposal each, as 100 earlier checks would have left them.
+  const { id: _id, created_at: _created, ...copy } = row
+  for (let i = 0; i < 100; i++) {
+    const target = await t.admin
+      .insertInto('visual_targets')
+      .values({ tenant_id: row.tenant_id, project_id: row.project_id, key: `other-${i}`, spec: '{}', threshold: 0.1 })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await t.admin
+      .insertInto('visual_baselines')
+      .values({ ...copy, target_id: target.id })
+      .execute()
+  }
+  const stateOf = async (id: string) =>
+    (await t.admin.selectFrom('visual_baselines').select('state').where('id', '=', id).executeTakeFirstOrThrow()).state
+  // home's own proposal does not count, since a new check of home replaces it; the other 100 do.
+  const full = await s.check(camera(picture({ x: 0, y: 0 })))
+  assert.equal(full.code, 1, full.out)
+  assert.match(full.out, /^DR332 Project alpha already has 100 open visual baseline proposals/m)
+  assert.equal(await stateOf(proposed), 'proposed')
+  // One decided makes room, and the next check of home withdraws home's older proposal.
+  const other = await t.admin
+    .selectFrom('visual_baselines')
+    .select('id')
+    .where('project_id', '=', row.project_id)
+    .where('target_id', '<>', row.target_id)
+    .limit(1)
+    .executeTakeFirstOrThrow()
+  await t.admin.updateTable('visual_baselines').set({ state: 'withdrawn' }).where('id', '=', other.id).execute()
+  const next = await s.check(camera(picture({ x: 0, y: 0 })))
+  assert.equal(next.code, 1, next.out)
+  assert.notEqual(proposalOf(next.out), proposed)
+  assert.equal(await stateOf(proposed), 'withdrawn')
+})
+
+// A solid picture of one colour.
+function solid(width: number, height: number, [r, g, b]: [number, number, number]): Buffer {
+  const png = new PNG({ width, height })
+  for (let i = 0; i < width * height; i++) png.data.set([r, g, b, 255], i * 4)
+  return PNG.sync.write(png)
+}
+
+// A file target's page asks for a file outside the repo every way a page can: an absolute file:// image, frame and
+// object, a ../ path and a root path. The server refuses escapes on its own, and the picture shows only the repo.
+test('a file target sees only its repo: no other file of the machine reaches the picture', async (ctx) => {
+  const parent = await mkdtemp(join(work, 'contain-'))
+  const repo = join(parent, 'repo')
+  const outside = join(parent, 'outside')
+  await mkdir(repo)
+  await mkdir(outside)
+  await writeFile(join(outside, 'secret.png'), solid(64, 64, [255, 0, 0]))
+  await writeFile(join(repo, 'green.png'), solid(64, 64, [0, 200, 0]))
+  const secret = pathToFileURL(join(outside, 'secret.png')).href
+  const box = 'width="64" height="64" style="border:0"'
+  await writeFile(
+    join(repo, 'page.html'),
+    '<!doctype html><body style="margin:0;background:#fff">' +
+      `<img src="green.png" ${box}><img src="${secret}" ${box}><img src="../outside/secret.png" ${box}>` +
+      `<img src="/outside/secret.png" ${box}><iframe src="${secret}" ${box}></iframe>` +
+      `<object data="${secret}" ${box}></object></body>`,
+  )
+
+  const served = await serveRepo(repo)
+  try {
+    assert.equal((await fetch(`${served.base}page.html`)).status, 200)
+    // Encoded separators survive URL normalisation and reach the server, which resolves and refuses them.
+    for (const path of ['..%2Foutside%2Fsecret.png', '..%5Coutside%5Csecret.png', '%2e%2e/outside/secret.png']) {
+      assert.equal((await fetch(`${served.base}${path}`)).status, 404, path)
+    }
+    assert.equal((await fetch(new URL('/outside/secret.png', served.base))).status, 404)
+  } finally {
+    await served.close()
+  }
+
+  const installed = await verifiedBinary().then(
+    () => true,
+    () => false,
+  )
+  if (!installed) return ctx.skip('the pinned browser is not installed')
+  const spec = { kind: 'file', ref: 'page.html', width: 400, height: 80, theme: 'light', fullPage: false } as const
+  const shot = await captureTargets([{ key: 'page', spec }], repo)
+  const png = PNG.sync.read(shot.shots.get('page') ?? assert.fail('no picture'))
+  let green = 0
+  let red = 0
+  for (let i = 0; i < png.data.length; i += 4) {
+    const [r, g, b] = png.data.subarray(i, i + 3)
+    if (g > 150 && r < 60 && b < 60) green++
+    if (r > 200 && g < 60 && b < 60) red++
+  }
+  assert.ok(green >= 64 * 64, `the repo's own image shows (${green} green pixels)`)
+  assert.equal(red, 0)
 })

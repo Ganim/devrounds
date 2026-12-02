@@ -471,8 +471,10 @@ pixels, default 0.1) with the pinned headless shell, and compares each picture w
 baseline. A picture over its threshold, or a target with no approved baseline yet, exits 1 and stores the current
 picture, the baseline and the diff as artifacts of the run. A baseline belongs to one browser revision, binary kind and
 target spec: a browser bump proposes new baselines, it never reuses the old ones. Only a human member approves or
-rejects a proposal (agents get DR453). A context never holds a login, so pages behind sign-in are out of scope, as are
-project E2E suites.
+rejects a proposal (agents get DR453). A proposal's picture expires after 30 days unless approved; a target keeps
+one open proposal and a project at most 100 (DR332). A context never holds a login, so pages behind sign-in are out of
+scope, as are project E2E suites. A file target is served to the browser from the repo over loopback HTTP, and its page
+can load nothing outside the repo.
 
 The check runs inside a run with the `artifact` hub family (its `DEVROUNDS_HUB_TOKEN` ties the pictures to the run).
 Setup, as a human member, with the browser installed (`devrounds-hub browser install`):

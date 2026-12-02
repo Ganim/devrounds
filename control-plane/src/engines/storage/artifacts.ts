@@ -36,7 +36,8 @@ import {
 // cx-prints' lifecycle for images meant for pull request bodies (the criterion's 15 days).
 export const UNLISTED_DAYS = 15
 // Private artifacts outlive the runs' log segments (14 days) by a little, so a run's evidence can still be compared
-// when its follow-up runs; a baseline has no expiry (P4-T06 supersedes it).
+// when its follow-up runs. Every upload expires, a baseline included: only a human approving it as a visual baseline
+// clears its expiry (visual/service.ts), so no run can mint pictures that are kept forever.
 export const PRIVATE_DAYS = 30
 // The kinds an unlisted URL may expose: pictures of a screen and of a change. HAR files and traces carry cookies and
 // tokens; a video can show a typed secret; a baseline is the visual gate's own record.
@@ -137,10 +138,10 @@ export function objectKey(tenantId: string, visibility: ArtifactVisibility, name
   return visibility === 'private' ? `${tenantId}/${random}` : `${random}/${name}`
 }
 
-/** Days until an artifact of `kind` and `visibility` expires, or null when it is kept until removed. */
-export function lifetimeDays(kind: ArtifactKind, visibility: ArtifactVisibility): number | null {
+/** Days until an uploaded artifact of `visibility` expires. */
+export function lifetimeDays(visibility: ArtifactVisibility): number {
   if (visibility === 'unlisted') return UNLISTED_DAYS
-  return kind === 'baseline' ? null : PRIVATE_DAYS
+  return PRIVATE_DAYS
 }
 
 type Who = { runId: string | null; projectId: string | null; taskId: string | null; memberId: string }
@@ -358,7 +359,7 @@ export async function putArtifact(
       visibility === 'unlisted'
         ? (provider.publicUrl as NonNullable<StorageProvider['publicUrl']>)(key, settings.config)
         : null
-    const days = lifetimeDays(kind, visibility)
+    const days = lifetimeDays(visibility)
     try {
       const id = await withTenant(db, caller.tenantId, async (trx) => {
         const row = await trx
@@ -378,7 +379,7 @@ export async function putArtifact(
             visibility,
             url,
             created_by: caller.memberId,
-            expires_at: days === null ? null : sql<Date>`now() + make_interval(days => ${days})`,
+            expires_at: sql<Date>`now() + make_interval(days => ${days})`,
           })
           .returning('id')
           .executeTakeFirstOrThrow()

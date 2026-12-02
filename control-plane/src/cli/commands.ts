@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { type ParseArgsOptionsConfig, parseArgs } from 'node:util'
 import type { TSchema } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
@@ -296,7 +295,7 @@ type Deps = {
   // How `vcs login` waits between polls (setTimeout by default); tests pass one that returns at once.
   sleep?: (ms: number) => Promise<void>
   // How `visual check` takes its pictures (the pinned browser by default); tests pass synthetic ones.
-  capture?: (jobs: CaptureJob[]) => Promise<Capture>
+  capture?: (jobs: CaptureJob[], repo: string) => Promise<Capture>
 }
 // `nextFor` gets the index one past the last body line printed, for a next step that depends on what was shown.
 // `exitCode` is for a command that completes its output but failed part of its work (default 0).
@@ -1512,16 +1511,15 @@ const sessionCommands: Spec[] = [
   },
 ]
 
-// A file target's address: its path under `cwd`, resolved through links and refused when it leaves the worktree (a
-// committed link to a page elsewhere on the machine).
-async function repoFileUrl(cwd: string, ref: string): Promise<string> {
+// A file target must be a file under `cwd`, resolved through links (a committed link to a page elsewhere on the
+// machine is refused). Refused here so the error names the target; the camera's server checks every request again.
+async function checkRepoFile(cwd: string, ref: string): Promise<void> {
   const unreadable = (err: NodeJS.ErrnoException) =>
     fail('DR101', { path: ref, reason: `cannot be read (${err.code ?? err.message})` })
   const root = await realpath(cwd).catch(unreadable)
   const file = await realpath(join(cwd, ref)).catch(unreadable)
   const rel = relative(root, file)
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) fail('DR101', { path: ref, reason: 'is outside the repo' })
-  return pathToFileURL(file).href
 }
 
 const pct = (n: number | null) => (n === null ? '-' : `${n} %`)
@@ -1635,17 +1633,16 @@ const visualCommands: Spec[] = [
           path: HUB_TOKEN_VAR,
           reason: 'is not set; visual check runs inside a run whose job type has `hub: { families: [artifact] }`',
         })
-      const jobs = await Promise.all(
-        targets.map(async (t) => ({
-          key: t.key,
-          spec: t.spec,
-          url: t.spec.kind === 'file' ? await repoFileUrl(cwd, t.spec.ref) : targetUrl(file, t.spec),
-        })),
-      )
+      const jobs: CaptureJob[] = []
+      for (const t of targets) {
+        if (t.spec.kind === 'file') await checkRepoFile(cwd, t.spec.ref)
+        jobs.push({ key: t.key, spec: t.spec, url: t.spec.kind === 'file' ? undefined : targetUrl(file, t.spec) })
+      }
       // Loaded here: the browser driver is the only heavy module of the CLI.
       const capture =
-        deps.capture ?? (async (j) => (await import('../providers/playwright/capture.ts')).captureTargets(j))
-      const shot = await capture(jobs)
+        deps.capture ??
+        (async (j, repo) => (await import('../providers/playwright/capture.ts')).captureTargets(j, repo))
+      const shot = await capture(jobs, cwd)
       const config = await loadCliConfig({ ...deps.env, [ENV.token]: token }, deps.configPath, text(inv, 'project'))
       const api = apiFor(config, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)
       const results: CheckView[] = []

@@ -1,9 +1,10 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { type Kysely, sql } from 'kysely'
 import type { BaselineState, Database, VisualOutcome } from '../db/schema.ts'
+import { BINARY_KINDS } from '../engines/browser/contract.ts'
 import type { HubCaller } from '../engines/hub/tokens.ts'
 import { PRIVATE_DAYS, putArtifact, readRunArtifact } from '../engines/storage/artifacts.ts'
-import { ARTIFACT_TOOL, MAX_ARTIFACT_BYTES } from '../engines/storage/tool.ts'
+import { ARTIFACT_TOOL } from '../engines/storage/tool.ts'
 import { fail } from '../errors/error.ts'
 import { requireHuman } from '../machines/pairing.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
@@ -27,14 +28,21 @@ import { specDigest, type TargetSpec, TargetSpec as TargetSpecSchema } from './f
 //   the bump changed. A revision bump is therefore always a re-approval, never a silent re-baseline.
 //
 // Only a human member approves or rejects a proposal (DR453): an agent run cannot vouch for its own pictures.
+//
+// Every picture is stored with the private lifetime (artifacts.ts lifetimeDays); approval is the only thing that
+// clears its expiry. A target keeps one open proposal (a new one withdraws the older), and a project at most
+// MAX_OPEN_PROPOSALS (DR332), so a run cannot pile up pictures that wait for a human.
 
-// Base64 of the largest artifact: what the route's body limit must allow.
-export const MAX_PNG_BASE64 = Math.ceil(MAX_ARTIFACT_BYTES / 3) * 4
+// A 16-megapixel page screenshot (file.ts MAX_PIXELS) compresses well under this; only noise-like pages come near it.
+export const MAX_PNG_BYTES = 24 * 1024 * 1024
+// Base64 of the largest picture: what the route's body limit must allow.
+export const MAX_PNG_BASE64 = Math.ceil(MAX_PNG_BYTES / 3) * 4
+export const MAX_OPEN_PROPOSALS = 100
 
 const Engine = Type.Object(
   {
     revision: Type.String({ pattern: '^[A-Za-z0-9._-]{1,40}$' }),
-    binary: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,39}$' }),
+    binary: Type.Union(BINARY_KINDS.map((kind) => Type.Literal(kind))),
   },
   { additionalProperties: false },
 )
@@ -178,10 +186,9 @@ export async function checkTarget(
   const refusal = toolRefusal(caller.scope, ARTIFACT_TOOL)
   if (refusal !== null) fail('DR455', { tool: ARTIFACT_TOOL.name, reason: refusal })
   const current = Buffer.from(input.png, 'base64')
-  if (current.length > MAX_ARTIFACT_BYTES)
-    fail('DR101', { path: '/png', reason: `is over ${MAX_ARTIFACT_BYTES} bytes` })
+  if (current.length > MAX_PNG_BYTES) fail('DR101', { path: '/png', reason: `is over ${MAX_PNG_BYTES} bytes` })
   const digest = specDigest(input.spec)
-  const { targetId, approved, previous } = await withTenant(db, tenantId, async (trx) => {
+  const { targetId, approved, previous, otherOpen } = await withTenant(db, tenantId, async (trx) => {
     const project = await findProject(trx, projectKey)
     if (project.id !== projectId) return fail('DR201', { kind: 'project', key: projectKey })
     const target = await trx
@@ -213,7 +220,15 @@ export async function checkTarget(
           .orderBy('decided_at', 'desc')
           .limit(1)
           .executeTakeFirst()
-    return { targetId: target.id, approved, previous }
+    // This target's own proposal is withdrawn by a new one, so it does not count toward the cap.
+    const open = await trx
+      .selectFrom('visual_baselines')
+      .select((eb) => eb.fn.countAll<string>().as('n'))
+      .where('project_id', '=', projectId)
+      .where('target_id', '<>', target.id)
+      .where('state', '=', 'proposed')
+      .executeTakeFirstOrThrow()
+    return { targetId: target.id, approved, previous, otherOpen: Number(open.n) }
   })
   const compared = approved ?? previous
   const baselineBytes = compared ? await readRunArtifact(db, vault, dataDir, caller, compared.artifact_id) : null
@@ -221,7 +236,10 @@ export async function checkTarget(
   const total = diffed.size.width * diffed.size.height
   const ratio = diffed.diffPixels === null ? null : percent((diffed.diffPixels / total) * 100)
   const outcome: VisualOutcome = approved ? ((ratio as number) <= input.threshold ? 'pass' : 'changed') : 'new'
-  // A passing picture is evidence and expires like any screenshot; a proposed one is kept until decided.
+  // Checked before storing anything; concurrent checks of other targets can pass it together, by a few at most.
+  if (outcome !== 'pass' && otherOpen >= MAX_OPEN_PROPOSALS)
+    fail('DR332', { project: projectKey, count: MAX_OPEN_PROPOSALS })
+  // Both kinds expire like any private artifact; approving the proposal clears the expiry (decideBaseline).
   const stored = await putArtifact(db, vault, dataDir, caller, {
     kind: outcome === 'pass' ? 'screenshot' : 'baseline',
     name: `${input.target}.png`,
@@ -236,24 +254,18 @@ export async function checkTarget(
     : null
   const record = () =>
     withTenant(db, tenantId, async (trx) => {
-      // Serializes the checks and decisions of one target: one open proposal per key, one approved baseline per key.
+      // Serializes the checks and decisions of one target: one open proposal per target, one approved baseline per key.
       await trx.selectFrom('visual_targets').select('id').where('id', '=', targetId).forUpdate().executeTakeFirst()
       let id: string | null = null
       if (outcome !== 'pass') {
-        const withdrawn = await trx
+        // Any key's: the latest picture of a target is the one a human should look at, and the cap stays per target.
+        // The withdrawn pictures keep the expiry they were stored with.
+        await trx
           .updateTable('visual_baselines')
           .set({ state: 'withdrawn' })
           .where('target_id', '=', targetId)
-          .where('engine_revision', '=', input.engine.revision)
-          .where('binary_kind', '=', input.engine.binary)
-          .where('spec_digest', '=', digest)
           .where('state', '=', 'proposed')
-          .returning('artifact_id')
           .execute()
-        await expire(
-          trx,
-          withdrawn.map((w) => w.artifact_id),
-        )
         const row = await trx
           .insertInto('visual_baselines')
           .values({
@@ -282,11 +294,7 @@ export async function checkTarget(
         .execute()
       return id
     })
-  const proposal = await record().catch(async (err) => {
-    // A baseline artifact no proposal points at would be kept forever: give it the private lifetime, then fail.
-    await withTenant(db, tenantId, (trx) => expire(trx, [stored.id])).catch(() => undefined)
-    throw err
-  })
+  const proposal = await record()
   return {
     target: input.target,
     spec: input.spec,
@@ -360,13 +368,15 @@ export async function decideBaseline(
         .set({ state: 'approved', ...decided })
         .where('id', '=', id)
         .execute()
+      // The one place a picture stops expiring: a human made it the baseline.
+      await trx.updateTable('artifacts').set({ expires_at: null }).where('id', '=', row.artifact_id).execute()
     } else {
+      // The picture keeps the expiry it was stored with.
       await trx
         .updateTable('visual_baselines')
         .set({ state: 'rejected', ...decided })
         .where('id', '=', id)
         .execute()
-      await expire(trx, [row.artifact_id])
     }
     return baselineView(await baselineRows(trx).where('b.id', '=', id).executeTakeFirstOrThrow())
   })

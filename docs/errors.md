@@ -354,6 +354,14 @@ Visual baseline {id} is {state}; only a proposed baseline can be approved or rej
 
 Read the open proposals with `devrounds visual show`: a newer check of the same target withdraws an older proposal, and a decided baseline stays as it is. Approve the proposal it lists, or run the check again for a new one.
 
+## DR332
+
+Project {project} already has {count} open visual baseline proposals, the most it keeps.
+
+### Fix
+
+Each target keeps one open proposal, and a project at most {count}. A human member approves or rejects them with `devrounds visual approve <baseline>` or `devrounds visual reject <baseline> --reason <text>` (`devrounds visual show` lists them); then run the check again.
+
 ## DR350
 
 Machine {machine} is not connected.
