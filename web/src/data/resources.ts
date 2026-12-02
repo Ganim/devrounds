@@ -35,7 +35,6 @@ import {
   type SessionJson,
   type SignedIn,
   type SpeechTextJson,
-  type TriggerDef,
   type TriggerJson,
 } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
@@ -179,27 +178,17 @@ export function useQueueSettings() {
 }
 
 /**
- * Pause or resume a webhook trigger. POST /triggers replaces the whole definition (`trigger set`), so the listed one
- * goes back with only `enabled` changed; the list shows the new state at once and reverts on failure. Setting a
- * trigger makes the member who sets it the one its flow runs act as (engines/webhooks/triggers.ts), as `trigger set`
- * does.
+ * Pause or resume a webhook trigger (POST /triggers/:trigger/enabled). Only `enabled` changes: the member its flow runs
+ * act as stays who set it last. The list shows the new state at once and reverts on failure.
  */
 export function useTriggerToggle() {
   const key = queryKeyOf('triggers')
   const action = useWrite<TriggerJson, TriggerJson, { triggers: TriggerJson[] }>({
     send: (t) =>
-      write<TriggerJson>(urlOf(endpoints.setTrigger), {
+      write<TriggerJson>(urlOf(endpoints.setTriggerEnabled, { trigger: t.key }), {
         method: 'POST',
         action: t.enabled ? 'trigger.resume' : 'trigger.pause',
-        body: {
-          key: t.key,
-          flow: t.flow,
-          on: t.on,
-          task: t.task,
-          throttle_per_h: t.throttlePerH,
-          debounce_s: t.debounceS,
-          enabled: t.enabled,
-        } satisfies TriggerDef,
+        body: { enabled: t.enabled },
       }),
     optimistic: {
       key,

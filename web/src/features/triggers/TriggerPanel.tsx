@@ -97,7 +97,7 @@ export function TriggerPanel({ triggerKey }: { triggerKey: string }) {
             ]}
           />
           <Text muted small>
-            Its flow runs act as the member who set it last; pausing or resuming here sets it again as you. {CLI_HINT}
+            Its flow runs act as the member who set it last; pausing or resuming here keeps them so. {CLI_HINT}
           </Text>
           <Section title="Recent fires" meta="Newest first; every match of an event, whatever came of it.">
             {d.fires.length === 0 ? (

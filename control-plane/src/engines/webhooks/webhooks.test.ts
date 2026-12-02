@@ -365,6 +365,67 @@ test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting 
   )
 })
 
+// Why: a trigger's flow runs act as the member who set it (updated_by). Pausing from the web must not hand them to
+// whoever clicked, and resuming starts runs, so it stays a human's while pausing is any member's.
+test('pausing and resuming a trigger keeps the member its runs act as; resuming is a human member', async () => {
+  const s = await setup()
+  const app = buildServer({ db: t.db, logger: false, vault })
+  try {
+    const other = await createToken(t.admin, s.tenant.tenantId, 'other-human', 'human')
+    const agent = await createToken(t.admin, s.tenant.tenantId, 'agent', 'agent')
+    const set = (enabled: boolean, token: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/projects/alpha/triggers/red-ci/enabled',
+        headers: { authorization: `Bearer ${token}`, 'x-devrounds-action': 'trigger.set' },
+        payload: { enabled },
+      })
+    const actingMember = () =>
+      s.inTenant((trx) =>
+        trx
+          .selectFrom('triggers')
+          .select(['updated_by', 'enabled'])
+          .where('key', '=', 'red-ci')
+          .executeTakeFirstOrThrow(),
+      )
+
+    const paused = await set(false, agent)
+    assert.equal(paused.statusCode, 200)
+    assert.equal(paused.json().enabled, false)
+    assert.deepEqual(await actingMember(), { updated_by: s.human.actor.id, enabled: false })
+    assert.equal((await set(true, agent)).json().code, 'DR453')
+    assert.equal((await set(true, other)).statusCode, 200)
+    assert.deepEqual(await actingMember(), { updated_by: s.human.actor.id, enabled: true })
+
+    const history = await s.inTenant((trx) =>
+      trx
+        .selectFrom('plan_events as e')
+        .innerJoin('members as m', 'm.id', 'e.actor_id')
+        .select(['e.kind', 'm.name'])
+        .where('e.kind', 'like', 'trigger_%')
+        .orderBy('e.at')
+        .execute(),
+    )
+    assert.deepEqual(history, [
+      { kind: 'trigger_paused', name: 'agent' },
+      { kind: 'trigger_resumed', name: 'other-human' },
+    ])
+    assert.equal(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/projects/alpha/triggers/nope/enabled',
+          headers: { authorization: `Bearer ${other}` },
+          payload: { enabled: false },
+        })
+      ).json().code,
+      'DR201',
+    )
+  } finally {
+    await app.close()
+  }
+})
+
 test('reconciliation makes up a dropped CI result and a dropped close', async () => {
   const s = await setup()
   // Known: #7 and #8 open, no CI result yet, from their opened deliveries.

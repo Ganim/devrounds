@@ -232,6 +232,37 @@ export function listTriggers(ctx: TenantCtx, projectKey: string): Promise<Trigge
   return run(ctx, async (trx) => triggerViews(trx, (await findProject(trx, projectKey)).id))
 }
 
+/**
+ * Pauses or resumes trigger `key` without setting it again: `updated_by`, the member its flow runs act as, stays who
+ * set it last, so pausing a trigger never moves its runs to whoever clicked (P5-T41). Resuming starts flow runs, so it is
+ * a human's like `trigger set` (DR453); pausing only stops them, so any member may. Recorded in the project history.
+ */
+export function setTriggerEnabled(ctx: Ctx, projectKey: string, key: string, enabled: boolean): Promise<TriggerView> {
+  if (enabled && ctx.actor.kind !== 'human') fail('DR453', { action: 'resume a trigger' })
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await trx
+      .updateTable('triggers')
+      .set({ enabled })
+      .where('project_id', '=', project.id)
+      .where('key', '=', key)
+      .returning('id')
+      .executeTakeFirst()
+    if (!row) fail('DR201', { kind: 'trigger', key })
+    await trx
+      .insertInto('plan_events')
+      .values({
+        tenant_id: ctx.tenantId,
+        project_id: project.id,
+        actor_id: ctx.actor.id,
+        kind: enabled ? 'trigger_resumed' : 'trigger_paused',
+        data: JSON.stringify(ctx.via ? { trigger: key, via: ctx.via } : { trigger: key }),
+      })
+      .execute()
+    return (await triggerViews(trx, project.id)).find((view) => view.key === key) as TriggerView
+  })
+}
+
 export type TriggerFireView = {
   id: string
   at: string
