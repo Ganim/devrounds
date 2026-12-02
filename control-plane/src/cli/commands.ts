@@ -2460,14 +2460,17 @@ export const COMMANDS: Spec[] = [
       const job = r.job
         ? `job ${r.job.members} processes, ${mb(r.job.privateBytes)} now, peak ${mb(r.job.peakBytes)}`
         : 'job not reported yet'
+      // The hub reports its pool only while a run uses the browser, so an idle hub has no estimate to show.
+      const estimate =
+        r.reportedAt === null ? 'no browser used since the hub started' : `pool estimate ${mb(r.estimatedBytes)}`
       const body = [
-        fmt`hub run ${r.hub.run}: need ${mb(r.hub.needBytes)}, pool estimate ${mb(r.estimatedBytes)}; ${job}`,
+        fmt`hub run ${r.hub.run}: admitted with ${mb(r.hub.needBytes)}, pool budget ${mb(r.hub.budgetBytes)}; ${estimate}; ${job}`,
         ...r.browsers.flatMap((b) => [
           fmt`browser ${b.kind} of tenant ${b.tenant}, started ${b.startedAt}: ${b.contexts.length} contexts`,
           ...b.contexts.map((c) => fmt`  run ${c.run}: ${c.tabs} tabs`),
         ]),
       ]
-      if (r.browsers.length === 0) body.push(r.reportedAt === null ? 'no pool reported' : 'no browser running')
+      if (r.browsers.length === 0 && r.reportedAt !== null) body.push('no browser running')
       return { failures: [], body, next: fmt`devrounds run show ${r.hub.run}` }
     },
   },

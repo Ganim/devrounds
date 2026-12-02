@@ -660,7 +660,7 @@ test('four runs share one browser, each in its own context, and a run that ends 
   assert.equal((await read()).browsers[0].contexts.length, 4)
 })
 
-test('a new context is admitted only within the need the hub run was admitted with, as its Job measures it', async () => {
+test('a new context is admitted only within the pool budget, as its Job measures it', async () => {
   const s = await setup()
   // One browser and one context fit 300 MiB at the spike's costs (250 MiB); a second context does not (340 MiB).
   await t.admin
@@ -672,7 +672,10 @@ test('a new context is admitted only within the need the hub run was admitted wi
   assert.equal((await s.call('browser_open', { url: SITE })).isError, false)
   const refused = await s.call('browser_open', { url: SITE }, second.token)
   assert.equal(refused.structuredContent.code, 'DR357')
-  assert.match(String((refused.structuredContent.data as { reason: string }).reason), /340 MiB, over the 300 MiB/)
+  assert.match(
+    String((refused.structuredContent.data as { reason: string }).reason),
+    /340 MiB, over the pool's 300 MiB budget/,
+  )
 
   // With room by the estimate, the Job's measured private bytes still decide: the executor reported the hub run's
   // job at 560 MiB, so 90 MiB more is over a 600 MiB need.
@@ -690,6 +693,27 @@ test('a new context is admitted only within the need the hub run was admitted wi
   await s.engine.report()
   assert.equal((await s.call('browser_open', { url: SITE }, second.token)).structuredContent.code, 'DR357')
   assert.deepEqual(s.engine.pool().job, { members: 9, privateBytes: 560 * MIB, peakBytes: 590 * MIB })
+
+  // A need learned from hub runs that never opened a browser does not cap the pool: the job type's need_mb, when
+  // larger, is the budget (560 + 90 MiB fits 768 MiB).
+  await t.admin
+    .updateTable('runs')
+    .set({ memory_need: String(134 * MIB) })
+    .where('id', '=', s.hubRun.runId)
+    .execute()
+  const { job_type_id } = await t.admin
+    .selectFrom('runs')
+    .select('job_type_id')
+    .where('id', '=', s.hubRun.runId)
+    .executeTakeFirstOrThrow()
+  await t.admin
+    .updateTable('job_types')
+    .set({ need_bytes: String(768 * MIB) })
+    .where('id', '=', job_type_id)
+    .execute()
+  await s.engine.report()
+  assert.equal((await s.call('browser_open', { url: SITE }, second.token)).isError, false)
+  assert.equal(s.engine.pool().budgetBytes, 768 * MIB)
 })
 
 test('runs of different tenants never share a browser', async () => {

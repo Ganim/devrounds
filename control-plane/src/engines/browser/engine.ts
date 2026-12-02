@@ -32,7 +32,8 @@ import { DEFAULT_MAX_CHARS, formatSnapshot } from './snapshot.ts'
 // suggest. Browsers are children of the hub, so they run in the hub run's Job Object, which allows no breakaway:
 // stopping the hub kills every browser, and the executor measures the pool whole from the Job (MachineReport.jobs).
 // - Admission by RAM: a new context (and, for a new key, a new browser) is admitted only while the pool's projection
-//   stays within the need the scheduler admitted the hub run with (its learned need, else its job type's need_mb),
+//   stays within its budget: the larger of the need the scheduler admitted the hub run with and its job type's need_mb
+//   (pool.ts poolBudget, since a learned need from hub runs that never opened a browser is far too small),
 //   floored at MIN_BUDGET so a hub whose past runs never opened a browser can still open one and teach its need. The
 //   projection is the larger of the spike's starting costs (HUB_BYTES, BROWSER_BYTES, CONTEXT_BYTES) and the Job's
 //   measured private bytes, plus the cost of what is being added. MAX_CONTEXTS caps it too.
@@ -539,7 +540,9 @@ export class BrowserEngine {
     // the safe side, and the next report corrects it.
     const projected = Math.max(this.#estimate(), answer?.job?.privateBytes ?? 0) + added
     if (projected > budget) {
-      refuse(`it would take about ${mib(projected)} MiB, over the ${mib(budget)} MiB the hub run was admitted with`)
+      refuse(
+        `it would take about ${mib(projected)} MiB, over the pool's ${mib(budget)} MiB budget (the hub run's need, or its job type's need_mb if larger)`,
+      )
     }
   }
 

@@ -408,7 +408,7 @@ The machine's browser pool has no room for run {run}: {reason}.
 
 ### Fix
 
-The pool keeps the hub within the memory need its run was admitted with, and serves at most 4 runs at once. Retry once another run that uses the browser ends; read the pool with `devrounds machine browser <machine>`. If the hub's need is too low for the runs it should serve, raise `need_mb` in the hub job type (`devrounds jobtype set`) and restart the hub's run.
+The pool keeps the hub within its budget (the need its run was admitted with, or the hub job type's need_mb if larger), and serves at most 4 runs at once. Retry once another run that uses the browser ends; read the pool with `devrounds machine browser <machine>`. If the budget is too low for the runs it should serve, raise `need_mb` in the hub job type (`devrounds jobtype set`); the next report uses it.
 
 ## DR401
 
