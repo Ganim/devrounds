@@ -88,11 +88,14 @@ async function runServe(): Promise<number> {
   const pipe = (chunk: Buffer) => serveLog.enqueue(chunk)
   child.stdout?.on('data', pipe)
   child.stderr?.on('data', pipe)
-  await log(`serve started (pid ${child.pid})`)
-  const reason = await new Promise<string>((resolve) => {
+  // Listening before any await: a serve that dies while the log line below is written (under 1 s when Postgres is
+  // still starting after a boot) would otherwise emit 'exit' to no listener and leave this loop waiting forever.
+  const ended = new Promise<string>((resolve) => {
     child.once('error', (err) => resolve(`failed to start: ${err.message}`))
     child.once('exit', (code, signal) => resolve(`exited (code ${code}, signal ${signal})`))
   })
+  await log(`serve started (pid ${child.pid})`)
+  const reason = await ended
   const uptime = Date.now() - started
   await log(`serve ${reason} after ${Math.round(uptime / 1000)} s`)
   return uptime
