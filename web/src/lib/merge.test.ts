@@ -16,21 +16,19 @@ const ready: MergeFacts = {
   behind: false,
 }
 
-test('the merge box blocks what would be refused and only warns about what the host decides', () => {
+test('the merge box blocks anything not approved, green and up to date, and only warns about unknowns', () => {
   assert.deepEqual(mergeReadiness(ready), { blocked: null, warnings: [] })
   assert.equal(mergeReadiness({ ...ready, state: 'merged' }).blocked, 'It is merged.')
   assert.match(mergeReadiness({ ...ready, draft: true }).blocked ?? '', /draft/)
   assert.match(mergeReadiness({ ...ready, mergeable: false }).blocked ?? '', /conflicts with its base/)
   assert.match(mergeReadiness({ ...ready, ci: 'failure' }).blocked ?? '', /CI failed/)
   assert.match(mergeReadiness({ ...ready, review: 'changes_requested' }).blocked ?? '', /Changes were requested/)
-  assert.deepEqual(mergeReadiness({ ...ready, ci: 'pending', review: null, mergeable: null, behind: true }), {
+  assert.match(mergeReadiness({ ...ready, ci: 'pending' }).blocked ?? '', /CI is still running/)
+  assert.match(mergeReadiness({ ...ready, review: null }).blocked ?? '', /Not approved yet/)
+  assert.match(mergeReadiness({ ...ready, behind: true }).blocked ?? '', /behind its base/)
+  assert.deepEqual(mergeReadiness({ ...ready, ci: null, mergeable: null }), {
     blocked: null,
-    warnings: [
-      'CI is still running on its head.',
-      'Not approved yet.',
-      'The host has not worked out whether it merges cleanly.',
-      'It is behind its base.',
-    ],
+    warnings: ['No CI reported on its head.', 'The host has not worked out whether it merges cleanly.'],
   })
 })
 

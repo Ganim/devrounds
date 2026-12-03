@@ -1,8 +1,8 @@
 // What the merge box (P5-T31, parity rows 26 and 30) says about one pull request before a person clicks Merge. The
 // server refuses a merge that is not open, is a draft, conflicts with its base or moved its head (DR334); the code host
-// refuses what its branch rules forbid. The box blocks what it knows the host or the team would refuse anyway, and
-// only warns about what the host decides by its own rules (required checks, reviews, up to date), so a repository
-// without those rules is not stopped by the box.
+// refuses what its branch rules forbid. Guilherme decided on 03/12/2026 that a web merge never gets around an approval
+// flow, so the box also blocks a pull request that is not approved, whose CI is still running, or that is behind its
+// base, even where the repository has no such rule; the server then merges only what the host reports mergeable as is.
 
 /** The pull request facts the box reads (data/contract PullRequestJson has them all). */
 export type MergeFacts = {
@@ -31,14 +31,17 @@ export function mergeReadiness(pr: MergeFacts): MergeReadiness {
               ? 'CI failed on its head.'
               : pr.review === 'changes_requested'
                 ? 'Changes were requested.'
-                : null
+                : pr.ci === 'pending'
+                  ? 'CI is still running on its head: wait for it to finish.'
+                  : pr.review !== 'approved'
+                    ? 'Not approved yet: it needs a review before it can be merged.'
+                    : pr.behind
+                      ? 'It is behind its base: update the branch first.'
+                      : null
   if (blocked !== null) return { blocked, warnings: [] }
   const warnings: string[] = []
-  if (pr.ci === 'pending') warnings.push('CI is still running on its head.')
   if (pr.ci === null) warnings.push('No CI reported on its head.')
-  if (pr.review !== 'approved') warnings.push('Not approved yet.')
   if (pr.mergeable === null) warnings.push('The host has not worked out whether it merges cleanly.')
-  if (pr.behind) warnings.push('It is behind its base.')
   return { blocked, warnings }
 }
 

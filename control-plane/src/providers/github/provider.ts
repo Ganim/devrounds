@@ -3,7 +3,7 @@ import { HUB_CONTRACT, type HubProvider, tool } from '../../engines/hub/contract
 import { statusReason } from '../http-errors.ts'
 import { apiBase, apiHeaders, DEFAULT_API_URL, PRIVATE_KEY_SECRET } from './app.ts'
 import { rest, TOKEN_SECRET } from './rest.ts'
-import { CLIENT_SECRET, USER_REFRESH_SECRET, USER_TOKEN_SECRET } from './user-token.ts'
+import { CLIENT_SECRET, USER_REFRESH_SECRET } from './user-token.ts'
 import { WEBHOOK_SECRET } from './webhooks.ts'
 
 // GitHub's REST API as hub tools: reading pull requests and their checks, and the label swap of a PR round. The
@@ -11,9 +11,9 @@ import { WEBHOOK_SECRET } from './webhooks.ts'
 // gets an installation token for its repository with the App's permissions only (app.ts). Without an App it is vault
 // secret `github-token`, a fine-grained personal token. Both are granted to provider `github` and stay in the control
 // plane (rest.ts). Commenting on a PR is publish-external: other people read it, so a job type needs a human to list it
-// in hub.allow_publish. Merging a pull request is publish-external too, and goes out as the human whose login the
-// tenant holds (user-token.ts), never as the App: the web's merge box (engines/webhooks/merge.ts) lets only that member
-// click it. The same provider id is the webhook source (webhooks.ts), so its webhook secret is listed here.
+// in hub.allow_publish. Merging a pull request is publish-external too, and goes out with the clicking person's own
+// token (MERGE_TOKEN_SECRET), never the App's: the web's merge box (engines/webhooks/merge.ts) lets only that token's
+// owner click it. The same provider id is the webhook source (webhooks.ts), so its webhook secret is listed here.
 
 // owner/name, the characters GitHub allows, so a value can never add a path segment.
 const Repo = Type.String({ pattern: '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$', description: 'owner/name' })
@@ -183,11 +183,28 @@ const listFiles = tool({
   },
 })
 
+// A person's own GitHub token (a PAT or `gh auth token`), stored and granted by that person. Guilherme decided on
+// 03/12/2026 that a web merge must obey the repository's rules exactly as his click on GitHub does (required reviews,
+// checks, up to date): his own token gets no more than he has, while the App's token or a wider App permission could
+// skip a review rule. So the merge never uses the App, and never asks GitHub to bypass anything.
+export const MERGE_TOKEN_SECRET = 'github-merge-token'
+
+// What GitHub's `mergeable_state` means for a person, for every state that would not merge as is. `clean` and
+// `has_hooks` merge; anything else is refused before the PUT, so the box never leans on GitHub's refusal alone.
+const NOT_MERGEABLE: Record<string, string> = {
+  blocked: 'GitHub blocks it: a required review or required check is missing',
+  behind: 'it is behind its base branch: update the branch first',
+  unstable: 'some checks did not pass on its head',
+  dirty: 'it conflicts with its base branch',
+  draft: 'it is a draft',
+  unknown: 'GitHub has not worked out whether it merges yet: try again in a moment',
+}
+
 const merge = tool({
   name: 'github_merge_pull_request',
   risk: 'publish-external',
   description:
-    'Merges a pull request at the given head commit, as the person whose GitHub login the tenant holds. GitHub refuses when the head moved, a required check or review is missing, or there is a conflict.',
+    "Merges a pull request at the given head commit with the clicking person's own GitHub token, only when GitHub reports it mergeable as is (no missing review or check, up to date, no conflict).",
   input: Type.Object(
     {
       repo: Repo,
@@ -200,23 +217,28 @@ const merge = tool({
     { additionalProperties: false },
   ),
   call: async (args, io) => {
-    // The user-to-server token (user-token.ts), not rest()'s installation token: the merge is the human's, like the
-    // pull request /ship opened, where the App's own token would merge it as the bot.
+    const headers = apiHeaders(await io.secret(MERGE_TOKEN_SECRET))
+    const url = `${apiBase(io)}/repos/${args.repo}/pulls/${args.number}`
+    // Read as the same person first: GitHub computes mergeable_state for the token's user, so a review rule that
+    // holds for them shows here as `blocked`.
+    const pull = await io.http({ method: 'GET', url, headers })
+    if (pull.status >= 400) io.failure(`GitHub did not show the pull request (${statusReason(pull.status, pull.body)})`)
+    const facts = (pull.body ?? {}) as Json
+    const head = (facts.head as Json | undefined)?.sha
+    if (head !== args.sha) io.failure('its head moved since you looked: a new commit was pushed')
+    const state = typeof facts.mergeable_state === 'string' ? facts.mergeable_state : 'unknown'
+    if (state !== 'clean' && state !== 'has_hooks') {
+      io.failure(`not merged: ${NOT_MERGEABLE[state] ?? `GitHub reports it as ${state}`}`)
+    }
+    // A plain merge request: no admin or bypass flag exists on this call, and none is ever added.
     const answer = await io.http({
       method: 'PUT',
-      url: `${apiBase(io)}/repos/${args.repo}/pulls/${args.number}/merge`,
-      headers: apiHeaders(await io.secret(USER_TOKEN_SECRET)),
+      url: `${url}/merge`,
+      headers,
       body: { sha: args.sha, merge_method: args.method },
     })
-    // GitHub's word for a user-to-server token whose App lacks the permission (merging needs `contents: write`, which
-    // APP_PERMISSIONS does not hold yet, app.ts): said plainly, as it is a decision to take, not a token to fix.
-    if (answer.status === 403 && /not accessible by integration/i.test(statusReason(answer.status, answer.body))) {
-      io.failure(
-        'GitHub refused (HTTP 403): merging needs the DevRounds GitHub App to hold the contents: write permission, ' +
-          'which is waiting on a decision',
-      )
-    }
-    if (answer.status >= 400) io.failure(statusReason(answer.status, answer.body))
+    // Branch protection (405), a moved head (409) or a bad method (422): GitHub's own words, no retry.
+    if (answer.status >= 400) io.failure(`GitHub refused the merge (${statusReason(answer.status, answer.body)})`)
     const body = (answer.body ?? {}) as Json
     return { merged: body.merged === true, sha: typeof body.sha === 'string' ? body.sha : null }
   },
@@ -239,9 +261,10 @@ export const github: HubProvider = {
       // `vcs login` has neither, and is not short of them.
       { name: USER_REFRESH_SECRET, optional: true },
       { name: CLIENT_SECRET, optional: true },
-      // The login's token itself, read only by the merge tool: a human grants it to the provider
-      // (`devrounds secret grant github-user --provider github`) for the web to merge as them.
-      { name: USER_TOKEN_SECRET, optional: true },
+      // A person's own token, read only by the merge tool and only for its owner: that person stores and grants it
+      // (`devrounds secret set github-merge-token --from-stdin`, `devrounds secret grant github-merge-token
+      // --provider github`) for the web to merge as them.
+      { name: MERGE_TOKEN_SECRET, optional: true },
     ],
     tools: TOOLS.map(({ name, risk }) => ({ name, risk })),
   },
@@ -259,4 +282,5 @@ export const github: HubProvider = {
   ),
   defaults: { url: DEFAULT_API_URL },
   tools: TOOLS,
+  mergeToken: MERGE_TOKEN_SECRET,
 }

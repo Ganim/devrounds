@@ -33,6 +33,8 @@ const FILES: Record<number, string[]> = {
   8: ['src/shared.ts', 'README.md'],
   9: ['docs/x.md'],
 }
+// What GitHub reports for the person's token; clean when not listed. #14 waits on a required review.
+const MERGEABLE_STATE: Record<number, string> = { 14: 'blocked' }
 
 before(async () => {
   t = await testDb()
@@ -44,12 +46,16 @@ before(async () => {
     req.on('end', () => {
       seen.push({ method: req.method ?? '', url: req.url ?? '', authorization: req.headers.authorization ?? '', body })
       const files = /\/pulls\/(\d+)\/files/.exec(req.url ?? '')
-      // #13: what GitHub answers while the App holds only `contents: read`.
-      const noPermission = req.url?.includes('/pulls/13/merge') === true
-      res.writeHead(noPermission ? 403 : 200, { 'content-type': 'application/json' })
-      if (noPermission) res.end(JSON.stringify({ message: 'Resource not accessible by integration' }))
+      const pull = /\/pulls\/(\d+)$/.exec(req.url ?? '')
+      // #13: GitHub reports it clean but its branch rule still refuses the PUT (405).
+      const ruled = req.url?.includes('/pulls/13/merge') === true
+      res.writeHead(ruled ? 405 : 200, { 'content-type': 'application/json' })
+      if (ruled) res.end(JSON.stringify({ message: 'At least 1 approving review is required.' }))
       else if (req.method === 'PUT') res.end(JSON.stringify({ merged: true, sha: MERGED, message: 'merged' }))
-      else
+      else if (pull) {
+        const state = MERGEABLE_STATE[Number(pull[1])] ?? 'clean'
+        res.end(JSON.stringify({ number: Number(pull[1]), head: { sha: HEAD }, mergeable_state: state }))
+      } else
         res.end(JSON.stringify((FILES[Number(files?.[1])] ?? []).map((filename) => ({ filename, status: 'modified' }))))
     })
   })
@@ -71,9 +77,12 @@ async function setup() {
   await setProvider(human, 'vcs', 'github', { config: { url: hostUrl } })
   await setSecret(human, vault, { name: 'github-token', scope: tenantWide, value: 'app-installation-token' })
   await grantSecret(human, 'github-token', tenantWide, { provider: 'github' })
-  // The human's own login (as `vcs login` stores it), granted to the provider so the merge tool may read it.
-  await setSecret(human, vault, { name: 'github-user', scope: tenantWide, value: 'user-login-token' })
+  // The App's user login stays for everything else; the merge must never use it.
+  await setSecret(human, vault, { name: 'github-user', scope: tenantWide, value: 'app-user-token' })
   await grantSecret(human, 'github-user', tenantWide, { provider: 'github' })
+  // The human's own GitHub token, granted to the provider so the merge tool may read it.
+  await setSecret(human, vault, { name: 'github-merge-token', scope: tenantWide, value: 'personal-token' })
+  await grantSecret(human, 'github-merge-token', tenantWide, { provider: 'github' })
   const pull = async (number: number, values: { head_sha?: string; draft?: boolean; mergeable?: boolean } = {}) =>
     withTenant(t.db, tenant.tenantId, async (trx) => {
       const project = await trx.selectFrom('projects').select('id').where('key', '=', 'alpha').executeTakeFirstOrThrow()
@@ -122,8 +131,11 @@ test('the login owner merges at the head they saw, with their own token, audited
 
   assert.deepEqual(await merge(s.human), { pullRequest: id, number: 7, merged: true, sha: MERGED })
   assert.deepEqual(
-    seen.map((r) => [r.method, r.url, r.authorization, JSON.parse(r.body)]),
-    [['PUT', '/repos/acme/app/pulls/7/merge', 'Bearer user-login-token', { sha: HEAD, merge_method: 'squash' }]],
+    seen.map((r) => [r.method, r.url, r.authorization, r.body === '' ? null : JSON.parse(r.body)]),
+    [
+      ['GET', '/repos/acme/app/pulls/7', 'Bearer personal-token', null],
+      ['PUT', '/repos/acme/app/pulls/7/merge', 'Bearer personal-token', { sha: HEAD, merge_method: 'squash' }],
+    ],
   )
   const audit = await t.admin
     .selectFrom('hub_calls')
@@ -151,30 +163,31 @@ test('the login owner merges at the head they saw, with their own token, audited
   }
 })
 
-test("the owner check reads the login the tool would use: the project's first, and no login refuses", async () => {
+test("the owner check reads the token the tool would use: the project's first, and no token refuses", async () => {
   const s = await setup()
   const id = await s.pull(7)
   const merge = (ctx: Ctx) => mergePullRequest(t.db, vault, ctx, 'alpha', id, { method: 'merge', sha: HEAD })
-  // The tenant-wide login is the human's, but the project's own (which the tool reads first) is the other member's.
+  // The tenant-wide token is the human's, but the project's own (which the tool reads first) is the other member's.
   await setSecret(s.other, vault, {
-    name: 'github-user',
+    name: 'github-merge-token',
     scope: { project: 'alpha', environment: 'default' },
-    value: 'other-login-token',
+    value: 'other-personal-token',
   })
   seen.length = 0
   assert.equal(await codeOf(merge(s.human)), 'DR459')
 
+  // With no merge token at all, the App's user login is never used in its place.
   await t.admin
     .updateTable('secrets')
     .set({ deleted_at: new Date() })
     .where('tenant_id', '=', s.tenant.tenantId)
-    .where('name', '=', 'github-user')
+    .where('name', '=', 'github-merge-token')
     .execute()
   assert.equal(await codeOf(merge(s.human)), 'DR459')
   assert.equal(seen.length, 0)
 })
 
-test('a login stored by someone else after the merge was checked still refuses: the check is in the token read', async () => {
+test('a token stored by someone else after the merge was checked still refuses: the check is in the token read', async () => {
   const s = await setup()
   // The merge's caller is built (every check before the call passed), then another member logs in before the read.
   const caller = memberActionCaller(s.human, 'github_merge_pull_request', {
@@ -186,25 +199,41 @@ test('a login stored by someone else after the merge was checked still refuses: 
         .executeTakeFirstOrThrow()
     ).id,
     taskId: null,
-    actsAs: 'github-user',
+    actsAs: 'github-merge-token',
   })
-  await setSecret(s.other, vault, { name: 'github-user', scope: tenantWide, value: 'other-login-token' })
+  await setSecret(s.other, vault, { name: 'github-merge-token', scope: tenantWide, value: 'other-personal-token' })
   seen.length = 0
   const args = { repo: 'acme/app', number: 7, sha: HEAD, method: 'merge' }
   assert.equal(await codeOf(callTool(t.db, vault, caller, 'github_merge_pull_request', args)), 'DR459')
   assert.equal(seen.length, 0)
 })
 
-test('a merge GitHub refuses for the App permission says so plainly', async () => {
+test('a pull request GitHub blocks is never sent to merge, and a branch rule refusal comes back in its own words', async () => {
   const s = await setup()
-  const id = await s.pull(13)
-  try {
-    await mergePullRequest(t.db, vault, s.human, 'alpha', id, { method: 'merge', sha: HEAD })
-    assert.fail('merged')
-  } catch (err) {
-    assert.ok(err instanceof DevRoundsError && err.code === 'DR506')
-    assert.match(err.message, /needs the DevRounds GitHub App to hold the contents: write permission/)
+  const refusal = async (number: number) => {
+    const id = await s.pull(number)
+    try {
+      await mergePullRequest(t.db, vault, s.human, 'alpha', id, { method: 'merge', sha: HEAD })
+    } catch (err) {
+      if (err instanceof DevRoundsError && err.code === 'DR506') return err.message
+      throw err
+    }
+    return assert.fail('merged')
   }
+  seen.length = 0
+  // Waiting on a required review: GitHub says blocked to this person, so no PUT goes out.
+  assert.match(await refusal(14), /a required review or required check is missing/)
+  assert.deepEqual(
+    seen.map((r) => r.method),
+    ['GET'],
+  )
+  // Reported clean, refused by a branch rule at the PUT: GitHub's reason, one attempt only.
+  seen.length = 0
+  assert.match(await refusal(13), /GitHub refused the merge \(HTTP 405: At least 1 approving review is required\.\)/)
+  assert.deepEqual(
+    seen.map((r) => r.method),
+    ['GET', 'PUT'],
+  )
 })
 
 test('the conflict map names pull requests that change the same file and orders the merges; files are read once per head', async () => {

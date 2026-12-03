@@ -91,6 +91,9 @@ export type HubProvider = {
   // What a tenant's settings still lack before any tool can run (DR315), e.g. a required account name.
   notReady?(config: Record<string, unknown>): string | null
   tools: HubTool[]
+  // The vault secret its `<id>_merge_pull_request` tool merges with: a person's own code host token, read only for
+  // the member who stored it (engines/webhooks/merge.ts). Absent, the provider cannot merge from the web.
+  mergeToken?: string
 }
 
 /** True when `risk` is at most `max`; publish-external is never below a max (it needs allow_publish). */

@@ -5,15 +5,17 @@ import { type Ctx, findProject, run, type Trx } from '../../planning/resolve.ts'
 import { isUuid } from '../../runs/view.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { callTool, memberActionCaller, memberReadCaller } from '../hub/calls.ts'
-import { findHubTool, findUserLoginSource } from '../registry.ts'
+import { findHubTool } from '../registry.ts'
 
 // A pull request's merge box and the conflicts between open pull requests (P5-T31, parity rows 26 and 30; cx-env
 // pr-merge-box and pr-conflicts.ts).
 //
 // Merge: a person's second click in the merge box merges through the code host provider's `<provider>_merge_pull_request`
-// hub tool (publish-external), as the person whose code host login the tenant holds (credentials/service.ts), so the
-// host shows the human as the merger. Guilherme decided on 01/12/2026 that the web may merge. Human only (DR453), and
-// only the member that login belongs to (DR459): the token acts as that person, so nobody else may click for them.
+// hub tool (publish-external), with that person's own code host token (the provider's `mergeToken` secret), so the
+// host applies the same rules as their click there. Guilherme decided on 01/12/2026 that the web may merge, and on
+// 03/12/2026 that it must never get around a repository's approval rules: no App token, no bypass, and the tool
+// refuses whatever the host does not report as mergeable as is. Human only (DR453), and only the member that token
+// belongs to (DR459): the token acts as that person, so nobody else may click for them.
 // The head the person saw is part of the request: a pushed commit since is refused here (DR334) and again by the host.
 // The row's state is left to the host's `pull_request.closed` delivery, which also moves the task's checkout and
 // fires pr-round's cleanup; writing `merged` here first would hide that transition from the intake.
@@ -42,10 +44,10 @@ async function openPullRequest(trx: Trx, projectKey: string, id: string) {
 }
 
 /**
- * Merges pull request `id` of the project at head `sha` with `method`. DR453 for a non-human, DR459 when the code host
- * login the tool reads (the project's, else the tenant-wide one) is missing or another member's, DR334 when it is not
- * open, is a draft, conflicts with its base or its head is not `sha`; the hub's codes (DR315, DR403 for the login's
- * grant, DR506 with the host's refusal) past that.
+ * Merges pull request `id` of the project at head `sha` with `method`. DR453 for a non-human, DR459 when the personal
+ * token the tool reads (the project's, else the tenant-wide one) is missing or another member's, DR334 when it is not
+ * open, is a draft, conflicts with its base or its head is not `sha`; the hub's codes (DR315, DR403 for the token's
+ * grant, DR506 when the host reports it not mergeable as is, or refuses it) past that.
  */
 export async function mergePullRequest(
   db: Kysely<Database>,
@@ -66,9 +68,9 @@ export async function mergePullRequest(
     if (pr.head_sha !== input.sha) refuse('its head moved since you looked: a new commit was pushed')
     const tool = `${pr.provider}_merge_pull_request`
     if (!findHubTool(tool)) refuse(`provider ${pr.provider} cannot merge`)
-    const login = findUserLoginSource(pr.provider)
-    if (!login) refuse(`provider ${pr.provider} has no user login to merge as`)
-    return { project, pr, tool, login: (login as { token: string }).token }
+    const login = findHubTool(tool)?.provider.mergeToken
+    if (!login) refuse(`provider ${pr.provider} has no personal token to merge with`)
+    return { project, pr, tool, login: login as string }
   })
   // The owner check (DR459, a missing login included) happens in the tool's own read of the login, on the row whose
   // value goes out, so a `vcs login` by someone else between here and the call cannot make the merge act as them.
