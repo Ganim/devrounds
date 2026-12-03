@@ -1,0 +1,6 @@
+/* cx-env's search field sets no font family, so the panel draws it in the browser's default (Arial); DevRounds' base
+   reset (ui/base.css) makes inputs inherit Geist. This puts the panel's face back on this one field. */
+html[data-ui="v2"] .v2-title .int-search input {
+  font-family: Arial, sans-serif;
+  line-height: normal;
+}

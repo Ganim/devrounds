@@ -3,6 +3,7 @@ import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
 import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
+import { V2Integrations, V2IntegrationsTitle } from '../features/integrations/V2Integrations.tsx'
 import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
@@ -166,6 +167,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
                 box={shown.params.box ?? ''}
                 thread={shown.params.thread ?? ''}
               />
+            ) : shown.screen === 'integrations' ? (
+              <V2Integrations />
             ) : shown.screen === 'tarefas' ? (
               <V2Tarefas panelId={shown.params.id ?? null} />
             ) : (
@@ -329,6 +332,7 @@ function V2Title({ route }: { route: Route }) {
   }
   if (route.screen === 'tarefas') return <V2TarefasTitle />
   if (route.screen === 'slack') return <V2SlackTitle />
+  if (route.screen === 'integrations') return <V2IntegrationsTitle />
   if (route.screen === 'google') return <V2GoogleTitle tab={route.params.tab === 'agenda' ? 'agenda' : 'mail'} />
   if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>
   const name = route.name ?? 'sessions'

@@ -799,9 +799,133 @@ const ARCHITECT = (() => {
 const V1_HASHES = ['architect', 'architect/new']
 const isV1 = V1_HASHES.includes(values.hash)
 
+// Integrações (#integrations, P5-T52): five cards both sides can draw, in the panel's order. The browser and Linear
+// connected with their tools, Sentry missing its token, Slack and Google in use by the panel with no agent tools.
+const SINCE = new Date(2026, 10, 30, 10, 0).toISOString()
+const KEPT = 'Chave no cofre desde 30/11'
+const tool = (name: string, risk: string) => ({ name, risk, description: name })
+const INTEGRATIONS = [
+  {
+    cx: 'browser',
+    dr: 'playwright',
+    engine: 'browser',
+    state: 'connected',
+    detail: 'Chromium na máquina do executor',
+    secrets: [] as string[],
+    missing: [] as string[],
+    tools: [
+      tool('browser_open', 'read'),
+      tool('browser_snapshot', 'read'),
+      tool('browser_act', 'write-internal'),
+      tool('browser_screenshot', 'write-internal'),
+    ],
+  },
+  {
+    cx: 'linear',
+    dr: 'linear',
+    engine: 'issue-tracking',
+    state: 'connected',
+    detail: KEPT,
+    secrets: ['linear-api-key'],
+    missing: [] as string[],
+    tools: [
+      tool('linear_get_issue', 'read'),
+      tool('linear_list_issues', 'read'),
+      tool('linear_list_issue_statuses', 'read'),
+      tool('linear_save_issue', 'write-internal'),
+      tool('linear_save_comment', 'write-internal'),
+    ],
+  },
+  {
+    cx: 'sentry',
+    dr: 'sentry',
+    engine: 'monitoring',
+    state: 'disconnected',
+    detail: 'Falta no cofre: sentry-token',
+    secrets: ['sentry-token'],
+    missing: ['sentry-token'],
+    tools: [tool('sentry_search_issues', 'read'), tool('sentry_get_issue', 'read')],
+  },
+  {
+    cx: 'slack',
+    dr: 'slack',
+    engine: 'messaging',
+    state: 'connected',
+    detail: KEPT,
+    secrets: ['slack-token'],
+    missing: [] as string[],
+    tools: [] as ReturnType<typeof tool>[],
+  },
+  {
+    cx: 'gmail',
+    dr: 'google',
+    engine: 'mail-calendar',
+    state: 'connected',
+    detail: `${MAIL_EMAIL} · Gmail e Agenda`,
+    secrets: ['google-client-secret', 'google-refresh'],
+    missing: [] as string[],
+    tools: [] as ReturnType<typeof tool>[],
+  },
+]
+const cxIntegrations = {
+  hubUp: true,
+  hubError: null,
+  integrations: INTEGRATIONS.map((i) => ({
+    id: i.cx,
+    label: i.cx,
+    state: i.state,
+    detail: i.detail,
+    canConnect: i.cx !== 'browser',
+    tools: i.tools.map((t) => ({ name: t.name, risk: t.risk })),
+    extra: {},
+  })),
+}
+const drProviders = {
+  providers: INTEGRATIONS.map((i) => ({
+    engine: i.engine,
+    provider: i.dr,
+    version: '1.0.0',
+    where: i.dr === 'playwright' ? 'machine' : 'control-plane',
+    capabilities: [],
+    enabled: true,
+    config: {},
+    configFields: [],
+    defaults: {},
+    secrets: i.secrets,
+    missingSecrets: i.missing,
+    notReady: null,
+    tools: i.tools,
+    lastCall: null,
+    calls24h: 0,
+    errors24h: 0,
+  })),
+}
+const drSecrets = INTEGRATIONS.flatMap((i) =>
+  i.secrets
+    .filter((name) => !i.missing.includes(name))
+    .map((name) => ({
+      name,
+      project: null,
+      environment: 'default',
+      kind: 'value',
+      version: 1,
+      createdBy: 'fixture',
+      createdAt: SINCE,
+      rotatedBy: null,
+      rotatedAt: null,
+      expiresAt: null,
+      managedBy: null,
+      lastUsedAt: null,
+      unused: false,
+      grants: [{ kind: 'provider', subject: i.dr, createdBy: 'fixture', createdAt: SINCE }],
+    })),
+)
+
 const devroundsApi: Record<string, unknown> = {
   [`/api/projects/${FIXTURE.key}/architect`]: ARCHITECT.dr,
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
+  '/api/providers': drProviders,
+  '/api/secrets': drSecrets,
   '/api/projects': { projects: [{ key: FIXTURE.key, name: FIXTURE.project, online: 3, waiting: 2, running: 0 }] },
   '/api/system': {
     queued: 0,
@@ -999,6 +1123,7 @@ async function cxEnvServer(): Promise<Server> {
       res.end(v1Page)
     } else if (path === '/api/board') json(res, 200, ARCHITECT.cx)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
+    else if (path === '/api/integrations') json(res, 200, cxIntegrations)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
@@ -1075,6 +1200,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (values.hash.startsWith('google/mail')) await page.waitForSelector('.gg-mrow')
   if (/^google\/mail\/[^/]+\/./.test(values.hash)) await page.waitForSelector('.gg-msg')
   if (values.hash.startsWith('google/agenda')) await page.waitForSelector('.gg-ev')
+  if (values.hash === 'integrations') await page.waitForSelector('.intcard')
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   // V2_DUMP=1 keeps each side's DOM next to the shots, to read where two pictures part.
@@ -1099,6 +1225,17 @@ async function shoot(page: Page, url: string): Promise<PNG> {
       }
     })
     writeFileSync(join(OUT, `${new URL(url).port}.json`), JSON.stringify(boxes))
+    // V2_PROBE=<selector>: each match's box and the computed styles that move text, to find a 1 px shift.
+    if (process.env.V2_PROBE) {
+      const probe = await page.evaluate((sel) => {
+        return [...document.querySelectorAll(sel)].map((e) => {
+          const r = e.getBoundingClientRect()
+          const cs = getComputedStyle(e)
+          return [r.left, r.top, r.width, r.height, cs.font, cs.letterSpacing, cs.padding, cs.border].join(' | ')
+        })
+      }, process.env.V2_PROBE)
+      console.log(new URL(url).port, probe.join(String.fromCharCode(10)))
+    }
   }
   return PNG.sync.read(await page.screenshot({ animations: 'disabled', caret: 'hide' }))
 }
