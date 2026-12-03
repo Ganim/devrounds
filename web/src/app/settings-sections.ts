@@ -125,7 +125,7 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
   },
   {
     id: 'orcamentos',
-    label: 'Orçamentos dos agentes',
+    label: 'Orçamentos',
     group: 'Automação',
     icon: 'metrics',
     description: 'Quanto cada agente pode gastar e o que está parado esperando liberação.',
