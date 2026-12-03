@@ -80,9 +80,14 @@ export function SessionPanel({ sessionId }: { sessionId: string }) {
       {s ? (
         <SessionView session={s} jobType={jobType} />
       ) : (
-        <EmptyState title="Session not found." icon="square-terminal">
-          It is not a session of this project.
-        </EmptyState>
+        <EmptyState
+          kind="error"
+          size="section"
+          art="terminal"
+          title="Terminal não encontrado"
+          text="Ele foi fechado ou é de outro projeto."
+          action={{ label: 'Ver terminais', href: '#terminals' }}
+        />
       )}
     </Loading>
   )

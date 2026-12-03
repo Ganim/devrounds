@@ -46,7 +46,6 @@ import { RunPage } from '../features/runs/RunPage.tsx'
 import { RunsPage } from '../features/runs/RunsPage.tsx'
 import { SchedulesPage } from '../features/schedules/SchedulesPage.tsx'
 import { SessionPanel } from '../features/sessions/SessionPanel.tsx'
-import { SessionsPage } from '../features/sessions/SessionsPage.tsx'
 import { SystemPage } from '../features/system/SystemPage.tsx'
 import { TerminalPanel } from '../features/terminal/TerminalPanel.tsx'
 import { TriggerPanel } from '../features/triggers/TriggerPanel.tsx'
@@ -96,13 +95,9 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   jobs: () => <JobsPage />,
   runs: ({ query }) => <RunsPage filters={query} />,
   run: ({ params }) => <RunPage runId={params.id} />,
-  sessions: ({ query }) => (
-    <SessionsPage
-      selected={selectedId('session') ?? selectedId('terminal')}
-      askTask={query.get('ask') ?? undefined}
-      intent={query.get('new') ?? undefined}
-    />
-  ),
+  // Never drawn: V2Shell redirects the sessions list to the Terminais screen (app/routes.ts v2Redirect), which it
+  // renders itself (features/sessions/V2Terminals.tsx).
+  sessions: () => null,
   session: ({ params }) => <SessionPanel sessionId={params.id} />,
   terminal: ({ params }) => (
     <TerminalPanel
