@@ -184,6 +184,8 @@ html[data-ui="v2"] .cfg-modal .cfgm-back svg {
     display: block;
     width: 15px;
     height: 15px;
+    /* The V2 chevron points down; a row that opens its section points right. */
+    transform: rotate(-90deg);
   }
   html[data-ui="v2"] .cfg-modal .cfgm-scroll {
     padding: 14px 16px 28px;
