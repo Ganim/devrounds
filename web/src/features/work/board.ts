@@ -1,4 +1,5 @@
 import type { ConflictMapJson, FlowBoardRunJson, PullRequestJson, TaskView } from '../../data/contract.ts'
+import { BOARD_COLORS } from '../../ui/v2/board-colors.ts'
 import { ago, plural } from '../../ui/v2/format.ts'
 
 // cx-env V2's Tarefas board (page-v2.html @7d69dd2 `KB_DEFAULT_COLUMNS`, `kbColumnOf`, `kbItems`, `prHeadState`,
@@ -26,31 +27,49 @@ export const CLOSED_PREF = 'board.closed'
 export type ClosedTasks = Record<string, number>
 
 export const DEFAULT_COLUMNS: BoardColumn[] = [
-  { id: 'queue', label: 'Na fila', color: '#8A8FA3', placement: 'menu', source: { kind: 'queue' } },
+  { id: 'queue', label: 'Na fila', color: BOARD_COLORS.queue, placement: 'menu', source: { kind: 'queue' } },
   {
     id: 'work',
     label: 'Execução',
-    color: '#22C58B',
+    color: BOARD_COLORS.work,
     placement: 'column',
     source: { kind: 'process', processes: ['work', '*'] },
   },
-  { id: 'ship', label: 'Revisão', color: '#8B6CF0', placement: 'column', source: { kind: 'process', processes: ['ship'] } },
+  {
+    id: 'ship',
+    label: 'Revisão',
+    color: BOARD_COLORS.ship,
+    placement: 'column',
+    source: { kind: 'process', processes: ['ship'] },
+  },
   {
     id: 'fix',
     label: 'Correção',
-    color: '#F0A030',
+    color: BOARD_COLORS.round,
     placement: 'column',
     source: { kind: 'process', processes: ['check-prs', 'pr-round'] },
   },
-  { id: 'pr-open', label: 'PR aberta', color: '#4F7BFF', placement: 'column', source: { kind: 'pr', stage: 'open' } },
+  {
+    id: 'pr-open',
+    label: 'PR aberta',
+    color: BOARD_COLORS.open,
+    placement: 'column',
+    source: { kind: 'pr', stage: 'open' },
+  },
   {
     id: 'approval',
     label: 'Aguardando aprovação',
-    color: '#14B8A6',
+    color: BOARD_COLORS.approval,
     placement: 'column',
     source: { kind: 'pr', stage: 'approval' },
   },
-  { id: 'approved', label: 'Aprovadas', color: '#6366F1', placement: 'menu', source: { kind: 'pr', stage: 'approved' } },
+  {
+    id: 'approved',
+    label: 'Aprovadas',
+    color: BOARD_COLORS.approved,
+    placement: 'menu',
+    source: { kind: 'pr', stage: 'approved' },
+  },
 ]
 
 export const PR_STAGES: [stage: 'open' | 'approval' | 'approved', label: string][] = [
@@ -274,11 +293,7 @@ export function boardItems(input: {
       continue
     }
     const waiting =
-      needed > 0 &&
-      pr.review !== 'changes_requested' &&
-      pr.ci === 'success' &&
-      !pr.draft &&
-      pr.mergeable !== false
+      needed > 0 && pr.review !== 'changes_requested' && pr.ci === 'success' && !pr.draft && pr.mergeable !== false
     out.push({ ...base, stage: waiting ? 'approval' : 'open', at: endedAt, head, needed })
   }
   out.sort((a, b) => b.at - a.at)

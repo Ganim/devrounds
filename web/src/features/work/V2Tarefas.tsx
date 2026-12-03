@@ -14,6 +14,7 @@ import {
 } from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
 import { useToast } from '../../ui/index.ts'
+import { BOARD_COLORS } from '../../ui/v2/board-colors.ts'
 import { V2Dialog } from '../../ui/v2/Dialog.tsx'
 import { ago, dur, plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
@@ -43,8 +44,8 @@ import {
   needsFix,
   PR_STAGES,
   PROCESS_HINTS,
-  prStateOf,
   ciOf as prCi,
+  prStateOf,
   splitTitle,
   stopText,
   visibleItems,
@@ -201,7 +202,12 @@ type CardActions = {
 }
 
 /** One card (cx-env kbCard): a click opens its modal; while a selection goes, the whole card toggles. */
-function Card({ it, conflicts, selecting, ...on }: { it: BoardItem; conflicts: Conflicts | null; selecting: boolean } & CardActions) {
+function Card({
+  it,
+  conflicts,
+  selecting,
+  ...on
+}: { it: BoardItem; conflicts: Conflicts | null; selecting: boolean } & CardActions) {
   const { run, pr } = it
   const split = splitTitle(it.task?.title ?? pr?.title ?? '')
   const title = split.title || `${run.flow} #${run.runId ?? it.id}`
@@ -411,7 +417,8 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
   useEffect(() => {
     if (!selecting) return
     const clear = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && location.hash === '#tarefas' && !document.querySelector('dialog[open]')) setSel(new Set())
+      if (e.key === 'Escape' && location.hash === '#tarefas' && !document.querySelector('dialog[open]'))
+        setSel(new Set())
     }
     addEventListener('keydown', clear)
     return () => removeEventListener('keydown', clear)
@@ -577,7 +584,7 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
           <button
             type="button"
             className="kb-menu kb-need"
-            style={{ ['--kc' as string]: '#E5484D' }}
+            style={{ ['--kc' as string]: BOARD_COLORS.alert }}
             title="Selecionar as tasks com PR que precisa de ação, para solicitar a correção em lote"
             onClick={() =>
               toggle(
@@ -593,7 +600,7 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
         {columns
           .filter((c) => c.placement === 'menu')
           .map((c) => menuBtn(c.id, c.label, c.color, c.source.kind, items.filter((x) => x.col === c.id).length))}
-        {unplaced > 0 ? menuBtn(NO_COLUMN, 'Sem coluna', '#E5484D', 'none', unplaced) : null}
+        {unplaced > 0 ? menuBtn(NO_COLUMN, 'Sem coluna', BOARD_COLORS.alert, 'none', unplaced) : null}
         <button
           type="button"
           className="btn sm kb-custom"
@@ -643,11 +650,14 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
         <div className="kb-bulk" role="toolbar" aria-label="Ações em lote">
           <span className="kb-bulk-n">{plural(picked.size, 'selecionada', 'selecionadas')}</span>
           {bulkBtn('Parar', t.stop, () => setStopping(true), ' danger')}
-          {bulkBtn('Copiar PRs', t.copy, () =>
-            void copy(
-              t.copy.map((x) => x.pr?.url).join('\n'),
-              t.copy.length === 1 ? 'Link da PR copiado.' : `${t.copy.length} links copiados.`,
-            ),
+          {bulkBtn(
+            'Copiar PRs',
+            t.copy,
+            () =>
+              void copy(
+                t.copy.map((x) => x.pr?.url).join('\n'),
+                t.copy.length === 1 ? 'Link da PR copiado.' : `${t.copy.length} links copiados.`,
+              ),
           )}
           {bulkBtn('Solicitar correção', t.fix, () => void requestFix(t.fix))}
           {bulkBtn('Publicar no Slack', t.slack, () => void publish(t.slack))}
@@ -672,13 +682,7 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
         danger
         onSubmit={() => void stopRuns(t.stop)}
       />
-      <Drawer
-        id={drawer}
-        items={items}
-        columns={columns}
-        onClose={() => setDrawer(null)}
-        card={card}
-      />
+      <Drawer id={drawer} items={items} columns={columns} onClose={() => setDrawer(null)} card={card} />
       {editing ? (
         <ColumnsEditor
           columns={columns}
@@ -716,7 +720,7 @@ function Drawer(props: {
   const [sortOpen, setSortOpen] = useState(false)
   const col =
     props.id === NO_COLUMN
-      ? { label: 'Sem coluna', color: '#E5484D' }
+      ? { label: 'Sem coluna', color: BOARD_COLORS.alert }
       : (props.columns.find((c) => c.id === props.id) ?? null)
   useEffect(() => {
     const dr = ref.current
@@ -753,7 +757,9 @@ function Drawer(props: {
               <div className="dr-pills">
                 <span className="v2pill">
                   <i />
-                  {list.length === all.length ? plural(all.length, 'tarefa', 'tarefas') : `${list.length} de ${all.length}`}
+                  {list.length === all.length
+                    ? plural(all.length, 'tarefa', 'tarefas')
+                    : `${list.length} de ${all.length}`}
                 </span>
               </div>
             </div>
@@ -870,10 +876,14 @@ function ColumnsEditor(props: {
       return next
     })
   const save = () => {
-    const bad = edit.find((c) => c.label.trim() === '' || (c.source.kind === 'process' && c.source.processes.length === 0))
+    const bad = edit.find(
+      (c) => c.label.trim() === '' || (c.source.kind === 'process' && c.source.processes.length === 0),
+    )
     if (bad) {
       setProblem(
-        bad.label.trim() === '' ? 'Toda coluna precisa de um nome.' : `"${bad.label}" precisa de ao menos um processo (ou *).`,
+        bad.label.trim() === ''
+          ? 'Toda coluna precisa de um nome.'
+          : `"${bad.label}" precisa de ao menos um processo (ou *).`,
       )
       return
     }
@@ -1033,7 +1043,7 @@ function ColumnsEditor(props: {
                 {
                   id: `c${Math.random().toString(36).slice(2, 10)}`,
                   label: 'Nova coluna',
-                  color: '#4F7BFF',
+                  color: BOARD_COLORS.open,
                   placement: 'column',
                   source: { kind: 'process', processes: [] },
                 },
@@ -1152,7 +1162,12 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
       ? 'Parada'
       : (columns.find((c) => c.id === item.col)?.label ?? 'Sem coluna')
     : 'Fora do quadro'
-  const firstAt = runs.length > 0 ? Math.min(...runs.map((r) => Date.parse(r.startedAt))) : task?.startedAt ? Date.parse(task.startedAt) : null
+  const firstAt =
+    runs.length > 0
+      ? Math.min(...runs.map((r) => Date.parse(r.startedAt)))
+      : task?.startedAt
+        ? Date.parse(task.startedAt)
+        : null
   const live = runs.find((r) => r.state === 'running') ?? null
   const allEnded = runs.length > 0 && !live
   const lastEnd = allEnded ? Math.max(...runs.map((r) => Date.parse(r.endedAt ?? r.startedAt))) : Date.now()
@@ -1245,9 +1260,7 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
                   ) : (
                     <div className="dim">Sem descrição.</div>
                   )}
-                  <div className="groupname">
-                    Critérios{criteria.length > 0 ? ` · ${met}/${criteria.length}` : ''}
-                  </div>
+                  <div className="groupname">Critérios{criteria.length > 0 ? ` · ${met}/${criteria.length}` : ''}</div>
                   {criteria.length > 0 ? (
                     <div className="rows">
                       {criteria.map((c) => (
@@ -1323,7 +1336,10 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
                 <span className="s">{criteria.length > 0 ? 'cumpridos' : 'sem critérios'}</span>
               </div>
             </div>
-            <DkCard title="Execuções" meta={runs.length > 0 ? <span>{plural(runs.length, 'execução', 'execuções')}</span> : null}>
+            <DkCard
+              title="Execuções"
+              meta={runs.length > 0 ? <span>{plural(runs.length, 'execução', 'execuções')}</span> : null}
+            >
               {runs.length > 0 ? (
                 <div className="bt-runs">
                   {runs.map((r) => (
