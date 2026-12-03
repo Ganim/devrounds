@@ -28,7 +28,7 @@ const RUN_EVENT_KINDS: [&str; 8] = [
     "Orphans",
 ];
 /// Control plane → executor types.
-const SERVER_TYPES: [&str; 9] = [
+const SERVER_TYPES: [&str; 10] = [
     "HelloAck",
     "Offer",
     "Stop",
@@ -38,6 +38,7 @@ const SERVER_TYPES: [&str; 9] = [
     "PtyInput",
     "PtyResize",
     "PtyClose",
+    "Notify",
 ];
 
 fn fixtures() -> Vec<(String, String)> {

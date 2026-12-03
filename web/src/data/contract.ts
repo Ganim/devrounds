@@ -51,7 +51,7 @@ import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqu
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
 import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
 import type { Dock } from '../../../control-plane/src/notifications/dock.ts'
-import type { DeliveryResult, PushDevice, PushStatus } from '../../../control-plane/src/notifications/push.ts'
+import type { PushDevice, PushStatus, TestResult } from '../../../control-plane/src/notifications/push.ts'
 import type { ReviewRequestResult, ReviewRequestView } from '../../../control-plane/src/notifications/review-request.ts'
 import type { PatrolMonitorRow, PatrolReview } from '../../../control-plane/src/patrols/monitor.ts'
 import type { PatrolVersionView, PatrolView } from '../../../control-plane/src/patrols/service.ts'
@@ -264,7 +264,7 @@ export type DockSourceJson = Dock['sources'][number]
 export type DockItemJson = DockSourceJson['items'][number]
 export type PushStatusJson = Wire<PushStatus>
 export type PushDeviceJson = Wire<PushDevice>
-export type PushDeliveryJson = DeliveryResult
+export type PushDeliveryJson = TestResult
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 

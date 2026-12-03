@@ -61,9 +61,13 @@ export function NotificationsPage() {
   const sendTest = async () => {
     try {
       const sent = await actions.test()
+      const reached = [
+        sent.toasts > 0 ? `${sent.toasts} machine${sent.toasts === 1 ? '' : 's'} (system notification)` : '',
+        sent.sent > 0 ? `${sent.sent} browser${sent.sent === 1 ? '' : 's'}` : '',
+      ].filter(Boolean)
       toast({
-        text: sent.sent > 0 ? `Sent to ${sent.sent} device${sent.sent === 1 ? '' : 's'}.` : 'No device took it.',
-        tone: sent.sent > 0 ? 'ok' : 'warn',
+        text: reached.length > 0 ? `Sent to ${reached.join(' and ')}.` : 'No device took it.',
+        tone: reached.length > 0 ? 'ok' : 'warn',
       })
     } catch (err) {
       failed(err)

@@ -110,6 +110,11 @@ async function serve(): Promise<void> {
   const push = new PushLoop({
     db,
     vault,
+    // A toast opens the web at its item: the https proxy when one is configured, else loopback.
+    toasts: {
+      sessions,
+      origin: config.webOrigins?.find((origin) => origin.startsWith('https://')) ?? `http://127.0.0.1:${config.port}`,
+    },
     log: {
       warn: (data, message) => app.log.warn(data, message),
       error: (data, message) => app.log.error(data, message),

@@ -25,6 +25,7 @@ use devrounds_executor::{
     pty::PtyRelay,
     runs::{RunLoop, RunLoopDeps, run_log_options},
     telemetry::Telemetry,
+    toast,
 };
 use devrounds_metrics_windows::WindowsPressure;
 use devrounds_protocol::{DiskReading, MachineReport, MemoryReading, ServerMessage};
@@ -130,6 +131,7 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         disk: disk_scans(disk_watch(&home).await, Arc::clone(&cwds)),
         disk_sent: None,
         cwds,
+        toast_dir: home.join("toast"),
     };
     connection.run(&config, &token, &mut machine).await
 }
@@ -195,6 +197,8 @@ struct Machine {
     disk_sent: Option<String>,
     /// The working directories of the runs offered so far, newest last.
     cwds: Arc<Mutex<Vec<PathBuf>>>,
+    /// Where the toast badge is drawn (feature `notify`).
+    toast_dir: PathBuf,
 }
 
 impl Machine {
@@ -238,6 +242,17 @@ impl Handler for Machine {
     fn on_message(&mut self, message: ServerMessage) {
         if let ServerMessage::HelloAck(_) = &message {
             self.disk_sent = None;
+        }
+        // Off the session's task: PowerShell takes about a second, and a toast
+        // that fails is only logged (best effort, toast.rs).
+        if let ServerMessage::Notify(notify) = message {
+            let dir = self.toast_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(error) = toast::show(&notify, &dir) {
+                    eprintln!("devrounds-executor: toast {} not shown: {error}", notify.id);
+                }
+            });
+            return;
         }
         if let ServerMessage::Offer(offer) = &message
             && let Ok(mut cwds) = self.cwds.lock()

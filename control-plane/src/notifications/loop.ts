@@ -4,7 +4,9 @@ import { messagingStatus, readFeed } from '../engines/messaging/service.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { withTenant } from '../tenancy/scope.ts'
+import type { Sessions } from '../executor/gateway.ts'
 import { localSources } from './dock.ts'
+import { sendToasts, toastMachines, toastTenants } from './toast.ts'
 import { deliver, PUSH_PREF, type PushSource, wantedSources } from './push.ts'
 import { type PushFetch, type PushMessage, platformPushFetch } from './web-push.ts'
 
@@ -16,6 +18,9 @@ import { type PushFetch, type PushMessage, platformPushFetch } from './web-push.
 // old), later ticks push what appeared since. An item dismissed in the dock by a member is not pushed to them. The
 // chat source is read as one of the members who want it (the feed is the credential owner's, shared by the tenant,
 // and cached 30 s by the engine, so the dock and this loop share one read).
+//
+// The same items also go out as system toasts to the executors of the members' machines (toast.ts, P5-T43), which
+// takes those members' desktop browsers out of the web push.
 //
 // Outbound only, like the webhook and credential loops: serve still listens on loopback alone.
 
@@ -31,6 +36,8 @@ export type PushLoopOptions = {
   everyMs?: number
   // The push services' fetch; tests pass a fake, so nothing reaches a real push service.
   fetch?: PushFetch
+  // Live executor sessions and the web's origin: the same items also go out as system toasts (toast.ts).
+  toasts?: { sessions: Sessions; origin: string }
 }
 
 type TenantMemory = { seen: Set<string>; primed: boolean }
@@ -70,7 +77,9 @@ export class PushLoop {
 
   async #tick(): Promise<void> {
     const { rows } = await sql<{ tenant_id: string }>`select tenant_id from push_tenants()`.execute(this.#o.db)
-    for (const { tenant_id: tenantId } of rows) {
+    const tenants = new Set(rows.map((row) => row.tenant_id))
+    if (this.#o.toasts) for (const tenantId of toastTenants(this.#o.toasts.sessions)) tenants.add(tenantId)
+    for (const tenantId of tenants) {
       if (this.#stopped) return
       try {
         await this.#tenant(tenantId)
@@ -92,10 +101,12 @@ export class PushLoop {
   async #tenant(tenantId: string): Promise<void> {
     const { db } = this.#o
     const memory = this.#memoryOf(tenantId)
-    // Who has a device, and in each project which sources they want.
+    const toasts = this.#o.toasts
+    const machines = toasts ? await toastMachines(db, toasts.sessions, tenantId) : new Map<string, string[]>()
+    // Who has a device or a machine showing their toasts, and in each project which sources they want.
     const plan = await withTenant(db, tenantId, async (trx) => {
       const members = await trx.selectFrom('push_subscriptions').select('member_id').distinct().execute()
-      const ids = members.map((m) => m.member_id)
+      const ids = [...new Set([...members.map((m) => m.member_id), ...machines.keys()])]
       const projects = await trx.selectFrom('projects').select(['id', 'key']).execute()
       const prefs =
         ids.length === 0
@@ -177,8 +188,9 @@ export class PushLoop {
       memory.primed = true
       return
     }
-    for (const [, { message, members }] of fresh) {
-      await deliver(db, this.#o.vault, tenantId, [...members], message, this.#o.fetch ?? platformPushFetch)
+    for (const [id, { message, members }] of fresh) {
+      const toasted = toasts ? sendToasts(toasts.sessions, machines, members, id, message, toasts.origin) : new Set<string>()
+      await deliver(db, this.#o.vault, tenantId, [...members], message, this.#o.fetch ?? platformPushFetch, toasted)
     }
   }
 }

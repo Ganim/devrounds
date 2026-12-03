@@ -26,6 +26,7 @@ export const FEATURES = [
   'json-set',
   'run-jobs',
   'disk-scan',
+  'notify',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -284,6 +285,15 @@ export const CONTROL_PLANE_MESSAGES = {
   PtyInput: Type.Object({ type: Type.Literal('PtyInput'), run: Type.String(), data: Type.String() }),
   PtyResize: Type.Object({ type: Type.Literal('PtyResize'), run: Type.String(), cols: U16, rows: U16 }),
   PtyClose: Type.Object({ type: Type.Literal('PtyClose'), run: Type.String() }),
+  // Feature notify: show this member notification as a system toast on the machine (notifications/toast.ts). Best
+  // effort and never acked: the executor logs a toast it could not show. `url` is the web's absolute address of the item.
+  Notify: Type.Object({
+    type: Type.Literal('Notify'),
+    id: Type.String({ maxLength: 300 }),
+    title: Type.String({ maxLength: 300 }),
+    body: Type.String({ maxLength: 1000 }),
+    url: Type.String({ maxLength: 2000 }),
+  }),
 }
 
 export type Hello = Static<typeof EXECUTOR_MESSAGES.Hello>

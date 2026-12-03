@@ -35,6 +35,7 @@ pub mod steps;
 #[cfg(windows)]
 pub mod supervise;
 pub mod telemetry;
+pub mod toast;
 
 #[cfg(windows)]
 pub use sampler::{IDLE_INTERVAL, SLOT_INTERVAL, Sampler};

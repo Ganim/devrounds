@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { createToken } from '../auth/tokens.ts'
 import { setProvider } from '../engines/hub/settings.ts'
+import { Sessions } from '../executor/gateway.ts'
 import { putFlow, startFlowRun } from '../flows/service.ts'
 import { PushLoop } from '../notifications/loop.ts'
 import type { PushFetch } from '../notifications/web-push.ts'
@@ -199,11 +200,90 @@ test('a review request is a human write, posted once per head in the reviewers f
   assert.equal(s.posted().length, 2)
 })
 
-const subscription = (endpoint: string) => ({
+const subscription = (endpoint: string, label = 'Laptop') => ({
   endpoint,
   p256dh: createECDH('prime256v1').generateKeys().toString('base64url'),
   auth: randomBytes(16).toString('base64url'),
-  label: 'Laptop',
+  label,
+})
+
+// A machine paired by `createdBy` with a live session that speaks `features`; its frames land in `frames`.
+async function liveMachine(tenantId: string, createdBy: string, sessions: Sessions, features: string[]) {
+  const name = `desk-${randomBytes(4).toString('hex')}`
+  const id = await withTenant(t.db, tenantId, async (trx) => {
+    await trx
+      .insertInto('pairing_codes')
+      .values({
+        tenant_id: tenantId,
+        code_hash: randomBytes(32),
+        machine_name: name,
+        created_by: createdBy,
+        expires_at: new Date(Date.now() + 60_000),
+        used_at: new Date(),
+      })
+      .execute()
+    const row = await trx
+      .insertInto('machines')
+      .values({
+        tenant_id: tenantId,
+        name,
+        token_hash: randomBytes(32),
+        os: 'windows',
+        executor_version: '0.1.0',
+        paired_at: new Date(),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    return row.id
+  })
+  const frames: { type: string; title?: string; url?: string }[] = []
+  const socket = { send: (text: string) => frames.push(JSON.parse(text)), close() {} } as unknown as Parameters<
+    Sessions['open']
+  >[1]['socket']
+  sessions.open(id, { tenantId, socket, features })
+  return frames
+}
+
+test('a member at a machine gets the toast there, and the web push only on their phone', async () => {
+  // Why: the toast replaces the browser notification on the desk; a toast on another member's machine, or the same
+  // notification twice on one desk, is noise people turn off, and a phone left out loses the only one away from it.
+  const s = await setup('toast')
+  const tag = randomBytes(6).toString('hex')
+  const desktop = `https://fcm.googleapis.com/fcm/send/desk-${tag}`
+  const phone = `https://fcm.googleapis.com/fcm/send/phone-${tag}`
+  assert.equal((await s.call(s.tokens.member, 'GET', '/api/push')).json().ready, true)
+  for (const [endpoint, label] of [
+    [desktop, 'Chrome on Windows'],
+    [phone, 'Chrome on Android'],
+  ]) {
+    const put = await s.call(s.tokens.member, 'PUT', '/api/push/subscriptions', subscription(endpoint, label))
+    assert.equal(put.statusCode, 200, put.body)
+  }
+  const sessions = new Sessions()
+  const mine = await liveMachine(s.tenant.tenantId, s.tenant.human.id, sessions, ['notify'])
+  const bia = (await memberId(s.tenant.tenantId, 'bia')) as string
+  const theirs = await liveMachine(s.tenant.tenantId, bia, sessions, ['notify'])
+  await setPref({ ...s.human, actor: { id: bia, kind: 'human' } }, PROJECT, 'push.sources', ['questions'])
+
+  const sent: string[] = []
+  const fetch: PushFetch = async (url) => {
+    if (url.endsWith(tag)) sent.push(url)
+    return { status: 201 }
+  }
+  const origin = 'https://devrounds.example'
+  const loop = new PushLoop({ db: t.db, vault, log: { warn() {}, error() {} } as never, fetch, toasts: { sessions, origin } })
+  await loop.tickOnce()
+  await parkRun(s.human)
+  await loop.tickOnce()
+  await loop.stop()
+
+  assert.deepEqual(
+    mine.map((f) => [f.type, f.title]),
+    [['Notify', 'Flow run waiting']],
+  )
+  assert.ok(mine[0].url?.startsWith(`${origin}/#/`), mine[0].url)
+  assert.deepEqual(theirs, [], 'not on a machine paired by a member who does not want it')
+  assert.deepEqual(sent, [phone])
 })
 
 test('push devices are the member own: listed, removed and subscribed only by them, never across tenants', async () => {

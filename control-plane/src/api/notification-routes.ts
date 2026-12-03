@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import type { Sessions } from '../executor/gateway.ts'
 import { markItemRead, markSourceRead, readDock } from '../notifications/dock.ts'
 import { pushStatus, sendTestPush, subscribe, unsubscribe } from '../notifications/push.ts'
 import { requestReview, reviewRequests } from '../notifications/review-request.ts'
@@ -70,9 +71,9 @@ export const notificationRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database
 }
 
 // Web push devices of the calling member (tenant-wide: a browser gets the tenant's notifications of every project).
-export const pushRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (
+export const pushRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault; sessions: Sessions }> = async (
   app,
-  { db, vault },
+  { db, vault, sessions },
 ) => {
   authenticateMembers(app, db)
 
@@ -103,6 +104,12 @@ export const pushRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault
   )
 
   app.post('/test', { schema: { headers: Headers } }, (r, reply) =>
-    mutateIdempotent(db, r, reply, (ctx) => sendTestPush(db, vault, ctx, platformPushFetch)),
+    // The toast opens the web where the button was clicked; a call with no Origin (the CLI) gets loopback.
+    mutateIdempotent(db, r, reply, (ctx) =>
+      sendTestPush(db, vault, ctx, platformPushFetch, {
+        sessions,
+        origin: r.headers.origin ?? `http://${r.headers.host ?? '127.0.0.1'}`,
+      }),
+    ),
   )
 }

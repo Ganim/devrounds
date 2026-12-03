@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 18] = [
+pub const FEATURES: [&str; 19] = [
     "seq",
     "steps",
     "log-segments",
@@ -34,6 +34,7 @@ pub const FEATURES: [&str; 18] = [
     "json-set",
     "run-jobs",
     "disk-scan",
+    "notify",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -75,6 +76,7 @@ pub enum ServerMessage {
     PtyInput(PtyInput),
     PtyResize(PtyResize),
     PtyClose(PtyClose),
+    Notify(Notify),
     /// A type this build does not know, sent by a newer control plane; the
     /// executor ignores it.
     #[serde(other)]
@@ -523,6 +525,17 @@ pub struct PtyClosed {
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// Feature `notify`: a member notification to show as a system toast on
+/// this machine. Best effort and never acked: a toast that cannot show is
+/// logged. `url` is the web's absolute address of the item, opened on click.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notify {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub url: String,
 }
 
 /// Decodes a control plane frame. An unknown `type` decodes to

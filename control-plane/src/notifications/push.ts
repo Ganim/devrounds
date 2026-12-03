@@ -5,6 +5,8 @@ import { type Ctx, run, type Trx } from '../planning/resolve.ts'
 import { resolveProviderSecret, storeManagedSecret } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { withTenant } from '../tenancy/scope.ts'
+import type { Sessions } from '../executor/gateway.ts'
+import { isDesktopDevice, sendToasts, toastMachines } from './toast.ts'
 import {
   endpointAllowed,
   generateVapid,
@@ -233,6 +235,7 @@ export type DeliveryResult = { sent: number; failed: number; removed: number }
 /**
  * Sends `message` to every device of `memberIds` in the tenant and records each outcome: a delivered device's
  * last_ok_at, a failed one's count, a gone one (404/410, or MAX_FAILURES in a row) deleted. No key pair yet: nothing.
+ * The desktop devices of the members in `toasted` are skipped: their executor showed the toast (toast.ts).
  */
 export async function deliver(
   db: Kysely<Database>,
@@ -241,18 +244,20 @@ export async function deliver(
   memberIds: string[],
   message: PushMessage,
   fetch: PushFetch,
+  toasted: ReadonlySet<string> = new Set(),
 ): Promise<DeliveryResult> {
   const result: DeliveryResult = { sent: 0, failed: 0, removed: 0 }
   if (memberIds.length === 0) return result
   const keys = await pushKeys(db, vault, tenantId, null)
   if (!keys) return result
-  const devices = await withTenant(db, tenantId, (trx) =>
+  const rows = await withTenant(db, tenantId, (trx) =>
     trx
       .selectFrom('push_subscriptions')
-      .select(['id', 'endpoint', 'p256dh', 'auth', 'failures'])
+      .select(['id', 'member_id', 'label', 'endpoint', 'p256dh', 'auth', 'failures'])
       .where('member_id', 'in', memberIds)
       .execute(),
   )
+  const devices = rows.filter((device) => !(toasted.has(device.member_id) && isDesktopDevice(device.label)))
   const now = Date.now()
   // One message to a member's handful of devices: sent together, each answer recorded on its own row.
   const outcomes = await Promise.all(
@@ -286,17 +291,30 @@ export async function deliver(
   return result
 }
 
-/** A test notification to the calling member's own devices (human only), so the settings page proves the setup. */
-export function sendTestPush(db: Kysely<Database>, vault: Vault, ctx: Ctx, fetch: PushFetch): Promise<DeliveryResult> {
+export type TestResult = DeliveryResult & { toasts: number }
+
+/**
+ * A test notification to the calling member (human only), so the settings page proves the setup: a toast on each of
+ * their live machines (toast.ts), and the web push to their devices, desktop ones skipped when a toast went out.
+ */
+export async function sendTestPush(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  fetch: PushFetch,
+  toasts: { sessions: Sessions; origin: string } | null = null,
+): Promise<TestResult> {
   requireHuman(ctx, 'send a test notification')
-  return deliver(
-    db,
-    vault,
-    ctx.tenantId,
-    [ctx.actor.id],
-    { title: 'DevRounds', body: 'Notifications reach this device.', url: '#/notifications', tag: 'push-test' },
-    fetch,
-  )
+  const message = { title: 'DevRounds', body: 'Notifications reach this device.', url: '#/notifications', tag: 'push-test' }
+  let toasted = new Set<string>()
+  let sentToasts = 0
+  if (toasts) {
+    const machines = await toastMachines(db, toasts.sessions, ctx.tenantId)
+    toasted = sendToasts(toasts.sessions, machines, [ctx.actor.id], `push-test|${Date.now()}`, message, toasts.origin)
+    sentToasts = machines.get(ctx.actor.id)?.length ?? 0
+  }
+  const delivered = await deliver(db, vault, ctx.tenantId, [ctx.actor.id], message, fetch, toasted)
+  return { ...delivered, toasts: toasted.size === 0 ? 0 : sentToasts }
 }
 
 /** The sources member `memberId` wants pushed in project `projectId`: their `push.sources` pref, every source when unset. */
