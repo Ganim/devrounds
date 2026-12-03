@@ -3087,7 +3087,14 @@ const SLOTS = {
         template: 'clickmax_slot_guilherme_tpl',
       }),
       healthAt: NOW - MIN,
-      action: { action: 'start', startedAt: NOW - 21 * MIN, finishedAt: NOW - 20 * MIN, ok: true, detail: null, result: null },
+      action: {
+        action: 'start',
+        startedAt: NOW - 21 * MIN,
+        finishedAt: NOW - 20 * MIN,
+        ok: true,
+        detail: null,
+        result: null,
+      },
       busy: null,
     },
     {
@@ -3537,14 +3544,20 @@ async function shoot(page: Page, url: string): Promise<PNG> {
 // a card differs (V2's page gradient, the modal's translucent panel over the blurred page) and the cards are glass that
 // blurs it; so both sides get the same opaque floor under the grid, the modal's color made solid, and cx-env's grid takes
 // the column's width and track sizes. The cards themselves are drawn by each side's own CSS.
-const REGION = values.hash === 'configuracoes/integracoes'
+// Slots de trabalho (`--hash configuracoes/slots`, P5-T63) is compared the same way, against V2's #configuracoes.
+const REGIONS: Record<string, { grid: string; card: string; cx: string; name: string }> = {
+  'configuracoes/integracoes': { grid: '.intg', card: '.intcard', cx: 'integrations', name: 'integracoes' },
+  'configuracoes/slots': { grid: '.slg', card: '.slcard', cx: 'configuracoes', name: 'slots' },
+}
+const REGION = REGIONS[values.hash] ?? null
 const FLOOR = { light: 'rgb(247, 247, 253)', dark: 'rgb(26, 27, 48)' } as const
 type GridLayout = { width: number; columns: string }
 
 async function shootCards(page: Page, url: string, floor: string, layout?: GridLayout) {
+  const { grid: gridSel, card: cardSel } = REGION ?? REGIONS['configuracoes/integracoes']
   await page.goto(url)
   await page.waitForSelector('header.v2-top .meters')
-  await page.waitForSelector('.intg .intcard')
+  await page.waitForSelector(`${gridSel} ${cardSel}`)
   // The modal's entrance (and any other finite animation) must be over: a capture during it measures a scaled box.
   await page.waitForFunction(() =>
     document
@@ -3552,24 +3565,39 @@ async function shootCards(page: Page, url: string, floor: string, layout?: GridL
       .every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Number.POSITIVE_INFINITY),
   )
   await page.evaluate(
-    ([floor, layout]) => {
-      const grid = document.querySelector<HTMLElement>('.intg')
+    ([floor, layout, gridSel, cardSel]) => {
+      const grid = document.querySelector<HTMLElement>(gridSel)
       if (!grid) return
       grid.style.background = floor
       // Over an opaque, even floor a backdrop blur draws nothing, but it still puts the cards (and the modal) in a layer
       // of their own, where text lands on the screen's pixels differently from V2's page; off on both sides.
-      for (const el of [...grid.querySelectorAll<HTMLElement>('.intcard')]) el.style.backdropFilter = 'none'
+      for (const el of [...grid.querySelectorAll<HTMLElement>(cardSel)]) el.style.backdropFilter = 'none'
+      // What floats over the page (V2's phone tab bar) would cover the card a shot centers near the bottom; the card is
+      // compared, not the chrome, so on a phone anything fixed that does not hold the grid is hidden. Not on a desktop,
+      // where nothing covers the cards and hiding layers moves text by a fraction of a pixel.
+      if (innerWidth < 600) {
+        // The fade above the tab bar is a fixed pseudo-element of a layer that holds the grid, so pseudos go too.
+        const style = document.createElement('style')
+        style.textContent = '.v2d-nopseudo::before,.v2d-nopseudo::after{display:none!important}'
+        document.head.append(style)
+        for (const el of [document.documentElement, ...document.body.querySelectorAll<HTMLElement>('*')]) {
+          if (getComputedStyle(el).position === 'fixed' && !el.contains(grid))
+            (el as HTMLElement).style.visibility = 'hidden'
+          if (['::before', '::after'].some((p) => ['fixed', 'sticky'].includes(getComputedStyle(el, p).position)))
+            el.classList.add('v2d-nopseudo')
+        }
+      }
       for (let el = grid.parentElement; el; el = el.parentElement) el.style.backdropFilter = 'none'
       if (layout) {
         grid.style.width = `${layout.width}px`
         grid.style.gridTemplateColumns = layout.columns
       }
     },
-    [floor, layout] as const,
+    [floor, layout, gridSel, cardSel] as const,
   )
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(300)
-  const cards = page.locator('.intg .intcard')
+  const cards = page.locator(`${gridSel} ${cardSel}`)
   const shots: PNG[] = []
   for (let i = 0; i < (await cards.count()); i++) {
     // The two grids start at different fractions of a pixel (the modal is centered, V2's page is not), and each line of
@@ -3603,10 +3631,10 @@ async function shootCards(page: Page, url: string, floor: string, layout?: GridL
     await page.waitForTimeout(80)
     shots.push(PNG.sync.read(await page.screenshot({ clip: box, animations: 'disabled', caret: 'hide' })))
   }
-  const own = await page.evaluate(() => {
-    const grid = document.querySelector('.intg') as HTMLElement
+  const own = await page.evaluate((sel) => {
+    const grid = document.querySelector(sel) as HTMLElement
     return { width: grid.clientWidth, columns: getComputedStyle(grid).gridTemplateColumns }
-  })
+  }, gridSel)
   return { shots, layout: own }
 }
 
@@ -3690,11 +3718,11 @@ try {
       const page = await context.newPage()
       if (REGION) {
         const ours = await shootCards(page, `${drUrl}/#${values.hash}`, FLOOR[theme])
-        const v2 = await shootCards(page, `${cxUrl}/#integrations`, FLOOR[theme], ours.layout)
+        const v2 = await shootCards(page, `${cxUrl}/#${REGION.cx}`, FLOOR[theme], ours.layout)
         await context.close()
         const { image, differing, total } = stackCompare(v2.shots, ours.shots)
         const pct = (differing / total) * 100
-        const name = `integracoes-cards-${viewport.name}-${theme}`
+        const name = `${REGION.name}-cards-${viewport.name}-${theme}`
         writeFileSync(join(OUT, `${name}.png`), PNG.sync.write(image))
         const ok = v2.shots.length === ours.shots.length && pct <= LIMIT_PCT
         failed ||= !ok
