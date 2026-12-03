@@ -217,11 +217,34 @@ export function voicePick(transcribers: SpeechTranscriberJson[], chosen: string 
   return `<button type="button" class="pick" data-key="voice" data-pick-voice title="${esc(tip)}"><span class="pfx">Whisper </span>${now.local ? 'local' : 'nuvem'}${ICONS.chevron}</button>`
 }
 
-/** "Fila · N": the instructions waiting for the agent to be free. */
-export function queueChip(s: SessionDetailJson): string {
+/**
+ * "Fila · N": the instructions waiting for the agent to be free, and when `open` its popover with X / Juntar on each
+ * (cx-env `queueControls`: Juntar only when the one above waits too) and "Enviar tudo agora" unless all are commands.
+ */
+export function queueChip(s: SessionDetailJson, open: boolean): string {
   const held = s.instructions.filter((i) => i.delivered_at === null)
   if (held.length === 0) return ''
-  return `<span class="qwrap"><button type="button" class="qchip" data-queue-open="${esc(s.id)}" aria-expanded="false" title="Mensagens aguardando o terminal">${ICONS.queue}<span>Fila · ${held.length}</span></button></span>`
+  const controls = (id: string) => {
+    const index = s.instructions.findIndex((x) => x.id === id)
+    const above = index > 0 ? s.instructions[index - 1] : undefined
+    const merge =
+      above?.delivered_at === null
+        ? `<button type="button" class="qmerge" data-queue-merge="${esc(id)}" title="Juntar com a mensagem de cima: as duas vão como um pedido só">${ICONS.merge}<span>Juntar</span></button>`
+        : ''
+    return `<span class="qtools">${merge}<button type="button" class="qx" data-queue-cancel="${esc(id)}" title="Cancelar envio" aria-label="Cancelar envio">${ICONS.close}</button></span>`
+  }
+  const item = (i: (typeof held)[number], n: number) =>
+    `<div class="qitem" data-key="q-${esc(i.id)}"><span class="qnum">${n + 1}</span><div class="qmain">
+        ${i.body.trim() ? `<div class="qtext">${md(i.body)}</div>` : ''}
+        ${/* cx-env's attachment thumbnails: DevRounds keeps attachments in the text (attachmentLine) */ ''}
+        <div class="qmeta">${since(i.created_at)}</div></div>${controls(i.id)}</div>`
+  const sendAll = held.some((i) => !i.body.trim().startsWith('/'))
+    ? `<button type="button" class="btn sm cta qsendall" data-queue-send-all="${esc(s.id)}" title="Junta tudo num pedido só e entrega já: com o terminal ocupado, ele lê na próxima etapa do trabalho">${ICONS.send}<span>Enviar tudo agora</span></button>`
+    : ''
+  const pop = open
+    ? `<div class="qpop" role="dialog" aria-label="Mensagens na fila"><div class="qpop-head"><span class="qpop-ico">${ICONS.queue}</span><div><b>Fila de mensagens</b><span>Vão uma por vez, quando o terminal ficar livre</span></div>${sendAll}</div><div class="qlist scroll">${held.map(item).join('')}</div></div>`
+    : ''
+  return `<span class="qwrap"><button type="button" class="qchip${open ? ' on' : ''}" data-queue-open="${esc(s.id)}" aria-expanded="${open}" title="Mensagens aguardando o terminal">${ICONS.queue}<span>Fila · ${held.length}</span></button>${pop}</span>`
 }
 
 /** "ctx N% US$ X": how full the context window is and what the session spent. */

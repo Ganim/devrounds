@@ -13,6 +13,7 @@ import type { ApiError } from '../../data/http.ts'
 import {
   uploadSessionFile,
   useForwardMessage,
+  useInstructionAction,
   useInstructSession,
   useMemberPref,
   useSession,
@@ -238,6 +239,9 @@ function Session({
   const forward = useForwardMessage()
   const [ask, setAsk] = useState<Ask | null>(null)
   const [openRows, setOpenRows] = useState<Set<string>>(() => new Set())
+  const queue = useInstructionAction(s.id)
+  const [queueOpen, setQueueOpen] = useState(false)
+  if (queueOpen && s.instructions.every((i) => i.delivered_at !== null)) setQueueOpen(false)
   const [wantedModel, setWantedModel] = useState<string | null>(null)
   if (wantedModel !== null && s.model === wantedModel) setWantedModel(null)
 
@@ -261,7 +265,7 @@ function Session({
     ),
     state[0] === 'Aguardando',
   )
-  const bar = `${modelPick(s, wantedModel)}${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${queueChip(s)}${contextMini(s)}`
+  const bar = `${modelPick(s, wantedModel)}${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${queueChip(s, queueOpen)}${contextMini(s)}`
 
   // A conversation opens at its last message and follows new ones until the person scrolls up to read. Every render:
   // a new turn, the typing dots and a late page all grow the body.
@@ -293,6 +297,32 @@ function Session({
       return
     }
     const hit = (sel: string) => t.closest<HTMLElement>(sel)
+    // The queue chip toggles its popover; a click anywhere outside it closes it (X / Juntar inside run below).
+    if (hit('[data-queue-open]')) return setQueueOpen((now) => !now)
+    if (queueOpen && !hit('.qwrap')) setQueueOpen(false)
+    const queued = hit('[data-queue-cancel], [data-queue-merge]')
+    if (queued) {
+      const cancel = queued.hasAttribute('data-queue-cancel')
+      const instruction = (cancel ? queued.dataset.queueCancel : queued.dataset.queueMerge) ?? ''
+      try {
+        await queue.run({ instruction, verb: cancel ? 'cancel' : 'merge' })
+      } catch (err) {
+        toast({ text: `${cancel ? 'Cancelar' : 'Juntar'}: ${errorText(err)}`, tone: 'danger' })
+      }
+      return
+    }
+    if (hit('[data-queue-send-all]')) {
+      // cx-env "Enviar tudo agora": one request from everything waiting but the commands, typed now.
+      const prompts = s.instructions.filter((i) => i.delivered_at === null && !i.body.trim().startsWith('/'))
+      try {
+        for (const later of prompts.slice(1).reverse()) await queue.run({ instruction: later.id, verb: 'merge' })
+        if (prompts[0]) await queue.run({ instruction: prompts[0].id, verb: 'now' })
+        setQueueOpen(false)
+      } catch (err) {
+        toast({ text: `Enviar agora: ${errorText(err)}`, tone: 'danger' })
+      }
+      return
+    }
     if (hit('[data-end-session]')) return setAsk('end')
     if (hit('[data-title-edit]')) return setAsk('rename')
     if (hit('[data-pick-model]')) return setAsk('model')
