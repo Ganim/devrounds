@@ -48,9 +48,22 @@ export const findTask = (plan: PlanView, key: string) => allTasks(plan).find((t)
 
 export const isFinding = (t: TaskView) => t.sourceKey !== null && t.key.startsWith('F-')
 
-/** The phase that is being worked on: the first one not delivered, or the last. */
-export const currentPhase = (plan: PlanView) =>
-  plan.phases.find((p) => p.state !== 'delivered') ?? plan.phases[plan.phases.length - 1] ?? null
+// ISO timestamps, so the last one in sort order is the newest.
+const lastTouch = (p: PlanView['phases'][number]) =>
+  p.tasks
+    .map((t) => t.finishedAt ?? t.startedAt ?? '')
+    .sort()
+    .at(-1) ?? ''
+
+/**
+ * The phase being worked on: the open one whose tasks moved last. The first open one is not it, since a phase can stay
+ * open for weeks waiting on one review while the work moved on (P2 open, P5 in progress).
+ */
+export function currentPhase(plan: PlanView) {
+  const open = plan.phases.filter((p) => p.state !== 'delivered')
+  if (open.length === 0) return plan.phases[plan.phases.length - 1] ?? null
+  return open.reduce((best, p) => (lastTouch(p) > lastTouch(best) ? p : best))
+}
 
 /** The next free key of a phase, in the plan's own shape (P5-T07 -> P5-T76). */
 export function nextTaskKey(plan: PlanView, phase: string, skip = 0): string {
