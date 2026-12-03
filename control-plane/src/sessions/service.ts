@@ -428,7 +428,9 @@ async function resumeRow(trx: Trx, tenantId: string, row: SessionRow): Promise<s
   const runId = await queueRetry(trx, tenantId, row.job_id)
   await trx
     .updateTable('sessions')
-    .set({ run_id: runId, state: 'working', state_at: sql<Date>`now()` })
+    // ended_at clears in the same statement: sessions_check ties it to state 'ended', so a closed session reopened
+    // (reopenSession) would break it between two updates.
+    .set({ run_id: runId, state: 'working', state_at: sql<Date>`now()`, ended_at: null })
     .where('id', '=', row.id)
     .execute()
   await notifyScheduler(trx, tenantId)
@@ -972,7 +974,6 @@ export async function reopenSession(caller: SessionCaller, projectKey: string, i
     if (state !== 'ended') fail('DR316', { session: id, state })
     if (!TERMINAL.includes(row.run_state)) fail('DR351', { run: row.run_id, state: row.run_state })
     const runId = await resumeRow(trx, ctx.tenantId, row)
-    await trx.updateTable('sessions').set({ ended_at: null }).where('id', '=', id).execute()
     runEvents.emit('changed', runId)
     return viewOf(await findSession(trx, project.id, id))
   })

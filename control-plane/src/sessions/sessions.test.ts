@@ -521,6 +521,12 @@ test('a session parks now, resumes and reopens only once its run has stopped', a
   assert.equal(reopened.body.state, 'working')
   assert.equal(reopened.body.endedAt, null)
   assert.notEqual(reopened.body.run.id, resumed.body.run.id)
+  // Closed from the panel (state 'ended' with its ended_at, not just a stopped run), it reopens as well.
+  assert.equal((await call(humanToken, 'POST', `/sessions/${id}/close`)).status, 200)
+  await stopped(reopened.body.run.id)
+  const reopenedClosed = await call(humanToken, 'POST', `/sessions/${id}/reopen`)
+  assert.equal(reopenedClosed.body.state, 'working')
+  assert.equal(reopenedClosed.body.endedAt, null)
 
   // Open again (a routine): a new session with the same inputs, the old one untouched.
   const again = await call(humanToken, 'POST', `/sessions/${id}/again`)
