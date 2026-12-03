@@ -1,6 +1,8 @@
 import type {
+  FluxoActivityJson,
   FluxoAgentJson,
   FluxoAgentsJson,
+  FluxoAlertsJson,
   FluxoProposalJson,
   FluxoProposalsJson,
   FluxoQueueJson,
@@ -16,6 +18,7 @@ import {
   flowActor,
   flowBudgetShare,
   flowMoney,
+  flowPrefsSummary,
   flowTokens,
 } from './flow-format.ts'
 import {
@@ -245,4 +248,58 @@ export function fluxoProposalHtml(
     : ''
   const header = `<header class="rs-box rs-hcard" data-key="fp-head"><div class="r1"><span class="tg">${esc(p.title)}</span>${flowChip(FLOW_PROPOSAL_STATUS, p.status)}</div><div class="meta" style="flex-wrap:wrap"><span>de <b>${esc(p.agent)}</b></span><span>${flowWhen(p.at, now)}</span></div>${decided}${acts}</header>`
   return `<div class="rs" data-key="fp-one">${back}${header}<div class="mono rs-count" data-key="fp-body-c">conteúdo</div><pre class="rs-box flow-pre" data-key="fp-body">${esc(flowJson(p.body))}</pre></div>`
+}
+
+// Alertas (P5-T86): cx-env `flowAlertsScreen` and `flowPushCard`. DevRounds has no alert rules, so the list is
+// "Nenhum alerta ainda."; "Envio" is the member's pause in the project and the devices are their web push
+// subscriptions (fluxo-areas.ts). Remover and the push switches are handled by V1Flow.tsx (`data-push-*`), Preferências
+// opens the notification settings, where DevRounds keeps which sources a member wants pushed.
+export type FluxoPushCard = { support: { state: string; text: string }; on: boolean }
+
+/** cx-env `flowPushCard`: this browser's switch. */
+export function fluxoPushCardHtml(push: FluxoPushCard): string {
+  const { support, on } = push
+  let body: string
+  if (support.state !== 'ok') body = `<div class="rs-legend" style="margin:0">${esc(support.text)}</div>`
+  else if (on)
+    body = `<div class="rs-legend" style="margin:0">Este aparelho recebe os alertas.</div>${flowButtons('fl-push-act', [{ label: 'Testar notificação', path: 'testPush', ok: 'Notificação de teste enviada.' }])}<div class="flow-acts"><button type="button" class="btn sm" data-push-off>Desativar neste aparelho</button></div>`
+  else
+    body = `<div class="rs-legend" style="margin:0">Receba aqui execuções paradas, agentes desligados ou sem orçamento, PRs que precisam de você, filas paradas e a saúde do motor. Sem serviço de terceiros: só o do próprio navegador.</div><div class="flow-acts"><button type="button" class="btn sm cta" data-push-on>Ativar alertas neste aparelho</button></div>`
+  return `<div class="rs-box rs-hcard" data-key="fl-push"><div class="r1"><span class="tg">Este aparelho</span>${on && support.state === 'ok' ? flowChip({ on: ['ativado', 's-pr'] }, 'on') : ''}</div>${body}</div>`
+}
+
+/** cx-env `flowAlertsScreen`; `data` and `activity` null while they are read. */
+export function fluxoAlertsHtml(
+  data: FluxoAlertsJson | null,
+  activity: FluxoActivityJson | null,
+  push: FluxoPushCard,
+  err: string | null,
+  now: number,
+): string {
+  const top = `<div class="rs-top" data-key="fal-top">${flowBack(FLUXO_HREF.home, 'Fluxo')}${flowHead('Alertas', 'fal-hd')}</div>`
+  if (data === null)
+    return `<div class="rs rs-list" data-key="fal-list">${top}${fluxoPushCardHtml(push)}${flowWait('fal-wait', err)}</div>`
+  const paused = data.paused
+  const pauseAct: FluxoAct = paused
+    ? { label: 'Retomar alertas', path: 'pauseAlerts', body: { on: false }, ok: 'Alertas retomados.', cls: 'cta' }
+    : {
+        label: 'Pausar alertas',
+        path: 'pauseAlerts',
+        body: { on: true, reason: 'pausado no painel' },
+        ok: 'Alertas pausados.',
+      }
+  const pause = `<div class="rs-box rs-hcard" data-key="fal-pause"><div class="r1"><span class="tg">Envio</span>${paused ? flowChip({ p: ['pausado', 's-int'] }, 'p') : flowChip({ a: ['ligado', 's-pr'] }, 'a')}</div><div class="rs-legend" style="margin:0">${paused ? `Pausado por ${esc(paused.by)}: ${esc(paused.reason)}. Os alertas continuam aparecendo aqui.` : 'No máximo 6 notificações por hora; vários de uma vez viram uma só.'}</div>${flowButtons('fal-pause-act', [pauseAct])}</div>`
+  const devices = data.devices
+    .map(
+      (d) =>
+        `<div class="flow-row flow-dev" data-key="fad-${d.id}"><span>${esc(d.label)}</span><span class="mono">${esc(d.service)}</span><span>${d.lastError ? `<span style="color:#fca5a5">falhou</span>` : d.lastOkAt ? `ok ${flowWhen(d.lastOkAt, now)}` : 'nunca usado'}</span><span title="${esc(flowPrefsSummary(d.prefs))}">${esc(flowPrefsSummary(d.prefs))}</span><button type="button" class="btn small" data-push-prefs="${d.id}">Preferências</button><button type="button" class="btn small" data-push-remove="${d.id}">Remover</button></div>`,
+    )
+    .join('')
+  const acts = (activity?.audit ?? [])
+    .map(
+      (r) =>
+        `<div class="flow-row" data-key="fac-${r.id}"><span>${flowWhen(r.at, now)}</span><span class="mono">${esc(flowActor(r.actor))}</span><span class="mono">${esc(r.action)} ${esc(r.kind)}/${esc(r.name)}</span></div>`,
+    )
+    .join('')
+  return `<div class="rs rs-list" data-key="fal-list">${top}${fluxoPushCardHtml(push)}${pause}<div class="mono rs-count" data-key="fal-dev-c">aparelhos ativados</div><div class="rs-box flow-table" data-key="fal-dev">${devices || '<div class="flow-row"><span>Nenhum: os alertas vão para o aviso do Windows.</span></div>'}</div><div class="mono rs-count" data-key="fal-c">alertas recentes</div>${flowGone('fal-empty', 'Nenhum alerta ainda.')}<div class="mono rs-count" data-key="fac-c">o que os agentes fizeram (recente)</div><div class="rs-box flow-table" data-key="fac">${acts || '<div class="flow-row"><span>Nada.</span></div>'}</div></div>`
 }

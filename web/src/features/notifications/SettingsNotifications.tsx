@@ -25,7 +25,7 @@ const BROWSER_TEXT: Record<BrowserPush, string> = {
 const failText = (err: unknown) =>
   err instanceof Error ? `${(err as { code?: string }).code ?? ''} ${err.message}`.trim() : String(err)
 
-function useBrowserPush(publicKey: string | null) {
+export function useBrowserPush(publicKey: string | null) {
   const [browser, setBrowser] = useState<BrowserPush | null>(null)
   const check = useCallback(() => {
     browserPush(publicKey).then(setBrowser, () => setBrowser('off'))

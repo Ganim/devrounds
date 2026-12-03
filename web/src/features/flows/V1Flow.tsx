@@ -1,9 +1,12 @@
 import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { setDevicePref, useDevicePref } from '../../data/prefs.ts'
 import {
   fluxoAct,
   refreshFluxo,
+  useFluxoActivity,
   useFluxoAgent,
   useFluxoAgents,
+  useFluxoAlerts,
   useFluxoDigest,
   useFluxoFlowStats,
   useFluxoOverview,
@@ -14,14 +17,20 @@ import {
   useFluxoRun,
   useFluxoRunStats,
   useFluxoRuns,
+  usePushActions,
+  usePushStatus,
 } from '../../data/resources.ts'
 import { showTagOnTrace } from '../../lib/trace-view.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import { dkPage, dkSide } from '../../ui/v2/detail-kit.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
+import { subscribeBrowser, unsubscribeBrowser } from '../notifications/push.ts'
+import { useBrowserPush } from '../notifications/SettingsNotifications.tsx'
+import { flowPushSupport } from './flow-format.ts'
 import {
   fluxoAgentHtml,
   fluxoAgentsHtml,
+  fluxoAlertsHtml,
   fluxoProposalHtml,
   fluxoProposalsHtml,
   fluxoQueueHtml,
@@ -183,7 +192,83 @@ function Proposal({ id }: { id: string }): ReactElement {
   )
 }
 
-export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents', 'proposals'] as const
+/** cx-env `flowPushEnv`: what this browser can do for web push. */
+function pushEnv() {
+  const ua = navigator.userAgent
+  return {
+    hasSw: 'serviceWorker' in navigator,
+    hasPush: 'PushManager' in window,
+    hasNotification: 'Notification' in window,
+    secure: window.isSecureContext,
+    ios: /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+    standalone:
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true,
+    permission: 'Notification' in window ? Notification.permission : null,
+  }
+}
+
+/** Alertas (P5-T86): the switches of this browser go through notifications/push.ts, as Configurações' do. */
+function Alerts(): ReactElement {
+  useFlowEvents(() => undefined)
+  const alerts = useFluxoAlerts()
+  const activity = useFluxoActivity()
+  const status = usePushStatus()
+  const actions = usePushActions()
+  const toast = useV1Toast()
+  const thisDevice = useDevicePref('pushDevice')
+  const publicKey = status.data?.publicKey ?? null
+  const { browser, check } = useBrowserPush(publicKey)
+  const now = useNow()
+  const live = useRef({ actions, toast, thisDevice, publicKey, check })
+  live.current = { actions, toast, thisDevice, publicKey, check }
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element
+      const { actions, toast, thisDevice, publicKey, check } = live.current
+      const failed = (err: Error) => toast(err.message || 'Não deu para ativar neste navegador.')
+      if (t.closest('[data-push-on]') && publicKey) {
+        void subscribeBrowser(publicKey)
+          .then((sub) => actions.subscribe(sub))
+          .then((device) => {
+            setDevicePref('pushDevice', device.id)
+            toast('Alertas ativados neste aparelho.', 'ok')
+          }, failed)
+          .finally(check)
+      } else if (t.closest('[data-push-off]')) {
+        void unsubscribeBrowser()
+          .then(() => (thisDevice ? actions.unsubscribe({ id: thisDevice }) : undefined))
+          .then(() => {
+            setDevicePref('pushDevice', null)
+            toast('Alertas desativados neste aparelho.', 'ok')
+          }, failed)
+          .finally(check)
+      } else {
+        const remove = t.closest<HTMLElement>('[data-push-remove]')?.dataset.pushRemove
+        if (remove) {
+          void actions.unsubscribe({ id: remove }).then(() => {
+            toast('Aparelho removido.', 'ok')
+            if (remove === thisDevice) {
+              setDevicePref('pushDevice', null)
+              void unsubscribeBrowser().then(check)
+            }
+            return refreshFluxo()
+          }, failed)
+        } else if (t.closest('[data-push-prefs]')) location.hash = '#configuracoes/notificacoes'
+      }
+    }
+    document.addEventListener('click', onClick)
+    return () => document.removeEventListener('click', onClick)
+  }, [])
+  const push = { support: flowPushSupport(pushEnv()), on: browser === 'on' }
+  return (
+    <div>
+      {htmlOf(fluxoAlertsHtml(alerts.data ?? null, activity.data ?? null, push, alerts.error?.message ?? null, now))}
+    </div>
+  )
+}
+
+export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents', 'proposals', 'alerts'] as const
 export type FlowView = (typeof FLOW_VIEWS)[number]
 
 export function V1Flow({
@@ -201,6 +286,7 @@ export function V1Flow({
   if (view === 'queues') return item ? <Queue name={item} /> : <Queues />
   if (view === 'agents') return item ? <Agent name={item} /> : <Agents />
   if (view === 'proposals') return item ? <Proposal id={item} /> : <Proposals />
+  if (view === 'alerts') return <Alerts />
   return view === 'runs' ? <Runs /> : <Home />
 }
 

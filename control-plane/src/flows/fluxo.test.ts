@@ -6,7 +6,17 @@ import { putQueue, setQueuePaused } from '../queues/service.ts'
 import { testDb } from '../test-support/db.ts'
 import type { FlowDocument } from './document.ts'
 import { fluxoDigest, fluxoFlowStats, fluxoOverview, fluxoRun, fluxoRunStats, fluxoRuns } from './fluxo.ts'
-import { fluxoAgents, fluxoProposal, fluxoProposals, fluxoQueue, fluxoQueues, setAgentHeld } from './fluxo-areas.ts'
+import {
+  fluxoActivity,
+  fluxoAgents,
+  fluxoAlerts,
+  fluxoProposal,
+  fluxoProposals,
+  fluxoQueue,
+  fluxoQueues,
+  setAgentHeld,
+  setAlertsPaused,
+} from './fluxo-areas.ts'
 import { putFlow, startFlowRun } from './service.ts'
 
 // Why: "Precisam de você" is the Fluxo home's first list. A parked run a newer run of its task and flow took over must
@@ -76,4 +86,11 @@ test('Fluxo lists the parked runs still waiting on a person, newest of their tas
   await assert.rejects(setAgentHeld(ctx, 'alpha', 'nobody', true), { code: 'DR201' })
   assert.deepEqual(await fluxoProposals(ctx, 'alpha', 'all'), { proposals: [] })
   await assert.rejects(fluxoProposal(ctx, 'alpha', '1'), { code: 'DR201' })
+  await assert.rejects(setAlertsPaused(ctx, 'alpha', true, ' '), { code: 'DR104' })
+  await setAlertsPaused(ctx, 'alpha', true, 'deploy')
+  assert.equal((await fluxoAlerts(ctx, 'alpha')).paused?.reason, 'deploy')
+  assert.equal((await fluxoAlerts(ctx, 'beta')).paused, null)
+  await setAlertsPaused(ctx, 'alpha', false, undefined)
+  assert.equal((await fluxoAlerts(ctx, 'alpha')).paused, null)
+  assert.deepEqual((await fluxoActivity(ctx, 'alpha')).audit, [])
 })

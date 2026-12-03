@@ -23,13 +23,16 @@ import {
   setDispatchPaused,
 } from '../flows/fluxo.ts'
 import {
+  fluxoActivity,
   fluxoAgent,
   fluxoAgents,
+  fluxoAlerts,
   fluxoProposal,
   fluxoProposals,
   fluxoQueue,
   fluxoQueues,
   setAgentHeld,
+  setAlertsPaused,
 } from '../flows/fluxo-areas.ts'
 import {
   cancelFlowRun,
@@ -245,6 +248,27 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
   )
   app.get('/fluxo/agents/:agent', { schema: { params: Type.Object({ key: Key, agent: Key }) } }, (r) =>
     fluxoAgent(memberCtx(db, r), r.params.key, r.params.agent),
+  )
+  // Alertas (P5-T86): the calling member's devices and pause, and what agents did.
+  app.get('/fluxo/alerts', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    fluxoAlerts(memberCtx(db, r), r.params.key),
+  )
+  app.get('/fluxo/activity', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    fluxoActivity(memberCtx(db, r), r.params.key),
+  )
+  app.post(
+    '/fluxo/alerts/pause',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        headers: Headers,
+        body: Type.Object(
+          { on: Type.Boolean(), reason: Type.Optional(Type.String({ maxLength: 300 })) },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setAlertsPaused(ctx, r.params.key, r.body.on, r.body.reason)),
   )
   // Aplicar and Descartar post to /conventions/:version/approve|reject (convention-routes.ts).
   app.get(

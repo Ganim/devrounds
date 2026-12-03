@@ -1586,6 +1586,41 @@ const FLUXO_AREAS = (() => {
   }
   return {
     proposals,
+    alerts: {
+      paused: null,
+      alerts: [],
+      devices: [
+        {
+          id: '7',
+          label: 'Windows · Chrome',
+          service: 'fcm.googleapis.com',
+          lastError: null,
+          lastOkAt: NOW - 2 * H,
+          prefs: null,
+        },
+        {
+          id: '8',
+          label: 'iPhone · Safari',
+          service: 'web.push.apple.com',
+          lastError: 'falhou',
+          lastOkAt: null,
+          prefs: null,
+        },
+      ],
+    },
+    activity: {
+      audit: [
+        { id: '31', at: NOW - 12 * MIN, actor: 'agent:architect', action: 'transition', kind: 'task', name: 'P5-T86' },
+        {
+          id: '30',
+          at: NOW - 50 * MIN,
+          actor: 'agent:reviewer',
+          action: 'check_criterion',
+          kind: 'task',
+          name: 'P5-T85',
+        },
+      ],
+    },
     proposal,
     cx: { queues, queue, agents, agent },
     dr: {
@@ -2067,6 +2102,7 @@ const V1_HASHES = [
   'fluxo/agentes/architect',
   'fluxo/propostas',
   'fluxo/propostas/12',
+  'fluxo/alertas',
   'trace',
   'trace/run',
   'system',
@@ -3043,6 +3079,8 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/flow/agents/architect') json(res, 200, FLUXO_AREAS.cx.agent)
     else if (path === '/api/flow/proposals') json(res, 200, FLUXO_AREAS.proposals(query.get('status')))
     else if (path === '/api/flow/proposals/12') json(res, 200, FLUXO_AREAS.proposal)
+    else if (path === '/api/flow/alerts') json(res, 200, FLUXO_AREAS.alerts)
+    else if (path === '/api/flow/activity') json(res, 200, FLUXO_AREAS.activity)
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
         conflicts: [PAIR],
@@ -3120,6 +3158,8 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/proposals`)
       return json(res, 200, FLUXO_AREAS.proposals(new URL(req.url ?? '/', 'http://x').searchParams.get('status')))
     if (path === `${P}/fluxo/proposals/12`) return json(res, 200, FLUXO_AREAS.proposal)
+    if (path === `${P}/fluxo/alerts`) return json(res, 200, FLUXO_AREAS.alerts)
+    if (path === `${P}/fluxo/activity`) return json(res, 200, FLUXO_AREAS.activity)
     if (path === `${P}/trace/runs`) {
       const tag = new URL(req.url ?? '/', 'http://x').searchParams.get('tag')
       return json(res, 200, { runs: tag ? TRACE.drRows.filter((r) => r.tag === tag) : TRACE.drRows })
@@ -3164,11 +3204,13 @@ async function shoot(page: Page, url: string): Promise<PNG> {
             ? '[data-key="fq-items"]'
             : values.hash === 'fluxo/agentes/architect'
               ? '[data-key="fa-use"]'
-              : values.hash === 'fluxo/propostas/12'
-                ? '[data-key="fp-body"]'
-                : values.hash === 'fluxo'
-                  ? '.flow-lines'
-                  : '[data-key="fr-res"]'
+              : values.hash === 'fluxo/alertas'
+                ? '[data-key="fac"] [data-key^="fac-"]'
+                : values.hash === 'fluxo/propostas/12'
+                  ? '[data-key="fp-body"]'
+                  : values.hash === 'fluxo'
+                    ? '.flow-lines'
+                    : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'
