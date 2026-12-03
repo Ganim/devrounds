@@ -305,6 +305,9 @@ export type PullRequestView = {
   lastEvent: { event: string; action: string | null; origin: DeliveryOrigin } | null
   sourceUpdatedAt: string | null
   lastEventAt: string
+  // The newest review request posted to Slack for any head (notifications/review-request.ts): the PRs list's "Slack"
+  // column and its "Sem RFR" filter.
+  lastReviewPost: { conversation: string; url: string | null; postedAt: string } | null
 }
 
 export type PullRequestFilter = { state?: PullRequestState | 'all'; repo?: string; limit: number }
@@ -345,8 +348,23 @@ async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRo
           // Bounded: a task with a long history must not slow the list down, and a row shows only its newest runs.
           .limit(rows.length * FLOW_RUNS_SHOWN * 4)
           .execute()
+  const posts =
+    rows.length === 0
+      ? []
+      : await trx
+          .selectFrom('pull_request_review_posts')
+          .select(['pull_request_id', 'conversation', 'url', 'posted_at'])
+          .where(
+            'pull_request_id',
+            'in',
+            rows.map((r) => r.id),
+          )
+          .where('posted_at', 'is not', null)
+          .orderBy('posted_at', 'desc')
+          .execute()
   const iso = (at: Date | string | null) => (at === null ? null : new Date(at).toISOString())
   return rows.map((r) => {
+    const post = posts.find((p) => p.pull_request_id === r.id)
     const subject = subjectOf(r)
     const suites = Object.values((r.ci_suites ?? {}) as Record<string, string>)
     const count = (result: string) => suites.filter((s) => s === result).length
@@ -387,6 +405,9 @@ async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRo
           : { event: r.last_event, action: r.last_action, origin: r.last_origin },
       sourceUpdatedAt: iso(r.source_updated_at),
       lastEventAt: new Date(r.last_event_at).toISOString(),
+      lastReviewPost: post
+        ? { conversation: post.conversation, url: post.url, postedAt: new Date(post.posted_at as Date).toISOString() }
+        : null,
     }
   })
 }
