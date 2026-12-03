@@ -992,7 +992,7 @@ const PRS = (() => {
       title: 'Atualiza as dependências do painel',
       state: 'open',
       ci: 'green',
-      human: null,
+      human: 'changes',
       conflict: true,
       head: 10 * min,
       live: null,
@@ -1013,6 +1013,33 @@ const PRS = (() => {
       post: null,
     },
   ] as const
+  // What the review graph tells (P5-T78): kody's verdict, open threads, the people behind the human review, failing checks.
+  const nobody = { approved: [] as string[], changes: [] as string[] }
+  const REVIEW: Record<
+    number,
+    { kody: string; threads: { kody: number; human: number }; reviewers: typeof nobody; failing: string[] }
+  > = {
+    101: { kody: 'changes', threads: { kody: 2, human: 0 }, reviewers: nobody, failing: ['lint', 'test-web'] },
+    102: { kody: 'pending', threads: { kody: 0, human: 0 }, reviewers: nobody, failing: [] },
+    103: {
+      kody: 'approved',
+      threads: { kody: 0, human: 0 },
+      reviewers: { approved: ['Ana Lima'], changes: [] },
+      failing: [],
+    },
+    104: {
+      kody: 'commented',
+      threads: { kody: 0, human: 1 },
+      reviewers: { approved: [], changes: ['Bruno Reis'] },
+      failing: [],
+    },
+    105: {
+      kody: 'approved',
+      threads: { kody: 0, human: 0 },
+      reviewers: { approved: ['Ana Lima'], changes: [] },
+      failing: [],
+    },
+  }
   const cx = list.map((p) => ({
     pr: p.n,
     tag: p.tag,
@@ -1021,12 +1048,12 @@ const PRS = (() => {
     draft: false,
     url: prUrl(p.n),
     branch: `feature-${p.n}`,
-    ci: { state: p.ci, failing: [] },
+    ci: { state: p.ci, failing: REVIEW[p.n].failing },
     pendingChecks: p.ci === 'pending' ? 1 : 0,
-    kody: 'pending',
-    threads: { kody: 0, human: 0 },
+    kody: REVIEW[p.n].kody,
+    threads: REVIEW[p.n].threads,
     human: p.human,
-    reviewers: { approved: [], changes: [] },
+    reviewers: REVIEW[p.n].reviewers,
     conflict: p.conflict,
     headAt: NOW - p.head,
     updatedAt: NOW - p.head,
@@ -1064,8 +1091,8 @@ const PRS = (() => {
     headSha: 'a'.repeat(40),
     baseRef: 'main',
     ci: p.ci === 'green' ? 'success' : p.ci === 'red' ? 'failure' : 'pending',
-    checks: { success: p.ci === 'green' ? 3 : 2, failure: p.ci === 'red' ? 1 : 0, pending: p.ci === 'pending' ? 1 : 0 },
-    review: p.human,
+    checks: { success: p.ci === 'green' ? 3 : 2, failure: p.ci === 'red' ? 2 : 0, pending: p.ci === 'pending' ? 1 : 0 },
+    review: p.human === 'changes' ? 'changes_requested' : p.human,
     mergeable: !p.conflict,
     behind: false,
     labels: [],
@@ -1096,8 +1123,38 @@ const PRS = (() => {
       p.post === null
         ? null
         : { conversation: 'dev-review', url: 'https://slack.com/archives/C1/p1', postedAt: iso(p.post) },
+    detail: { ...REVIEW[p.n], headAt: iso(p.head) },
   }))
-  return { cx, dr, detail: 104 }
+  // #101 and #104 change the same file and #104 conflicts with its base. cx-env names the base conflict's files; the
+  // DevRounds map only knows the host's mergeable false, so the fixture's trunk conflict lists none on both sides.
+  const FILE = 'web/src/app.ts'
+  const cxConflicts = {
+    prs: [
+      { number: 101, tag: 'FLOWS-3301', ready: false },
+      { number: 104, tag: null, ready: false },
+    ],
+    conflicts: [{ a: 101, b: 104, files: [FILE] }],
+    trunkConflicts: [{ pr: 104, files: [] }],
+    order: [101, 104],
+    at: NOW,
+  }
+  const conflictPull = (n: number, mergeable: boolean) => ({
+    id: prId(n),
+    repo: REPO,
+    number: n,
+    title: null,
+    mergeable,
+    ready: false,
+    files: 1,
+    truncated: false,
+  })
+  const drConflicts = {
+    pullRequests: [conflictPull(101, true), conflictPull(104, false)],
+    overlaps: [{ a: prId(101), b: prId(104), files: [FILE], more: 0 }],
+    order: [prId(101), prId(104)],
+    skipped: [],
+  }
+  return { cx, dr, detail: 104, cxConflicts, drConflicts }
 })()
 
 // Gatilhos (`--hash gatilhos`, `gatilhos/ci-vermelho`; P5-T56): one trigger on, one off. The on one fired twice (a run
@@ -2649,7 +2706,8 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
     else if (path === '/api/stats/delivery') json(res, 200, metricsReport)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
-    else if (path === '/api/prs/conflicts' && (isPrs || isTriggers))
+    else if (path === '/api/prs/conflicts' && isPrs) json(res, 200, PRS.cxConflicts)
+    else if (path === '/api/prs/conflicts' && isTriggers)
       json(res, 200, { conflicts: [], trunkConflicts: [], prs: [], order: [], at: NOW })
     else if (path === '/api/prs' && isPrs) json(res, 200, { rows: PRS.cx, viewer: null, readAt: NOW })
     else if (path.startsWith('/api/stats/pr/')) json(res, 200, { rounds: [], posts: [] })
@@ -2714,6 +2772,7 @@ function devroundsServer(): Server {
       return res.end(execPicture(path))
     }
     if (isPrs && path === `${P}/pull-requests`) return json(res, 200, { pullRequests: PRS.dr })
+    if (isPrs && path === `${P}/pull-request-conflicts`) return json(res, 200, PRS.drConflicts)
     if (path === `${P}/triggers`) return json(res, 200, { triggers: TRIGGERS.drList })
     if (path === `${P}/triggers/${TRIGGERS.name}`) return json(res, 200, TRIGGERS.drDetail)
     if (path === `${P}/trace/runs`) {
@@ -2769,6 +2828,8 @@ async function shoot(page: Page, url: string): Promise<PNG> {
               ? MACHINE_READY[values.hash]
               : '.bitem'
     await page.waitForSelector(ready)
+    // The conflict map comes by its own read, after the list.
+    if (values.hash === 'prs') await page.waitForSelector('[data-key="pr-sec-conflicts"] ol')
     // A run's stats and its TAG's runs come by their own reads.
     if (isTrace)
       await page.waitForFunction(

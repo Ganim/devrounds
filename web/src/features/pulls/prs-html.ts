@@ -1,4 +1,5 @@
-import type { PullRequestJson } from '../../data/contract.ts'
+import type { ConflictMapJson, PullRequestJson } from '../../data/contract.ts'
+import { type TraceRunRow, traceCount, traceDur, traceTaskChip, traceWhen } from '../../lib/trace-format.ts'
 import { V1_ICONS } from '../../ui/v1/icons.ts'
 import {
   dkCard,
@@ -9,6 +10,7 @@ import {
   dkPage,
   dkSide,
   dkStats,
+  dkTable,
   runHref,
   TRACE_SVG,
 } from '../../ui/v2/detail-kit.ts'
@@ -46,6 +48,7 @@ export type PrRow = {
   kody: string
   threads: { kody: number; human: number }
   human: 'approved' | 'changes' | null
+  reviewers: { approved: string[]; changes: string[] }
   conflict: boolean | null
   behind: boolean | null
   headAt: number | null
@@ -163,6 +166,12 @@ const PR_CI: Record<string, [string, string]> = {
   pending: ['pendente', 'run'],
   none: ['sem CI', 'idle'],
 }
+const PR_KODY: Record<string, [string, string]> = {
+  approved: ['aprovado', 'ok'],
+  changes: ['pediu mudanças', 'bad'],
+  commented: ['comentou', 'warn'],
+  pending: ['pendente', 'idle'],
+}
 const PR_HUMAN: Record<string, [string, string]> = {
   approved: ['aprovada', 'ok'],
   changes: ['pediu mudanças', 'bad'],
@@ -196,12 +205,13 @@ const ms = (at: string | null) => (at === null ? null : Date.parse(at))
 /** A flow run's link: the flow open in observe mode on that run (features/flows/FlowsPage.tsx). */
 
 /**
- * One DevRounds pull request as the row cx-env's pr-panel.ts builds. Not recorded by DevRounds, so drawn as unknown:
- * the kody verdict and review threads (P5-T78), the names of the failing checks and of the reviewers, the head
- * commit's time (the host's last update stands in for it). A "round" is a live flow run of the pull request or its
- * task (a trigger's fix run is cx-env's pr-round).
+ * One DevRounds pull request as the row cx-env's pr-panel.ts builds. Kody, threads, reviewers, failing checks and the
+ * head commit's time come from the reconciliation's review read (`detail`, P5-T78); before its first pass kody reads
+ * pending and the host's last update stands in for the head time. A "round" is a live flow run of the pull request or
+ * its task (a trigger's fix run is cx-env's pr-round).
  */
 export function rowOf(pr: PullRequestJson): PrRow {
+  const d = pr.detail
   const rounds: Round[] = pr.flowRuns.map((f) => ({
     runId: f.id,
     flow: f.flow,
@@ -221,15 +231,16 @@ export function rowOf(pr: PullRequestJson): PrRow {
     draft: pr.draft === true,
     url: pr.url,
     branch: pr.headRef ?? '',
-    ci: { state: ci, failing: [] },
+    ci: { state: ci, failing: d?.failing ?? [] },
     pendingChecks: pr.checks.pending,
     failedChecks: pr.checks.failure,
-    kody: '',
-    threads: { kody: 0, human: 0 },
+    kody: d?.kody ?? 'pending',
+    threads: d?.threads ?? { kody: 0, human: 0 },
     human: pr.review === 'approved' ? 'approved' : pr.review === 'changes_requested' ? 'changes' : null,
+    reviewers: d?.reviewers ?? { approved: [], changes: [] },
     conflict: pr.mergeable === false ? true : pr.mergeable === true ? false : null,
     behind: pr.behind,
-    headAt: ms(pr.sourceUpdatedAt),
+    headAt: ms(d?.headAt ?? pr.sourceUpdatedAt),
     updatedAt: Date.parse(pr.lastEventAt),
     live: round ? { runId: round.runId } : null,
     round,
@@ -246,13 +257,29 @@ export function rowOf(pr: PullRequestJson): PrRow {
 function prsCi(x: PrRow): [string, string, string] {
   if (x.state !== 'open') return ['', '', '']
   const [label, cls] = PR_CI[x.ci.state] ?? [x.ci.state, 'idle']
+  const failing = x.ci.failing
+  const text =
+    x.ci.state === 'red' && failing.length > 0
+      ? `CI ${label}: ${failing[0]}${failing.length > 1 ? ` +${failing.length - 1}` : ''}`
+      : `CI ${label}`
   const tip =
     x.ci.state === 'red'
-      ? `Falharam: ${plural(x.failedChecks, 'check', 'checks')}`
+      ? `Falharam: ${failing.join(', ') || 'checks'}`
       : x.ci.state === 'pending'
         ? plural(x.pendingChecks, 'check rodando ou esperado', 'checks rodando ou esperados')
         : ''
-  return [`CI ${label}`, cls, tip]
+  return [text, cls, tip]
+}
+function prsKody(x: PrRow): [string, string, string] {
+  if (x.state !== 'open') return ['', '', '']
+  const [label, cls] = PR_KODY[x.kody] ?? [x.kody, 'idle']
+  const open = x.threads.kody + x.threads.human
+  const tip = `${plural(x.threads.kody, 'thread aberta do kody', 'threads abertas do kody')} · ${plural(x.threads.human, 'de humano', 'de humanos')}`
+  return [
+    `kody ${label}${open > 0 ? ` (${plural(open, 'thread', 'threads')})` : ''}`,
+    open > 0 && cls === 'ok' ? 'warn' : cls,
+    tip,
+  ]
 }
 /** "corrigindo agora" (a live flow run), "parada", else the last run's outcome. */
 function prsWho(x: PrRow, now: number): [string, string] {
@@ -298,19 +325,85 @@ const PRS_CHECK =
 function prsHuman(x: PrRow): [string, string, string] {
   if (x.state !== 'open' || !x.human) return ['', 'idle', '']
   const [label, cls] = PR_HUMAN[x.human] ?? [x.human, 'idle']
-  if (x.human === 'approved') return [`${PRS_CHECK}review ${esc(label)}`, cls, `review ${label}`]
-  return [`review ${esc(label)}`, cls, `review ${label}`]
+  const people = x.human === 'approved' ? x.reviewers.approved : x.reviewers.changes
+  const names = people.length === 0 ? '' : `${esc(people[0])}${people.length > 1 ? ` +${people.length - 1}` : ''}`
+  const tip = people.length === 0 ? `review ${label}` : `review ${label} por ${people.join(', ')}`
+  // Approved with a name: the check and who already say it. Changes requested keeps its label: a bare name would read
+  // as an approval (cx-env, 05/11/2026).
+  if (x.human === 'approved') return [`${PRS_CHECK}${names || `review ${esc(label)}`}`, cls, tip]
+  return [`review ${esc(label)}${names ? ` · ${names}` : ''}`, cls, tip]
 }
 
-function prsRowHtml(x: PrRow, now: number, selected: Set<number>): string {
+/* ---------- conflicts between pull requests (cx-env pr-conflicts.ts, `prConflict*`) ---------- */
+
+/**
+ * cx-env's conflict report. DevRounds' map (engines/webhooks/merge.ts) is a file overlap, not a simulated merge, so a
+ * pair here changes the same files and may still merge cleanly; a trunk conflict is the host's `mergeable: false`,
+ * which names no files.
+ */
+export type PrConflicts = {
+  prs: { number: number; ready: boolean }[]
+  conflicts: { a: number; b: number; files: string[] }[]
+  trunkConflicts: { pr: number; files: string[] }[]
+  order: number[]
+}
+export function prConflictsOf(map: ConflictMapJson): PrConflicts {
+  const numberOf = new Map(map.pullRequests.map((p) => [p.id, p.number]))
+  const n = (id: string) => numberOf.get(id) ?? 0
+  return {
+    prs: map.pullRequests.map((p) => ({ number: p.number, ready: p.ready })),
+    conflicts: map.overlaps.map((o) => ({ a: n(o.a), b: n(o.b), files: o.files })),
+    trunkConflicts: map.pullRequests.filter((p) => p.mergeable === false).map((p) => ({ pr: p.number, files: [] })),
+    order: map.order.map(n),
+  }
+}
+function prConflictPeers(n: number, data: PrConflicts | null) {
+  return (data?.conflicts ?? [])
+    .filter((c) => c.a === n || c.b === n)
+    .map((c) => ({ pr: c.a === n ? c.b : c.a, files: c.files }))
+}
+/** "conflita com #X" (one badge for every peer; the tooltip names the files per PR); '' when none. */
+function prConflictBadge(n: number, data: PrConflicts | null): string {
+  const peers = prConflictPeers(n, data)
+  if (peers.length === 0) return ''
+  const tip = peers.map((p) => `#${p.pr}: ${p.files.join(', ')}`).join('\n')
+  return `<span class="pcf-badge" title="${esc(tip)}">conflita com ${peers.map((p) => `#${Number(p.pr)}`).join(', ')}</span>`
+}
+/** The list's "Conflitos entre PRs": the suggested merge order, each pair with its files, the conflicts with trunk. */
+function prConflictSection(data: PrConflicts | null, rows: PrRow[], error: string | null): string {
+  const wrap = (inner: string) =>
+    `<section class="rs-sec" data-key="pr-sec-conflicts" aria-label="Conflitos entre PRs"><h2 class="sh">Conflitos entre PRs${data ? ` <b class="mono">${data.conflicts.length}</b>` : ''}</h2><div class="rs-box prs-cf">${inner}</div></section>`
+  if (!data) return wrap(`<div class="dim">${error ? `sem leitura agora: ${esc(error)}` : 'calculando…'}</div>`)
+  if (data.prs.length === 0) return ''
+  const info = (n: number) => {
+    const x = rows.find((r) => r.pr === n)
+    return { tag: x?.tag ?? null, title: x?.title ?? '', ready: data.prs.find((q) => q.number === n)?.ready === true }
+  }
+  const order = data.order
+    .map((n) => {
+      const i = info(n)
+      return `<li><a class="mono num" href="#prs/${Number(n)}">#${Number(n)}</a><span class="mono tg${i.tag ? '' : ' none'}">${esc(i.tag ?? 'sem TAG')}</span><span class="ti">${esc(i.title)}</span>${i.ready ? ' <span class="c-ok">pronta</span>' : ''}${prConflictBadge(n, data)}</li>`
+    })
+    .join('')
+  const files = (list: string[]) => `<span class="files">${list.map(esc).join('<br>')}</span>`
+  const pairs = data.conflicts.map((c) => `<li><b>#${Number(c.a)} × #${Number(c.b)}</b>${files(c.files)}</li>`).join('')
+  const trunk = data.trunkConflicts.map((c) => `<li><b>#${Number(c.pr)} × trunk</b>${files(c.files)}</li>`).join('')
+  return wrap(
+    `<h3>Ordem sugerida de merge</h3><ol>${order}</ol><h3>Pares em conflito</h3>${pairs ? `<ul>${pairs}</ul>` : '<div class="dim">Nenhum conflito entre as PRs abertas.</div>'}${trunk ? `<h3>Conflitos com a trunk</h3><ul>${trunk}</ul>` : ''}${error ? `<div class="dim">última leitura falhou: ${esc(error)}</div>` : ''}`,
+  )
+}
+
+function prsRowHtml(x: PrRow, now: number, selected: Set<number>, conflicts: PrConflicts | null): string {
   const g = prGroup(x, now)
   const open = x.state === 'open'
   const sel = selected.has(x.pr)
   const dot = PRS_DOT[g] ?? (x.state === 'merged' ? 'c-ok' : 'c-idle')
   const [ci, ciCls, ciTip] = prsCi(x)
+  const [kody, kodyCls, kodyTip] = prsKody(x)
   const [who, whoCls] = prsWho(x, now)
   const [slack, slackCls] = prsSlackCell(x, now)
   const [human, humanCls, humanTip] = prsHuman(x)
+  const cfBadge = prConflictBadge(x.pr, conflicts)
   const state = open ? '' : `${PR_LIFECYCLE[x.state]?.[0] ?? x.state} · `
   const check = open
     ? `<label class="pck" title="Selecionar"><input type="checkbox" data-prs-sel="${x.pr}" ${sel ? 'checked' : ''} aria-label="Selecionar a PR #${x.pr}"></label>`
@@ -323,7 +416,7 @@ function prsRowHtml(x: PrRow, now: number, selected: Set<number>): string {
     (open
       ? `<button type="button" class="iconbtn" data-prs-fix="${x.pr}" title="Solicitar correção" aria-label="Solicitar correção da PR #${x.pr}">${ICONS.tools}</button><button type="button" class="iconbtn" data-prs-slack="${x.pr}" title="Publicar no Slack" aria-label="Publicar a PR #${x.pr} no Slack">${ICONS.send}</button>`
       : '')
-  return `<div class="prr${sel ? ' sel' : ''}${g === 'stalled' ? ' stalled' : ''}${x.round ? ' live' : ''}" data-key="pr-${x.pr}" data-prs-open="${x.pr}">${check}<i class="dot rdot ${dot}" aria-hidden="true"></i><span class="r1">${x.tag ? `<span class="mono tg">${esc(x.tag)}</span>` : '<span class="mono tg none">sem TAG</span>'}<a class="mono num" href="${safeUrl(x.url)}" target="_blank" rel="noreferrer" title="Abrir a PR no GitHub">#${x.pr}</a><span class="ti" title="${esc(x.title)}">${x.draft ? '<span class="c-idle">rascunho · </span>' : ''}${esc(state + prTitleWithoutTag(x.title, x.tag))}</span></span><span class="r2"><span class="c-ci c-${ciCls}" title="${esc(ciTip)}">${esc(ci)}</span> <span class="c-kody c-" title=""></span> <span class="c-hu c-${humanCls}" title="${esc(humanTip)}">${human}</span> <span class="c-cf${x.conflict === true && open ? ' c-bad' : ''}">${x.conflict === true && open ? 'conflito' : ''}</span> <span class="c-who c-${whoCls}${who === 'ninguém' ? ' c-lo' : ''}">${who}</span> <span class="c-sl c-${slackCls}${open && x.posts.length === 0 ? ' c-lo' : ''}">${slack}</span></span><span class="acts">${acts}</span></div>`
+  return `<div class="prr${sel ? ' sel' : ''}${g === 'stalled' ? ' stalled' : ''}${x.round ? ' live' : ''}" data-key="pr-${x.pr}" data-prs-open="${x.pr}">${check}<i class="dot rdot ${dot}" aria-hidden="true"></i><span class="r1">${x.tag ? `<span class="mono tg">${esc(x.tag)}</span>` : '<span class="mono tg none">sem TAG</span>'}<a class="mono num" href="${safeUrl(x.url)}" target="_blank" rel="noreferrer" title="Abrir a PR no GitHub">#${x.pr}</a><span class="ti" title="${esc(x.title)}">${x.draft ? '<span class="c-idle">rascunho · </span>' : ''}${esc(state + prTitleWithoutTag(x.title, x.tag))}</span></span><span class="r2"><span class="c-ci c-${ciCls}" title="${esc(ciTip)}">${esc(ci)}</span> <span class="c-kody c-${kodyCls}" title="${esc(kodyTip)}">${kody && x.kody === 'approved' ? PRS_CHECK : ''}${esc(kody)}</span> <span class="c-hu c-${humanCls}" title="${esc(humanTip)}">${human}</span> <span class="c-cf${(x.conflict === true || cfBadge !== '') && open ? ' c-bad' : ''}">${x.conflict === true && open ? 'conflito' : ''}${open ? cfBadge : ''}</span> <span class="c-who c-${whoCls}${who === 'ninguém' ? ' c-lo' : ''}">${who}</span> <span class="c-sl c-${slackCls}${open && x.posts.length === 0 ? ' c-lo' : ''}">${slack}</span></span><span class="acts">${acts}</span></div>`
 }
 
 export type PrsListState = {
@@ -333,6 +426,8 @@ export type PrsListState = {
   filter: string
   selected: Set<number>
   readAt: number | null
+  conflicts: PrConflicts | null
+  conflictError: string | null
 }
 
 /** cx-env `prsScreen` (the list). */
@@ -360,7 +455,7 @@ export function prsListHtml(s: PrsListState, now: number): string {
         selectable.length > 0
           ? `<label class="prs-secsel"><input type="checkbox" data-prs-secsel="${sec.id}" data-on="${allOn ? 1 : 0}" ${allOn ? 'checked' : ''}>selecionar ${selectable.length === 1 ? 'a PR' : `as ${selectable.length}`}</label>`
           : ''
-      return `<section class="rs-sec" data-key="pr-sec-${sec.id}" aria-label="${esc(sec.title)}"><h2 class="sh">${esc(sec.title)} <b class="mono">${sec.rows.length}</b>${secsel}</h2><div class="rs-box rs-rows">${sec.rows.map((x) => prsRowHtml(x, now, s.selected)).join('')}</div></section>`
+      return `<section class="rs-sec" data-key="pr-sec-${sec.id}" aria-label="${esc(sec.title)}"><h2 class="sh">${esc(sec.title)} <b class="mono">${sec.rows.length}</b>${secsel}</h2><div class="rs-box rs-rows">${sec.rows.map((x) => prsRowHtml(x, now, s.selected, s.conflicts)).join('')}</div></section>`
     })
     .join('')
   const term = s.query.trim()
@@ -384,7 +479,7 @@ export function prsListHtml(s: PrsListState, now: number): string {
       : `<div class="prs-bulk" data-key="pr-bulk"><button type="button" class="iconbtn" data-prs-clear title="Limpar a seleção" aria-label="Limpar a seleção">${ICONS.close}</button><span class="n">${plural(s.selected.size, 'selecionada', 'selecionadas')}</span><button type="button" class="btn sm" data-prs-copy-sel title="Copiar os links das PRs selecionadas, um por linha" aria-label="Copiar os links das PRs selecionadas">${ICONS.copy}<span class="wd">Copiar links</span></button><button type="button" class="btn sm" data-prs-fix-sel><span class="wd">Solicitar correção</span><span class="ph">Corrigir</span></button><button type="button" class="btn sm cta" data-prs-slack-sel><span class="wd">Publicar no Slack</span><span class="ph">Publicar</span></button></div>`
   const body =
     rows !== null && shown.rows.length > 0
-      ? `${count}${colhead}${sections}${bulk}`
+      ? `${count}${colhead}${sections}${rows !== null ? prConflictSection(s.conflicts, rows, s.conflictError) : ''}${bulk}`
       : `<div class="rs-empty" data-key="pr-empty">${empty}</div>`
   return `<div class="rs rs-list rs-trace rs-prs" data-key="rs-prs">${head}${filters}${body}</div>`
 }
@@ -394,7 +489,18 @@ export type PrsDetail = { main: string; side: string; title: string }
 /** cx-env `prsDetailScreen`: the main column and the side cards (the caller puts them in the right panel when wide). */
 export function prsDetailHtml(
   x: PrRow | null,
-  s: { loading: boolean; error: string | null; merge: { ready: boolean; why: string | null } },
+  s: {
+    loading: boolean
+    error: string | null
+    merge: { ready: boolean; why: string | null }
+    // The TAG's runs on Atividade (null while read) and the TAGs whose pull request merged.
+    traces: (TraceRunRow & { id: string; startedAt: number; durationMs: number; total: { output: number } })[] | null
+    merged: ReadonlySet<string>
+    // The member's review channel (REVIEW_PREF's conversation), null when unset.
+    channel: string | null
+    // How many repositories the list spans.
+    repos: number
+  },
   now: number,
 ): PrsDetail {
   const back = `<a class="rs-back" data-key="pr-back" href="#prs">${TRACE_SVG.back}PRs</a>`
@@ -415,11 +521,10 @@ export function prsDetailHtml(
   const chipCls = ({ ok: 's-pr', run: 's-run', idle: 's-abort' } as Record<string, string>)[stateCls] ?? 's-abort'
   const g = prGroup(x, now)
   const github = `<a class="btn sm" href="${safeUrl(x.url)}" target="_blank" rel="noreferrer">${ICONS.ext} GitHub</a>`
-  // The merge box of P5-T31 as one button: it merges at the shown head with the member's last method; the reason it
-  // cannot is its title.
-  const merge = open
-    ? `<button type="button" class="btn sm" data-prs-merge="${x.pr}"${s.merge.ready ? '' : ` disabled title="${esc(s.merge.why ?? '')}"`}>Mergear</button>`
-    : ''
+  // The merge box of P5-T31 as one button, shown only when the pull request can merge (cx-env has none, and the tiles
+  // already say why one cannot): it merges at the shown head with the member's last method.
+  const merge =
+    open && s.merge.ready ? `<button type="button" class="btn sm" data-prs-merge="${x.pr}">Mergear</button>` : ''
   const actions = `${open ? `<button type="button" class="btn sm" data-prs-fix="${x.pr}">${ICONS.tools} Solicitar correção</button>${merge}<button type="button" class="btn sm cta" data-prs-slack="${x.pr}">${ICONS.send} Publicar no Slack</button>` : ''}${github}<button type="button" class="iconbtn" data-prs-refresh title="Ler de novo do GitHub" aria-label="Ler de novo do GitHub">${ICONS.refresh}</button>`
   const head = dkHead({
     key: 'pr-head',
@@ -430,9 +535,12 @@ export function prsDetailHtml(
     actions,
   })
   const [ci, ciCls, ciTip] = prsCi(x)
+  const [, kodyCls, kodyTip] = prsKody(x)
   const toneOf = (cls: string | undefined) =>
     (({ ok: 'ok', bad: 'bad', warn: 'warn', run: 'run' }) as Record<string, string>)[cls ?? ''] ?? 'idle'
   const lastRound = x.rounds[0] ?? null
+  // Before the first review read the names are unknown, so the count of failed suites stands in.
+  const failedCount = x.ci.failing.length || x.failedChecks
   const tiles = dkStats('pr-checks', [
     ...(open
       ? [
@@ -441,12 +549,19 @@ export function prsDetailHtml(
             value: (PR_CI[x.ci.state] ?? [x.ci.state])[0],
             sub:
               x.ci.state === 'red'
-                ? `<b>${x.failedChecks}</b> ${x.failedChecks === 1 ? 'check falhou' : 'checks falharam'}`
+                ? `<b>${failedCount}</b> ${failedCount === 1 ? 'check falhou' : 'checks falharam'}`
                 : x.ci.state === 'pending'
                   ? plural(x.pendingChecks, 'check rodando', 'checks rodando')
                   : esc(ci.replace(/^CI /, '')),
             tone: toneOf(ciCls),
             title: ciTip,
+          },
+          {
+            label: 'Kody',
+            value: (PR_KODY[x.kody] ?? [x.kody])[0],
+            sub: `<b>${x.threads.kody}</b> do kody · <b>${x.threads.human}</b> de humano`,
+            tone: toneOf(kodyCls),
+            title: kodyTip,
           },
           {
             label: 'Conflito',
@@ -483,9 +598,16 @@ export function prsDetailHtml(
     key: 'pr-rounds',
     title: 'Rodadas de correção',
     meta: `<span>${x.rounds.length}</span>`,
-    body: dkFeed('prr', roundItems, 'Nenhuma rodada.'),
+    body: dkFeed(
+      'prr',
+      roundItems,
+      open ? 'Nenhuma correção pedida ainda: "Solicitar correção" abre uma rodada.' : 'Nenhuma rodada.',
+    ),
   })
   const [who] = prsWho(x, now)
+  // cx-env suggests a channel by the TAG's prefix or the touched files; DevRounds posts to the member's review channel
+  // (notifications/review-request.ts REVIEW_PREF). The repository shows only when the project has more than one, and
+  // "Atrás da base" only when the branch must take its base.
   const props = dkCard({
     key: 'pr-props',
     title: 'Propriedades',
@@ -493,11 +615,19 @@ export function prsDetailHtml(
       ['Estado', `${esc(stateLabel)}${x.draft ? ' · rascunho' : ''}`],
       ['TAG', x.tag ? `<span class="dk-tag">${esc(x.tag)}</span>` : 'sem TAG'],
       ['Branch', `<span class="mono">${esc(x.branch)}</span>`],
-      ['Repositório', `<span class="mono">${esc(x.repo)}</span>`],
+      s.repos > 1 ? ['Repositório', `<span class="mono">${esc(x.repo)}</span>`] : null,
       ['Quem está nela', who || '–'],
       ['Último commit', x.headAt ? esc(prAgo(x.headAt, now)) : null],
       ['Atualizada', esc(prAgo(x.updatedAt, now))],
-      open && x.behind !== null ? ['Atrás da base', x.behind ? 'sim' : 'não'] : null,
+      open && x.behind === true ? ['Atrás da base', 'sim'] : null,
+      open
+        ? [
+            'Canal sugerido',
+            s.channel
+              ? `${esc(s.channel.startsWith('@') || s.channel.startsWith('#') ? s.channel : `#${s.channel}`)} <span class="dim">(das suas preferências)</span>`
+              : '<span class="dim">nenhum: escolha ao publicar</span>',
+          ]
+        : null,
     ]),
   })
   const postsCard = dkCard({
@@ -520,8 +650,50 @@ export function prsDetailHtml(
     title: 'Relacionados',
     body: `<div class="dk-links">${x.url ? dkLink(x.url, 'GitHub', `<span class="dk-prn">#${x.pr}</span>`, ICONS.ext) : ''}${x.round ? dkLink(runHref(x.round.flow, x.round.runId), 'Correção', esc(x.round.flow)) : ''}</div>`,
   })
+  const failing =
+    open && x.ci.state === 'red' && x.ci.failing.length > 0
+      ? dkCard({
+          key: 'pr-failing',
+          title: 'Checks com falha',
+          meta: `<a href="${safeUrl(x.url)}/checks" target="_blank" rel="noreferrer">abrir no GitHub</a>`,
+          body: dkFeed(
+            'prf',
+            x.ci.failing.map((name) => ({ tone: 'bad', title: `<span class="mono">${esc(name)}</span>` })),
+          ),
+        })
+      : ''
+  // The TAG's runs on Atividade (cx-env's Rastro): what built this pull request, with time and output tokens.
+  const traces = s.traces
+  const traceRows = (traces ?? []).map((r) => {
+    const [label] = traceTaskChip(r, now, s.merged)
+    return [
+      `/${esc(r.pipeline)} #${esc(r.id.slice(0, 4))}`,
+      esc(label),
+      traceWhen(r.startedAt, now),
+      traceDur(r.durationMs),
+      traceCount(r.total.output),
+    ]
+  })
+  const tracesCard = x.tag
+    ? dkCard({
+        key: 'pr-traces',
+        title: 'No Rastro',
+        meta: `<a href="#trace" data-dk-trace="${esc(x.tag)}">ver todas</a>`,
+        body:
+          traces === null
+            ? '<div class="dk-empty">lendo…</div>'
+            : traceRows.length === 0
+              ? '<div class="dk-empty">Nenhuma execução /work ou /ship desta TAG.</div>'
+              : dkTable(
+                  'prt',
+                  [['Execução', 'mono'], ['Situação'], ['Quando'], ['Duração', 'num'], ['Saída', 'num']],
+                  traceRows,
+                  { hrefs: traces.map((r) => `#trace/${r.id}`) },
+                ),
+      })
+    : ''
   return {
-    main: `${back}${head}${live}${tiles}${roundsCard}`,
+    main: `${back}${head}${live}${tiles}${failing}${roundsCard}${tracesCard}`,
     side: `${props}${related}${postsCard}`,
     title: `PR #${x.pr}`,
   }

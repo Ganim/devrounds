@@ -1,3 +1,19 @@
+import {
+  TRACE_FILTERS,
+  TRACE_STATUS,
+  TRACE_TASK_STATUS,
+  traceClock,
+  traceCount,
+  traceDur,
+  traceFilter,
+  traceGroup,
+  traceHm,
+  traceSections,
+  traceSilent,
+  traceTaskChip,
+  traceTaskOf,
+  traceWhen,
+} from '../../lib/trace-format.ts'
 import { V1_ICONS } from '../../ui/v1/icons.ts'
 import {
   type DkFeedItem,
@@ -15,22 +31,6 @@ import {
   dkTable,
   dkTone,
 } from '../../ui/v2/detail-kit.ts'
-import {
-  TRACE_FILTERS,
-  TRACE_STATUS,
-  TRACE_TASK_STATUS,
-  traceClock,
-  traceCount,
-  traceDur,
-  traceFilter,
-  traceGroup,
-  traceHm,
-  traceSections,
-  traceSilent,
-  traceTaskChip,
-  traceTaskOf,
-  traceWhen,
-} from './trace-format.ts'
 
 // The Atividade screen (P5-T55): cx-env V1's Rastro, `traceScreen` and `traceRunScreen` of page.html @7d69dd2, as
 // the same markup strings (ui/v2/html.tsx turns them into elements), so v1.css draws them as cx-env does. What
@@ -77,12 +77,9 @@ export type TraceStat = { pipeline: string; step: string; p50Ms: number | null; 
 /** A pull request as the chips read it (cx-env's PRs rows): its page, number, TAG, state, CI, title. */
 export type TracePr = { id: string; pr: number; tag: string; state: string; red: boolean; title: string }
 
-export type TraceView = {
-  query: string
-  pipeline: string
-  group: string
-  hideSuperseded: boolean
-}
+import type { TraceView } from '../../lib/trace-view.ts'
+
+export type { TraceView }
 
 const esc = dkEsc
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

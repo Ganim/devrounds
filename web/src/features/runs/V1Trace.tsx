@@ -8,28 +8,21 @@ import {
   useTraceStats,
   useTraceTagRuns,
 } from '../../data/resources.ts'
+import {
+  traceViewListeners as listeners,
+  setTraceView as setView,
+  showTagOnTrace,
+  type TraceView,
+  traceView as view,
+} from '../../lib/trace-view.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { useDkTip } from '../../ui/v2/tip.ts'
-import {
-  type TracePr,
-  type TraceRow,
-  type TraceRun,
-  type TraceView,
-  traceListHtml,
-  traceRunHtml,
-} from './trace-html.ts'
+import { type TracePr, type TraceRow, type TraceRun, traceListHtml, traceRunHtml } from './trace-html.ts'
 
-// The Atividade screen (P5-T55): cx-env V1's Rastro list and run. The filter lives in the module, as cx-env's
-// `traceQuery`, `tracePipeline`, `traceGroupSel` and `traceHideSuperseded` do, so it survives opening a run and coming
-// back. The live stream refreshes the reads (topic `flow`), where cx-env re-reads every minute.
+// The Atividade screen (P5-T55): cx-env V1's Rastro list and run. The filter lives in lib/trace-view.ts, so it
+// survives opening a run and coming back. The live stream refreshes the reads (topic `flow`), where cx-env re-reads
+// every minute.
 
-// A superseded run was retried or continued by a newer one: hidden by default, as cx-env does.
-const view: TraceView = { query: '', pipeline: '', group: 'all', hideSuperseded: true }
-const listeners = new Set<() => void>()
-const setView = (patch: Partial<TraceView>) => {
-  Object.assign(view, patch)
-  for (const fn of listeners) fn()
-}
 /** The pipelines in the segment after Todas: cx-env's /work and /ship first, then any other flow seen, by name. */
 const FIRST = ['work', 'ship']
 const flowsOf = (rows: readonly TraceRow[]) =>
@@ -98,8 +91,7 @@ function useTraceHandlers() {
       const trace = e.target.closest<HTMLElement>('[data-dk-trace]')
       if (trace) {
         e.preventDefault()
-        setView({ query: trace.dataset.dkTrace ?? '', group: 'all', hideSuperseded: false })
-        location.hash = '#trace'
+        showTagOnTrace(trace.dataset.dkTrace ?? '')
         return
       }
       const pipeline = e.target.closest<HTMLElement>('[data-trace-pipeline]')
