@@ -1,6 +1,6 @@
 import { sql } from 'kysely'
 import type { DelayReason } from '../db/schema.ts'
-import type { DiskReading, MachineReport, MemoryReading } from '../executor/protocol.ts'
+import type { DiskReading, DockerReading, MachineReport, MemoryReading } from '../executor/protocol.ts'
 import { normalizeCwd } from '../gates/file.ts'
 import { run, type TenantCtx } from '../planning/resolve.ts'
 import { listMachines } from './service.ts'
@@ -44,6 +44,8 @@ export type SystemMachine = {
     pressure: MachineReport['memory_pressure']
     running: number
     executorPrivateBytes: number
+    // Logical processors; null from an executor that predates it.
+    cpuCount: number | null
   } | null
   // null when the report has none: an executor that predates the feature, or a process table it could not read.
   memory: MemoryReading | null
@@ -61,6 +63,8 @@ export type SystemMachine = {
   runs: { runId: string; members: number; privateBytes: number }[]
   // The executor's latest disk scan (feature disk-scan); null from an executor that predates it or before its first.
   disk: SystemDisk | null
+  // The container engine and broker (feature docker); null from an executor that predates it or before its first read.
+  docker: DockerReading | null
   health: Health
 }
 
@@ -170,6 +174,7 @@ export async function systemView(ctx: TenantCtx, now = new Date()): Promise<Syst
             pressure: report.memory_pressure,
             running: report.running,
             executorPrivateBytes: report.executor_private_bytes,
+            cpuCount: report.cpu_count ?? null,
           }
         : null
       const disk = report?.disk
@@ -219,6 +224,7 @@ export async function systemView(ctx: TenantCtx, now = new Date()): Promise<Syst
           .filter((j) => projectOf.has(j.run))
           .map((j) => ({ runId: j.run, members: j.members, privateBytes: j.private_bytes })),
         disk,
+        docker: report?.docker ?? null,
         health: machineHealth({ reportAt: m.reportAt, figures, disk: report?.disk ?? null }, now),
       }
     }),

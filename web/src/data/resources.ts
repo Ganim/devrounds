@@ -90,13 +90,14 @@ function useEndpoint<N extends keyof Endpoints>(
   name: N,
   params: Record<string, string | number> = {},
   query?: URLSearchParams,
+  pollMs?: number,
 ): Remote<ResponseOf<Endpoints[N]>> {
   const url = urlOf(endpoints[name], params, query)
   const live = useLiveConnected()
   const result = useQuery({
     queryKey: queryKeyOf(name, params, query?.toString()),
     queryFn: () => request<ResponseOf<Endpoints[N]>>(url),
-    refetchInterval: live ? false : DISCONNECTED_POLL_MS,
+    refetchInterval: pollMs ?? (live ? false : DISCONNECTED_POLL_MS),
   })
   return { data: result.data ?? null, error: result.error as ApiError | null }
 }
@@ -120,7 +121,8 @@ export const useGateIndicators = (period: string) => useEndpoint('gateIndicators
 export const useBatches = (query: URLSearchParams) => useEndpoint('batches', {}, query)
 export const useBatch = (id: string) => useEndpoint('batch', { id })
 export const useSchedules = () => useEndpoint('schedules')
-export const useSystem = () => useEndpoint('system')
+// A machine's report does not notify the live stream, so a screen waiting on one (the rescan's "relendo…") polls.
+export const useSystem = (pollMs?: number) => useEndpoint('system', {}, undefined, pollMs)
 // The live stream carries only the selected project's events (its `run` topic refreshes this list), so the other
 // projects' counts in the switcher are polled.
 const PROJECTS_POLL_MS = 30_000
@@ -510,6 +512,34 @@ export function useRamGate() {
     refresh: [projectKeyOf('system'), projectKeyOf('machines')],
   })
   return { set: action.write, pending: action.pending, error: action.error }
+}
+
+/** Computador's Reiniciar, Otimizar memória and Worktrees' Ler de novo, sent to the machine's executor. */
+export function useMachineCommands() {
+  const refresh = [projectKeyOf('system')]
+  const restart = useWrite<string, { name: string; restarting: true }, never>({
+    send: (machine) =>
+      write(urlOf(endpoints.restartExecutor, { name: machine }), { method: 'POST', action: 'machine.restart' }),
+    refresh,
+  })
+  const rescan = useWrite<string, { name: string; rescanning: true }, never>({
+    send: (machine) => write(urlOf(endpoints.rescanDisk, { name: machine }), { method: 'POST', action: 'machine.rescan' }),
+    refresh,
+  })
+  const reclaim = useWrite<
+    { machine: string; pids: number[] },
+    { killed: number[]; skipped: number[]; freedBytes: number },
+    never
+  >({
+    send: ({ machine, pids }) =>
+      write(urlOf(endpoints.reclaimMemory, { name: machine }), {
+        method: 'POST',
+        action: 'machine.reclaim',
+        body: { pids },
+      }),
+    refresh,
+  })
+  return { restart: restart.write, rescan: rescan.write, reclaim: reclaim.write }
 }
 
 // Patrols (P5-T27): the monitors screen. A version is read through the review route, which fills the document's

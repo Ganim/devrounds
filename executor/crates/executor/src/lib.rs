@@ -7,6 +7,7 @@ pub mod config;
 #[cfg(windows)]
 pub mod connection;
 pub mod disk;
+pub mod docker;
 #[cfg(windows)]
 mod environment;
 #[cfg(windows)]
@@ -22,6 +23,7 @@ mod output;
 pub mod pair;
 #[cfg(windows)]
 pub mod pty;
+pub mod reclaim;
 #[cfg(windows)]
 pub mod redact;
 #[cfg(windows)]

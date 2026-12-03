@@ -148,7 +148,8 @@ export type QueueJson = Wire<QueueView>
 // GET /api/machines adds whether the machine has a live session.
 export type MachineJson = Wire<MachineView> & { connected: boolean }
 // GET /api/system (machines/system.ts), each machine with whether it has a live session.
-export type SystemMachineJson = Wire<SystemMachine> & { connected: boolean }
+// `commands`: the machine commands its executor's session negotiated (machine-commands, reclaim); empty offline.
+export type SystemMachineJson = Wire<SystemMachine> & { connected: boolean; commands: string[] }
 export type SystemJson = Omit<Wire<SystemView>, 'machines'> & { machines: SystemMachineJson[] }
 // GET /api/projects (planning/projects.ts): the tenant's projects with their live counts, for the header switcher.
 export type ProjectSummaryJson = Wire<ProjectSummary>
@@ -491,6 +492,13 @@ export const endpoints = {
   machines: get<MachineJson[]>('/api/machines', false),
   // Slots › Trava de RAM (P5-T92): a human member's.
   setRamGate: tenant<{ name: string; bypassed: boolean }>('POST', '/api/machines/:name/ram-gate'),
+  // Computador's machine commands (P5-T83, P5-T113): a human member's, answered once the executor confirms.
+  restartExecutor: tenant<{ name: string; restarting: true }>('POST', '/api/machines/:name/restart'),
+  rescanDisk: tenant<{ name: string; rescanning: true }>('POST', '/api/machines/:name/rescan'),
+  reclaimMemory: tenant<{ killed: number[]; skipped: number[]; freedBytes: number }>(
+    'POST',
+    '/api/machines/:name/reclaim',
+  ),
   // Voice input (P5-T24): the recording goes up as audio/wav, its text comes back for the composer.
   speechStatus: tenant<SpeechStatusJson>('GET', '/api/speech'),
   transcribe: tenant<SpeechTextJson>('POST', '/api/speech/transcribe'),

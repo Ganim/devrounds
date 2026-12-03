@@ -498,6 +498,22 @@ The browser drawer on machine {machine} cannot open: {reason}.
 
 A hub runs a few drawer browsers at once, one per person and apart from the agents' pool. Close the drawer in another tab or wait for an idle one to close (10 minutes after its last viewer left), then open it again.
 
+## DR360
+
+Machine {machine} cannot take the command {command}: {reason}.
+
+### Fix
+
+Wait for the machine to show as connected (its executor runs as a scheduled task, `devrounds-executor service install`); an executor too old for the command needs `devrounds-executor upgrade <binary>` first.
+
+## DR361
+
+The executor on machine {machine} did not carry out {command}: {reason}.
+
+### Fix
+
+The reason comes from the executor. Try again once it is idle; if it keeps refusing, read the executor's log in <executor home>/logs on that machine.
+
 ## DR401
 
 Missing or invalid API token.

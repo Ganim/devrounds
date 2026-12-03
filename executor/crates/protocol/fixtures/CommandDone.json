@@ -1,0 +1,5 @@
+{
+  "type": "CommandDone",
+  "id": "c3a1f0d2-7b4e-4c19-8e2a-5f6d7c8b9a03",
+  "reclaim": { "killed": [41020], "skipped": [51880], "freed_bytes": 412000000 }
+}

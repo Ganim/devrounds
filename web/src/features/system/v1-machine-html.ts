@@ -366,9 +366,73 @@ export type SystemView = {
   memory: V1Memory | null
   consumers: { label: string; detail: string; bytes: number }[]
   projects: { label: string; detail: string; bytes: number }[]
-  docker: { processes: number; bytes: number } | null
+  // The executor's engine and broker reading (feature docker); null before the first one, as cx-env's "Lendo".
+  docker: V1Docker | null
+  // Residual trees «Otimizar memória» may end (feature reclaim); null when the executor cannot end them.
+  reclaim: { count: number; bytes: number } | null
+  // Whether the executor takes Reiniciar (feature machine-commands, connected).
+  canRestart: boolean
   health: { verdict: HealthCheck['verdict']; checks: HealthCheck[] } | null
   now: number
+}
+
+export type V1Docker = {
+  error: string | null
+  vmMemoryBytes: number | null
+  vmCpus: number | null
+  containers: { name: string; memoryBytes: number; memoryLimitBytes: number; cpuPct: number }[]
+  broker: { memoryUsedBytes: number; memoryLimitBytes: number; memAlarm: boolean; diskAlarm: boolean } | null
+  brokerError: string | null
+}
+
+export type ReclaimItem = {
+  pid: number
+  name: string
+  bytes: number
+  processes: number
+  reason: string
+  commandLine: string
+}
+
+/** cx-env's "Otimizar memória" dialog (page.html `openOptimize`): every residual tree, checked. */
+export function optimizeDialogHtml(list: ReclaimItem[]): string {
+  const rows = list
+    .map(
+      (c) =>
+        `<label class="reclaim"><input type="checkbox" name="pid" value="${c.pid}" checked><div class="l"><div>${esc(c.name)} <span class="dim">· pid ${c.pid}${c.processes > 1 ? ` + ${c.processes - 1}` : ''}</span></div><div class="dim" style="font-size:12px">${esc(c.reason)}</div><div class="cmd">${esc(c.commandLine)}</div></div><span class="v">${mb(c.bytes)}</span></label>`,
+    )
+    .join('')
+  return `<form method="dialog" class="dlg-form" data-optimize-form>
+      <div class="dlg-head"><div style="flex:1;min-width:0"><h3>Otimizar memória</h3><div class="sub2">Processos sem dono. Sessões Claude, slots com dono e Docker nunca entram.</div></div><button class="iconbtn" value="cancel" formnovalidate title="Fechar">${ICONS.close}</button></div>
+      <div class="dlg-list scroll">${rows}</div>
+      <div class="dlg-actions"><button type="button" class="btn" data-dlg-cancel>Cancelar</button><button class="btn danger" value="kill">Matar selecionados</button></div>
+    </form>`
+}
+
+/** cx-env's Docker card (page.html `systemScreen`): the broker's watermark, then each container. */
+function dockerCard(d: V1Docker | null) {
+  if (!d) return '<div class="empty">Lendo o Docker…</div>'
+  if (d.error) return `<div class="banner">Docker indisponível: ${esc(d.error)}</div>`
+  let rabbit = `<div class="sub2">RabbitMQ: sem leitura (${esc(d.brokerError ?? 'sem dados')})</div>`
+  if (d.broker) {
+    const rr = d.broker
+    const p = rr.memoryLimitBytes ? (rr.memoryUsedBytes / rr.memoryLimitBytes) * 100 : 0
+    const st =
+      rr.memAlarm || rr.diskAlarm
+        ? ['ALARME: publicações bloqueadas', 'bad']
+        : p >= 70
+          ? ['perto do limite', 'warn']
+          : ['ok', 'ok']
+    rabbit = `<div class="row" data-key="rabbit"><div class="l"><div class="n">RabbitMQ · watermark ${chip(st[0], st[1])}</div><div class="d">${mb(rr.memoryUsedBytes)} de ${mb(rr.memoryLimitBytes)} · ${pct(p)}${rr.diskAlarm ? ' · alarme de disco' : ''}</div></div><div style="width:90px">${bar(p, rr.memAlarm ? 'bad' : '')}</div></div>`
+  }
+  const rows = d.containers
+    .map(
+      (x) =>
+        `<div class="row" data-key="d-${esc(x.name)}"><div class="l"><div class="n">${esc(x.name)}</div><div class="d">limite ${mb(x.memoryLimitBytes)} · CPU ${pct(x.cpuPct)} de 1 núcleo</div></div><div class="v">${mb(x.memoryBytes)}</div></div>`,
+    )
+    .join('')
+  const sum = d.containers.reduce((a, x) => a + x.memoryBytes, 0)
+  return `${rabbit}<div class="sub2" style="margin:8px 0 2px">${d.containers.length} containers · ${mb(sum)} somados${d.vmCpus ? ` · VM com ${d.vmCpus} CPUs` : ''}</div>${rows || '<div class="empty">Nenhum container rodando.</div>'}`
 }
 
 const CHECK_CHIP: Record<HealthCheck['verdict'], [string, string]> = {
@@ -411,9 +475,8 @@ export function systemHtml(v: SystemView): string {
     v.machines.length > 1
       ? `<div class="seg" data-key="machines" role="group" aria-label="Máquina">${v.machines.map((m) => `<button type="button" data-go="#system/${esc(m.name)}" class="${m.name === v.machine ? 'on' : ''}">${esc(m.name)}</button>`).join('')}</div>`
       : ''
-  const docker = v.docker
-    ? `<div class="sub2" style="margin:0 0 2px">${v.docker.processes} processos · ${mb(v.docker.bytes)} somados</div><div class="empty">O executor soma a memória dos containers; ainda não lê um a um nem o RabbitMQ.</div>`
-    : '<div class="empty">Sem leitura de memória.</div>'
+  const docker = dockerCard(v.docker)
+  const residual = v.reclaim?.count ? v.reclaim : null
   const h = v.health
   const checks = h
     ? h.checks
@@ -443,16 +506,16 @@ export function systemHtml(v: SystemView): string {
       <div class="tiles" data-key="tiles">
         <div class="tile"><div class="l">node.exe</div><div class="v">${v.tiles.nodeProcesses}</div><div class="l">${mb(v.tiles.nodeBytes)}</div></div>
         <div class="tile"><div class="l">Slots</div><div class="v">${mb(v.tiles.slotsBytes)}</div><div class="l">${v.tiles.slotsBusy} com processos</div></div>
-        <div class="tile"><div class="l">Docker VM</div><div class="v">${v.tiles.dockerBytes === null ? '–' : gb(v.tiles.dockerBytes)}</div><div class="l">vmmemWSL</div></div>
+        <div class="tile"><div class="l">Docker VM</div><div class="v">${v.tiles.dockerBytes === null ? '–' : gb(v.tiles.dockerBytes)}</div><div class="l">${v.docker?.vmMemoryBytes ? `de ${gb(v.docker.vmMemoryBytes)}` : 'vmmemWSL'}</div></div>
       </div>
-      <div class="sect"><h2>Para onde foi a memória</h2><span class="spacer"></span><button class="btn small" data-optimize disabled title="Nada residual agora: o executor ainda não aponta processos sem dono">Otimizar memória</button></div>
+      <div class="sect"><h2>Para onde foi a memória</h2><span class="spacer"></span><button class="btn small" data-optimize ${residual ? '' : 'disabled title="Nada residual agora"'}>Otimizar memória${residual ? ` · ${mb(residual.bytes)}` : ''}</button></div>
       <div class="card" data-key="memory">${memoryCard(v.memory)}</div>
       <div class="sect"><h2>Quem está consumindo</h2></div>
       <div class="card" data-key="consumers">${consumers || '<div class="empty">Sem leitura de processos.</div>'}</div>
       ${perProject}
       <div class="sect"><h2>Docker</h2></div>
       <div class="card" data-key="docker">${docker}</div>
-      <div class="sect"><h2>Saúde do motor</h2><span class="spacer"></span><button class="btn small" data-restart-daemon disabled title="O executor ainda não aceita reinício pelo painel: devrounds-executor upgrade na máquina">Reiniciar</button>${verdict}</div>
+      <div class="sect"><h2>Saúde do motor</h2><span class="spacer"></span><button class="btn small" data-restart-daemon ${v.canRestart ? 'title="Reinicia o executor da máquina; os runs em andamento continuam"' : 'disabled title="O executor está desligado ou é antigo demais para reiniciar pelo painel"'}>Reiniciar</button>${verdict}</div>
       <div class="card" data-key="checks">${checks}</div>`
 }
 
@@ -521,6 +584,10 @@ export type WorktreesView = {
   machine: string
   multi: boolean
   running: boolean
+  // A rescan was asked and the executor has not reported a newer scan yet (cx-env's `scanning`).
+  scanning: boolean
+  // The executor takes the rescan command (feature machine-commands, connected).
+  canScan: boolean
   now: number
 }
 
@@ -602,9 +669,13 @@ export function worktreesHtml(v: WorktreesView): string {
   const sub =
     items === null
       ? 'sem leitura'
-      : `${items.length} pastas${v.multi ? ` · ${esc(v.machine)}` : ''} · lidas ${since(v.scannedAt, v.now)}`
-  // A rescan on demand needs a command the executor protocol does not have yet; the executor rescans on its own.
-  const head = `<div class="head" data-key="head">${backButton('worktrees', v.multi ? `#system/${v.machine}` : '#system')}<div><h1>Worktrees</h1><div class="sub">${liveDot(v.connected)}${sub}</div></div><span class="spacer"></span><button class="btn small" data-wt-scan disabled title="O executor relê o disco sozinho a cada varredura">Ler de novo</button></div>`
+      : `${items.length} pastas${v.multi ? ` · ${esc(v.machine)}` : ''} · lidas ${since(v.scannedAt, v.now)}${v.scanning ? ' · relendo…' : ''}`
+  const scan = !v.canScan
+    ? 'disabled title="O executor desta máquina está desligado ou é antigo demais para reler pelo painel"'
+    : v.scanning || running
+      ? 'disabled'
+      : ''
+  const head = `<div class="head" data-key="head">${backButton('worktrees', v.multi ? `#system/${v.machine}` : '#system')}<div><h1>Worktrees</h1><div class="sub">${liveDot(v.connected)}${sub}</div></div><span class="spacer"></span><button class="btn small" data-wt-scan ${scan}>Ler de novo</button></div>`
   if (items === null)
     return `${head}<div class="empty" data-key="wt-empty">Nenhuma leitura ainda: o executor desta máquina não mandou a varredura do disco.</div>`
   const groups = WT_GROUPS.map(([g, title, why, bulk]) => {

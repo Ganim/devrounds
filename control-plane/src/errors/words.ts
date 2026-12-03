@@ -376,6 +376,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['machine', 'reason'],
   },
+  DR360: {
+    text: 'Machine {machine} cannot take the command {command}: {reason}.',
+    hint: 'Wait for the machine to show as connected (its executor runs as a scheduled task, `devrounds-executor service install`); an executor too old for the command needs `devrounds-executor upgrade <binary>` first.',
+    httpStatus: 409,
+    keys: ['machine', 'command', 'reason'],
+  },
+  DR361: {
+    text: 'The executor on machine {machine} did not carry out {command}: {reason}.',
+    hint: "The reason comes from the executor. Try again once it is idle; if it keeps refusing, read the executor's log in <executor home>/logs on that machine.",
+    httpStatus: 409,
+    keys: ['machine', 'command', 'reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

@@ -108,6 +108,21 @@ export async function setRamGate(
   })
 }
 
+/** The live machine `name` a person sends a command to (Computador › Reiniciar, Otimizar, Ler de novo). */
+export async function commandTarget(ctx: Ctx, name: string, action: string): Promise<{ id: string; name: string }> {
+  requireHuman(ctx, action)
+  const row = await run(ctx, (trx) =>
+    trx
+      .selectFrom('machines')
+      .select(['id', 'name'])
+      .where('name', '=', name)
+      .where('revoked_at', 'is', null)
+      .executeTakeFirst(),
+  )
+  if (!row) fail('DR201', { kind: 'machine', key: name })
+  return row
+}
+
 /**
  * Revokes the live machine `name` and returns its id, with the runs it had not ended, now ended with class infra in
  * the same transaction (and every run that changed with them, see failRevokedRuns): a revoked executor never

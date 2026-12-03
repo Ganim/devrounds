@@ -19,6 +19,7 @@ import {
   useRamGate,
   useRunAction,
   useRuns,
+  useMachineCommands,
   useStartRun,
   useSubmitBatch,
   useSystem,
@@ -31,6 +32,7 @@ import {
   isActiveJob,
   type MemGroup,
   type MemKind,
+  optimizeDialogHtml,
   queueHtml,
   runNo,
   type SlotStatus,
@@ -83,6 +85,8 @@ const CATEGORY: Record<string, [string, MemKind]> = {
   runs: ['Runs', 'temporary'],
   lanes: ['Lanes de dev', 'temporary'],
   node: ['Node', 'temporary'],
+  // Orphan trees «Otimizar memória» may end (executor/crates/executor/src/reclaim.rs).
+  residual: ['Processos órfãos', 'residual'],
 }
 const categoryLabel = (c: string) => CATEGORY[c]?.[0] ?? c
 const proc = (n: number) => `${n} ${n === 1 ? 'processo' : 'processos'}`
@@ -489,6 +493,60 @@ export function V1SystemScreen({ machine: wanted }: { machine: string }) {
   const system = useSystem().data
   const machines = system?.machines ?? []
   const m = pickMachine(machines, wanted)
+  const toast = useV1Toast()
+  const commands = useMachineCommands()
+  const [optimize, setOptimize] = useState<string | null>(null)
+  const machineName = m?.name ?? ''
+  const reclaimRead = m?.memory?.reclaim
+  const candidates = useMemo(() => reclaimRead ?? [], [reclaimRead])
+  useEffect(() => {
+    const click = async (e: MouseEvent) => {
+      if (!(e.target instanceof Element)) return
+      const restart = e.target.closest<HTMLButtonElement>('[data-restart-daemon]')
+      if (restart && !restart.disabled) {
+        try {
+          await commands.restart(machineName)
+          toast('Reiniciando o daemon. A página reconecta sozinha.', 'ok')
+        } catch (err) {
+          toast(`Reiniciar: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        return
+      }
+      const open = e.target.closest<HTMLButtonElement>('[data-optimize]')
+      if (open && !open.disabled && candidates.length > 0)
+        setOptimize(
+          optimizeDialogHtml(
+            candidates.map((c) => ({
+              pid: c.pid,
+              name: c.name,
+              bytes: c.bytes,
+              processes: c.processes,
+              reason: c.reason,
+              commandLine: c.command_line,
+            })),
+          ),
+        )
+    }
+    document.addEventListener('click', click)
+    return () => document.removeEventListener('click', click)
+  }, [commands, machineName, candidates, toast])
+  // The checked boxes are read when the form submits: the dialog's content is markup, not React state.
+  const kill = async () => {
+    const pids = [...document.querySelectorAll<HTMLInputElement>('[data-optimize-form] input[name="pid"]:checked')].map(
+      (i) => Number(i.value),
+    )
+    if (pids.length === 0) return
+    try {
+      const r = await commands.reclaim({ machine: machineName, pids })
+      const skipped = r.skipped.length
+      toast(
+        `${r.killed.length} processo(s) encerrado(s) · ~${Math.round(r.freedBytes / 1024 ** 2)} MB liberados${skipped ? ` · ${skipped} já não eram residuais` : ''}.`,
+        'ok',
+      )
+    } catch (err) {
+      toast(`Otimizar memória: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   const markup = m
     ? systemHtml({
         connected,
@@ -497,7 +555,7 @@ export function V1SystemScreen({ machine: wanted }: { machine: string }) {
         executor: m.executorVersion,
         reportAt: ms(m.reportAt),
         gauges: gaugesOf(m, connected),
-        cpuCount: null,
+        cpuCount: m.figures?.cpuCount ?? null,
         tiles: {
           nodeProcesses: m.memory?.categories.find((c) => c.category === 'node')?.processes ?? 0,
           nodeBytes: m.memory?.categories.find((c) => c.category === 'node')?.bytes ?? 0,
@@ -518,10 +576,30 @@ export function V1SystemScreen({ machine: wanted }: { machine: string }) {
           detail: `${p.runs} ${p.runs === 1 ? 'run' : 'runs'} · pico ${Math.round(p.peakBytes / 1024 ** 2)} MB`,
           bytes: p.privateBytes,
         })),
-        docker: (() => {
-          const c = m.memory?.categories.find((x) => x.category === 'containers')
-          return m.memory ? { processes: c?.processes ?? 0, bytes: c?.bytes ?? 0 } : null
-        })(),
+        docker: m.docker
+          ? {
+              error: m.docker.error,
+              vmMemoryBytes: m.docker.vm_memory_bytes,
+              vmCpus: m.docker.vm_cpus,
+              containers: m.docker.containers.map((c) => ({
+                name: c.name,
+                memoryBytes: c.memory_bytes,
+                memoryLimitBytes: c.memory_limit_bytes,
+                cpuPct: c.cpu_percent,
+              })),
+              broker: m.docker.broker && {
+                memoryUsedBytes: m.docker.broker.memory_used_bytes,
+                memoryLimitBytes: m.docker.broker.memory_limit_bytes,
+                memAlarm: m.docker.broker.memory_alarm,
+                diskAlarm: m.docker.broker.disk_alarm,
+              },
+              brokerError: m.docker.broker_error,
+            }
+          : null,
+        reclaim: m.connected && m.commands.includes('reclaim')
+          ? { count: candidates.length, bytes: candidates.reduce((a, c) => a + c.bytes, 0) }
+          : null,
+        canRestart: m.connected && m.commands.includes('machine-commands'),
         health: {
           verdict: m.health.verdict,
           checks: m.health.checks.map((c) => ({ name: c.key, verdict: c.verdict, detail: c.detail })),
@@ -529,7 +607,13 @@ export function V1SystemScreen({ machine: wanted }: { machine: string }) {
         now,
       })
     : '<div class="head" data-key="head"><div><h1>Computador</h1><div class="sub">nenhuma máquina pareada</div></div></div><div class="empty">Pareie uma máquina com `devrounds-executor pair` para ver memória, CPU e worktrees dela aqui.</div>'
-  return useMemo(() => htmlOf(markup), [markup])
+  const screen = useMemo(() => htmlOf(markup), [markup])
+  return (
+    <>
+      {screen}
+      <HtmlDialog markup={optimize} onClose={() => setOptimize(null)} onSubmit={(v) => v === 'kill' && kill()} />
+    </>
+  )
 }
 
 /* ---------- Worktrees ---------- */
@@ -540,6 +624,9 @@ function groupOf(branch: string | null, inUse: boolean, pr: PullRequestJson | un
   return branch === null ? 'detached' : 'no-pr'
 }
 const PULLS = new URLSearchParams({ state: 'all', limit: '200' })
+// A scan stops at its one-minute budget (serve.rs DISK_TIME) and the next report, 5 s later, carries it.
+const RESCAN_POLL_MS = 5_000
+const RESCAN_WAIT_MS = 180_000
 // An open pull request names the branch before a merged one, and a merged before a closed one.
 const PR_RANK: Record<string, number> = { open: 0, merged: 1, closed: 2 }
 
@@ -547,7 +634,9 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
   useGo()
   const now = useNow()
   const connected = useLiveConnected()
-  const system = useSystem().data
+  // The scan a rescan was asked over: "relendo…" lasts until the executor reports a newer one or RESCAN_WAIT_MS pass.
+  const [scanFrom, setScanFrom] = useState<number | null | undefined>(undefined)
+  const system = useSystem(scanFrom === undefined ? undefined : RESCAN_POLL_MS).data
   const env = useEnvironments().data
   const pulls = usePullRequests(PULLS).data
   const machines = system?.machines ?? []
@@ -581,9 +670,31 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
   const running = cleanup.view?.running === true
   const [ask, setAsk] = useState<{ markup: string; items: WtItem[]; label: string } | null>(null)
   const machineName = m?.name ?? ''
+  const { rescan } = useMachineCommands()
+  const scannedAt = ms(m?.disk?.scanned_at)
+  const scanning = scanFrom !== undefined && scannedAt === scanFrom
   useEffect(() => {
-    const click = (e: MouseEvent) => {
+    if (scanFrom === undefined) return
+    if (scannedAt !== scanFrom) return setScanFrom(undefined)
+    const timer = setTimeout(() => setScanFrom(undefined), RESCAN_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [scanFrom, scannedAt])
+  useEffect(() => {
+    const click = async (e: MouseEvent) => {
       if (!(e.target instanceof Element)) return
+      const scan = e.target.closest<HTMLButtonElement>('[data-wt-scan]')
+      if (scan) {
+        if (scan.disabled) return
+        setScanFrom(scannedAt)
+        try {
+          await rescan(machineName)
+          toast('Lendo as worktrees de novo…', 'ok')
+        } catch (err) {
+          setScanFrom(undefined)
+          toast(`Ler worktrees: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        return
+      }
       const group = e.target.closest<HTMLElement>('[data-wt-group]')
       if (group) {
         const g = group.dataset.wtGroup as WtGroup
@@ -618,7 +729,7 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
     }
     document.addEventListener('click', click)
     return () => document.removeEventListener('click', click)
-  }, [items])
+  }, [items, rescan, machineName, scannedAt, toast])
   const confirm = async () => {
     if (!ask) return
     try {
@@ -631,10 +742,12 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
   const markup = worktreesHtml({
     connected,
     items,
-    scannedAt: ms(m?.disk?.scanned_at),
+    scannedAt,
     machine: machineName,
     multi: machines.length > 1,
     running,
+    scanning,
+    canScan: m?.connected === true && m.commands.includes('machine-commands'),
     now,
   })
   const screen = useMemo(() => htmlOf(markup), [markup])

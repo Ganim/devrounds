@@ -3,7 +3,7 @@
 //! pipe an upgrade goes through (`devrounds_executor::handover`).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -19,21 +19,26 @@ use devrounds_executor::{
     config::{self, HomeLock, STORE_FILE},
     connection::{Connection, Handler},
     disk::{self, Budget, Watch},
-    handover::{self, HandedHandles, PipeServer},
+    docker,
+    handover::{self, HandedHandles, PipeServer, Reply},
     memory::{self, Classifier, ProcessReading},
     orphans,
     pty::PtyRelay,
+    reclaim::{self, Found},
     runs::{RunLoop, RunLoopDeps, run_log_options},
     telemetry::Telemetry,
     toast,
 };
 use devrounds_metrics_windows::WindowsPressure;
-use devrounds_protocol::{DiskReading, MachineReport, MemoryReading, ServerMessage};
+use devrounds_protocol::{
+    ClientMessage, CommandDone, DiskReading, DockerReading, MachineReport, MemoryReading,
+    ReclaimOutcome, ServerMessage,
+};
 use devrounds_runner_windows::WindowsRunner;
 use devrounds_store::Store;
 use devrounds_sys_windows::{file, proc, usage};
 use serde_json::json;
-use tokio::sync::watch;
+use tokio::sync::{Notify, mpsc, watch};
 
 /// How often the machine figures of `MachineReport` are read.
 const FIGURES_EVERY: Duration = Duration::from_secs(5);
@@ -52,6 +57,8 @@ const DISK_TIME: Duration = Duration::from_secs(60);
 const DISK_ENTRIES: u64 = 1_000_000;
 const DISK_PER_TREE: u64 = 250_000;
 const DISK_WORKTREES: usize = 100;
+/// How often the container engine and broker are read.
+const DOCKER_EVERY: Duration = Duration::from_secs(30);
 /// Working directories of offered runs kept for the scan; the oldest goes.
 const MAX_CWDS: usize = 200;
 
@@ -104,17 +111,17 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         .collect();
     runs.report_orphans(orphans).await?;
     // After the lock: the old process held the pipe until it exited.
-    let pipe = PipeServer::new(
+    let pipe = Arc::new(PipeServer::new(
         runs.clone(),
         connection.connected(),
         tokio::runtime::Handle::current(),
-    );
-    if let Err(error) = Arc::new(pipe).serve(&home) {
+    ));
+    if let Err(error) = Arc::clone(&pipe).serve(&home) {
         eprintln!(
             "devrounds-executor: hand-over pipe not served ({error}); this executor cannot be upgraded in place"
         );
     }
-    tokio::spawn(orphans::sweep_forever(store, home.join("runs")));
+    tokio::spawn(orphans::sweep_forever(store.clone(), home.join("runs")));
     let boot_id = tokio::task::spawn_blocking(proc::boot_id)
         .await
         .map_err(|error| internal(&error))?
@@ -122,16 +129,37 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
     let classifier = memory_classifier(&home).await;
     let pty = PtyRelay::new(runs.clone(), home.join("runs"), connection.live());
     let cwds = Arc::new(Mutex::new(Vec::new()));
+    let rescan = Arc::new(Notify::new());
+    let reclaim_rules = Arc::new(reclaim_rules(&home).await);
+    let docker_config = {
+        let home = home.clone();
+        tokio::task::spawn_blocking(move || docker::Config::load(&home))
+            .await
+            .map_err(|error| internal(&error))?
+    };
     let mut machine = Machine {
         boot_id,
         adopted,
         runs,
         pty,
-        figures: figures(classifier),
-        disk: disk_scans(disk_watch(&home).await, Arc::clone(&cwds)),
+        figures: figures(classifier, Arc::clone(&reclaim_rules), store.clone()),
+        disk: disk_scans(
+            disk_watch(&home).await,
+            Arc::clone(&cwds),
+            Arc::clone(&rescan),
+        ),
         disk_sent: None,
         cwds,
         toast_dir: home.join("toast"),
+        docker: docker_readings(docker_config),
+        cpu_count: std::thread::available_parallelism()
+            .ok()
+            .and_then(|count| u32::try_from(count.get()).ok()),
+        pipe,
+        store,
+        live: connection.live(),
+        rescan,
+        reclaim_rules,
     };
     connection.run(&config, &token, &mut machine).await
 }
@@ -199,6 +227,17 @@ struct Machine {
     cwds: Arc<Mutex<Vec<PathBuf>>>,
     /// Where the toast badge is drawn (feature `notify`).
     toast_dir: PathBuf,
+    /// The latest engine and broker reading (feature `docker`).
+    docker: watch::Receiver<Option<DockerReading>>,
+    cpu_count: Option<u32>,
+    /// What a `Restart` hands the runs over through.
+    pipe: Arc<PipeServer>,
+    store: Store,
+    /// Where `CommandDone` goes.
+    live: mpsc::Sender<ClientMessage>,
+    /// Wakes the disk scanner for a `Rescan`.
+    rescan: Arc<Notify>,
+    reclaim_rules: Arc<reclaim::Rules>,
 }
 
 impl Machine {
@@ -211,6 +250,115 @@ impl Machine {
         self.disk_sent = Some(reading.scanned_at.clone());
         Some(reading)
     }
+
+    /// Runs a command off the session's task and answers it with
+    /// `CommandDone`: the error says why it was refused.
+    fn answer(
+        &self,
+        id: String,
+        work: impl Future<Output = Result<Option<ReclaimOutcome>, String>> + Send + 'static,
+    ) {
+        let live = self.live.clone();
+        tokio::spawn(async move {
+            let (error, reclaim) = match work.await {
+                Ok(reclaim) => (None, reclaim),
+                Err(error) => {
+                    eprintln!("devrounds-executor: command {id} refused: {error}");
+                    (Some(error), None)
+                }
+            };
+            let done = CommandDone { id, error, reclaim };
+            let _ = live.send(ClientMessage::CommandDone(done)).await;
+        });
+    }
+}
+
+/// The processes no reclaim may touch: this one and every process a run in
+/// flight recorded; `None` when the store does not answer.
+async fn protected_pids(store: &Store) -> Option<HashSet<u32>> {
+    let runs = store.runs_in_flight().await.ok()?;
+    let mut pids: HashSet<u32> = runs
+        .iter()
+        .flat_map(|run| {
+            run.members
+                .iter()
+                .map(|member| member.pid)
+                .chain(run.identity.as_ref().map(|identity| identity.pid))
+        })
+        .collect();
+    pids.insert(std::process::id());
+    Some(pids)
+}
+
+/// The process table as `crate::memory` reads it.
+fn process_table() -> Option<Vec<ProcessReading>> {
+    Some(
+        usage::process_memory()
+            .ok()?
+            .into_iter()
+            .map(|entry| ProcessReading {
+                pid: entry.pid,
+                ppid: entry.ppid,
+                start_time: entry.start_time,
+                session_id: entry.session_id,
+                name: entry.name,
+                private_working_set: entry.private_working_set,
+            })
+            .collect(),
+    )
+}
+
+fn residual_trees(
+    processes: &[ProcessReading],
+    rules: &reclaim::Rules,
+    protected: &HashSet<u32>,
+) -> Vec<Found> {
+    reclaim::candidates(processes, protected, rules, &mut |p| {
+        proc::command_line(p.pid, p.start_time).ok().flatten()
+    })
+}
+
+/// Ends the trees of `asked` that are still residual on a fresh read of the
+/// table; a pid that no longer roots one is skipped. Each process is ended
+/// only if it is still the one that started at its recorded time.
+fn end_residual(
+    rules: &reclaim::Rules,
+    protected: &HashSet<u32>,
+    asked: &[u32],
+) -> Result<ReclaimOutcome, String> {
+    let processes = process_table().ok_or("the process table was not read")?;
+    let found = residual_trees(&processes, rules, protected);
+    let mut outcome = ReclaimOutcome {
+        killed: Vec::new(),
+        skipped: Vec::new(),
+        freed_bytes: 0,
+    };
+    for &pid in asked {
+        let Some(tree) = found.iter().find(|found| found.candidate.pid == pid) else {
+            outcome.skipped.push(pid);
+            continue;
+        };
+        let mut ended = false;
+        for &(member, start_time, bytes) in &tree.tree {
+            match proc::terminate_verified(member, start_time, 1) {
+                Ok(proc::Terminated::Sent) => {
+                    outcome.freed_bytes += bytes;
+                    ended |= member == pid;
+                }
+                Ok(proc::Terminated::Gone) => ended |= member == pid,
+                Ok(proc::Terminated::Mismatch) => {}
+                Err(error) => {
+                    eprintln!("devrounds-executor: residual process {member} not ended: {error}");
+                }
+            }
+        }
+        if ended {
+            outcome.killed.push(pid);
+        } else {
+            outcome.skipped.push(pid);
+        }
+    }
+    Ok(outcome)
 }
 
 impl Handler for Machine {
@@ -236,12 +384,55 @@ impl Handler for Machine {
             memory: figures.memory,
             jobs: Some(self.runs.jobs()),
             disk: self.unsent_disk(),
+            cpu_count: self.cpu_count,
+            docker: self.docker.borrow().clone().map(Box::new),
         }
     }
 
     fn on_message(&mut self, message: ServerMessage) {
         if let ServerMessage::HelloAck(_) = &message {
             self.disk_sent = None;
+        }
+        match message {
+            ServerMessage::Restart(restart) => {
+                let pipe = Arc::clone(&self.pipe);
+                self.answer(restart.id, async move {
+                    match tokio::task::spawn_blocking(move || pipe.restart()).await {
+                        Ok(Reply::Upgrading { pid }) => {
+                            eprintln!(
+                                "devrounds-executor: restart asked; successor supervisor {pid}"
+                            );
+                            Ok(None)
+                        }
+                        Ok(Reply::Refused { reason }) => Err(reason),
+                        Ok(other) => Err(format!("unexpected hand-over reply {other:?}")),
+                        Err(error) => Err(error.to_string()),
+                    }
+                });
+                return;
+            }
+            ServerMessage::Rescan(rescan) => {
+                self.rescan.notify_one();
+                self.answer(rescan.id, async { Ok(None) });
+                return;
+            }
+            ServerMessage::Reclaim(asked) => {
+                let store = self.store.clone();
+                let rules = Arc::clone(&self.reclaim_rules);
+                self.answer(asked.id, async move {
+                    let protected = protected_pids(&store)
+                        .await
+                        .ok_or("the store did not list the runs' processes")?;
+                    tokio::task::spawn_blocking(move || {
+                        end_residual(&rules, &protected, &asked.pids)
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map(Some)
+                });
+                return;
+            }
+            _ => {}
         }
         // Off the session's task: PowerShell takes about a second, and a toast
         // that fails is only logged (best effort, toast.rs).
@@ -310,29 +501,52 @@ async fn memory_classifier(home: &Path) -> Classifier {
     })
 }
 
-/// Every process's private working set by category; `None` when the
-/// process table cannot be read.
-fn read_memory(classifier: &Classifier) -> Option<MemoryReading> {
-    let processes: Vec<ProcessReading> = usage::process_memory()
-        .ok()?
-        .into_iter()
-        .map(|entry| ProcessReading {
-            pid: entry.pid,
-            ppid: entry.ppid,
-            start_time: entry.start_time,
-            session_id: entry.session_id,
-            name: entry.name,
-            private_working_set: entry.private_working_set,
-        })
-        .collect();
-    Some(classifier.classify(&processes, std::process::id()))
+/// `<home>/reclaim.json` when it exists, else the embedded rules; a file
+/// that does not parse is logged and the embedded rules stand.
+async fn reclaim_rules(home: &Path) -> reclaim::Rules {
+    let path = home.join(reclaim::RULES_FILE);
+    let Ok(text) = tokio::fs::read_to_string(&path).await else {
+        return reclaim::Rules::embedded();
+    };
+    reclaim::Rules::from_json(&text).unwrap_or_else(|reason| {
+        eprintln!(
+            "devrounds-executor: {}: {reason}; the embedded reclaim rules stand",
+            path.display()
+        );
+        reclaim::Rules::embedded()
+    })
+}
+
+/// Every process's private working set by category, with the residual
+/// trees `Reclaim` may end; `None` when the process table cannot be read.
+/// No tree is offered when `protected` is unknown.
+fn read_memory(
+    classifier: &Classifier,
+    rules: &reclaim::Rules,
+    protected: Option<&HashSet<u32>>,
+) -> Option<MemoryReading> {
+    let processes = process_table()?;
+    let found = protected
+        .map(|protected| residual_trees(&processes, rules, protected))
+        .unwrap_or_default();
+    let mut reading = classifier.classify(
+        &processes,
+        std::process::id(),
+        &reclaim::residual_pids(&found),
+    );
+    reading.reclaim = found.into_iter().map(|found| found.candidate).collect();
+    Some(reading)
 }
 
 /// Reads the figures every [`FIGURES_EVERY`] off the async threads, and the
 /// memory by category every [`MEMORY_EVERY`] readings. Its own pressure
 /// source: CPU is the busy share since the source's previous read, so
 /// sharing admission's would shorten both intervals.
-fn figures(classifier: Classifier) -> watch::Receiver<Figures> {
+fn figures(
+    classifier: Classifier,
+    rules: Arc<reclaim::Rules>,
+    store: Store,
+) -> watch::Receiver<Figures> {
     let (tx, rx) = watch::channel(NO_FIGURES);
     let pressure = Arc::new(WindowsPressure::new());
     let classifier = Arc::new(classifier);
@@ -344,9 +558,12 @@ fn figures(classifier: Classifier) -> watch::Receiver<Figures> {
             let pressure = Arc::clone(&pressure);
             // Between two memory readings the figures keep the last one.
             let last_memory = tx.borrow().memory.clone();
-            let classifier = readings
-                .is_multiple_of(MEMORY_EVERY)
-                .then(|| Arc::clone(&classifier));
+            let classifier = if readings.is_multiple_of(MEMORY_EVERY) {
+                let protected = protected_pids(&store).await;
+                Some((Arc::clone(&classifier), Arc::clone(&rules), protected))
+            } else {
+                None
+            };
             readings = readings.wrapping_add(1);
             let read = tokio::task::spawn_blocking(move || {
                 let mut figures = NO_FIGURES;
@@ -362,7 +579,9 @@ fn figures(classifier: Classifier) -> watch::Receiver<Figures> {
                 }
                 figures.executor_private_bytes = usage::self_private_bytes().unwrap_or(0);
                 figures.memory = match classifier {
-                    Some(classifier) => read_memory(&classifier),
+                    Some((classifier, rules, protected)) => {
+                        read_memory(&classifier, &rules, protected.as_ref())
+                    }
                     None => last_memory,
                 };
                 figures
@@ -398,18 +617,24 @@ async fn disk_watch(home: &Path) -> Watch {
 }
 
 /// Scans the disk after [`DISK_FIRST`], then every [`DISK_EVERY`], off the
-/// async threads; the receiver holds the latest finished scan.
+/// async threads, and at once when `rescan` is notified (a `Rescan`; one
+/// asked during a scan runs right after it); the receiver holds the latest
+/// finished scan.
 fn disk_scans(
     watch: Watch,
     cwds: Arc<Mutex<Vec<PathBuf>>>,
+    rescan: Arc<Notify>,
 ) -> watch::Receiver<Option<DiskReading>> {
     let (tx, rx) = watch::channel(None);
     let watch = Arc::new(watch);
     tokio::spawn(async move {
-        tokio::time::sleep(DISK_FIRST).await;
-        let mut every = tokio::time::interval(DISK_EVERY);
+        let mut wait = DISK_FIRST;
         loop {
-            every.tick().await;
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = rescan.notified() => {}
+            }
+            wait = DISK_EVERY;
             let watch = Arc::clone(&watch);
             let cwds = cwds.lock().map(|cwds| cwds.clone()).unwrap_or_default();
             let read = tokio::task::spawn_blocking(move || {
@@ -439,6 +664,29 @@ fn disk_scans(
                     }
                 }
                 Err(error) => eprintln!("devrounds-executor: disk not scanned: {error}"),
+            }
+        }
+    });
+    rx
+}
+
+/// Reads the container engine and broker every [`DOCKER_EVERY`] off the
+/// async threads; the receiver holds the latest reading.
+fn docker_readings(config: docker::Config) -> watch::Receiver<Option<DockerReading>> {
+    let (tx, rx) = watch::channel(None);
+    let config = Arc::new(config);
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(DOCKER_EVERY);
+        loop {
+            every.tick().await;
+            let config = Arc::clone(&config);
+            match tokio::task::spawn_blocking(move || docker::read(&config)).await {
+                Ok(reading) => {
+                    if tx.send(Some(reading)).is_err() {
+                        return;
+                    }
+                }
+                Err(error) => eprintln!("devrounds-executor: docker not read: {error}"),
             }
         }
     });

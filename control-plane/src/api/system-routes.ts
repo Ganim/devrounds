@@ -17,7 +17,12 @@ export const systemRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; ses
     const view = await systemView(memberCtx(db, request))
     return {
       ...view,
-      machines: view.machines.map((machine) => ({ ...machine, connected: sessions.get(machine.id) !== undefined })),
+      machines: view.machines.map((machine) => {
+        const session = sessions.get(machine.id)
+        // The commands the machine's executor takes (Computador's Reiniciar, Otimizar, Ler de novo).
+        const commands = session?.features.filter((f) => f === 'machine-commands' || f === 'reclaim') ?? []
+        return { ...machine, connected: session !== undefined, commands }
+      }),
     }
   })
 }

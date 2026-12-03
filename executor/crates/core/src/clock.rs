@@ -123,6 +123,22 @@ pub fn utc_stamp(seconds: u64) -> String {
     )
 }
 
+/// `YYYY-MM-DDTHH:MM:SSZ` for Unix seconds, in UTC: RFC 3339, the form the
+/// wire protocol checks timestamps against (the control plane refuses the
+/// compact [`utc_stamp`]).
+pub fn rfc3339_utc(seconds: u64) -> String {
+    let stamp = utc_stamp(seconds);
+    format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &stamp[0..4],
+        &stamp[4..6],
+        &stamp[6..8],
+        &stamp[9..11],
+        &stamp[11..13],
+        &stamp[13..15]
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +149,7 @@ mod tests {
         assert_eq!(utc_stamp(0), "19700101T000000Z");
         assert_eq!(utc_stamp(951_782_400), "20000229T000000Z");
         assert_eq!(utc_stamp(1_792_595_045), "20261021T150405Z");
+        assert_eq!(rfc3339_utc(1_792_595_045), "2026-10-21T15:04:05Z");
     }
 
     #[tokio::test]

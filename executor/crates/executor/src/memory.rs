@@ -3,21 +3,22 @@
 //! Task Manager's Memory column shows, summed into categories, plus the
 //! largest consumers by executable.
 //!
-//! Four categories come from the process tree and need no names: `executor`
+//! Five categories come from the process tree and need no names: `executor`
 //! (this process and the supervisor that started it), `runs` (everything
 //! started under the executor, whatever it is), `system` (session 0:
-//! services and the kernel's own processes) and `apps` (the rest). The others
+//! services and the kernel's own processes), `apps` (the rest) and
+//! `residual` (trees nobody owns any more, from `crate::reclaim`). The others
 //! are data: rules that match executable names, embedded from
 //! `memory-categories.json` and replaced by `<home>/memory-categories.json`
 //! when that file exists, so no tool is named in code (manifesto §4, §5).
 //!
-//! Precedence, first match wins: the executor itself; a descendant of the
+//! Precedence, first match wins: the executor itself; a residual tree; a descendant of the
 //! executor (`runs`, so an agent run counts as a run, not as an agent); the
 //! nearest ancestor (or the process itself) matching a `tree` rule, so the
 //! servers and browsers an agent session starts count with the session; an
 //! image rule on the process; session 0; `apps`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use devrounds_protocol::{MemoryCategory, MemoryConsumer, MemoryReading};
 use serde::Deserialize;
@@ -30,7 +31,9 @@ pub const EXECUTOR: &str = "executor";
 pub const RUNS: &str = "runs";
 pub const SYSTEM: &str = "system";
 pub const APPS: &str = "apps";
-const STRUCTURAL: [&str; 4] = [EXECUTOR, RUNS, SYSTEM, APPS];
+/// Trees nobody owns any more (`crate::reclaim`), the ones `Reclaim` may end.
+pub const RESIDUAL: &str = "residual";
+const STRUCTURAL: [&str; 5] = [EXECUTOR, RUNS, SYSTEM, APPS, RESIDUAL];
 
 /// Consumers listed in the report, largest first.
 pub const TOP: usize = 12;
@@ -108,7 +111,12 @@ impl Classifier {
     }
 
     /// The reading of `processes`, with `self_pid` the executor's own PID.
-    pub fn classify(&self, processes: &[ProcessReading], self_pid: u32) -> MemoryReading {
+    pub fn classify(
+        &self,
+        processes: &[ProcessReading],
+        self_pid: u32,
+        residual: &HashSet<u32>,
+    ) -> MemoryReading {
         let by_pid: HashMap<u32, &ProcessReading> = processes.iter().map(|p| (p.pid, p)).collect();
         let parent = |p: &ProcessReading| {
             by_pid
@@ -135,6 +143,9 @@ impl Classifier {
         let category_of = |p: &ProcessReading| -> &str {
             if executor.contains(&p.pid) {
                 return EXECUTOR;
+            }
+            if residual.contains(&p.pid) {
+                return RESIDUAL;
             }
             let mut nearest_tree = image_rule(p, true);
             let mut at = p;
@@ -193,7 +204,11 @@ impl Classifier {
         let mut top: Vec<MemoryConsumer> = consumers.into_values().collect();
         top.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         top.truncate(TOP);
-        MemoryReading { categories, top }
+        MemoryReading {
+            categories,
+            top,
+            reclaim: Vec::new(),
+        }
     }
 }
 
@@ -244,7 +259,7 @@ mod tests {
             // A PID reused by a younger process is not the parent.
             p(3000, 2000, 5, 1, "browser.exe", 30),
         ];
-        let reading = rules.classify(&table, 1101);
+        let reading = rules.classify(&table, 1101, &HashSet::new());
         assert_eq!(
             totals(&reading),
             [
@@ -270,7 +285,10 @@ mod tests {
     fn a_parent_cycle_ends() -> Result<(), String> {
         let rules = Classifier::from_json(RULES)?;
         let table = [p(8, 12, 1, 1, "a.exe", 1), p(12, 8, 1, 1, "b.exe", 1)];
-        assert_eq!(totals(&rules.classify(&table, 1)), [("apps", 2, 2)]);
+        assert_eq!(
+            totals(&rules.classify(&table, 1, &HashSet::new())),
+            [("apps", 2, 2)]
+        );
         Ok(())
     }
 

@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 19] = [
+pub const FEATURES: [&str; 22] = [
     "seq",
     "steps",
     "log-segments",
@@ -35,6 +35,9 @@ pub const FEATURES: [&str; 19] = [
     "run-jobs",
     "disk-scan",
     "notify",
+    "machine-commands",
+    "reclaim",
+    "docker",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -56,6 +59,7 @@ pub enum ClientMessage {
     Event(Event),
     PtyOutput(PtyOutput),
     PtyClosed(PtyClosed),
+    CommandDone(CommandDone),
     /// A type this build does not know, sent by a newer executor; the
     /// control plane ignores it.
     #[serde(other)]
@@ -77,6 +81,9 @@ pub enum ServerMessage {
     PtyResize(PtyResize),
     PtyClose(PtyClose),
     Notify(Notify),
+    Restart(Restart),
+    Rescan(Rescan),
+    Reclaim(Reclaim),
     /// A type this build does not know, sent by a newer control plane; the
     /// executor ignores it.
     #[serde(other)]
@@ -134,6 +141,51 @@ pub struct MachineReport {
     /// Absent from older executors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<DiskReading>,
+    /// Feature `machine-commands`: the machine's logical processors. Absent
+    /// from older executors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_count: Option<u32>,
+    /// Feature `docker`: the container engine's latest reading, on every
+    /// report once read. Absent from older executors and before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<Box<DockerReading>>,
+}
+
+/// One reading of the container engine (`devrounds_executor::docker`): its
+/// VM's size, each running container, and the message broker the machine's
+/// `docker.json` names. `error` when the engine did not answer (stopped),
+/// and then the rest is empty; `broker_error` likewise for the broker alone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DockerReading {
+    /// When the reading ended, RFC 3339 UTC.
+    pub read_at: String,
+    /// The engine VM's memory cap and CPUs, as `docker info` reports them.
+    pub vm_memory_bytes: Option<u64>,
+    pub vm_cpus: Option<u32>,
+    pub containers: Vec<DockerContainer>,
+    pub broker: Option<BrokerReading>,
+    pub error: Option<String>,
+    pub broker_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DockerContainer {
+    pub name: String,
+    pub memory_bytes: u64,
+    pub memory_limit_bytes: u64,
+    /// Share of one core, as the engine prints it: 318 is a bit over three.
+    pub cpu_percent: f64,
+}
+
+/// A RabbitMQ node's memory watermark: above it the broker blocks every
+/// publisher while its APIs still answer, the failure this reading exists
+/// to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokerReading {
+    pub memory_used_bytes: u64,
+    pub memory_limit_bytes: u64,
+    pub memory_alarm: bool,
+    pub disk_alarm: bool,
 }
 
 /// One disk scan (`devrounds_executor::disk`): the volumes that hold what it
@@ -203,6 +255,25 @@ pub struct RunJob {
 pub struct MemoryReading {
     pub categories: Vec<MemoryCategory>,
     pub top: Vec<MemoryConsumer>,
+    /// Feature `reclaim`: the process trees nobody owns any more that a
+    /// `Reclaim` may end, largest first; their processes are the `residual`
+    /// category. Empty, and absent, when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reclaim: Vec<ReclaimCandidate>,
+}
+
+/// The root of one residual tree (`devrounds_executor::reclaim`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReclaimCandidate {
+    pub pid: u32,
+    pub name: String,
+    /// Private working set of the whole tree.
+    pub bytes: u64,
+    pub processes: u32,
+    /// Why it is residual, in the web's words.
+    pub reason: String,
+    /// The root's command line, at most 240 characters.
+    pub command_line: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -536,6 +607,55 @@ pub struct Notify {
     pub title: String,
     pub body: String,
     pub url: String,
+}
+
+/// Feature `machine-commands`: restart the executor in place, as an upgrade
+/// to the image already running (`devrounds_executor::handover`), so its runs
+/// carry on. Answered by `CommandDone` once the successor started; the new
+/// process then opens a session of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restart {
+    pub id: String,
+}
+
+/// Feature `machine-commands`: scan the disk now instead of at the next
+/// interval. Answered by `CommandDone` once the scan is asked for; the scan
+/// rides on the next report, as every scan does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rescan {
+    pub id: String,
+}
+
+/// Feature `reclaim`: end the residual trees rooted at `pids`. The executor
+/// reads the process table again and ends only roots that are still
+/// candidates, so a stale list never reaches a process someone owns now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reclaim {
+    pub id: String,
+    pub pids: Vec<u32>,
+}
+
+/// The answer to the `Restart`, `Rescan` or `Reclaim` of the same `id`:
+/// `error` says why it was refused, `reclaim` is a `Reclaim`'s outcome. Not
+/// sequenced and never acked: after a control plane restart nobody waits
+/// for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandDone {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reclaim: Option<ReclaimOutcome>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReclaimOutcome {
+    /// Roots whose tree was ended.
+    pub killed: Vec<u32>,
+    /// Roots asked for that were no longer candidates, or did not end.
+    pub skipped: Vec<u32>,
+    /// What the ended trees held, private working set.
+    pub freed_bytes: u64,
 }
 
 /// Decodes a control plane frame. An unknown `type` decodes to

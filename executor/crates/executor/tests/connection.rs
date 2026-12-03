@@ -72,6 +72,8 @@ fn report() -> MachineReport {
         memory: None,
         jobs: None,
         disk: None,
+        cpu_count: None,
+        docker: None,
     }
 }
 

@@ -27,6 +27,9 @@ export const FEATURES = [
   'run-jobs',
   'disk-scan',
   'notify',
+  'machine-commands',
+  'reclaim',
+  'docker',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -100,14 +103,54 @@ const EnvironmentReading = Type.Object({
 })
 export type EnvironmentReading = Static<typeof EnvironmentReading>
 
-// `category` is executor, runs, system, apps (set by the process tree) or a key of the executor's category rules
-// (executor/crates/executor/src/memory.rs).
+// `category` is executor, runs, system, apps, residual (set by the process tree) or a key of the executor's category
+// rules (executor/crates/executor/src/memory.rs).
 const Category = Type.String({ pattern: '^[a-z][a-z0-9-]{0,31}$' })
+// Feature reclaim: the root of a process tree nobody owns any more (executor/crates/executor/src/reclaim.rs), which a
+// Reclaim may end. `reason` is already in the web's words.
+const ReclaimCandidate = Type.Object({
+  pid: U32,
+  name: Type.String(),
+  bytes: U64,
+  processes: U32,
+  reason: Type.String(),
+  command_line: Type.String(),
+})
+export type ReclaimCandidate = Static<typeof ReclaimCandidate>
 const MemoryReading = Type.Object({
   categories: Type.Array(Type.Object({ category: Category, bytes: U64, processes: U32 })),
   top: Type.Array(Type.Object({ name: Type.String(), category: Category, bytes: U64, processes: U32 })),
+  reclaim: Type.Optional(Type.Array(ReclaimCandidate)),
 })
 export type MemoryReading = Static<typeof MemoryReading>
+
+// Feature docker: the container engine and its broker (executor/crates/executor/src/docker.rs). `error` is why the
+// engine did not answer, `broker_error` the same for the broker; the rest of a reading stays when one fails.
+const DockerReading = Type.Object({
+  read_at: RFC3339_UTC,
+  vm_memory_bytes: Nullable(U64),
+  vm_cpus: Nullable(U32),
+  containers: Type.Array(
+    Type.Object({
+      name: Type.String(),
+      memory_bytes: U64,
+      memory_limit_bytes: U64,
+      // Share of one core: 318 is a bit over three.
+      cpu_percent: Type.Number({ minimum: 0 }),
+    }),
+  ),
+  broker: Nullable(
+    Type.Object({
+      memory_used_bytes: U64,
+      memory_limit_bytes: U64,
+      memory_alarm: Type.Boolean(),
+      disk_alarm: Type.Boolean(),
+    }),
+  ),
+  error: Nullable(Type.String()),
+  broker_error: Nullable(Type.String()),
+})
+export type DockerReading = Static<typeof DockerReading>
 
 // One run's job: live members, their private bytes, and the most it ever committed at once (the kernel's own peak).
 const RunJob = Type.Object({ run: Type.String(), members: U32, private_bytes: U64, peak_bytes: U64 })
@@ -227,6 +270,18 @@ export const EXECUTOR_MESSAGES = {
     // Feature disk-scan: sent once per new scan and once per session; recordReport keeps the last one across the
     // reports without it. Absent from older executors.
     disk: Type.Optional(DiskReading),
+    // Logical processors the executor may use. Absent from older executors.
+    cpu_count: Type.Optional(U32),
+    // Feature docker: the latest engine and broker reading, on every report. Absent from older executors.
+    docker: Type.Optional(DockerReading),
+  }),
+  // Feature machine-commands / reclaim: the answer to the Restart, Rescan or Reclaim of the same id; `error` says why
+  // it was refused. Not sequenced, never acked.
+  CommandDone: Type.Object({
+    type: Type.Literal('CommandDone'),
+    id: Type.String(),
+    error: Type.Optional(Type.String()),
+    reclaim: Type.Optional(Type.Object({ killed: Type.Array(U32), skipped: Type.Array(U32), freed_bytes: U64 })),
   }),
   // Live output only: no seq, never acked; the durable copy arrives as LogSegment events.
   LogChunk: Type.Object({
@@ -294,6 +349,12 @@ export const CONTROL_PLANE_MESSAGES = {
     body: Type.String({ maxLength: 1000 }),
     url: Type.String({ maxLength: 2000 }),
   }),
+  // Feature machine-commands: restart the executor in place as an upgrade to the image it runs, so its runs carry on.
+  Restart: Type.Object({ type: Type.Literal('Restart'), id: Type.String() }),
+  // Feature machine-commands: scan the disk now; the scan rides on the next report.
+  Rescan: Type.Object({ type: Type.Literal('Rescan'), id: Type.String() }),
+  // Feature reclaim: end the residual trees rooted at `pids`; the executor ends only roots still residual.
+  Reclaim: Type.Object({ type: Type.Literal('Reclaim'), id: Type.String(), pids: Type.Array(U32) }),
 }
 
 export type Hello = Static<typeof EXECUTOR_MESSAGES.Hello>
@@ -302,6 +363,7 @@ type UnknownEvent = { kind: 'Unknown' }
 export type EventMessage = Static<typeof EventEnvelope> & { event: RunEvent | UnknownEvent }
 export type PtyOutput = Static<typeof EXECUTOR_MESSAGES.PtyOutput>
 export type PtyClosed = Static<typeof EXECUTOR_MESSAGES.PtyClosed>
+export type CommandDone = Static<typeof EXECUTOR_MESSAGES.CommandDone>
 export type ExecutorMessage =
   | Hello
   | MachineReport
@@ -309,6 +371,7 @@ export type ExecutorMessage =
   | EventMessage
   | PtyOutput
   | PtyClosed
+  | CommandDone
 export type ControlPlaneMessage = {
   [K in keyof typeof CONTROL_PLANE_MESSAGES]: Static<(typeof CONTROL_PLANE_MESSAGES)[K]>
 }[keyof typeof CONTROL_PLANE_MESSAGES]

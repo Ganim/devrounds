@@ -128,6 +128,48 @@ pub fn matches(pid: u32, start_time: u64) -> io::Result<bool> {
     Ok(open_query_verified(pid, start_time)?.is_some())
 }
 
+/// The command line of `pid` if it is still the process that started at
+/// `start_time`; `None` when it is gone, was replaced or refuses queries.
+/// Read with `ProcessCommandLineInformation`, which needs only
+/// `PROCESS_QUERY_LIMITED_INFORMATION` (Windows 8.1 and later).
+pub fn command_line(pid: u32, start_time: u64) -> io::Result<Option<String>> {
+    // PROCESSINFOCLASS ProcessCommandLineInformation; windows-sys names no constant for it.
+    const COMMAND_LINE_INFORMATION: i32 = 60;
+    let Some(handle) = open_query_verified(pid, start_time)? else {
+        return Ok(None);
+    };
+    // A UNICODE_STRING header and its text; u64 units keep the header aligned.
+    // 64 KiB holds the longest command line Windows allows (32 767 units).
+    let mut buffer = vec![0_u64; 8 * 1024 + 2];
+    let mut needed = 0_u32;
+    // SAFETY: the handle has query rights; `buffer` is writable for its whole size.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            raw(&handle),
+            COMMAND_LINE_INFORMATION,
+            buffer.as_mut_ptr().cast(),
+            u32::try_from(size_of_val(buffer.as_slice())).unwrap_or(u32::MAX),
+            &raw mut needed,
+        )
+    };
+    if status < 0 {
+        return Ok(None);
+    }
+    // UNICODE_STRING: Length (bytes, u16), MaximumLength (u16), padding, Buffer pointer.
+    let length = usize::from(u16::try_from(buffer[0] & 0xffff).unwrap_or(0)) / 2;
+    let text = buffer[1] as *const u16;
+    let start = buffer.as_ptr() as usize;
+    let end = start + size_of_val(buffer.as_slice());
+    let at = text as usize;
+    // The text sits in the same buffer, right after the header; anything else is not trusted.
+    if length == 0 || at < start || at + length * 2 > end {
+        return Ok(Some(String::new()));
+    }
+    // SAFETY: checked above: `length` units starting at `text` lie inside `buffer`.
+    let units = unsafe { std::slice::from_raw_parts(text, length) };
+    Ok(Some(String::from_utf16_lossy(units)))
+}
+
 /// The parent PID `pid` recorded at creation, or `None` when no process has
 /// the PID or it refuses queries. The parent may be gone and its PID reused.
 pub fn parent_pid(pid: u32) -> io::Result<Option<u32>> {

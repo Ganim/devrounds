@@ -275,6 +275,18 @@ impl PipeServer {
         let _ = write_line(&mut stream, &reply);
     }
 
+    /// A restart asked by the control plane (`ServerMessage::Restart`): an
+    /// upgrade to the image this process runs, so the running runs carry on
+    /// in the successor instead of ending with this process. Blocking.
+    pub fn restart(&self) -> Reply {
+        match std::env::current_exe() {
+            Ok(exe) => self.upgrade(&exe),
+            Err(error) => Reply::Refused {
+                reason: format!("the running image is unknown: {error}"),
+            },
+        }
+    }
+
     /// Step 2: starts the successor supervisor from `exe`.
     fn upgrade(&self, exe: &Path) -> Reply {
         let mut successor = self

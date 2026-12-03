@@ -7,7 +7,7 @@ import { bearer } from '../auth/tokens.ts'
 import { toDevRoundsError } from '../convert-error.ts'
 import type { Database } from '../db/schema.ts'
 import { ingestAgentSegment } from '../engines/agent-runtime/engine.ts'
-import { DevRoundsError } from '../errors/error.ts'
+import { DevRoundsError, fail } from '../errors/error.ts'
 import { type PairingLimiter, redeemPairingCode, resolveMachineToken } from '../machines/pairing.ts'
 import { CLOSE_REVOKED, recordHello, recordReport } from '../machines/service.ts'
 import type { TenantCtx, Trx } from '../planning/resolve.ts'
@@ -20,6 +20,7 @@ import type { Telemetry } from '../telemetry/otel.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { LiveLogs } from './live-logs.ts'
 import {
+  type CommandDone,
   type ControlPlaneMessage,
   checkHello,
   type EventMessage,
@@ -43,6 +44,8 @@ const MAX_MISSED_PONGS = 2
 // RFC 6455 "internal error"; data stays out of the reason like 5xx bodies (see server.ts).
 const CLOSE_INTERNAL = 1011
 export const HELLO_TIMEOUT_MS = 10_000
+// How long a machine command waits for its CommandDone: a Restart waits on the successor starting.
+export const COMMAND_TIMEOUT_MS = 15_000
 // A LogSegment carries at most 1 MiB compressed, ~1.4 MiB as base64.
 export const MAX_PAYLOAD = 4 * 1024 * 1024
 
@@ -76,6 +79,8 @@ const REASONS: Record<number, string> = {
 export class Sessions {
   #live = new Map<string, Session>()
   #watchers = new Set<(tenantId: string, machineId: string) => void>()
+  // Machine commands waiting for their CommandDone, by command id.
+  #pending = new Map<string, { machineId: string; resolve: (done: CommandDone) => void }>()
   // The terminal relays over these sessions (feature pty); they outlive a session, as the terminals do on the machine.
   readonly terminals = new Terminals((machineId, message) => this.send(machineId, message))
   // Live output of running runs for the web's log tail (executor/live-logs.ts).
@@ -121,6 +126,50 @@ export class Sessions {
     if (this.#live.get(machineId) !== session) return
     this.#live.delete(machineId)
     this.#changed(session.tenantId, machineId)
+  }
+
+  /**
+   * Sends a machine command (Restart, Rescan, Reclaim) and waits for its CommandDone. DR360 when the machine has no
+   * session or its executor does not speak `feature`; DR361 when the executor refused it or did not answer within
+   * `timeoutMs` (a Restart that succeeded may still lose its answer with the old session; the caller says so).
+   */
+  async command(
+    machine: { id: string; name: string },
+    feature: string,
+    message: Extract<ControlPlaneMessage, { type: 'Restart' | 'Rescan' | 'Reclaim' }>,
+    timeoutMs = COMMAND_TIMEOUT_MS,
+  ): Promise<CommandDone> {
+    const session = this.#live.get(machine.id)
+    const command = message.type
+    if (!session) fail('DR360', { machine: machine.name, command, reason: 'it is not connected' })
+    if (!session.features.includes(feature)) {
+      fail('DR360', { machine: machine.name, command, reason: `its executor is too old (no ${feature}); upgrade it` })
+    }
+    const done = new Promise<CommandDone | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(message.id)
+        resolve(null)
+      }, timeoutMs)
+      this.#pending.set(message.id, {
+        machineId: machine.id,
+        resolve: (answer) => {
+          clearTimeout(timer)
+          this.#pending.delete(message.id)
+          resolve(answer)
+        },
+      })
+    })
+    session.socket.send(JSON.stringify(message))
+    const answer = await done
+    if (!answer) fail('DR361', { machine: machine.name, command, reason: 'no answer in time' })
+    if (answer.error !== undefined) fail('DR361', { machine: machine.name, command, reason: answer.error })
+    return answer
+  }
+
+  /** Hands a CommandDone to the command waiting for it; one from another machine or after the wait is dropped. */
+  commandDone(machineId: string, done: CommandDone): void {
+    const pending = this.#pending.get(done.id)
+    if (pending?.machineId === machineId) pending.resolve(done)
   }
 
   /** Calls `onChange` whenever a machine connects or disconnects (the machines page shows it, api/server.ts). */
@@ -392,6 +441,7 @@ function serveSession(
     // Live output for whoever watches the run (GET /runs/:id/logs/live); not sequenced, the durable copy arrives as
     // LogSegment events. Unknown types are ignored by design.
     if (message.type === 'LogChunk') sessions.logs.publish(machine.tenantId, machine.machineId, message)
+    if (message.type === 'CommandDone') sessions.commandDone(machine.machineId, message)
   }
 
   // Ack is cumulative, so it always names tracker.lastSeq, the last applied seq, never the incoming one: acking an

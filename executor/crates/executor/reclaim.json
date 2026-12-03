@@ -1,0 +1,4 @@
+{
+  "images": ["node.exe", "esbuild.exe"],
+  "command_line": ["\\_npx\\", "/_npx/", "mcp", "\\worktree\\", "\\monorepo\\", "\\.claude"]
+}

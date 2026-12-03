@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
@@ -5,7 +6,7 @@ import type { Database } from '../db/schema.ts'
 import { browserPoolView, type PoolReports } from '../engines/browser/pool.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { createPairingCode, MACHINE_NAME } from '../machines/pairing.ts'
-import { closeRevoked, listMachines, revokeMachine, setRamGate } from '../machines/service.ts'
+import { closeRevoked, commandTarget, listMachines, revokeMachine, setRamGate } from '../machines/service.ts'
 import { runEvents } from '../runs/dispatch.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -57,6 +58,49 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{
     },
     (request, reply) =>
       mutateIdempotent(db, request, reply, (ctx) => setRamGate(ctx, request.params.name, request.body.bypass)),
+  )
+
+  // Computador's machine commands (P5-T83, P5-T113): sent over the machine's session and answered by its CommandDone
+  // (executor/gateway.ts Sessions.command). Exempt from Idempotency-Key: nothing is stored, and a stored replay would
+  // hold a transaction for the whole wait. Human members only (DR453).
+  const NameParams = Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }) })
+
+  // The executor restarts as an upgrade to its own image, so its runs carry on in the successor.
+  app.post('/:name/restart', { schema: { params: NameParams } }, async (request) => {
+    const machine = await commandTarget(memberCtx(db, request), request.params.name, 'restart the executor')
+    await sessions.command(machine, 'machine-commands', { type: 'Restart', id: randomUUID() })
+    return { name: machine.name, restarting: true }
+  })
+
+  // Scans the disk now; the scan arrives with a later report (`disk.scanned_at` moves).
+  app.post('/:name/rescan', { schema: { params: NameParams } }, async (request) => {
+    const machine = await commandTarget(memberCtx(db, request), request.params.name, 'rescan the disk')
+    await sessions.command(machine, 'machine-commands', { type: 'Rescan', id: randomUUID() })
+    return { name: machine.name, rescanning: true }
+  })
+
+  // Ends residual process trees the machine reported (memory.reclaim); the executor re-checks every pid.
+  app.post(
+    '/:name/reclaim',
+    {
+      schema: {
+        params: NameParams,
+        body: Type.Object(
+          { pids: Type.Array(Type.Integer({ minimum: 1, maximum: 4294967295 }), { minItems: 1, maxItems: 100 }) },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    async (request) => {
+      const machine = await commandTarget(memberCtx(db, request), request.params.name, 'end residual processes')
+      const done = await sessions.command(machine, 'reclaim', {
+        type: 'Reclaim',
+        id: randomUUID(),
+        pids: request.body.pids,
+      })
+      const outcome = done.reclaim ?? { killed: [], skipped: request.body.pids, freed_bytes: 0 }
+      return { killed: outcome.killed, skipped: outcome.skipped, freedBytes: outcome.freed_bytes }
+    },
   )
 
   app.post(

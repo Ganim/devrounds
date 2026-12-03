@@ -10,27 +10,117 @@
   "executor_private_bytes": 18000000,
   "memory": {
     "categories": [
-      { "category": "runs", "bytes": 4200000000, "processes": 31 },
-      { "category": "system", "bytes": 2100000000, "processes": 140 },
-      { "category": "executor", "bytes": 17000000, "processes": 2 }
+      {
+        "category": "runs",
+        "bytes": 4200000000,
+        "processes": 31
+      },
+      {
+        "category": "system",
+        "bytes": 2100000000,
+        "processes": 140
+      },
+      {
+        "category": "executor",
+        "bytes": 17000000,
+        "processes": 2
+      }
     ],
     "top": [
-      { "name": "node.exe", "category": "runs", "bytes": 3900000000, "processes": 28 },
-      { "name": "svchost.exe", "category": "system", "bytes": 310000000, "processes": 1 }
+      {
+        "name": "node.exe",
+        "category": "runs",
+        "bytes": 3900000000,
+        "processes": 28
+      },
+      {
+        "name": "svchost.exe",
+        "category": "system",
+        "bytes": 310000000,
+        "processes": 1
+      }
+    ],
+    "reclaim": [
+      {
+        "pid": 41020,
+        "name": "node.exe",
+        "bytes": 412000000,
+        "processes": 3,
+        "reason": "o processo que o abriu já morreu",
+        "command_line": "node C:\\code\\lanes\\old\\node_modules\\vite\\bin\\vite.js --port 5180"
+      }
     ]
   },
   "jobs": [
-    { "run": "0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c", "members": 9, "private_bytes": 512000000, "peak_bytes": 598000000 }
+    {
+      "run": "0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c",
+      "members": 9,
+      "private_bytes": 512000000,
+      "peak_bytes": 598000000
+    }
   ],
   "disk": {
     "scanned_at": "2026-12-02T10:15:00Z",
     "duration_ms": 8421,
     "complete": false,
-    "volumes": [{ "root": "C:\\", "total_bytes": 1000202039296, "free_bytes": 212000000000 }],
-    "paths": [{ "name": "containers", "path": "C:\\vm\\disk.vhdx", "bytes": 161950000000, "complete": true }],
+    "volumes": [
+      {
+        "root": "C:\\",
+        "total_bytes": 1000202039296,
+        "free_bytes": 212000000000
+      }
+    ],
+    "paths": [
+      {
+        "name": "containers",
+        "path": "C:\\vm\\disk.vhdx",
+        "bytes": 161950000000,
+        "complete": true
+      }
+    ],
     "worktrees": [
-      { "path": "C:\\code\\repo", "branch": "main", "bytes": 2400000000, "entries": 180000, "complete": true },
-      { "path": "C:\\code\\lanes\\old", "branch": null, "bytes": 900000000, "entries": 250000, "complete": false }
+      {
+        "path": "C:\\code\\repo",
+        "branch": "main",
+        "bytes": 2400000000,
+        "entries": 180000,
+        "complete": true
+      },
+      {
+        "path": "C:\\code\\lanes\\old",
+        "branch": null,
+        "bytes": 900000000,
+        "entries": 250000,
+        "complete": false
+      }
     ]
+  },
+  "cpu_count": 16,
+  "docker": {
+    "read_at": "2026-12-02T10:15:30Z",
+    "vm_memory_bytes": 16624033792,
+    "vm_cpus": 8,
+    "containers": [
+      {
+        "name": "postgres",
+        "memory_bytes": 812000000,
+        "memory_limit_bytes": 16624033792,
+        "cpu_percent": 3.25
+      },
+      {
+        "name": "rabbitmq",
+        "memory_bytes": 151000000,
+        "memory_limit_bytes": 16624033792,
+        "cpu_percent": 0.5
+      }
+    ],
+    "broker": {
+      "memory_used_bytes": 151000000,
+      "memory_limit_bytes": 201326592,
+      "memory_alarm": false,
+      "disk_alarm": false
+    },
+    "error": null,
+    "broker_error": null
   }
 }

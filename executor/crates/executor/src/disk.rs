@@ -24,7 +24,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use devrounds_core::clock::utc_stamp;
+use devrounds_core::clock::rfc3339_utc;
 use devrounds_protocol::{DiskPath, DiskReading, DiskVolume, DiskWorktree};
 use serde::Deserialize;
 
@@ -201,7 +201,7 @@ pub fn scan(watch: &Watch, cwds: &[PathBuf], machine: &Machine, budget: Budget) 
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     DiskReading {
-        scanned_at: utc_stamp(now),
+        scanned_at: rfc3339_utc(now),
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         complete: !walk.cut && !listed,
         volumes,
