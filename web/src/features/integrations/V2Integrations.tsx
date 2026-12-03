@@ -445,12 +445,7 @@ function Card({ i, menuOpen }: { i: Item; menuOpen: boolean }) {
     return () => card.removeEventListener('click', onClick)
   }, [i.id])
   return (
-    <div
-      ref={cardRef}
-      className={`intcard glass${menuOpen ? ' menu-open' : ''}`}
-      role="group"
-      aria-label={`${m.name}: ${state}`}
-    >
+    <div ref={cardRef} className={`intcard glass${menuOpen ? ' menu-open' : ''}`}>
       <div className="ic-head">
         <span className={`int-logo ${i.id}`}>
           <IntLogo id={i.id} />
