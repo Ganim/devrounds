@@ -12,6 +12,10 @@ type TaskTransition = { task: string; to: TaskView['state']; reason?: string }
 type TaskRename = { task: string; title: string; reason: string }
 type CriterionCheck = { task: string; position: number; evidence: string }
 type LinkAdd = { task: string; kind: string; ref: string; title?: string }
+type TaskCreate = { key: string; title: string; phaseKey?: string }
+type CriterionAdd = { task: string; text: string }
+type FindingOpen = { sourceKey: string; title: string }
+type DependencyChange = { task: string; blockedByKey: string }
 
 const planKey = () => queryKeyOf('plan')
 // The plan and a task's events and runs change with every write; the live stream refreshes them too, this covers a
@@ -29,7 +33,7 @@ const send =
   <T extends { task: string }>(endpoint: keyof typeof endpoints, action: string, body: (v: T) => unknown) =>
   (vars: T) => {
     const e = endpoints[endpoint]
-    const method = e.method === 'PATCH' ? 'PATCH' : 'POST'
+    const method = e.method === 'GET' || e.method === 'PUT' ? 'POST' : e.method
     const url = urlOf(e, { task: vars.task })
     return write<MutationJson>(url, { method, action, body: body(vars) })
   }
@@ -80,5 +84,78 @@ export function usePlanWrites() {
     },
     refresh: refreshed(),
   })
-  return { transition, rename, check, addLink }
+  const create = useWrite<TaskCreate, MutationJson, PlanView | undefined>({
+    send: (v) => write<MutationJson>(urlOf(endpoints.createTask), { method: 'POST', action: 'task.add', body: v }),
+    refresh: refreshed(),
+  })
+  const addCriterion = useWrite<CriterionAdd, MutationJson, PlanView | undefined>({
+    send: send('addCriterion', 'criterion.add', ({ task, text }) => ({ taskKey: task, text })),
+    optimistic: {
+      key: planKey(),
+      apply: (plan, v) =>
+        withTask(plan, v.task, (t) => ({
+          ...t,
+          criteria: [
+            ...t.criteria,
+            {
+              position: t.criteria.length + 1,
+              text: v.text,
+              checked: false,
+              checkedAt: null,
+              checkedBy: null,
+              evidence: null,
+            },
+          ],
+        })),
+    },
+    refresh: refreshed(),
+  })
+  const openFinding = useWrite<FindingOpen, MutationJson, PlanView | undefined>({
+    send: (v) =>
+      write<MutationJson>(urlOf(endpoints.openFinding), { method: 'POST', action: 'task.open-finding', body: v }),
+    refresh: refreshed(),
+  })
+  const addDependency = useWrite<DependencyChange, MutationJson, PlanView | undefined>({
+    send: send('addTaskDependency', 'dep.add', ({ blockedByKey }) => ({ blockedByKey })),
+    optimistic: {
+      key: planKey(),
+      apply: (plan, v) =>
+        withTask(plan, v.task, (t) => ({ ...t, blockedBy: [...new Set([...t.blockedBy, v.blockedByKey])].sort() })),
+    },
+    refresh: refreshed(),
+  })
+  const removeDependency = useWrite<DependencyChange, MutationJson, PlanView | undefined>({
+    send: send('removeTaskDependency', 'dep.rm', ({ blockedByKey }) => ({ blockedByKey })),
+    optimistic: {
+      key: planKey(),
+      apply: (plan, v) =>
+        withTask(plan, v.task, (t) => ({ ...t, blockedBy: t.blockedBy.filter((k) => k !== v.blockedByKey) })),
+    },
+    refresh: refreshed(),
+  })
+  const checkPhase = useWrite<
+    { phase: string; position: number; evidence: string },
+    MutationJson,
+    PlanView | undefined
+  >({
+    send: ({ phase, position, evidence }) =>
+      write<MutationJson>(urlOf(endpoints.checkCriterion), {
+        method: 'POST',
+        action: 'criterion.check',
+        body: { phaseKey: phase, position, evidence },
+      }),
+    refresh: refreshed(),
+  })
+  return {
+    transition,
+    rename,
+    check,
+    checkPhase,
+    addLink,
+    create,
+    addCriterion,
+    openFinding,
+    addDependency,
+    removeDependency,
+  }
 }

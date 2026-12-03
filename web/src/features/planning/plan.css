@@ -1,0 +1,453 @@
+/* Plano (P5-T73): the V2's own pieces (.glass, .kb*, .chip, .seg, .rtask, .dlg) with the few layouts the screen adds.
+   Colors are V2 tokens only; a state's color reaches an element as --kc / --c through a ref (ui/v2/css-var.ts). */
+
+html[data-ui="v2"] .pl {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-loading {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-key {
+  font-family: var(--mono);
+  font-weight: 650;
+  font-size: 0.92em;
+  white-space: nowrap;
+}
+
+/* Fases */
+html[data-ui="v2"] .pl-phases {
+  display: grid;
+  gap: 12px;
+}
+html[data-ui="v2"] .pl-phase {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding: 16px 18px;
+  border-radius: 20px;
+  text-align: left;
+  color: var(--v2-fg);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+html[data-ui="v2"] .pl-phase:hover {
+  border-color: var(--v2-accent);
+}
+html[data-ui="v2"] .pl-phase.done {
+  opacity: 0.72;
+}
+html[data-ui="v2"] .pl-ph-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-ph-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-ui="v2"] .pl-ph-goal {
+  font-size: 13px;
+  color: var(--v2-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-ui="v2"] .pl-ph-meta {
+  font-size: 12.5px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-ph-meta b {
+  color: var(--v2-fg);
+}
+html[data-ui="v2"] .pl-unphased {
+  justify-self: start;
+  font-size: 13px;
+  color: var(--v2-dim);
+}
+
+/* The stacked bar: one segment per state, its width and color set by ref. */
+html[data-ui="v2"] .pl-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--v2-glass-strong);
+}
+html[data-ui="v2"] .pl-bar i {
+  width: var(--w);
+  background: var(--c);
+}
+
+/* Quadro */
+html[data-ui="v2"] .pl-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+html[data-ui="v2"] .pl-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-chip {
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-chip.on {
+  color: var(--v2-fg);
+  border-color: var(--v2-accent);
+  background: var(--v2-glass-strong);
+}
+html[data-ui="v2"] .pl-kb .kb-col {
+  transition: border-color 0.15s ease;
+}
+html[data-ui="v2"] .pl-kb .kb-col.pl-over {
+  border-color: var(--kc);
+}
+html[data-ui="v2"] .pl-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: grab;
+}
+html[data-ui="v2"] .pl-card:active {
+  cursor: grabbing;
+}
+
+/* The inline adder: a quiet "+ Tarefa" that turns into a one-line field. */
+html[data-ui="v2"] .pl-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px dashed var(--v2-hair);
+  color: var(--v2-dim);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+html[data-ui="v2"] .kb-list .pl-add,
+html[data-ui="v2"] .pl-sec .pl-add {
+  width: 100%;
+}
+html[data-ui="v2"] .pl-add:hover {
+  color: var(--v2-fg);
+  border-color: var(--v2-accent);
+}
+html[data-ui="v2"] .pl-add svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-ui="v2"] .pl-addform {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-addform input,
+html[data-ui="v2"] .pl-reason input,
+html[data-ui="v2"] .pl-title-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--v2-hair);
+  background: var(--v2-glass-strong);
+  color: var(--v2-fg);
+  font: inherit;
+  font-size: 13.5px;
+}
+html[data-ui="v2"] .pl-findings .pl-bar-row .pl-addform {
+  flex: 1;
+}
+
+/* The detail modal */
+html[data-ui="v2"] .pl-dlg-title {
+  flex: 1;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-dlg-body {
+  display: grid;
+  gap: 16px;
+  padding: 0 16px 18px;
+  overflow-y: auto;
+  min-height: 0;
+}
+html[data-ui="v2"] .pl-title-btn {
+  display: inline;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: text;
+}
+html[data-ui="v2"] .pl-title-btn svg {
+  width: 13px;
+  height: 13px;
+  margin-left: 6px;
+  color: var(--v2-dim);
+  vertical-align: middle;
+}
+html[data-ui="v2"] .pl-title-form {
+  display: inline-flex;
+  width: 100%;
+}
+html[data-ui="v2"] .pl-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+html[data-ui="v2"] .pl-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--v2-hair);
+  color: var(--v2-dim);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-state.on {
+  color: var(--v2-fg);
+  border-color: var(--kc);
+  background: var(--v2-glass-strong);
+}
+html[data-ui="v2"] .pl-reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+html[data-ui="v2"] .pl-reason label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 240px;
+}
+html[data-ui="v2"] .pl-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--v2-fg);
+}
+html[data-ui="v2"] .pl-src,
+html[data-ui="v2"] .pl-blocks,
+html[data-ui="v2"] .pl-none {
+  font-size: 12.5px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-sec {
+  display: grid;
+  gap: 8px;
+}
+html[data-ui="v2"] .pl-sec h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-sec h4 .kb-n {
+  margin-left: 0;
+  text-transform: none;
+  letter-spacing: 0;
+}
+html[data-ui="v2"] .pl-linkbtn {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--v2-accent);
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-crit,
+html[data-ui="v2"] .pl-links,
+html[data-ui="v2"] .pl-flist {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-ui="v2"] .pl-cr {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--v2-hair);
+  background: var(--v2-glass-strong);
+}
+html[data-ui="v2"] .pl-cr > .dot {
+  margin-top: 5px;
+}
+html[data-ui="v2"] .pl-cr .dot.ok {
+  background: var(--ok);
+}
+html[data-ui="v2"] .pl-cr-main {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-cr-text {
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .pl-cr.ok .pl-cr-text {
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-cr-ev {
+  font-size: 12px;
+  color: var(--v2-dim);
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .pl-deps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-ui="v2"] .pl-deps .kb-dot {
+  width: 6px;
+  height: 6px;
+}
+html[data-ui="v2"] .pl-x {
+  display: inline-grid;
+  place-items: center;
+  color: var(--v2-dim);
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-x svg {
+  width: 12px;
+  height: 12px;
+}
+html[data-ui="v2"] .pl-when {
+  font-size: 12px;
+  color: var(--v2-dim);
+  white-space: nowrap;
+}
+html[data-ui="v2"] .pl-sec .rows {
+  display: grid;
+  gap: 6px;
+}
+html[data-ui="v2"] .pl-sec .rtask .kb-dot {
+  margin: 0;
+}
+
+/* Achados */
+html[data-ui="v2"] .pl-findings {
+  display: grid;
+  gap: 14px;
+}
+html[data-ui="v2"] .pl-find {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+html[data-ui="v2"] .pl-find .pl-reason {
+  grid-column: 1 / -1;
+}
+html[data-ui="v2"] .pl-find-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-find-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-find-title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-ui="v2"] .pl-find-meta {
+  font-size: 12.5px;
+  color: var(--v2-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-ui="v2"] .pl-find-act {
+  display: flex;
+  gap: 6px;
+}
+
+/* Phone: the kanban becomes a list by state, and a finding's actions go under it. */
+@media (max-width: 899px) {
+  html[data-ui="v2"] .kb.pl-kb {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    overflow-x: visible;
+  }
+  html[data-ui="v2"] .pl-find {
+    grid-template-columns: 1fr;
+  }
+  html[data-ui="v2"] .pl-reason label {
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+  }
+  html[data-ui="v2"] .pl-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+}
+
+/* A group of toggles is a fieldset for its semantics; it keeps the look of the row it replaces. */
+html[data-ui="v2"] fieldset.pl-set {
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+html[data-ui="v2"] fieldset.pl-set:not(.seg) {
+  padding: 0;
+}
+
+html[data-ui="v2"] .pl a.rtask,
+html[data-ui="v2"] .pl-dlg a.rtask {
+  color: inherit;
+  text-decoration: none;
+}
