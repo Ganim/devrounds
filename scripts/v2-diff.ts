@@ -1301,6 +1301,150 @@ const TRIGGERS = (() => {
   return { cxList, cxDetail, cxStats, drList, drDetail, name: 'ci-vermelho' }
 })()
 
+// Fluxo (`--hash fluxo`, `fluxo/execucoes`, `fluxo/execucoes/run`; P5-T80, P5-T81): one run parked at the gate, one
+// running, one done. cx-env's run and job ids are numbers and DevRounds' uuids, so a uuid starts with the number's digits
+// and both sides print the same `#1207`. The JSON is the same on both sides apart from the ids and the job states' words.
+const FLUXO = (() => {
+  const H = 60 * MIN
+  const uuid = (n: number) => `${n}0000-0000-4000-8000-000000000000`
+  const card = (n: number, flow: string, status: string, ago: number, input: Record<string, unknown>, error: string | null) => ({
+    id: n,
+    flow,
+    status,
+    updatedAt: NOW - ago,
+    input,
+    outcome: null,
+    error,
+  })
+  const STOP = 'gate vermelho: 2 testes falharam\nweb/src/app/routes.test.ts: fluxo/execucoes'
+  const parked = card(1207, 'task-to-pr', 'parked', 2 * H, { tag: 'P5-T80' }, STOP)
+  const running = card(1206, 'pr-round', 'running', 20 * MIN, { pr: 104 }, null)
+  const done = card(1205, 'task-to-pr', 'done', 26 * H, { tag: 'P5-T79' }, null)
+  const all = [running, parked, done]
+  const overview = {
+    attention: [parked],
+    running: [running],
+    proposalsOpen: 2,
+    queues: [
+      { key: 'executor', queued: 3, firing: 0, state: 'active' },
+      { key: 'gate', queued: 0, firing: 0, state: 'active' },
+    ],
+    agents: [{ agent: 'architect', killed: false, tokens24h: 182_000 }],
+    globalKill: false,
+    alerts: null,
+    alertsPaused: false,
+    triggers: { total: 2, paused: 1 },
+    dispatchPaused: null,
+  }
+  const digest = {
+    digest: {
+      totals: { done: 3, parked: 1, needsAttention: 0, cancelled: 0 },
+      prs: ['#104'],
+      agents: [{ agent: 'architect', tokens: 182_000, usd: 1.84 }],
+      failures: [{ class: 'check_red', n: 1 }],
+      proposalsOpen: 2,
+      alerts: { opened: 0 },
+    },
+    sentAt: null,
+  }
+  const step = (
+    seq: number,
+    node: string,
+    type: string,
+    status: string,
+    attempt: number,
+    failureClass: string | null,
+    job: number,
+    start: number,
+    end: number,
+    output: unknown,
+    error: string | null,
+  ) => ({ id: seq, seq, node, type, status, attempt, failureClass, jobId: job, startedAt: NOW - start, endedAt: NOW - end, output, error })
+  const steps = [
+    step(1, 'implement', 'agent', 'done', 1, null, 3001, 3 * H, 150 * MIN, { branch: 'lane-p5-t80' }, null),
+    step(2, 'gate', 'shell', 'failed', 2, 'check_red', 3002, 150 * MIN, 2 * H, null, STOP),
+  ]
+  const detail = {
+    run: {
+      id: 1207,
+      flow: 'task-to-pr',
+      flowVersion: 'v3',
+      status: 'parked',
+      actor: 'agent:architect',
+      createdAt: NOW - 3 * H,
+      endedAt: NOW - 2 * H,
+      node: 'gate',
+      outcome: null,
+      error: STOP,
+      input: { tag: 'P5-T80' },
+      parentRunId: null,
+    },
+    steps,
+    awaitingApproval: false,
+    children: [],
+    supersededBy: null,
+  }
+  const job = (n: number, state: string, queue: string, waitMs: number, peakRssMb: number, meanCpuPct: number) => ({
+    jobId: n,
+    state,
+    queue,
+    attempts: 1,
+    failureClass: null,
+    waitMs,
+    peakRssMb,
+    meanCpuPct,
+    samples: [] as Array<[number, number]>,
+  })
+  const days = 14
+  const perDay = Array.from({ length: days }, (_, i) => ({
+    start: NOW - (days - i) * 24 * H,
+    counts: i % 3 === 0 ? { done: 1 } : i === 12 ? { done: 1, parked: 1 } : {},
+  }))
+  const flowStats = {
+    flow: 'task-to-pr',
+    days,
+    total: 7,
+    successRate: 6 / 7,
+    p50Ms: 52 * MIN,
+    p90Ms: 95 * MIN,
+    perDay,
+    durationPerDay: perDay.map((d, i) => (Object.keys(d.counts).length > 0 ? (40 + i * 3) * MIN : null)),
+  }
+  const drCard = <T extends { id: number }>(x: T) => ({ ...x, id: uuid(x.id) })
+  const drSteps = steps.map((s) => ({ ...s, id: `step-${s.seq}`, jobId: uuid(s.jobId) }))
+  return {
+    cxHash: `fluxo/execucoes/${detail.run.id}`,
+    drHash: `fluxo/execucoes/${uuid(detail.run.id)}`,
+    cx: {
+      overview,
+      digest,
+      runs: (status: string | null) =>
+        status === 'parked,needs_attention' ? [parked] : status ? all.filter((r) => r.status === status) : all,
+      detail,
+      stats: { jobs: [job(3001, 'done', 'executor', 42_000, 812, 37), job(3002, 'failed', 'gate', 15_000, 1430, 61)] },
+      flowStats,
+    },
+    dr: {
+      overview: { ...overview, attention: [drCard(parked)], running: [drCard(running)] },
+      digest,
+      runs: (status: string | null) =>
+        (status === 'parked,needs_attention' ? [parked] : status ? all.filter((r) => r.status === status) : all).map(
+          drCard,
+        ),
+      detail: { ...detail, run: drCard(detail.run), steps: drSteps },
+      id: uuid(detail.run.id),
+      stats: {
+        runId: uuid(detail.run.id),
+        jobs: [
+          { ...job(3001, 'finished', 'executor', 42_000, 812, 37), jobId: uuid(3001) },
+          { ...job(3002, 'failed', 'gate', 15_000, 1430, 61), jobId: uuid(3002) },
+        ],
+      },
+      flowStats,
+    },
+  }
+})()
+
 // Atividade (`--hash trace`, `trace/run`; P5-T55): cx-env's Rastro reads `/api/trace/*`, DevRounds the same JSON off its
 // flow runs. cx-env's run ids are numbers and DevRounds' uuids, so a uuid starts with the number's digits and both
 // sides print the same `#1200` in "Execuções desta TAG".
@@ -1758,6 +1902,9 @@ const V1_HASHES = [
   `prs/${PRS.detail}`,
   'gatilhos',
   `gatilhos/${TRIGGERS.name}`,
+  'fluxo',
+  'fluxo/execucoes',
+  'fluxo/execucoes/run',
   'trace',
   'trace/run',
   'system',
@@ -1769,6 +1916,7 @@ const isTrace = values.hash.startsWith('trace')
 const isLinear = values.hash.startsWith('linear')
 const isPrs = values.hash.startsWith('prs')
 const isTriggers = values.hash.startsWith('gatilhos')
+const isFluxo = values.hash.startsWith('fluxo')
 // What each machine screen draws once its reads are in.
 const MACHINE_READY: Record<string, string> = {
   system: '[data-key="checks"] .row',
@@ -2718,6 +2866,12 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/triggers') json(res, 200, { triggers: TRIGGERS.cxList })
     else if (path === `/api/triggers/${TRIGGERS.name}`) json(res, 200, TRIGGERS.cxDetail)
     else if (path === `/api/stats/trigger/${TRIGGERS.name}`) json(res, 200, TRIGGERS.cxStats)
+    else if (path === '/api/flow/overview') json(res, 200, FLUXO.cx.overview)
+    else if (path === '/api/flow/digest') json(res, 200, FLUXO.cx.digest)
+    else if (path === '/api/flow/runs') json(res, 200, { runs: FLUXO.cx.runs(query.get('status')) })
+    else if (path === `/api/flow/runs/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.detail)
+    else if (path === `/api/stats/run/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.stats)
+    else if (path === '/api/stats/flow/task-to-pr') json(res, 200, FLUXO.cx.flowStats)
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
         conflicts: [PAIR],
@@ -2779,6 +2933,13 @@ function devroundsServer(): Server {
     if (isPrs && path === `${P}/pull-request-conflicts`) return json(res, 200, PRS.drConflicts)
     if (path === `${P}/triggers`) return json(res, 200, { triggers: TRIGGERS.drList })
     if (path === `${P}/triggers/${TRIGGERS.name}`) return json(res, 200, TRIGGERS.drDetail)
+    if (path === `${P}/fluxo/overview`) return json(res, 200, FLUXO.dr.overview)
+    if (path === `${P}/fluxo/digest`) return json(res, 200, FLUXO.dr.digest)
+    if (path === `${P}/fluxo/runs`)
+      return json(res, 200, { runs: FLUXO.dr.runs(new URL(req.url ?? '/', 'http://x').searchParams.get('status')) })
+    if (path === `${P}/fluxo/runs/${FLUXO.dr.id}`) return json(res, 200, FLUXO.dr.detail)
+    if (path === `${P}/fluxo/runs/${FLUXO.dr.id}/stats`) return json(res, 200, FLUXO.dr.stats)
+    if (path === `${P}/fluxo/flows/task-to-pr/stats`) return json(res, 200, FLUXO.dr.flowStats)
     if (path === `${P}/trace/runs`) {
       const tag = new URL(req.url ?? '/', 'http://x').searchParams.get('tag')
       return json(res, 200, { runs: tag ? TRACE.drRows.filter((r) => r.tag === tag) : TRACE.drRows })
@@ -2816,10 +2977,12 @@ async function shoot(page: Page, url: string): Promise<PNG> {
       ? values.hash === 'prs'
         ? '.prr'
         : '.dk-stats'
-      : isTriggers
-        ? values.hash === 'gatilhos'
+      : isTriggers || isFluxo
+        ? values.hash === 'gatilhos' || values.hash === 'fluxo/execucoes'
           ? '.rcard'
-          : '.dk-head'
+          : values.hash === 'fluxo'
+            ? '.flow-lines'
+            : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'
@@ -3108,8 +3271,11 @@ try {
         continue
       }
       const trace = values.hash === 'trace/run'
-      const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${trace ? TRACE.cxHash : values.hash}`)
-      const ours = await shoot(page, `${drUrl}/#${trace ? TRACE.drHash : values.hash}`)
+      const run = values.hash === 'fluxo/execucoes/run'
+      const cxHash = trace ? TRACE.cxHash : run ? FLUXO.cxHash : values.hash
+      const drHash = trace ? TRACE.drHash : run ? FLUXO.drHash : values.hash
+      const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${cxHash}`)
+      const ours = await shoot(page, `${drUrl}/#${drHash}`)
       await context.close()
       const diff = new PNG({ width: v2.width, height: v2.height })
       const differing = pixelmatch(v2.data, ours.data, diff.data, v2.width, v2.height, { threshold: 0.1 })

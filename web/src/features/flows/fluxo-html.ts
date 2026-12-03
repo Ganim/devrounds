@@ -68,9 +68,9 @@ const NODE_TYPE: Record<string, string> = {
 const JOB_STATE: Record<string, string> = {
   ...FLOW_JOB_STATE,
   open: 'rodando',
-  finished: 'terminou',
+  finished: 'feito',
   failed: 'falhou',
-  stopped: 'parado',
+  stopped: 'cancelado',
   skipped: 'pulado',
 }
 
@@ -248,7 +248,7 @@ export function fluxoRunHtml(
   const jobs = insight?.jobs ?? []
   const lastStep = steps[steps.length - 1]
   const retry: FluxoAct | null =
-    lastStep?.jobId && run.status === 'parked' && !data.supersededBy
+    lastStep?.jobId && run.status === 'parked'
       ? {
           label: `Tentar de novo o item ${ref(lastStep.jobId)}`,
           path: 'rerunFlowRun',
