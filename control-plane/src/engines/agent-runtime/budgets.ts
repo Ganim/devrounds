@@ -83,7 +83,8 @@ export function listBudgets(ctx: TenantCtx, projectKey: string): Promise<BudgetV
   return run(ctx, async (trx) => loadBudgets(trx, (await findProject(trx, projectKey)).id))
 }
 
-async function loadBudgets(trx: Trx, projectId: string): Promise<BudgetView[]> {
+/** The project's budgets with today's spend, in a transaction the caller holds (the notification dock reads it). */
+export async function loadBudgets(trx: Trx, projectId: string): Promise<BudgetView[]> {
   const { rows } = await sql<{
     kind: 'job_type' | 'member'
     key: string

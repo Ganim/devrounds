@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import { loadBudgets } from '../engines/agent-runtime/budgets.ts'
 import { changeThread, dockReady, readCalendarFeed, readMailFeed } from '../engines/mail-calendar/service.ts'
 import { markRead as markChatRead, messagingStatus, readFeed } from '../engines/messaging/service.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
@@ -43,9 +44,16 @@ export type DockItem = {
   image: string | null
   // Older items of the same author and place folded into this one.
   more: number
+  // The waiting source's one-click action beside "read": a held budget is released in place by the web with the
+  // budget's own route; `open` goes where the decision is made (it needs the diff or the document in view).
+  action?: DockAction
 }
 
-export type DockSourceId = PushSource | 'mail' | 'calendar'
+export type DockAction =
+  | { kind: 'release-budget'; label: string; subject: { kind: 'job_type' | 'member'; key: string } }
+  | { kind: 'open'; label: string; href: string }
+
+export type DockSourceId = PushSource | 'mail' | 'calendar' | 'waiting'
 
 export type DockSource<Id extends DockSourceId = DockSourceId> = {
   id: Id
@@ -128,6 +136,130 @@ const LOCAL_SOURCES: { id: 'flow-runs' | 'questions'; label: string; read: typeo
   { id: 'flow-runs', label: 'Flow runs waiting', read: parkedRuns },
   { id: 'questions', label: 'Agent questions', read: questions },
 ]
+
+const blank = { callUrl: null, author: null, image: null, more: 0 }
+
+/**
+ * "Aguardando você" (P5 IA spec decision 8): what the old Overview listed as waiting for a person, as dock items with a
+ * one-click action. A held or spent agent budget, a visual baseline proposal, a conventions proposal and a stored
+ * patrol version not armed. Parked flow runs and agent questions keep their own sources.
+ *
+ * An item id is `<row id>@<epoch ms>` of when it started waiting, so a dismissal lasts until it waits again: a budget's
+ * hold or edit (updated_at), a spent cap by the UTC day, a proposal by its creation. Not pushed (push.ts PUSH_SOURCES).
+ */
+export async function waitingSource(trx: Trx, projectId: string, memberId: string): Promise<DockSource<'waiting'>> {
+  const items: DockItem[] = []
+  const budgetRows = await trx
+    .selectFrom('agent_budgets as b')
+    .leftJoin('job_types as jt', 'jt.id', 'b.job_type_id')
+    .leftJoin('members as m', 'm.id', 'b.member_id')
+    .select(['b.id', 'b.updated_at', 'jt.key as jobType', 'm.name as member'])
+    .where('b.project_id', '=', projectId)
+    .execute()
+  const today = new Date()
+  today.setUTCHours(0, 0, 0, 0)
+  for (const b of await loadBudgets(trx, projectId)) {
+    if (!b.held && !b.overBudget) continue
+    const row = budgetRows.find((r) =>
+      b.subject.kind === 'job_type' ? r.jobType === b.subject.key : r.jobType === null && r.member === b.subject.key,
+    )
+    if (!row) continue
+    const at = b.held ? new Date(row.updated_at) : today
+    const who = b.subject.kind === 'job_type' ? b.subject.key : `de ${b.subject.key}`
+    items.push({
+      ...blank,
+      id: `${row.id}@${at.getTime()}`,
+      title: b.held ? `Orçamento ${who} segurado` : `Orçamento ${who} gasto hoje`,
+      subtitle: b.held
+        ? 'As execuções na fila esperam até alguém liberar'
+        : 'As execuções na fila esperam o dia seguinte ou um limite maior',
+      at: at.toISOString(),
+      url: '#configuracoes/orcamentos',
+      action: b.held
+        ? { kind: 'release-budget', label: 'Liberar', subject: b.subject }
+        : { kind: 'open', label: 'Ajustar', href: '#configuracoes/orcamentos' },
+    })
+  }
+  const visual = await trx
+    .selectFrom('visual_baselines as b')
+    .innerJoin('visual_targets as t', 't.id', 'b.target_id')
+    .select(['b.id', 'b.created_at', 'b.diff_ratio', 't.key'])
+    .where('b.project_id', '=', projectId)
+    .where('b.state', '=', 'proposed')
+    .orderBy('b.created_at', 'desc')
+    .limit(MAX_ITEMS)
+    .execute()
+  for (const v of visual) {
+    const at = new Date(v.created_at)
+    const href = `#execucao/visual?${new URLSearchParams({ target: v.key })}`
+    items.push({
+      ...blank,
+      id: `${v.id}@${at.getTime()}`,
+      title: `Foto de ${v.key} para aprovar`,
+      subtitle:
+        v.diff_ratio === null
+          ? 'Primeira foto desta tela, sem uma aprovada'
+          : `${(v.diff_ratio * 100).toFixed(2).replace('.', ',')}% dos pixels mudaram`,
+      at: at.toISOString(),
+      url: href,
+      action: { kind: 'open', label: 'Revisar', href },
+    })
+  }
+  const conventions = await trx
+    .selectFrom('convention_sets')
+    .select(['id', 'version', 'proposed_at'])
+    .where('project_id', '=', projectId)
+    .where('state', '=', 'proposed')
+    .execute()
+  for (const c of conventions) {
+    const at = new Date(c.proposed_at)
+    items.push({
+      ...blank,
+      id: `${c.id}@${at.getTime()}`,
+      title: `Proposta ${c.version} das convenções para decidir`,
+      subtitle: 'Aprove ou rejeite a nova versão',
+      at: at.toISOString(),
+      url: '#configuracoes/convencoes',
+      action: { kind: 'open', label: 'Revisar', href: '#configuracoes/convencoes' },
+    })
+  }
+  // The newest stored version of each patrol, when it is not the armed one.
+  const versions = await trx
+    .selectFrom('patrol_versions as v')
+    .leftJoin('patrols as p', (j) => j.onRef('p.project_id', '=', 'v.project_id').onRef('p.key', '=', 'v.key'))
+    .select(['v.id', 'v.key', 'v.version', 'v.created_at', 'p.armed_version_id'])
+    .where('v.project_id', '=', projectId)
+    .orderBy('v.key')
+    .orderBy('v.version', 'desc')
+    .execute()
+  const newest = new Set<string>()
+  for (const v of versions) {
+    if (newest.has(v.key)) continue
+    newest.add(v.key)
+    if (v.armed_version_id === v.id) continue
+    const at = new Date(v.created_at)
+    const href = `#configuracoes/patrulhas/${encodeURIComponent(v.key)}`
+    items.push({
+      ...blank,
+      id: `${v.id}@${at.getTime()}`,
+      title: `Patrulha ${v.key}: versão ${v.version} para armar`,
+      subtitle: 'Uma versão guardada só roda depois que alguém a arma',
+      at: at.toISOString(),
+      url: href,
+      action: { kind: 'open', label: 'Revisar', href },
+    })
+  }
+  const reads = await trx
+    .selectFrom('notification_reads')
+    .select('item')
+    .where('member_id', '=', memberId)
+    .where('project_id', '=', projectId)
+    .where('source', '=', 'waiting')
+    .execute()
+  const read = new Set(reads.map((r) => r.item))
+  const left = items.filter((item) => !read.has(item.id)).sort((a, b) => b.at.localeCompare(a.at))
+  return { id: 'waiting', label: 'Aguardando você', count: left.length, items: left, error: null }
+}
 
 /**
  * The control plane's own sources for member `memberId`: every item not dismissed. `count` is what is left, so it
@@ -265,7 +397,10 @@ export async function readDock(db: Kysely<Database>, vault: Vault, ctx: Ctx, pro
   const [chat, mailCalendar, local] = await Promise.all([
     chatSource(db, vault, ctx),
     mailCalendarSources(db, vault, ctx, projectKey),
-    run(ctx, async (trx) => localSources(trx, (await findProject(trx, projectKey)).id, ctx.actor.id)),
+    run(ctx, async (trx) => {
+      const projectId = (await findProject(trx, projectKey)).id
+      return [...(await localSources(trx, projectId, ctx.actor.id)), await waitingSource(trx, projectId, ctx.actor.id)]
+    }),
   ])
   const sources = [...(chat ? [chat] : []), ...mailCalendar, ...local].filter((s) => s.count > 0 || s.error !== null)
   return { sources }
@@ -295,7 +430,7 @@ async function dismiss(ctx: Ctx, projectKey: string, source: string, items: stri
   })
 }
 
-const DOCK_SOURCES: readonly string[] = ['messages', 'mail', 'calendar', 'flow-runs', 'questions']
+const DOCK_SOURCES: readonly string[] = ['messages', 'mail', 'calendar', 'flow-runs', 'questions', 'waiting']
 
 function checkSource(source: string): DockSourceId {
   if (!DOCK_SOURCES.includes(source)) fail('DR101', { path: '/source', reason: 'is not a dock source' })
@@ -374,7 +509,10 @@ export async function markSourceRead(
   }
   const items = await run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
-    const all = await localSources(trx, project.id, ctx.actor.id)
+    const all =
+      id === 'waiting'
+        ? [await waitingSource(trx, project.id, ctx.actor.id)]
+        : await localSources(trx, project.id, ctx.actor.id)
     return all.find((s) => s.id === id)?.items.map((item) => item.id) ?? []
   })
   await dismiss(ctx, projectKey, id, items)

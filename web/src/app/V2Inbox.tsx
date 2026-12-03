@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DockItemJson, DockSourceJson } from '../data/contract.ts'
-import { useNotificationActions, useNotifications } from '../data/resources.ts'
+import { useAgentBudgets, useNotificationActions, useNotifications, useSetAgentBudget } from '../data/resources.ts'
 import { callHref, countLabel, itemHref } from '../features/notifications/notifications.ts'
 import { useToast } from '../ui/index.ts'
 import { ago, plural } from '../ui/v2/format.ts'
@@ -22,6 +22,7 @@ const LOGOS: Record<string, string> = {
   messages: SLACK_MARK,
   'flow-runs': V2_ICONS.flow,
   questions: V2_ICONS.terminal,
+  waiting: V2_ICONS.alert,
 }
 const logoOf = (id: string) => svgOf(LOGOS[id] ?? V2_ICONS.integrations)
 
@@ -98,6 +99,26 @@ export function V2Inbox() {
     setOpen(null)
     // Opening an item reads it; meetings stay until they are over.
     if (source !== 'calendar') read(source, item.id)
+  }
+  // "Aguardando você" items carry their decision (control-plane notifications/dock.ts waitingSource): a held budget is
+  // released here with its caps kept, anything else opens where it is decided.
+  const budgets = useAgentBudgets()
+  const setBudget = useSetAgentBudget()
+  const act = (source: string, item: DockItemJson) => {
+    const action = item.action
+    if (!action) return
+    if (action.kind === 'open') return openItem(source, { ...item, url: action.href })
+    const b = (budgets.data ?? []).find(
+      (x) => x.subject.kind === action.subject.kind && x.subject.key === action.subject.key,
+    )
+    if (!b) return toast({ text: 'Esse orçamento mudou. Abra Configurações › Orçamentos.', tone: 'danger' })
+    const subject = b.subject.kind === 'job_type' ? { jobType: b.subject.key } : { member: b.subject.key }
+    setBudget
+      .set({ ...subject, usdPerDay: b.usdPerDay, tokensPerDay: b.tokensPerDay, usdPerRun: b.usdPerRun, held: false })
+      .then(() => {
+        toast({ text: `${b.subject.key} liberado: a fila volta a andar.`, tone: 'ok' })
+        read(source, item.id)
+      }, failed)
   }
   handlers.current.openRow = (id) => {
     const item = shown?.items.find((it) => it.id === id)
@@ -201,6 +222,19 @@ export function V2Inbox() {
                         }}
                       >
                         Entrar
+                      </button>
+                    ) : null}
+                    {it.action ? (
+                      <button
+                        type="button"
+                        className="ijoin"
+                        disabled={setBudget.pending}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          act(shown.id, it)
+                        }}
+                      >
+                        {it.action.label}
                       </button>
                     ) : null}
                     {readable ? (
