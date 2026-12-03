@@ -271,7 +271,13 @@ test('a member at a machine gets the toast there, and the web push only on their
     return { status: 201 }
   }
   const origin = 'https://devrounds.example'
-  const loop = new PushLoop({ db: t.db, vault, log: { warn() {}, error() {} } as never, fetch, toasts: { sessions, origin } })
+  const loop = new PushLoop({
+    db: t.db,
+    vault,
+    log: { warn() {}, error() {} } as never,
+    fetch,
+    toasts: { sessions, origin },
+  })
   await loop.tickOnce()
   await parkRun(s.human)
   await loop.tickOnce()

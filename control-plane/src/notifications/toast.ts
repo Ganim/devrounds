@@ -27,7 +27,12 @@ export const isDesktopDevice = (label: string) => DESKTOP_LABEL.test(label)
 
 /** The tenants with a live executor session that speaks `notify`. */
 export function toastTenants(sessions: Sessions): Set<string> {
-  return new Set(sessions.list().filter((s) => s.features.includes(NOTIFY_FEATURE)).map((s) => s.tenantId))
+  return new Set(
+    sessions
+      .list()
+      .filter((s) => s.features.includes(NOTIFY_FEATURE))
+      .map((s) => s.tenantId),
+  )
 }
 
 /** Per member of the tenant, the live machines that show their toasts. */

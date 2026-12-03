@@ -1,11 +1,11 @@
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
+import type { Sessions } from '../executor/gateway.ts'
 import { type Ctx, run, type Trx } from '../planning/resolve.ts'
 import { resolveProviderSecret, storeManagedSecret } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import type { Sessions } from '../executor/gateway.ts'
 import { isDesktopDevice, sendToasts, toastMachines } from './toast.ts'
 import {
   endpointAllowed,
@@ -305,7 +305,12 @@ export async function sendTestPush(
   toasts: { sessions: Sessions; origin: string } | null = null,
 ): Promise<TestResult> {
   requireHuman(ctx, 'send a test notification')
-  const message = { title: 'DevRounds', body: 'Notifications reach this device.', url: '#/notifications', tag: 'push-test' }
+  const message = {
+    title: 'DevRounds',
+    body: 'Notifications reach this device.',
+    url: '#/notifications',
+    tag: 'push-test',
+  }
   let toasted = new Set<string>()
   let sentToasts = 0
   if (toasts) {

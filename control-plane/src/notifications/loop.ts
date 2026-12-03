@@ -1,13 +1,13 @@
 import { type Kysely, sql } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { messagingStatus, readFeed } from '../engines/messaging/service.ts'
+import type { Sessions } from '../executor/gateway.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import type { Sessions } from '../executor/gateway.ts'
 import { localSources } from './dock.ts'
-import { sendToasts, toastMachines, toastTenants } from './toast.ts'
 import { deliver, PUSH_PREF, type PushSource, wantedSources } from './push.ts'
+import { sendToasts, toastMachines, toastTenants } from './toast.ts'
 import { type PushFetch, type PushMessage, platformPushFetch } from './web-push.ts'
 
 // The push loop of `serve` (P5-T23): every PUSH_EVERY_MS, for each tenant with a subscribed device (push_tenants,
@@ -189,7 +189,9 @@ export class PushLoop {
       return
     }
     for (const [id, { message, members }] of fresh) {
-      const toasted = toasts ? sendToasts(toasts.sessions, machines, members, id, message, toasts.origin) : new Set<string>()
+      const toasted = toasts
+        ? sendToasts(toasts.sessions, machines, members, id, message, toasts.origin)
+        : new Set<string>()
       await deliver(db, this.#o.vault, tenantId, [...members], message, this.#o.fetch ?? platformPushFetch, toasted)
     }
   }

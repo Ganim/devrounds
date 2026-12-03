@@ -1,1 +1,7 @@
-{ "type": "Notify", "id": "flow-runs|0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c", "title": "Flow run waiting", "body": "task-to-pr · T-0042 waits for a review", "url": "https://devrounds.clickmax.localhost/#/flows/runs/0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c" }
+{
+  "type": "Notify",
+  "id": "flow-runs|0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c",
+  "title": "Flow run waiting",
+  "body": "task-to-pr · T-0042 waits for a review",
+  "url": "https://devrounds.clickmax.localhost/#/flows/runs/0b6f2a3e-5c1d-4e8a-9f7b-2d4c6e8a0b1c"
+}
