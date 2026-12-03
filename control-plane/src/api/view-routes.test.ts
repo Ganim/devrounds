@@ -104,13 +104,16 @@ test('run list pages newest first with an exact cursor continuation', async () =
     'cachedFrom',
     'cause',
     'failureClass',
+    'failureSummary',
     'finishedAt',
     'id',
     'jobType',
     'machine',
+    'prioritizedAt',
     'queue',
     'queuedAt',
     'state',
+    'task',
     'totalMs',
   ])
   assert.deepEqual(
@@ -128,6 +131,9 @@ test('run list pages newest first with an exact cursor continuation', async () =
       failureClass: null,
       cachedFrom: null,
       totalMs: null,
+      task: null,
+      prioritizedAt: null,
+      failureSummary: null,
     },
   )
 

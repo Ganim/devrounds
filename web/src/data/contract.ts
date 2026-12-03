@@ -82,7 +82,7 @@ import type { ImprovementReport } from '../../../control-plane/src/runs/improvem
 import type { IndicatorRow, IndicatorsNow } from '../../../control-plane/src/runs/indicators.ts'
 import type { LogLine } from '../../../control-plane/src/runs/log-store.ts'
 import type { StepBaseline } from '../../../control-plane/src/runs/step-baselines.ts'
-import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
+import type { RunRow, RunSummary, RunView } from '../../../control-plane/src/runs/view.ts'
 import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts'
 import type { FiredSchedule, ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
@@ -116,7 +116,8 @@ type Wire<T> = T extends Date
       : T
 
 export type RunSummaryJson = Wire<RunSummary>
-export type RunListJson = { runs: RunSummaryJson[]; nextCursor: string | null }
+export type RunRowJson = Wire<RunRow>
+export type RunListJson = { runs: RunRowJson[]; nextCursor: string | null }
 export type JobListJson = { jobs: Wire<JobSummary>[]; nextCursor: string | null }
 export type QueueJson = Wire<QueueView>
 // GET /api/machines adds whether the machine has a live session.
@@ -379,6 +380,7 @@ export const endpoints = {
   retryRun: act<RunJson>('/runs/:id/retry'),
   // Run and ops actions (P5-T34): any member, as the CLI's `run prioritize`, `queue pause|resume|drain`, `schedule fire`.
   prioritizeRun: act<RunJson>('/runs/:id/prioritize'),
+  deprioritizeRun: act<RunJson>('/runs/:id/deprioritize'),
   stepBaselines: get<StepBaselinesJson>('/runs/:id/step-baselines'),
   // Server-Sent Events of a running run's new lines, read with an EventSource by useRunLog.
   runLogLive: get<never>('/runs/:id/logs/live'),

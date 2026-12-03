@@ -14,10 +14,18 @@ import { type LinearView, linearPanel, V1Linear } from '../features/integrations
 import { usePrsPanel, V1Prs } from '../features/pulls/V1Prs.tsx'
 import { useTraceRunPage, V1TraceList } from '../features/runs/V1Trace.tsx'
 import { V1BoardComposer } from '../features/sessions/V1BoardComposer.tsx'
+import {
+  useQueueLoad,
+  useSlotPanel,
+  V1QueueScreen,
+  V1SlotsScreen,
+  V1SystemScreen,
+  V1WorktreesScreen,
+} from '../features/system/V1Machine.tsx'
 import { useTriggerPanel, V1Triggers } from '../features/triggers/V1Triggers.tsx'
 import { architectPanel, V1Architect } from '../features/work/V1Architect.tsx'
 import type { V1IconName } from '../ui/v1/icons.ts'
-import { useWide, V1Icon, type V1Panel, type V1Toast, V1ToastContext } from '../ui/v1/kit.tsx'
+import { useWide, V1Icon, type V1Panel, V1PanelTitle, type V1Toast, V1ToastContext } from '../ui/v1/kit.tsx'
 import { V2Defs } from '../ui/v2/svg.tsx'
 import { V2_SCREENS, type V2Screen } from './routes.ts'
 
@@ -113,7 +121,17 @@ const go = (screen: V2Screen) => {
   location.hash = V2_SCREENS[screen].hash
 }
 
-function NavButtons({ screen, phone, onTools }: { screen: V2Screen; phone: boolean; onTools: () => void }) {
+function NavButtons({
+  screen,
+  phone,
+  load,
+  onTools,
+}: {
+  screen: V2Screen
+  phone: boolean
+  load: number
+  onTools: () => void
+}) {
   return (
     <>
       {NAV.filter(([id]) => !phone || !TOOL_SCREENS.includes(id)).map(([id, label]) => (
@@ -122,6 +140,11 @@ function NavButtons({ screen, phone, onTools }: { screen: V2Screen; phone: boole
           <button type="button" className={screen === id ? 'on' : ''} onClick={() => go(id)}>
             <span className="ico">
               <V1Icon name={id as V1IconName} />
+              {id === 'slots' && load > 0 ? (
+                <span className="nbadge" title="Jobs ativos e na fila">
+                  {load}
+                </span>
+              ) : null}
             </span>
             {label}
           </button>
@@ -209,6 +232,8 @@ export function V1Page({ screen, project, panel, emptyPanel, onClosePanel, child
   useV1Sheet()
   const wide = useWide()
   const connected = useLiveConnected()
+  // cx-env's rail badge on Slots (`queueLoad`): the project's runs in flight and queued.
+  const load = useQueueLoad()
   const [toast, toastBox] = useToastBox()
   const [tools, setTools] = useState(false)
   // cx-env's backdrop is a bare div that closes the sheet on a tap; the sheet's close button is the keyboard way out.
@@ -233,7 +258,7 @@ export function V1Page({ screen, project, panel, emptyPanel, onClosePanel, child
             <span className={`dot ${connected ? 'live' : 'down'}`} />
           </div>
           <hr />
-          <NavButtons screen={screen} phone={false} onTools={() => setTools(true)} />
+          <NavButtons screen={screen} phone={false} load={load} onTools={() => setTools(true)} />
         </nav>
         <main id="main" className="scroll">
           <div id="banner" />
@@ -274,7 +299,7 @@ export function V1Page({ screen, project, panel, emptyPanel, onClosePanel, child
       </div>
       <div className="tabfade" />
       <nav className="tabs" id="tabs">
-        <NavButtons screen={screen} phone onTools={() => setTools(true)} />
+        <NavButtons screen={screen} phone load={load} onTools={() => setTools(true)} />
       </nav>
       <div className="sheet-back" id="sheet-back" hidden={!sheet} ref={backdrop} />
       <div className="sheet" id="sheet" hidden={!sheet}>
@@ -410,6 +435,55 @@ export function V1LinearPage({ project, params }: { project: string; params: Rec
       onClosePanel={close}
     >
       <V1Linear view={linearView} openIssue={issue} openProject={card} />
+    </V1Page>
+  )
+}
+
+/** `#slots`, `#slot/<n>` and `#queue` (cx-env `slotsScreen` + `slotPanel`, `queueScreen`). */
+export function V1SlotsPage({ project, params }: { project: string; params: Record<string, string> }) {
+  if (params.sub === 'queue')
+    return (
+      <V1Page screen="slots" project={project} panel={null}>
+        <V1QueueScreen />
+      </V1Page>
+    )
+  return <V1SlotsWithPanel key={params.slot ?? ''} project={project} slot={params.slot ? Number(params.slot) : null} />
+}
+
+function V1SlotsWithPanel({ project, slot }: { project: string; slot: number | null }) {
+  const page = useSlotPanel(slot)
+  const close = () => {
+    location.hash = '#slots'
+  }
+  const panel: V1Panel | null = page
+    ? {
+        head: (
+          <>
+            <V1PanelTitle kicker={page.kicker} title={page.title} />
+            <button type="button" className="iconbtn" title="Fechar" onClick={close}>
+              <V1Icon name="close" />
+            </button>
+          </>
+        ),
+        body: page.body,
+      }
+    : null
+  return (
+    <V1Page screen="slots" project={project} panel={panel} onClosePanel={close}>
+      <V1SlotsScreen selected={slot} />
+    </V1Page>
+  )
+}
+
+/** `#system[/<machine>]` and `#worktrees[/<machine>]` (cx-env `systemScreen`, `worktreesScreen`). */
+export function V1SystemPage({ project, params }: { project: string; params: Record<string, string> }) {
+  return (
+    <V1Page screen="system" project={project} panel={null}>
+      {params.sub === 'worktrees' ? (
+        <V1WorktreesScreen machine={params.machine ?? ''} />
+      ) : (
+        <V1SystemScreen machine={params.machine ?? ''} />
+      )}
     </V1Page>
   )
 }

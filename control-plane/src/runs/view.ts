@@ -96,6 +96,10 @@ export type RunSummary = {
   totalMs: number | null
 }
 
+// A row of GET /runs: the summary plus what the Fila draws on a job card (cx-env `jobCard`): the task, whether it jumped
+// the queue ("Furar fila") and the failure line.
+export type RunRow = RunSummary & { task: string | null; prioritizedAt: Date | null; failureSummary: string | null }
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Postgres answers a malformed uuid with an error, i.e. a 500, so ids from requests are checked first.
