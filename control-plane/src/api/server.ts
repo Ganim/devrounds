@@ -19,6 +19,7 @@ import { LiveHub } from '../live/hub.ts'
 import { PairingLimiter } from '../machines/pairing.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
+import { accountRoutes } from './account-routes.ts'
 import { agentRoutes } from './agent-routes.ts'
 import { artifactRoutes, artifactUploadRoutes } from './artifact-routes.ts'
 import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
@@ -202,6 +203,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(webhookRoutes, { prefix: '/api', db: opts.db, vault })
   app.register(projectWebhookRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })
+  app.register(accountRoutes, { prefix: '/api/account', db: opts.db })
   app.register(projectListRoutes, { prefix: '/api/projects', db: opts.db })
   app.register(executorRoutes, {
     prefix: '/api/executor',

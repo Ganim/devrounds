@@ -42,6 +42,8 @@ export interface ApiTokensTable {
   token_hash: Buffer
   created_at: Timestamp
   revoked_at: NullableTimestamp
+  // Written by resolveToken at most once a minute per token (0063_token_last_use).
+  last_used_at: NullableTimestamp
 }
 
 export interface ProjectsTable {

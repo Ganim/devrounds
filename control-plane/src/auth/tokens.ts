@@ -91,5 +91,29 @@ export async function resolveToken(appDb: Kysely<Database>, token: string | unde
   const { rows } = await sql<{ tenant_id: string; member_id: string; kind: MemberKind }>`
     select tenant_id, member_id, kind from resolve_token(${hashOf(token)})`.execute(appDb)
   const row = rows[0] ?? fail('DR401')
+  noteUse(appDb, row.tenant_id, token)
   return { tenantId: row.tenant_id, member: { id: row.member_id, kind: row.kind } }
+}
+
+// Conta e acesso shows a token's last use (P5-T68). The executor and agents call many times a second, so the write
+// happens at most once a minute per token in this process, off the request path; a lost write only makes the shown
+// time a minute older.
+const USE_EVERY_MS = 60_000
+const lastNoted = new Map<string, number>()
+
+function noteUse(appDb: Kysely<Database>, tenantId: string, token: string): void {
+  const hash = hashOf(token)
+  const key = hash.toString('hex')
+  const now = Date.now()
+  if (now - (lastNoted.get(key) ?? 0) < USE_EVERY_MS) return
+  if (lastNoted.size > 10_000) lastNoted.clear()
+  lastNoted.set(key, now)
+  void withTenant(appDb, tenantId, (trx) =>
+    trx
+      .updateTable('api_tokens')
+      .set({ last_used_at: sql<Date>`now()` })
+      .where('tenant_id', '=', tenantId)
+      .where('token_hash', '=', hash)
+      .execute(),
+  ).catch(() => undefined)
 }

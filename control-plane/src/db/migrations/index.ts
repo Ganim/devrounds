@@ -61,6 +61,7 @@ import { sessionDefaults } from './0059_session_defaults.ts'
 import { sessionTurns } from './0060_session_turns.ts'
 import { architect } from './0061_architect.ts'
 import { delivery } from './0062_delivery.ts'
+import { tokenLastUse } from './0063_token_last_use.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -130,5 +131,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0060_session_turns': sessionTurns,
     '0061_architect': architect,
     '0062_delivery': delivery,
+    '0063_token_last_use': tokenLastUse,
   }
 }
