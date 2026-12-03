@@ -1,12 +1,15 @@
-import type { SettingsSectionProps } from '../../ui/v2/settings.tsx'
+import { useConventions } from '../../data/resources.ts'
+import { SettingsBadge, type SettingsSectionProps } from '../../ui/v2/settings.tsx'
 import { ConventionsPage } from './ConventionsPage.tsx'
 
-// Configurações › Convenções (P5 IA spec §4). Until P5-T72 redraws it as V2 cards, the section shows the old page.
+// Configurações › Projeto › Convenções (P5 IA spec §4, P5-T72): the project's rules, the filter in the hash's query.
 
-export function ConventionsSection(_: SettingsSectionProps) {
-  return <ConventionsPage />
+export function ConventionsSection({ query }: SettingsSectionProps) {
+  return <ConventionsPage query={query} />
 }
 
+/** "1 proposta" while a version waits for a person's decision; nothing otherwise. */
 export function ConventionsBadge() {
-  return null
+  const summary = useConventions()
+  return summary.data?.proposal ? <SettingsBadge tone="warn">1 proposta</SettingsBadge> : null
 }

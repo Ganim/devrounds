@@ -1,0 +1,118 @@
+/* Configurações › Eventos (P5-T72): a day-grouped timeline in the V2 vocabulary (.seg filter, glass rows, the
+   hairline). A dot on the left carries the event's tone; the time sits right, tabular. */
+
+html[data-ui="v2"] .ev {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+html[data-ui="v2"] .ev-seg {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+html[data-ui="v2"] .ev-seg button {
+  white-space: nowrap;
+}
+html[data-ui="v2"] .ev-n {
+  margin-left: 4px;
+  font-weight: 500;
+  color: var(--v2-dim);
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui="v2"] .ev-dayname {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .ev-dayname::first-letter {
+  text-transform: uppercase;
+}
+html[data-ui="v2"] .ev-list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-radius: 16px;
+  background: var(--v2-glass);
+  border: 1px solid var(--v2-glass-border);
+}
+html[data-ui="v2"] .ev-list li + li {
+  border-top: 1px solid var(--v2-hair);
+}
+html[data-ui="v2"] .ev-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--v2-fg);
+  text-decoration: none;
+}
+html[data-ui="v2"] a.ev-row:hover {
+  background: var(--v2-glass-strong);
+}
+html[data-ui="v2"] .ev-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--v2-dim);
+}
+html[data-ui="v2"] .ev-dot.ok {
+  background: var(--ok);
+}
+html[data-ui="v2"] .ev-dot.bad {
+  background: var(--bad);
+}
+html[data-ui="v2"] .ev-dot.warn {
+  background: var(--warn);
+}
+html[data-ui="v2"] .ev-dot.info {
+  background: var(--info);
+}
+html[data-ui="v2"] .ev-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+html[data-ui="v2"] .ev-text {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .ev-agent {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+}
+html[data-ui="v2"] .ev-detail {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--v2-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .ev-time {
+  font-size: 13px;
+  color: var(--v2-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+html[data-ui="v2"] .ev-foot {
+  margin: 0;
+  font-size: 13px;
+  color: var(--v2-dim);
+  text-align: center;
+}

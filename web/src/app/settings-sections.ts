@@ -149,7 +149,8 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
     label: 'Eventos',
     group: 'Registros',
     icon: 'trace',
-    description: 'Os 200 eventos mais recentes do DevRounds.',
+    perProject: true,
+    description: 'O que mudou neste projeto, de quem fez e quando: os 200 eventos mais recentes.',
   },
   {
     id: 'chamadas',
