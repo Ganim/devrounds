@@ -230,7 +230,6 @@ const DR_INBOX = [
 // P5-T47 parked, red), Revisão (P5-T46 shipping), Correção (a round on P5-T44's PR), PR aberta (P5-T45, CI red: it
 // needs action), Aguardando aprovação (P5-T31) and two merged under Aprovadas. #39 and #41 change the same file, so the
 // conflict bar has a pair. Times sit mid-minute so "há N min" reads the same in both shots.
-const MIN = 60_000
 const REPO = 'Ganim/devrounds'
 type BoardPr = { n: number; state: 'open' | 'merged'; ci: 'pass' | 'fail'; approved: boolean; mergedAgo?: number }
 type BoardCard = {
