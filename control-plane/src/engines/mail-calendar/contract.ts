@@ -143,6 +143,8 @@ export type MailCalendarProvider = {
   replyBase(io: MailIo, id: string, me: string, all: boolean): Promise<ReplyBase>
   /** Sends a plain-text reply into the conversation; the service's id of the sent message. */
   send(io: MailIo, id: string, base: ReplyBase, text: string): Promise<string>
+  /** Forwards the conversation's newest message to `to` as plain text, the note on top; the sent message's id. */
+  forward(io: MailIo, id: string, to: string[], text: string): Promise<string>
   /** Events of the person's main calendar between two instants (epoch ms), cancelled and declined ones left out. */
   events(io: MailIo, from: number, to: number, limit: number): Promise<CalendarEvent[]>
 }

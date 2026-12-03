@@ -247,6 +247,16 @@ export function matchRoute(hash: string): Route {
     // cx-env's `#tarefas/<id>`: Tarefas with that card's modal open over the board (P5-T48).
     const card = /^tarefas\/([A-Za-z0-9_.-]+)$/.exec(path)
     if (card) return { name: 'work', params: { id: card[1] }, query, screen: 'tarefas' }
+    // cx-env's `#slack/<conversation>[/<thread>]`: one conversation, with that thread beside it (P5-T49).
+    const chat = /^slack\/([A-Za-z0-9_-]{1,40})(?:\/([0-9.]{1,40}))?$/.exec(path)
+    if (chat) return { name: 'messages', params: { channel: chat[1], thread: chat[2] ?? '' }, query, screen: 'slack' }
+    // cx-env's `#google/mail/<folder>[/<thread>]` and `#google/agenda` (P5-T50).
+    const google = /^google\/(mail|agenda)(?:\/([\w-]{1,100})(?:\/([A-Za-z0-9]{6,40}))?)?$/.exec(path)
+    if (google) {
+      const mail = google[1] === 'mail'
+      const params = { tab: google[1], box: mail ? (google[2] ?? '') : '', thread: mail ? (google[3] ?? '') : '' }
+      return { name: 'mail', params, query, screen: 'google' }
+    }
     const wanted = `#${path}`
     const screen = (Object.keys(V2_SCREENS) as V2Screen[]).find(
       (id) => V2_SCREENS[id].hash === wanted || V2_SCREENS[id].aliases?.includes(wanted),
@@ -307,6 +317,14 @@ const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
 export function v2Redirect(route: Route): string | null {
   // A session's page is its modal over Terminais now (P5-T46).
   if (!route.screen && route.name === 'session') return `#terminal/${route.params.id}`
+  // The Messages and Mail pages kept the open conversation in the query (`?c=&t=`, `?box=&t=`); the V2 hash has it in
+  // the path. The Calendar page is the Google screen's Agenda tab.
+  const q = route.query
+  const t = q.get('t') ? `/${q.get('t')}` : ''
+  if (!route.screen && route.name === 'messages' && q.get('c')) return `#slack/${q.get('c')}${t}`
+  if (!route.screen && route.name === 'mail' && (q.get('box') || t))
+    return `#google/mail/${q.get('box') || 'inbox'}${t}`
+  if (!route.screen && route.name === 'calendar') return '#google/agenda'
   const screen = route.screen || route.name === null ? undefined : OLD_TO_V2[route.name]
   if (!screen) return null
   return `${V2_SCREENS[screen].hash}${route.query.size > 0 ? `?${route.query}` : ''}`

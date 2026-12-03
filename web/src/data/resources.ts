@@ -16,6 +16,7 @@ import {
   type HubReadJson,
   type LiveLogJson,
   type LogPageJson,
+  type MailPageJson,
   type MergeMethodJson,
   type MergeResultJson,
   type PatrolDocumentJson,
@@ -1086,6 +1087,38 @@ export const useMailCalendarStatus = () => useEndpoint('mailCalendarStatus')
 export const useMailboxes = (enabled: boolean) => usePolled('mailboxes', CALENDAR_POLL_MS, {}, enabled)
 export const useMailThreads = (query: URLSearchParams, enabled: boolean) =>
   usePolled('mailThreads', MAIL_POLL_MS, {}, enabled, query)
+/**
+ * A mail list with its extra pages (the V2 Google screen's "Carregar mais"): the first page through the cache (polled),
+ * the pages after it kept here until the folder or the search changes. A row already on an earlier page is shown once.
+ */
+export function useMailList(query: URLSearchParams, enabled: boolean) {
+  const first = useMailThreads(query, enabled)
+  const key = query.toString()
+  const [extra, setExtra] = useState<{ key: string; threads: MailPageJson['threads']; next: string | null }>({
+    key,
+    threads: [],
+    next: null,
+  })
+  const [loading, setLoading] = useState(false)
+  const kept = extra.key === key ? extra : null
+  const head = first.data?.threads ?? []
+  const shown = new Set(head.map((t) => t.id))
+  const threads = [...head, ...(kept?.threads ?? []).filter((t) => !shown.has(t.id))]
+  const next = kept ? kept.next : (first.data?.next ?? null)
+  const loadMore = async () => {
+    if (next === null || loading) return
+    setLoading(true)
+    try {
+      const page = await request<MailPageJson>(
+        urlOf(endpoints.mailThreads, {}, new URLSearchParams([...query, ['page', next]])),
+      )
+      setExtra({ key, threads: [...(kept?.threads ?? []), ...page.threads], next: page.next })
+    } finally {
+      setLoading(false)
+    }
+  }
+  return { ...first, threads, next, loadMore, loadingMore: loading }
+}
 export const useMailThread = (id: string) => usePolled('mailThread', MAIL_POLL_MS, { id }, id !== '')
 export const useCalendarEvents = (from: number, to: number, enabled: boolean) =>
   usePolled(
@@ -1121,12 +1154,18 @@ export function useMailCalendarActions() {
       write(urlOf(endpoints.replyMailThread, { id }), { method: 'POST', action: 'mail.reply', body: { text, all } }),
     refresh: touched,
   })
+  const forward = useWrite<{ id: string; to: string; text: string }, { id: string; message: string }, never>({
+    send: ({ id, to, text }) =>
+      write(urlOf(endpoints.forwardMailThread, { id }), { method: 'POST', action: 'mail.forward', body: { to, text } }),
+    refresh: touched,
+  })
   return {
     connect: connect.write,
     disconnect: disconnect.write,
     change: change.write,
     reply: reply.write,
-    pending: connect.pending || disconnect.pending || change.pending || reply.pending,
+    forward: forward.write,
+    pending: connect.pending || disconnect.pending || change.pending || reply.pending || forward.pending,
   }
 }
 

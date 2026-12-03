@@ -665,6 +665,36 @@ export async function replyToThread(
   })
 }
 
+/** At most this many addresses in one forward (cx-env's mail-forward). */
+export const MAX_FORWARD_TO = 20
+const ADDRESS = /^[^\s@<>,"]+@[^\s@<>,"]+\.[^\s@<>,"]+$/
+
+/**
+ * Forwards a conversation's newest message to the addresses in `to` (commas, semicolons or spaces between them), with
+ * the person's note on top (P5-T50, the V2 Google screen's "Encaminhar"). A human's click, audited like a reply.
+ */
+export async function forwardThread(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  input: { id: string; to: string; text: string },
+): Promise<{ id: string; message: string }> {
+  requireHuman(ctx, 'forward a mail')
+  const checked = await providerFor(ctx)
+  checkId(checked.threadId, '/id', input.id)
+  const to = input.to
+    .split(/[,;\s]+/)
+    .map((a) => a.trim())
+    .filter(Boolean)
+  if (to.length === 0 || to.length > MAX_FORWARD_TO || !to.every((a) => ADDRESS.test(a)))
+    fail('DR101', { path: '/to', reason: `must list 1 to ${MAX_FORWARD_TO} e-mail addresses` })
+  if (input.text.length > MAX_REPLY_CHARS) fail('DR101', { path: '/text', reason: `is longer than ${MAX_REPLY_CHARS}` })
+  return audited(db, vault, ctx, 'forward a mail', 'mail_forward', 'publish-external', input, async (session) => ({
+    id: input.id,
+    message: await session.provider.forward(session.io, input.id, to, input.text),
+  }))
+}
+
 // --------------------------------------------------------------------------------------------------------- dock
 
 /** Whether the dock has a mail and calendar source for the tenant: only once an account is connected. */

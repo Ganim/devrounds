@@ -52,6 +52,8 @@ const SYSTEM_BOXES: Record<string, { name: string; query: string }> = {
   inbox: { name: 'Inbox', query: 'in:inbox' },
   unread: { name: 'Unread', query: 'in:inbox is:unread' },
   starred: { name: 'Starred', query: 'is:starred' },
+  // Gmail's Primary tab (the V2 screen's "Principal"): empty on accounts with the tabs off.
+  primary: { name: 'Primary', query: 'in:inbox category:primary' },
   sent: { name: 'Sent', query: 'in:sent' },
   all: { name: 'All mail', query: '' },
 }
@@ -310,7 +312,7 @@ export const googleMailCalendar: MailCalendarProvider = {
   refreshSecret: REFRESH_SECRET,
   scopes: SCOPES,
   threadId: /^[A-Za-z0-9]{6,40}$/,
-  boxId: /^(inbox|unread|starred|sent|all|Label_[0-9]{1,30})$/,
+  boxId: /^(inbox|unread|starred|primary|sent|all|Label_[0-9]{1,30})$/,
   eventId: /^[A-Za-z0-9_-]{1,200}$/,
 
   consentUrl(config, { state, challenge, redirectUri }) {
@@ -470,6 +472,45 @@ export const googleMailCalendar: MailCalendarProvider = {
       'Content-Transfer-Encoding: base64',
       '',
       Buffer.from(text, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n'),
+    ].join('\r\n')
+    const sent = await api(io, 'POST', `${setting(io.config, 'gmail_url')}/messages/send`, {
+      raw: Buffer.from(mime, 'utf8').toString('base64url'),
+      threadId: id,
+    })
+    return str(sent.id) || io.failure('the send answer has no id')
+  },
+  // cx-env's mail-forward (hub google.ts `mailForward`): the newest message's headers and text under the note, sent in
+  // the same conversation. Plain text only: the screen never shows a mail's HTML, so it never forwards it either.
+  async forward(io, id, to, text) {
+    const t = await api(io, 'GET', `${setting(io.config, 'gmail_url')}/threads/${id}?format=full`)
+    const last = ((Array.isArray(t.messages) ? t.messages : []) as Json[]).at(-1)
+    if (last === undefined) fail('DR201', { kind: 'mail item', key: id })
+    const h = (last.payload as Json | undefined)?.headers
+    const subject = header(h, 'Subject')
+    const meta: [string, string][] = [
+      ['De', header(h, 'From')],
+      ['Data', header(h, 'Date')],
+      ['Assunto', subject],
+      ['Para', header(h, 'To')],
+      ...(header(h, 'Cc') ? [['Cc', header(h, 'Cc')] as [string, string]] : []),
+    ]
+    const quoted = meta.map(([k, v]) => `${k}: ${v}`).join('\n')
+    const plain = `${text}\n\n---------- Mensagem encaminhada ---------\n${quoted}\n\n${messageText(last.payload)}`
+    const messageId = header(h, 'Message-ID')
+    const mime = [
+      `To: ${oneLine(to.join(', '))}`,
+      `Subject: ${mimeWord(oneLine(/^(fwd?|enc):/i.test(subject) ? subject : `Fwd: ${subject}`))}`,
+      ...(messageId
+        ? [
+            `In-Reply-To: ${oneLine(messageId)}`,
+            `References: ${oneLine([header(h, 'References'), messageId].filter(Boolean).join(' '))}`,
+          ]
+        : []),
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from(plain, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n'),
     ].join('\r\n')
     const sent = await api(io, 'POST', `${setting(io.config, 'gmail_url')}/messages/send`, {
       raw: Buffer.from(mime, 'utf8').toString('base64url'),

@@ -485,6 +485,187 @@ const DELIVERY = {
   },
 }
 
+// Slack (#slack/<channel>[/<thread>]): two channels and two directs, one conversation with a mention, a task key, a
+// link, reactions, a file and a thread. No photos, presence or media: the DevRounds provider has none of them, so the
+// cx-env side leaves them out too and both draw initials.
+const SLACK_ME = { id: 'U0FIXTURE', name: 'Fixture', team: 'Bilhon' }
+const SLACK_CHANNEL = 'C01FIXTURE'
+const SLACK_THREAD = '1764770000.000100'
+const SLACK_ROWS = [
+  { id: SLACK_CHANNEL, kind: 'channel', name: 'deploys', unread: false },
+  { id: 'C02FIXTURE', kind: 'channel', name: 'geral', unread: true },
+  { id: 'G03FIXTURE', kind: 'private', name: 'time-core', unread: false },
+  { id: 'D04FIXTURE', kind: 'dm', name: 'Ana Souza', unread: true },
+  { id: 'D05FIXTURE', kind: 'dm', name: 'Bruno Lima', unread: false },
+] as const
+const slackMessage = (
+  ts: string,
+  ago: number,
+  author: string,
+  text: string,
+  extra: Partial<{ replies: number; reactions: unknown[]; files: string[]; mentions: unknown[]; edited: boolean }> = {},
+) => ({
+  ts,
+  at: NOW - ago * MIN,
+  mine: author === SLACK_ME.name,
+  author,
+  image: null,
+  text,
+  mentions: extra.mentions ?? [],
+  files: extra.files ?? [],
+  media: [],
+  replies: extra.replies ?? 0,
+  reactions: extra.reactions ?? [],
+  edited: extra.edited ?? false,
+})
+const SLACK_MESSAGES = [
+  slackMessage(SLACK_THREAD, 190, 'Ana Souza', 'Subi a FLOWS-3196 em staging, *conferem* o `follow-up`?', {
+    replies: 2,
+    reactions: [{ name: 'eyes', count: 2, mine: true, who: ['Fixture', 'Bruno Lima'] }],
+  }),
+  slackMessage('1764770100.000200', 188, 'Ana Souza', 'O log está em https://grafana.example.com/d/deploys'),
+  slackMessage('1764771000.000300', 120, 'Bruno Lima', 'Bom dia, @Fixture! O relatório da semana:', {
+    mentions: [{ name: 'Fixture', me: true }],
+    files: ['relatorio-semana.pdf'],
+  }),
+  slackMessage('1764772000.000400', 45, 'Fixture', 'Valeu, já olho :white_check_mark:', {
+    edited: true,
+    reactions: [{ name: 'raised_hands', count: 1, mine: false, who: ['Ana Souza'] }],
+  }),
+]
+const SLACK_REPLIES = [
+  SLACK_MESSAGES[0],
+  slackMessage('1764770300.000500', 180, 'Bruno Lima', 'Conferi, passou.'),
+  slackMessage('1764770400.000600', 170, 'Fixture', 'Fechado, pode promover.'),
+]
+const cxSlackLabel = (row: (typeof SLACK_ROWS)[number]) => row.name
+const drSlackLabel = (row: (typeof SLACK_ROWS)[number]) =>
+  row.kind === 'channel' || row.kind === 'private' ? `#${row.name}` : row.name
+const drChat = (m: ReturnType<typeof slackMessage>) => ({
+  id: m.ts,
+  at: m.at,
+  mine: m.mine,
+  author: m.author,
+  image: null,
+  text: m.text,
+  mentions: m.mentions,
+  files: m.files,
+  replies: m.replies,
+  threadId: m.replies ? m.ts : null,
+  reactions: m.reactions,
+  edited: m.edited,
+})
+const SLACK_URL = `https://bilhon.slack.com/archives/${SLACK_CHANNEL}`
+const cxSlack = (query: URLSearchParams) => {
+  const thread = query.get('threadTs')
+  return {
+    channel: { id: SLACK_CHANNEL, kind: 'channel', label: '#deploys' },
+    threadTs: thread,
+    url: SLACK_URL,
+    messages: thread ? SLACK_REPLIES : SLACK_MESSAGES,
+    more: false,
+    unread: false,
+  }
+}
+
+// Google (#google/mail|agenda): an inbox of three threads, one opened, and a week of four events around today.
+const MAIL_EMAIL = 'fixture@bilhon.tech'
+const MAIL_THREAD = '18c0f1x7ure0001'
+const MAIL_ROWS = [
+  {
+    id: MAIL_THREAD,
+    subject: 'Contrato renovado',
+    from: 'Ana Souza',
+    snippet: 'Segue o contrato assinado para o próximo ano.',
+    at: NOW - 50 * MIN,
+    unread: false,
+    starred: true,
+    inbox: true,
+    count: 2,
+  },
+  {
+    id: '18c0f1x7ure0002',
+    subject: 'Fatura de dezembro',
+    from: 'Financeiro',
+    snippet: 'A fatura de dezembro já está disponível.',
+    at: NOW - 3 * 60 * MIN,
+    unread: true,
+    starred: false,
+    inbox: true,
+    count: 1,
+  },
+  {
+    id: '18c0f1x7ure0003',
+    subject: 'Convite: revisão trimestral',
+    from: 'Bruno Lima',
+    snippet: 'Você foi convidado para a revisão trimestral.',
+    at: NOW - 3 * 24 * 60 * MIN,
+    unread: false,
+    starred: false,
+    inbox: true,
+    count: 1,
+  },
+]
+const MAIL_MESSAGES = [
+  {
+    id: 'm1',
+    from: 'Ana Souza',
+    fromEmail: 'ana@cliente.com',
+    to: MAIL_EMAIL,
+    cc: '',
+    at: NOW - 2 * 60 * MIN,
+    text: 'Oi, tudo bem?\n\nSegue o contrato assinado para o próximo ano.\n\nAbraços,\nAna',
+    attachments: [{ id: '1', name: 'contrato-2027.pdf', size: 182_000 }],
+    unread: false,
+  },
+  {
+    id: 'm2',
+    from: 'Fixture',
+    fromEmail: MAIL_EMAIL,
+    to: 'ana@cliente.com',
+    cc: '',
+    at: NOW - 50 * MIN,
+    text: 'Recebido, obrigado!',
+    attachments: [],
+    unread: false,
+  },
+]
+const MAIL_URL = `https://mail.google.com/mail/u/${MAIL_EMAIL}/#all/${MAIL_THREAD}`
+const cxMailThread = {
+  id: MAIL_THREAD,
+  subject: 'Contrato renovado',
+  url: MAIL_URL,
+  labels: ['INBOX', 'STARRED'],
+  messages: MAIL_MESSAGES.map((m) => ({ ...m, html: null, attachments: m.attachments.map((a) => ({ name: a.name })) })),
+}
+// Monday 00:00 of this week, local time, as both calendars count weeks.
+const MONDAY = (() => {
+  const d = new Date(NOW)
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  return d.getTime()
+})()
+const at = (day: number, hour: number, minute = 0) => MONDAY + day * 24 * 60 * MIN + (hour * 60 + minute) * MIN
+const EVENTS = [
+  { id: 'ev1', title: 'Daily', start: at(0, 9, 30), end: at(0, 9, 45), meet: true, attendees: 6 },
+  { id: 'ev2', title: 'Revisão de contrato', start: at(1, 14), end: at(1, 15), meet: false, attendees: 2 },
+  { id: 'ev3', title: 'Feriado interno', start: at(2, 0), end: at(3, 0), meet: false, attendees: 0, allDay: true },
+  { id: 'ev4', title: 'Planejamento', start: at(3, 10), end: at(3, 11, 30), meet: true, attendees: 4 },
+].map((e) => ({
+  id: e.id,
+  title: e.title,
+  start: e.start,
+  end: e.end,
+  allDay: e.allDay ?? false,
+  meetUrl: e.meet ? 'https://meet.google.com/abc-defg-hij' : null,
+  htmlLink: `https://calendar.google.com/event?eid=${e.id}`,
+  organizer: MAIL_EMAIL,
+  attendees: e.attendees,
+  location: null,
+  response: null,
+  description: null,
+}))
+
 const cxSnapshot = {
   terminals: TERMINALS.map(cxTerminal),
   prefs: {
@@ -601,6 +782,51 @@ const devroundsApi: Record<string, unknown> = {
     order: [prId(39), prId(40), prId(41)],
     skipped: [],
   },
+  '/api/messaging': { provider: 'slack', ready: true, reason: null },
+  '/api/messaging/conversations': {
+    provider: 'slack',
+    me: { id: SLACK_ME.id, name: SLACK_ME.name, workspace: SLACK_ME.team },
+    conversations: SLACK_ROWS.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      label: drSlackLabel(row),
+      image: null,
+      unread: row.unread ? 1 : 0,
+    })),
+  },
+  [`/api/messaging/conversations/${SLACK_CHANNEL}`]: {
+    conversation: { id: SLACK_CHANNEL, kind: 'channel', label: '#deploys', url: SLACK_URL },
+    messages: SLACK_MESSAGES.map(drChat),
+    more: false,
+    unread: 0,
+  },
+  [`/api/messaging/conversations/${SLACK_CHANNEL}/threads/${SLACK_THREAD}`]: {
+    conversation: { id: SLACK_CHANNEL, kind: 'channel', label: '#deploys', url: SLACK_URL },
+    threadId: SLACK_THREAD,
+    messages: SLACK_REPLIES.map(drChat),
+  },
+  '/api/mail-calendar': {
+    provider: 'google',
+    state: 'connected',
+    ready: true,
+    reason: null,
+    account: MAIL_EMAIL,
+    consentError: null,
+    redirectUri: 'https://fixture/consent/callback',
+    scopes: [],
+  },
+  '/api/mail-calendar/mail/boxes': { account: MAIL_EMAIL, boxes: [] },
+  '/api/mail-calendar/mail/threads': { threads: MAIL_ROWS, next: null, estimate: MAIL_ROWS.length },
+  [`/api/mail-calendar/mail/threads/${MAIL_THREAD}`]: {
+    id: MAIL_THREAD,
+    subject: 'Contrato renovado',
+    url: MAIL_URL,
+    unread: false,
+    starred: true,
+    inbox: true,
+    messages: MAIL_MESSAGES,
+  },
+  '/api/mail-calendar/calendar/events': { events: EVENTS, timezone: 'America/Sao_Paulo' },
   [`/api/projects/${FIXTURE.key}/prefs/sessions.layout`]: {
     name: 'sessions.layout',
     value: {
@@ -628,8 +854,35 @@ async function cxEnvServer(): Promise<Server> {
   }
   const page = buildPage(CX_UI, 'page-v2.html')
   return createServer((req: IncomingMessage, res: ServerResponse) => {
-    const path = (req.url ?? '/').split('?')[0]
-    if (path === '/' || path === '/v2/') {
+    const [path, search] = (req.url ?? '/').split('?')
+    const query = new URLSearchParams(search ?? '')
+    // Writes (a mark as read on view) answer ok and change nothing.
+    if (req.method === 'POST' && (path === '/api/slack' || path === '/api/google')) json(res, 200, { ok: true })
+    else if (path === '/api/slack/sidebar')
+      json(res, 200, {
+        me: SLACK_ME,
+        channels: SLACK_ROWS.filter((r) => r.kind === 'channel' || r.kind === 'private').map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          label: cxSlackLabel(r),
+          image: null,
+          unread: r.unread,
+        })),
+        directs: SLACK_ROWS.filter((r) => r.kind === 'dm').map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          label: cxSlackLabel(r),
+          image: null,
+          unread: r.unread,
+        })),
+      })
+    else if (path === '/api/slack/emoji') json(res, 200, { emoji: {} })
+    else if (path === '/api/slack/conversation') json(res, 200, cxSlack(query))
+    else if (path === '/api/google/mail-list')
+      json(res, 200, { email: MAIL_EMAIL, threads: MAIL_ROWS, next: null, estimate: MAIL_ROWS.length })
+    else if (path === '/api/google/mail-thread') json(res, 200, cxMailThread)
+    else if (path === '/api/google/calendar') json(res, 200, { email: MAIL_EMAIL, events: EVENTS })
+    else if (path === '/' || path === '/v2/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(page)
     } else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(cxSnapshot)}\n\n`)
@@ -660,6 +913,7 @@ const TYPES: Record<string, string> = {
 function devroundsServer(): Server {
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     const path = (req.url ?? '/').split('?')[0]
+    if (req.method !== 'GET' && path.startsWith('/api/')) return json(res, 200, { ok: true })
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
     // Anything else the shell does not need (the plan included: the header falls back to the project's name).
@@ -693,6 +947,12 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     await page.waitForSelector('#aside-body .msg')
     await page.waitForSelector('#compose-bar .pick')
   }
+  if (values.hash.startsWith('slack/')) await page.waitForSelector('.slk-msg')
+  if (values.hash.startsWith('slack/') && values.hash.split('/').length > 2)
+    await page.waitForSelector('.slk-thread .slk-msg')
+  if (values.hash.startsWith('google/mail')) await page.waitForSelector('.gg-mrow')
+  if (/^google\/mail\/[^/]+\/./.test(values.hash)) await page.waitForSelector('.gg-msg')
+  if (values.hash.startsWith('google/agenda')) await page.waitForSelector('.gg-ev')
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   // V2_DUMP=1 keeps each side's DOM next to the shots, to read where two pictures part.
@@ -736,6 +996,11 @@ function sideBySide(images: PNG[]): PNG {
 const cx = await cxEnvServer()
 const dr = devroundsServer()
 const [cxUrl, drUrl] = await Promise.all([listen(cx), listen(dr)])
+// `V2_DIFF_SERVE=1` keeps both sides up for a look in a browser instead of shooting them.
+if (process.env.V2_DIFF_SERVE) {
+  console.log(`cx-env ${cxUrl}  DevRounds ${drUrl}`)
+  await new Promise(() => {})
+}
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 const lines: string[] = []
 let failed = false

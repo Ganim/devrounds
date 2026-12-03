@@ -1,7 +1,8 @@
 /* The Mail and Calendar screens (P5-T25): layout only; colors are the semantic tokens of ui/tokens.css, so both themes
    follow. Mail fills the main column below its title like Messages, so the folders, the list and the conversation
    each scroll on their own; a phone shows one pane at a time. */
-.mail {
+/* The old screen's box; the V2 Google screen reuses the `mail` class (cx-env's) on `.gg-app`. */
+.mail:not(.gg-app) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   height: calc(var(--vvh, 100dvh) - var(--tabs, 68px) - 120px - env(safe-area-inset-bottom));
@@ -301,7 +302,7 @@
 }
 
 @media (min-width: 900px) {
-  .mail {
+  .mail:not(.gg-app) {
     grid-template-columns: 220px minmax(280px, 380px) minmax(0, 1fr);
     height: calc(100dvh - 150px);
     min-height: 420px;

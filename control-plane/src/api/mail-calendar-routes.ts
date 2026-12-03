@@ -7,6 +7,7 @@ import {
   changeThread,
   disconnect,
   finishConsent,
+  forwardThread,
   listEvents,
   listMailboxes,
   listThreads,
@@ -108,6 +109,24 @@ export const mailCalendarRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database
           text: request.body.text,
           all: request.body.all ?? false,
         }),
+      ),
+  )
+
+  app.post(
+    '/mail/threads/:id/forwards',
+    {
+      schema: {
+        params: Thread,
+        headers: Headers,
+        body: Type.Object(
+          { to: Type.String({ minLength: 3, maxLength: 2000 }), text: Type.String({ maxLength: MAX_REPLY_CHARS }) },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        forwardThread(db, vault, ctx, { id: request.params.id, to: request.body.to, text: request.body.text }),
       ),
   )
 

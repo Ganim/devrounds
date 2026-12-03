@@ -486,6 +486,7 @@ export const endpoints = {
   mailThread: tenant<MailThreadJson>('GET', '/api/mail-calendar/mail/threads/:id'),
   changeMailThread: tenant<{ id: string; change: string }>('POST', '/api/mail-calendar/mail/threads/:id/changes'),
   replyMailThread: tenant<{ id: string; message: string }>('POST', '/api/mail-calendar/mail/threads/:id/replies'),
+  forwardMailThread: tenant<{ id: string; message: string }>('POST', '/api/mail-calendar/mail/threads/:id/forwards'),
   calendarEvents: tenant<CalendarRangeJson>('GET', '/api/mail-calendar/calendar/events'),
   // Notifications (P5-T23): the dock is any member's, its reads and the review request a human's; push devices are the
   // calling member's own.

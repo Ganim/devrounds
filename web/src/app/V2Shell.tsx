@@ -3,6 +3,8 @@ import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
 import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
+import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
+import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
@@ -150,6 +152,14 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
           <div id="screen">
             {shown.screen === 'terminals' ? (
               <V2Terminals panelId={shown.params.id ?? null} intent={shown.query.get('new') ?? undefined} />
+            ) : shown.screen === 'slack' ? (
+              <V2Slack channel={shown.params.channel || null} thread={shown.params.thread || null} />
+            ) : shown.screen === 'google' ? (
+              <V2Google
+                tab={shown.params.tab === 'agenda' ? 'agenda' : 'mail'}
+                box={shown.params.box ?? ''}
+                thread={shown.params.thread ?? ''}
+              />
             ) : shown.screen === 'tarefas' ? (
               <V2Tarefas panelId={shown.params.id ?? null} />
             ) : (
@@ -312,6 +322,8 @@ function V2Title({ route }: { route: Route }) {
     )
   }
   if (route.screen === 'tarefas') return <V2TarefasTitle />
+  if (route.screen === 'slack') return <V2SlackTitle />
+  if (route.screen === 'google') return <V2GoogleTitle tab={route.params.tab === 'agenda' ? 'agenda' : 'mail'} />
   if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>
   const name = route.name ?? 'sessions'
   return <h1>{ROUTES[ROUTES[name].master ?? name].title}</h1>

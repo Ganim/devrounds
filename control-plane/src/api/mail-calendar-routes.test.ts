@@ -294,7 +294,7 @@ test('an ending access token is refreshed once, a refused one retried once, and 
     assert.equal(boxes.statusCode, 200, boxes.body)
     assert.deepEqual(
       boxes.json().boxes.map((b: { id: string }) => b.id),
-      ['inbox', 'unread', 'starred', 'sent', 'all', 'Label_7'],
+      ['inbox', 'unread', 'starred', 'primary', 'sent', 'all', 'Label_7'],
     )
   }
   assert.equal(refreshes('short').length, 1)
