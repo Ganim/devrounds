@@ -1,7 +1,7 @@
 import {
   type KeyboardEvent,
-  type MouseEvent,
   type ReactElement,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -112,6 +112,25 @@ const errorText = (err: unknown) => {
 
 type Ask = 'end' | 'rename' | 'model' | 'voice' | { forward: string }
 
+/**
+ * cx-env's delegated clicks on the panel markup (built as HTML strings, so its buttons carry data-* hooks instead of
+ * handlers), bound natively on the aside. Clicks inside the composer and the dialogs are theirs.
+ */
+function useDelegatedClick(host: RefObject<HTMLElement | null>, handler: (e: globalThis.MouseEvent) => void) {
+  const latest = useRef(handler)
+  latest.current = handler
+  useEffect(() => {
+    const el = host.current
+    if (!el) return
+    const onClick = (e: globalThis.MouseEvent) => {
+      if ((e.target as HTMLElement).closest('dialog, #composer')) return
+      latest.current(e)
+    }
+    el.addEventListener('click', onClick)
+    return () => el.removeEventListener('click', onClick)
+  }, [host])
+}
+
 /** The modal of session `id` (route `#terminal/<id>`), over the Terminais grid. */
 export function V2Panel({ id }: { id: string }) {
   const aside = useRef<HTMLElement>(null)
@@ -175,12 +194,16 @@ export function V2Panel({ id }: { id: string }) {
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
+  useDelegatedClick(aside, (e) => {
+    if ((e.target as HTMLElement).closest('[data-close]')) close()
+  })
+
   const missing = detail.error?.code === 'DR201'
   return (
     <aside className="panel" id="aside" ref={aside}>
       <div className="resizer" id="resizer" title="Arraste para ajustar a largura · duplo clique restaura" />
       {s ? (
-        <Session key={s.id} s={s} onClose={close} />
+        <Session key={s.id} s={s} host={aside} onClose={close} />
       ) : (
         <>
           <div className="panel-head" id="aside-head">
@@ -191,14 +214,7 @@ export function V2Panel({ id }: { id: string }) {
               : null}
           </div>
           <div id="aside-strip" />
-          {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the panel's own buttons */}
-          <div
-            className="panel-body scroll"
-            id="aside-body"
-            onClick={(e) => {
-              if ((e.target as HTMLElement).closest('[data-close]')) close()
-            }}
-          >
+          <div className="panel-body scroll" id="aside-body">
             {missing ? htmlOf('<div class="empty">Esse terminal já não reporta ao painel.</div>') : null}
           </div>
         </>
@@ -207,7 +223,15 @@ export function V2Panel({ id }: { id: string }) {
   )
 }
 
-function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }): ReactElement {
+function Session({
+  s,
+  host,
+  onClose,
+}: {
+  s: SessionDetailJson
+  host: RefObject<HTMLElement | null>
+  onClose: () => void
+}): ReactElement {
   const toast = useToast()
   const [limit, setLimit] = useState(TURNS_PAGE)
   const turns = useSessionTurns(s.id, limit)
@@ -259,7 +283,8 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
     await instruct.send({ kind: s.state === 'question' ? 'answer' : 'prompt', body })
   }
 
-  const onClick = async (e: MouseEvent<HTMLElement>) => {
+  // [data-close] is the panel's own handler (V2Panel), shared with the not-found state.
+  useDelegatedClick(host, async (e) => {
     const t = e.target as HTMLElement
     const cp = t.closest<HTMLElement>('[data-cp-block], [data-cp]')
     if (cp) {
@@ -275,7 +300,6 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
       return
     }
     const hit = (sel: string) => t.closest<HTMLElement>(sel)
-    if (hit('[data-close]')) return onClose()
     if (hit('[data-end-session]')) return setAsk('end')
     if (hit('[data-title-edit]')) return setAsk('rename')
     if (hit('[data-pick-model]')) return setAsk('model')
@@ -311,25 +335,19 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
         return next
       })
     }
-  }
+  })
 
   const others = all.filter((o: SessionJson) => o.id !== s.id && o.state !== 'ended')
   return (
     <>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the panel's own buttons */}
-      <div className="panel-head" id="aside-head" onClick={onClick}>
+      <div className="panel-head" id="aside-head">
         {htmlOf(head)}
       </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the subtask rows */}
-      <div id="aside-strip" onClick={onClick}>
-        {htmlOf(strip)}
-      </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the bubbles' tools */}
+      <div id="aside-strip">{htmlOf(strip)}</div>
       <div
         className="panel-body scroll"
         id="aside-body"
         ref={bodyRef}
-        onClick={onClick}
         onScroll={(e) => {
           const el = e.currentTarget
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
@@ -338,8 +356,7 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
         {htmlOf(body)}
       </div>
       <div className="panel-foot" id="aside-foot">
-        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the pickers */}
-        <div className="compose-bar" id="compose-bar" hidden={bar === ''} onClick={onClick}>
+        <div className="compose-bar" id="compose-bar" hidden={bar === ''}>
           {htmlOf(bar)}
         </div>
         <Composer s={s} builtins={jobType?.commands ?? []} send={send} />
@@ -612,15 +629,18 @@ function Composer({
           <div className="none">Nenhum comando com esse nome.</div>
         ) : (
           matches.map((c, i) => (
-            // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/useFocusableInteractive: the field's arrows and Enter pick from the list
+            // Picked on mousedown so the field keeps focus; the keyboard picks through the field (arrows, Enter).
             <div
               key={c.name}
               className={`opt${i === active ? ' on' : ''}`}
               role="option"
+              tabIndex={-1}
               aria-selected={i === active}
               data-pick={c.name}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(c.name)}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                pick(c.name)
+              }}
             >
               <span className="n">
                 /{c.name}
