@@ -75,7 +75,12 @@ function Attention({ plan }: { plan: Remote<PlanView> }) {
     <Section title="Needs a person">
       <Loading data={ready} error={parked.error ?? sessions.error ?? budgets.error}>
         {items.length === 0 ? (
-          <EmptyState title="Nothing waits for a person." icon="check" />
+          <EmptyState
+            size="section"
+            art="check"
+            title="Nada esperando por você"
+            text="Aprovações, decisões e terminais parados aparecem aqui quando precisarem de alguém."
+          />
         ) : (
           <Stack as="ul" gap="sm">
             {items.map((item) => (

@@ -77,7 +77,20 @@ export function RunsPage({ filters }: { filters: URLSearchParams }) {
       </Toolbar>
       <Loading data={runs.data} error={runs.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No runs match." icon="activity" />
+          kept ? (
+            <EmptyState
+              kind="filtered"
+              title="Nenhuma execução com esses filtros"
+              action={{ label: 'Limpar filtros', icon: 'x', href: '#/runs' }}
+            />
+          ) : (
+            <EmptyState
+              art="terminal"
+              title="Nenhuma execução ainda"
+              text="Cada terminal, gate ou passo de flow que roda numa máquina vira uma execução aqui, com log e resultado."
+              action={{ label: 'Ir para Terminais', icon: 'square-terminal', href: '#/sessions' }}
+            />
+          )
         ) : (
           <Table>
             <thead>

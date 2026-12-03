@@ -13,7 +13,6 @@ import { cx } from '../../ui/cx.ts'
 import {
   Badge,
   Button,
-  CodeBlock,
   ComposerShell,
   EmptyState,
   ErrorBox,
@@ -23,7 +22,6 @@ import {
   Input,
   Loading,
   Spinner,
-  Stack,
   Text,
   useToast,
 } from '../../ui/index.ts'
@@ -52,20 +50,19 @@ export function MessagesPage({ query }: { query: URLSearchParams }) {
 
 function NotConfigured({ status }: { status: MessagingStatusJson }) {
   return (
-    <EmptyState title="Messages are not set up" icon="message-square">
-      <Stack gap="sm">
-        <Text>
-          Provider <strong>{status.provider}</strong> is not ready: {status.reason}.
-        </Text>
-        <Text muted>
-          Put a user token of the workspace in the vault and grant it to the provider, then this page lists your
-          conversations.
-        </Text>
-        <CodeBlock>
-          {`devrounds secret set slack-token\ndevrounds secret grant slack-token --provider ${status.provider}`}
-        </CodeBlock>
-      </Stack>
-    </EmptyState>
+    // The token goes into the vault and is granted on the integration's page; both are clicks, no command.
+    <EmptyState
+      kind="offline"
+      art="chat"
+      title="As mensagens ainda não foram configuradas"
+      text="Guarde no cofre o token do seu workspace do Slack e libere para a integração: suas conversas aparecem aqui."
+      action={{
+        label: 'Configurar integração',
+        icon: 'plug',
+        href: `#/integrations/${encodeURIComponent(status.provider)}`,
+      }}
+      secondary={{ label: 'Abrir cofre', href: '#/vault' }}
+    />
   )
 }
 
@@ -158,9 +155,12 @@ function Workspace({ conversation, thread }: { conversation: string; thread: str
           />
         ) : (
           <div className="msg-pane__empty">
-            <EmptyState title="Pick a conversation" icon="message-square">
-              Channels and direct messages are on the left; unread ones are in bold.
-            </EmptyState>
+            <EmptyState
+              size="section"
+              art="conversation"
+              title="Escolha uma conversa"
+              text="Canais e conversas diretas estão à esquerda; as não lidas aparecem em negrito."
+            />
           </div>
         )}
       </section>

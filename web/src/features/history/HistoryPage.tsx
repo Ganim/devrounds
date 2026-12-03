@@ -9,7 +9,11 @@ export function HistoryPage() {
   return (
     <Loading data={events.data} error={events.error}>
       {rows.length === 0 ? (
-        <EmptyState title="No events yet." icon="history" />
+        <EmptyState
+          art="clock"
+          title="Nada aconteceu ainda"
+          text="Cada coisa que muda no projeto, de quem fez e quando, entra nesta linha do tempo."
+        />
       ) : (
         <Table>
           <thead>

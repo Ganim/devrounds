@@ -81,9 +81,20 @@ export function TriggersPage({ filters, selected }: { filters: URLSearchParams; 
       <ErrorBox error={action.error} />
       <Loading data={triggers.data} error={triggers.error}>
         {rows.length === 0 ? (
-          <EmptyState title={all.length === 0 ? 'No triggers yet.' : 'No triggers match.'} icon="hash">
-            {all.length === 0 ? CLI_HINT : 'Clear a filter to see the others.'}
-          </EmptyState>
+          all.length === 0 ? (
+            <EmptyState
+              art="bolt"
+              title="Nenhum gatilho ainda"
+              text="Um gatilho começa um flow sozinho quando algo acontece no GitHub, como um pull request aberto ou um comentário."
+              action={{ label: 'Ver flows', icon: 'workflow', href: '#/flows' }}
+            />
+          ) : (
+            <EmptyState
+              kind="filtered"
+              title="Nenhum gatilho com esses filtros"
+              action={{ label: 'Limpar filtros', icon: 'x', href: '#/triggers' }}
+            />
+          )
         ) : (
           <Stack gap="sm" as="ul">
             {rows.map((t) => (

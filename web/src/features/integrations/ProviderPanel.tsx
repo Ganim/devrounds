@@ -78,9 +78,13 @@ export function ProviderPanel({ providerId }: { providerId: string }) {
           <Tools provider={p} />
         </Stack>
       ) : (
-        <EmptyState title="Provider not found." icon="plug">
-          This build has no provider <Mono>{providerId}</Mono>.
-        </EmptyState>
+        <EmptyState
+          size="section"
+          art="plug"
+          title="Integração não encontrada"
+          text={`Esta instalação não tem a integração ${providerId}.`}
+          action={{ label: 'Ver integrações', href: '#/integrations' }}
+        />
       )}
     </Loading>
   )

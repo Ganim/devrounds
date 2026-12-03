@@ -49,9 +49,12 @@ function FlowList({ filters }: { filters: URLSearchParams }) {
       </div>
       <Loading data={flows.data} error={flows.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No flows yet." icon="workflow" action={newFlow}>
-            Build one here, or store a file with `devrounds flow set &lt;file.yaml&gt;`.
-          </EmptyState>
+          <EmptyState
+            art="flow"
+            title="Nenhum flow ainda"
+            text="Um flow encadeia jobs, esperas e decisões para levar uma tarefa do início ao fim sem você empurrar."
+            action={{ label: 'Novo flow', icon: 'plus', onClick: () => setCreating(true) }}
+          />
         ) : (
           <Stack gap="sm" as="ul">
             {rows.map((f) => (

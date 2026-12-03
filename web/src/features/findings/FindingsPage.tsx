@@ -28,9 +28,27 @@ export function FindingsPage({ plan }: { plan: Remote<PlanView> }) {
       </div>
       <Loading data={plan.data} error={plan.error}>
         {shown.length === 0 ? (
-          <EmptyState title={filter === 'open' ? 'No open findings.' : 'No findings match.'} icon="flag">
-            `devrounds task open-finding --source-key &lt;key&gt; --title &lt;text&gt;` records one.
-          </EmptyState>
+          findings.length === 0 ? (
+            <EmptyState
+              art="radar"
+              title="Nenhum achado ainda"
+              text="O que as rondas e os agentes encontram pelo caminho vira um achado aqui, pronto para virar tarefa."
+              action={{ label: 'Ver rondas', icon: 'search', href: '#/monitors' }}
+            />
+          ) : filter === 'open' ? (
+            <EmptyState
+              art="check"
+              title="Nenhum achado em aberto"
+              text="Tudo o que foi encontrado já foi resolvido ou descartado."
+              secondary={{ label: 'Ver todos', onClick: () => setFilter('all') }}
+            />
+          ) : (
+            <EmptyState
+              kind="filtered"
+              title="Nenhum achado neste filtro"
+              action={{ label: 'Ver todos', onClick: () => setFilter('all') }}
+            />
+          )
         ) : (
           <Stack gap="sm" as="ul">
             {shown.map((t) => (

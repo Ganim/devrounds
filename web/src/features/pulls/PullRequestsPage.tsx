@@ -120,10 +120,19 @@ export function PullRequestsPage({ filters, selected }: { filters: URLSearchPara
       />
       <Loading data={pulls.data} error={pulls.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No pull requests match." icon="git-pull-request">
-            A pull request appears here once its repository is linked to this project (`devrounds vcs repos`) and the
-            code host sends an event for it.
-          </EmptyState>
+          filters.size > 0 ? (
+            <EmptyState
+              kind="filtered"
+              title="Nenhum pull request com esses filtros"
+              action={{ label: 'Limpar filtros', icon: 'x', href: '#/pulls' }}
+            />
+          ) : (
+            <EmptyState
+              art="branch"
+              title="Nenhum pull request aberto"
+              text="Os pull requests abertos dos repositórios do projeto aparecem aqui, com CI, revisão e conflitos."
+            />
+          )
         ) : (
           <Stack gap="sm" as="ul">
             {rows.map((pr) => (

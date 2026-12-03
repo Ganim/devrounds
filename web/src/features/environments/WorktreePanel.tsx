@@ -87,9 +87,13 @@ export function WorktreePanel({ worktreeId }: { worktreeId: string }) {
           <RunHere worktree={w} jobTypes={environments.data?.jobTypes ?? []} />
         </Stack>
       ) : (
-        <EmptyState title="Worktree not found." icon="git-branch">
-          No run or gate of this project used it, or it is past the list's most recent worktrees.
-        </EmptyState>
+        <EmptyState
+          size="section"
+          art="branch"
+          title="Ambiente não encontrado"
+          text="Nada deste projeto rodou nessa worktree recentemente."
+          action={{ label: 'Ver ambientes', href: '#/environments' }}
+        />
       )}
     </Loading>
   )

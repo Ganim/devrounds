@@ -46,9 +46,11 @@ export function SystemPage() {
           </Banner>
         ) : null}
         {machines.length === 0 ? (
-          <EmptyState title="No machines paired" icon="server">
-            Pair one with <Mono>devrounds machine pair-code --name &lt;machine&gt;</Mono>.
-          </EmptyState>
+          <EmptyState
+            art="machine"
+            title="Nenhuma máquina conectada"
+            text="Conecte o computador onde o código roda: os terminais, os gates e o navegador do projeto usam ele."
+          />
         ) : null}
         {machines.map((m) => (
           <MachineSection key={m.id} machine={m} />

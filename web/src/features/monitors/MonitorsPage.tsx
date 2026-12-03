@@ -72,9 +72,12 @@ export function MonitorsPage({ filters, selected }: { filters: URLSearchParams; 
       <ErrorBox error={actions.error} />
       <Loading data={monitor.data} error={monitor.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No patrols yet." icon="search">
-            Describe one above, or store a file with `devrounds patrol set &lt;file.yaml&gt;`.
-          </EmptyState>
+          // The request box above is this screen's action: one sentence there creates the patrol.
+          <EmptyState
+            art="radar"
+            title="Nenhuma ronda ainda"
+            text="Uma ronda vigia algo para você no horário que você pedir. Descreva no campo acima o que olhar e com que frequência."
+          />
         ) : (
           <Stack gap="sm" as="ul">
             {rows.map((p) => {

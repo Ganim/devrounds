@@ -48,9 +48,20 @@ export function GatesPage({ filters, selected }: { filters: URLSearchParams; sel
       </div>
       <Loading data={gates.data} error={gates.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No gates match." icon="shield-check">
-            A gate appears here once `devrounds gate run` submits one.
-          </EmptyState>
+          kept ? (
+            <EmptyState
+              kind="filtered"
+              title="Nenhum gate com esses filtros"
+              action={{ label: 'Limpar filtros', icon: 'x', href: '#/gates' }}
+            />
+          ) : (
+            <EmptyState
+              art="shield"
+              title="Nenhum gate ainda"
+              text="Um gate roda as checagens de uma mudança (testes, tipos, lint) antes do merge e mostra o resultado aqui."
+              action={{ label: 'Ver pull requests', icon: 'git-pull-request', href: '#/pulls' }}
+            />
+          )
         ) : (
           <Stack gap="sm" as="ul">
             {rows.map((g) => {

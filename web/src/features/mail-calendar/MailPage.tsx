@@ -124,9 +124,12 @@ function Mailbox({ box, search, thread }: { box: string; search: string; thread:
         </section>
       ) : (
         <section className="mail-pane mail-pane--empty" aria-hidden>
-          <EmptyState title="Pick a conversation" icon="mail">
-            Unread conversations are in bold.
-          </EmptyState>
+          <EmptyState
+            size="section"
+            art="conversation"
+            title="Escolha uma conversa"
+            text="As não lidas estão em negrito na lista ao lado."
+          />
         </section>
       )}
     </div>

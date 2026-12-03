@@ -101,10 +101,13 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
 
   if (flowRead.error?.code === 'DR201')
     return (
-      <EmptyState title={`No ${flow} flow in this project.`} icon="play">
-        Store one with <Mono>devrounds flow set &lt;file&gt;</Mono> (key <Mono>{flow}</Mono>), or open another flow's
-        board with <Mono>?flow=&lt;key&gt;</Mono>.
-      </EmptyState>
+      <EmptyState
+        kind="error"
+        art="flow"
+        title={`O flow ${flow} não existe neste projeto`}
+        text="O quadro de trabalho mostra as tarefas de um flow. Crie esse flow ou abra o quadro de outro."
+        action={{ label: 'Ver flows', icon: 'workflow', href: '#/flows' }}
+      />
     )
 
   const data = plan.data && doc && board.data && pulls.data ? plan.data : null
@@ -191,13 +194,19 @@ export function WorkBoardPage({ plan, filters }: { plan: Remote<PlanView>; filte
           </Banner>
         ) : null}
         {cards.length === 0 && narrowed ? (
-          <EmptyState title="No task matches these filters." icon="play">
-            Pick another repository or assignee, or <a href={hrefWith({ repo: null, assignee: null })}>clear them</a>.
-          </EmptyState>
+          <EmptyState
+            kind="filtered"
+            title="Nenhuma tarefa com esses filtros"
+            text="Escolha outro repositório ou responsável."
+            action={{ label: 'Limpar filtros', icon: 'x', href: hrefWith({ repo: null, assignee: null }) }}
+          />
         ) : cards.length === 0 ? (
-          <EmptyState title="Nothing in flight." icon="play">
-            New task opens a T- task from an issue and starts {flow} on it.
-          </EmptyState>
+          <EmptyState
+            art="board"
+            title="Nada em andamento"
+            text={`Comece uma tarefa a partir de uma issue: o flow ${flow} leva ela até o pull request.`}
+            action={{ label: 'Nova tarefa', icon: 'plus', onClick: () => setDispatching(true) }}
+          />
         ) : (
           <Kanban
             label={`Tasks by where their ${flow} run is`}

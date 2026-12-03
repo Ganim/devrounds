@@ -57,7 +57,12 @@ export function TaskPanel({ taskKey, plan }: { taskKey: string; plan: Remote<Pla
       {found ? (
         <TaskDetail task={found.task} phase={found.phase} />
       ) : (
-        <EmptyState title={`No task ${taskKey}.`} icon="kanban" />
+        <EmptyState
+          size="section"
+          art="board"
+          title={`Tarefa ${taskKey} não encontrada`}
+          text="Ela não está no plano deste projeto."
+        />
       )}
     </Loading>
   )

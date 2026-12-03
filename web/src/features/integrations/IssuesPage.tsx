@@ -125,9 +125,12 @@ export function IssuesPage({ filters, selected }: { filters: URLSearchParams; se
   return (
     <Loading data={providers.data} error={providers.error}>
       {tracker === undefined ? (
-        <EmptyState title="No issue tracker in this build." icon="circle-dot">
-          An issue-tracking provider with list and get read tools shows its issues here.
-        </EmptyState>
+        <EmptyState
+          art="plug"
+          title="Nenhum gerenciador de issues ligado"
+          text="Conecte o Linear ou o GitHub Issues para ver, criar e começar tarefas a partir das issues aqui."
+          action={{ label: 'Ver integrações', icon: 'plug', href: '#/integrations' }}
+        />
       ) : (
         <Stack>
           <Toolbar label="Issue filters">
@@ -184,7 +187,24 @@ export function IssuesPage({ filters, selected }: { filters: URLSearchParams; se
           ) : issues.data === null ? (
             <Spinner label="Reading issues..." showLabel />
           ) : list.length === 0 ? (
-            <EmptyState title="No issues match." icon="circle-dot" />
+            !['team', 'state', 'query', 'assignee'].some((name) => filters.get(name)) ? (
+              <EmptyState
+                art="check"
+                title="Nenhuma issue aberta"
+                text={`O ${tracker.provider.provider} não tem nenhuma issue para mostrar agora.`}
+              />
+            ) : (
+              <EmptyState
+                kind="filtered"
+                title="Nenhuma issue com esses filtros"
+                text="Tente outro time, outro estado ou outro trecho do título."
+                action={{
+                  label: 'Limpar filtros',
+                  icon: 'x',
+                  href: `#/issues?${new URLSearchParams({ provider: tracker.provider.provider })}`,
+                }}
+              />
+            )
           ) : grouped ? (
             byProject(list).map((group) => (
               <Section

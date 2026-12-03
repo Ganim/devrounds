@@ -46,7 +46,13 @@ export function PullRequestPanel({ pullId }: { pullId: string }) {
   return (
     <Loading data={read.data} error={read.error}>
       {!pr ? (
-        <EmptyState title="Pull request not found." icon="git-pull-request" />
+        <EmptyState
+          size="section"
+          art="branch"
+          title="Pull request não encontrado"
+          text="Ele não é de um repositório ligado a este projeto."
+          action={{ label: 'Ver pull requests', href: '#/pulls' }}
+        />
       ) : (
         <Stack gap="lg">
           <Section

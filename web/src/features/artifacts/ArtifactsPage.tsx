@@ -69,10 +69,21 @@ export function ArtifactsPage({ filters }: { filters: URLSearchParams }) {
       </Toolbar>
       <Loading data={artifacts.data} error={artifacts.error}>
         {runs.length === 0 ? (
-          <EmptyState title="No artifacts match." icon="images">
-            A run uploads screenshots, recordings and traces with the hub tool <Mono>artifact_put</Mono> once its job
-            type lists the <Mono>artifact</Mono> family.
-          </EmptyState>
+          filters.size > 0 ? (
+            <EmptyState
+              kind="filtered"
+              title="Nenhum artefato com esses filtros"
+              text="Tente outro tipo, outra execução ou outra tarefa."
+              action={{ label: 'Limpar filtros', icon: 'x', href: '#/artifacts' }}
+            />
+          ) : (
+            <EmptyState
+              art="document"
+              title="Nenhum artefato ainda"
+              text="Prints, gravações e rastros que as execuções guardam aparecem aqui, agrupados por execução."
+              action={{ label: 'Ver execuções', icon: 'activity', href: '#/runs' }}
+            />
+          )
         ) : (
           runs.map(([run, items]) => {
             const first = items[0] as ArtifactJson

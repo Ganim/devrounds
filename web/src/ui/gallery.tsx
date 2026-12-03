@@ -52,6 +52,7 @@ import {
   Tooltip,
   useToast,
 } from './index.ts'
+import { ART_NAMES, Illustration } from './v2/illustrations/index.tsx'
 import './gallery.css'
 
 // Every primitive and pattern with sample props, in dark and light side by side: the review surface for P5-T07's
@@ -294,9 +295,23 @@ function Samples() {
           never
         </Loading>
         <div className="g-stack">
-          <EmptyState title="No runs yet" action={<Button size="sm">Start a run</Button>}>
-            Runs appear here when a machine picks up a job.
-          </EmptyState>
+          <EmptyState
+            art="terminal"
+            title="Nenhum terminal aberto"
+            text="Um terminal é um agente trabalhando numa máquina sua."
+            action={{ label: 'Novo terminal', icon: 'plus', onClick: () => {} }}
+            secondary={{ label: 'Ver execuções', href: '#/runs' }}
+          />
+          <EmptyState kind="filtered" title="Nenhum resultado" action={{ label: 'Limpar filtros', icon: 'x' }} />
+          <EmptyState kind="offline" size="section" title="Máquina fora do ar" text="Ela volta sozinha." />
+          <EmptyState kind="error" size="section" title="Não deu para carregar" action={{ label: 'Tentar de novo' }} />
+          <div className="g-row">
+            {ART_NAMES.map((name) => (
+              <div key={name} style={{ width: 120, height: 84 }} title={name}>
+                <Illustration name={name} />
+              </div>
+            ))}
+          </div>
           <Banner tone="warn">The executor on this machine is behind by 2 versions.</Banner>
           <Banner tone="ok">Gate passed.</Banner>
           <ErrorBox error={{ code: 'DR304', message: 'phase P5 is blocked by P4', hint: 'finish P4 first' }} />

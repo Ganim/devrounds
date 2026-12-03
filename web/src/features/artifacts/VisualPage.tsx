@@ -238,10 +238,12 @@ export function VisualPage({ filters }: { filters: URLSearchParams }) {
   return (
     <Loading data={visual.data} error={visual.error}>
       {targets.length === 0 ? (
-        <EmptyState title="No visual targets yet." icon="scan-eye">
-          A run of <Mono>devrounds visual check &lt;targets.yaml&gt;</Mono> records each target here, with the picture
-          it took as a proposal for a person to approve.
-        </EmptyState>
+        <EmptyState
+          art="document"
+          title="Nenhuma tela comparada ainda"
+          text="Quando um gate visual roda, cada tela aparece aqui com o print novo ao lado do aprovado, para você aceitar ou recusar."
+          action={{ label: 'Ver gates', icon: 'shield-check', href: '#/gates' }}
+        />
       ) : (
         <Stack>
           <Segmented

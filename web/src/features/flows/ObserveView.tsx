@@ -87,9 +87,12 @@ export function ObserveView({
           onSelect={onSelect}
         />
       ) : runs.data ? (
-        <EmptyState title="No runs yet." icon="workflow" action={start}>
-          Start one here or with `devrounds flow run {flowKey} --task &lt;key&gt;`; it shows on the graph as it goes.
-        </EmptyState>
+        <EmptyState
+          art="flow"
+          title="Este flow ainda não rodou"
+          text="Cada execução aparece no grafo enquanto anda, passo a passo."
+          action={{ label: 'Iniciar execução', icon: 'play', onClick: () => setStarting(true) }}
+        />
       ) : null}
       {starting ? (
         <StartRunDialog

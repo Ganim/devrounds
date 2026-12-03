@@ -86,9 +86,12 @@ export function TriggerPanel({ triggerKey }: { triggerKey: string }) {
           </Text>
           <Section title="Recent fires" meta="Newest first; every match of an event, whatever came of it.">
             {d.fires.length === 0 ? (
-              <EmptyState title="No fires yet." icon="hash">
-                A fire appears once the code host sends an event this trigger matches.
-              </EmptyState>
+              <EmptyState
+                size="section"
+                art="bolt"
+                title="Este gatilho ainda não disparou"
+                text="Cada evento do GitHub que bater com ele aparece aqui, com o que aconteceu depois."
+              />
             ) : (
               <Stack gap="sm" as="ul">
                 {d.fires.map((f) => (

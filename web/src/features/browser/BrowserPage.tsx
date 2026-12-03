@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useBrowserView } from '../../data/resources.ts'
-import { EmptyState, Field, Loading, Mono, Select, Stack, Toolbar } from '../../ui/index.ts'
+import { EmptyState, Field, Loading, Select, Stack, Toolbar } from '../../ui/index.ts'
 import { DrawerScreen } from './DrawerScreen.tsx'
 import './BrowserPage.css'
 
@@ -19,9 +19,12 @@ export function BrowserPage({ query }: { query: URLSearchParams }) {
   return (
     <Loading data={view.data} error={view.error}>
       {machines.length === 0 ? (
-        <EmptyState title="No machines paired." icon="server">
-          The drawer runs a browser on a paired machine's hub.
-        </EmptyState>
+        <EmptyState
+          art="machine"
+          title="Nenhuma máquina conectada"
+          text="O navegador abre numa máquina sua e aparece aqui para você usar de qualquer lugar."
+          action={{ label: 'Ver máquinas', icon: 'server', href: '#/system' }}
+        />
       ) : (
         <Stack>
           <Toolbar label="Browser machine">
@@ -45,10 +48,13 @@ export function BrowserPage({ query }: { query: URLSearchParams }) {
               onReconnect={() => setAttempt((n) => n + 1)}
             />
           ) : (
-            <EmptyState title={`No hub serves the drawer on ${chosen}.`} icon="globe">
-              The drawer reaches a machine's browser through its hub run, which connects back when it starts. Start it
-              with <Mono>devrounds run start hub --cwd &lt;dir&gt; --machine {chosen}</Mono>, then reload this page.
-            </EmptyState>
+            <EmptyState
+              kind="offline"
+              art="browser"
+              title={`O navegador de ${chosen} não está no ar`}
+              text="Ele aparece aqui sozinho quando o hub dessa máquina volta a responder."
+              action={{ label: 'Tentar de novo', icon: 'rotate-cw', onClick: () => setAttempt((n) => n + 1) }}
+            />
           )}
         </Stack>
       )}

@@ -13,9 +13,12 @@ export function BatchesPage({ selected }: { selected?: string }) {
   return (
     <Loading data={batches.data} error={batches.error}>
       {rows.length === 0 ? (
-        <EmptyState title="No batches yet." icon="layers">
-          `devrounds batch submit &lt;file.yaml&gt;` queues one; every gate makes one too.
-        </EmptyState>
+        <EmptyState
+          art="stack"
+          title="Nenhum lote ainda"
+          text="Um lote junta os jobs que rodam juntos, como as checagens de um gate. Cada gate novo cria o seu."
+          action={{ label: 'Ver gates', icon: 'shield-check', href: '#/gates' }}
+        />
       ) : (
         <Stack gap="sm" as="ul">
           {rows.map((b) => {

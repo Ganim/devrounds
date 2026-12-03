@@ -1,0 +1,97 @@
+/* Layout over cx-env's `.v2empty.glass` (ui/v2/v2.css) for the screen size; the section size is a drop zone. */
+.v2-empty {
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  color: var(--v2-dim);
+}
+.v2-empty--screen {
+  gap: 6px;
+  min-height: min(54vh, 440px);
+  padding: 40px 24px 44px;
+}
+.v2-empty--section {
+  gap: 4px;
+  padding: 18px 14px 20px;
+  border: 1.5px dashed color-mix(in srgb, var(--v2-fg) 14%, transparent);
+  border-radius: 16px;
+}
+.v2-empty__art {
+  width: 220px;
+  height: 154px;
+  margin-bottom: 10px;
+}
+.v2-empty--section .v2-empty__art {
+  width: 120px;
+  height: 84px;
+  margin-bottom: 4px;
+}
+.v2-empty__title {
+  color: var(--v2-fg);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.v2-empty--section .v2-empty__title {
+  font-size: 14px;
+}
+.v2-empty__text {
+  max-width: 46ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--v2-dim);
+  text-wrap: pretty;
+}
+.v2-empty--section .v2-empty__text {
+  font-size: 12.5px;
+}
+.v2-empty__text a {
+  color: var(--v2-accent);
+}
+.v2-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+.v2-empty--section .v2-empty__actions {
+  margin-top: 10px;
+}
+.v2-empty__actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+}
+.v2-empty__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--v2-accent);
+  font: inherit;
+  font-size: 13.5px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.v2-empty__link:hover {
+  background: var(--v2-glass);
+}
+@media (max-width: 899px) {
+  .v2-empty--screen {
+    min-height: 0;
+    padding: 32px 18px 36px;
+  }
+  .v2-empty__art {
+    width: 180px;
+    height: 126px;
+  }
+}

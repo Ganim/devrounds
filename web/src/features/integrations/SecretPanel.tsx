@@ -48,9 +48,13 @@ export function SecretPanel({ secretId }: { secretId: string }) {
       {s ? (
         <Body key={secretId} secret={s} />
       ) : (
-        <EmptyState title="Secret not found." icon="key-round">
-          It was removed, or the link names another scope.
-        </EmptyState>
+        <EmptyState
+          size="section"
+          art="key"
+          title="Segredo não encontrado"
+          text="Ele foi apagado ou pertence a outro escopo."
+          action={{ label: 'Ver cofre', href: '#/vault' }}
+        />
       )}
     </Loading>
   )

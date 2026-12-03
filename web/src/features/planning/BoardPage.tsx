@@ -139,7 +139,11 @@ export function BoardPage({
           </Button>
         </Toolbar>
         {tasks.length === 0 ? (
-          <EmptyState title="No tasks in this phase." icon="kanban" />
+          <EmptyState
+            art="board"
+            title="Nenhuma tarefa nesta fase"
+            text="As tarefas da fase aparecem aqui em colunas, do que falta ao que já foi entregue. Escolha outra fase acima."
+          />
         ) : (
           <Kanban
             label="Tasks by state"

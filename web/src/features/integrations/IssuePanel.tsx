@@ -56,9 +56,14 @@ export function IssuePanel({ issueId }: { issueId: string }) {
   return (
     <Loading data={providers.data} error={providers.error}>
       {!tracker || !wanted ? (
-        <EmptyState title="Issue not found." icon="circle-dot">
-          No issue tracker of this build is named <Mono>{wanted?.provider ?? issueId}</Mono>.
-        </EmptyState>
+        <EmptyState
+          size="section"
+          kind="offline"
+          art="plug"
+          title="Issue não encontrada"
+          text={`Nenhuma integração de issues se chama ${wanted?.provider ?? issueId}.`}
+          action={{ label: 'Ver issues', href: '#/issues' }}
+        />
       ) : read.error ? (
         <ErrorBox error={read.error} />
       ) : issue === null ? (

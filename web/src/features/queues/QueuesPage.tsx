@@ -29,9 +29,12 @@ export function QueuesPage() {
   return (
     <Loading data={queues.data} error={queues.error}>
       {rows.length === 0 ? (
-        <EmptyState title="No queues yet." icon="list-ordered">
-          The default queue appears with the first job.
-        </EmptyState>
+        <EmptyState
+          art="stack"
+          title="Nenhuma fila ainda"
+          text="As filas organizam a ordem em que os jobs rodam nas máquinas. A primeira aparece com o primeiro job."
+          action={{ label: 'Ver execuções', icon: 'activity', href: '#/runs' }}
+        />
       ) : (
         <Table>
           <thead>

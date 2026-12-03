@@ -86,9 +86,20 @@ export function HubCallsPage({ filters }: { filters: URLSearchParams }) {
       </Toolbar>
       <Loading data={calls.data} error={calls.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No hub calls match." icon="scroll-text">
-            A run calls tools once its job type has a <Mono>hub</Mono> block; the issues page reads them as you.
-          </EmptyState>
+          filters.size > 0 ? (
+            <EmptyState
+              kind="filtered"
+              title="Nenhuma chamada com esses filtros"
+              action={{ label: 'Limpar filtros', icon: 'x', href: '#/hub-calls' }}
+            />
+          ) : (
+            <EmptyState
+              art="plug"
+              title="Nenhuma chamada ainda"
+              text="Toda vez que um agente ou esta tela usa uma integração, a chamada fica registrada aqui para auditoria."
+              action={{ label: 'Ver integrações', icon: 'plug', href: '#/integrations' }}
+            />
+          )
         ) : (
           <Stack gap="sm">
             <Table dense>

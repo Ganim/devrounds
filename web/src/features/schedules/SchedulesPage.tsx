@@ -20,9 +20,12 @@ export function SchedulesPage() {
       <ErrorBox error={action.error} />
       <Loading data={schedules.data} error={schedules.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No schedules yet." icon="clock">
-            `devrounds schedule set &lt;key&gt; --job-type &lt;jt&gt; --cwd &lt;path&gt; --every &lt;s&gt;` adds one.
-          </EmptyState>
+          <EmptyState
+            art="calendar"
+            title="Nenhum agendamento ainda"
+            text="Um agendamento roda um job sozinho de tempos em tempos. Para vigiar algo com uma frase, crie uma ronda."
+            action={{ label: 'Criar ronda', icon: 'plus', href: '#/monitors' }}
+          />
         ) : (
           <Stack gap="sm" as="ul">
             {rows.map((s) => (

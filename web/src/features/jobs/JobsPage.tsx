@@ -21,7 +21,20 @@ export function JobsPage() {
       </div>
       <Loading data={jobs.data} error={jobs.error}>
         {rows.length === 0 ? (
-          <EmptyState title="No jobs match." icon="briefcase" />
+          state ? (
+            <EmptyState
+              kind="filtered"
+              title="Nenhum job neste estado"
+              action={{ label: 'Ver todos', onClick: () => setState('') }}
+            />
+          ) : (
+            <EmptyState
+              art="stack"
+              title="Nenhum job ainda"
+              text="Cada passo que uma execução, um gate ou um flow põe na fila vira um job aqui."
+              action={{ label: 'Ver execuções', icon: 'activity', href: '#/runs' }}
+            />
+          )
         ) : (
           <Table>
             <thead>

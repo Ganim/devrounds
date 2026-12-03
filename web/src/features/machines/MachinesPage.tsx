@@ -13,7 +13,12 @@ export function MachinesPage() {
   return (
     <Loading data={machines.data} error={machines.error}>
       {rows.length === 0 ? (
-        <EmptyState title="No machines paired." icon="server" />
+        <EmptyState
+          art="machine"
+          title="Nenhuma máquina conectada"
+          text="As máquinas conectadas rodam os terminais, os gates e o navegador do projeto."
+          action={{ label: 'Ver sistema', icon: 'server', href: '#/system' }}
+        />
       ) : (
         <Table>
           <thead>

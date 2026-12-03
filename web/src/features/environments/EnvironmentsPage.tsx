@@ -12,11 +12,13 @@ export function EnvironmentsPage({ selected }: { selected?: string }) {
   return (
     <Loading data={environments.data} error={environments.error}>
       {groups.length === 0 ? (
-        <EmptyState title="No worktrees yet." icon="git-branch">
-          A worktree appears here once a run or a gate of this project runs in it (
-          <Mono>devrounds run start &lt;jobType&gt; --cwd &lt;path&gt;</Mono>). The <a href="#/system">System</a> page
-          lists every worktree the machine's disk scan found, used or not.
-        </EmptyState>
+        <EmptyState
+          art="branch"
+          title="Nenhum ambiente ainda"
+          text="Cada worktree em que um terminal, uma execução ou um gate do projeto roda aparece aqui, com o que está no ar nela."
+          action={{ label: 'Ir para Terminais', icon: 'square-terminal', href: '#/sessions' }}
+          secondary={{ label: 'Ver worktrees das máquinas', href: '#/system' }}
+        />
       ) : (
         <Stack gap="lg">
           {groups.map((g) => (

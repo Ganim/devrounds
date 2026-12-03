@@ -21,9 +21,12 @@ export function VaultPage({ selected }: { selected?: string }) {
       </Toolbar>
       <Loading data={secrets.data} error={secrets.error}>
         {list.length === 0 ? (
-          <EmptyState title="The vault is empty." icon="key-round">
-            A provider or a job type reads a secret once a human member sets it and grants it.
-          </EmptyState>
+          <EmptyState
+            art="key"
+            title="O cofre está vazio"
+            text="Guarde aqui tokens e senhas que as integrações e os agentes usam. Ninguém vê o valor depois de salvo."
+            action={{ label: 'Adicionar segredo', icon: 'plus', onClick: () => setAdding(true) }}
+          />
         ) : (
           <Stack gap="sm" as="ul">
             {list.map((s) => {

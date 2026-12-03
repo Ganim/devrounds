@@ -11,7 +11,11 @@ export function IntegrationsPage({ selected }: { selected?: string }) {
   return (
     <Loading data={providers.data} error={providers.error}>
       {list.length === 0 ? (
-        <EmptyState title="No providers in this build." icon="plug" />
+        <EmptyState
+          art="plug"
+          title="Nenhuma integração disponível"
+          text="As integrações ligam o DevRounds ao GitHub, ao Linear, ao Slack e a outros serviços. Esta instalação não trouxe nenhuma."
+        />
       ) : (
         <Stack gap="lg">
           {engines.map((engine) => (
