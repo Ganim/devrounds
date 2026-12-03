@@ -45,14 +45,14 @@ const review = (extra: Record<string, unknown> = {}, docExtra: Record<string, un
 test('the confirmation shows every field that drives a run, and fields it does not know as generic rows', () => {
   const rows = Object.fromEntries(sheetRows(review({}, { pinned: { patrol: 4 } })).map((r) => [r.key, r.value]))
   assert.equal(rows.sha, 'a'.repeat(64))
-  assert.equal(rows.flow, 'patrol version 4')
-  assert.equal(rows.act, 'kody-curation version 2')
-  assert.equal(rows.armedFlows, 'patrol version 4 · kody-curation version 1')
+  assert.equal(rows.flow, 'patrol v4')
+  assert.equal(rows.act, 'kody-curation v2')
+  assert.equal(rows.armedFlows, 'patrol v4 · kody-curation v1')
   assert.equal(rows['act.input.doc'], '.claude/checklist.md')
   assert.equal(rows['act.input.cwd'], 'C:\\src\\app')
   assert.equal(rows.held, 'authz, migrations, payments')
   assert.equal(rows['holds.migrations'], '**/migrations/**')
-  assert.equal(rows.budget, '5 new findings per sweep · 3 dispatches a day')
+  assert.equal(rows.budget, '5 achados novos por ciclo · 3 correções por dia')
   assert.equal(rows['doc.pinned'], 'patrol: 4')
   assert.deepEqual(
     extraViewRows(review({ flowVersions: { patrol: 4, 'kody-curation': 2 } })).map((r) => [r.label, r.value]),
@@ -88,7 +88,10 @@ test('a compile run is waiting until it reports, then names its version, its rea
 })
 
 test('the compile run rides in the query of the list or of an open patrol', () => {
-  assert.equal(hashWithCompile('#/monitors', 'r1'), '#/monitors?compile=r1')
-  assert.equal(hashWithCompile('#/monitors/kody?compile=r1', 'r2'), '#/monitors/kody?compile=r2')
-  assert.equal(hashWithCompile('#/monitors/kody?compile=r1', null), '#/monitors/kody')
+  assert.equal(hashWithCompile('#configuracoes/patrulhas', 'r1'), '#configuracoes/patrulhas?compile=r1')
+  assert.equal(
+    hashWithCompile('#configuracoes/patrulhas/kody?compile=r1', 'r2'),
+    '#configuracoes/patrulhas/kody?compile=r2',
+  )
+  assert.equal(hashWithCompile('#configuracoes/patrulhas/kody?compile=r1', null), '#configuracoes/patrulhas/kody')
 })

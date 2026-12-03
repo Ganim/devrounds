@@ -1,31 +1,36 @@
 import type { PatrolReviewJson } from '../../data/contract.ts'
-import { KeyValues, Mono, Stack, Text } from '../../ui/index.ts'
 import { extraViewRows, type SheetRow, sheetRows } from './monitors.ts'
 
-const items = (rows: SheetRow[]) =>
-  rows.map((r) => ({
-    key: r.key,
-    label: r.label,
-    value: r.mono ? <Mono>{r.value}</Mono> : r.value,
-  }))
+function Rows({ rows }: { rows: SheetRow[] }) {
+  return (
+    <dl className="sl-kv">
+      {rows.map((r) => (
+        <div key={r.key} className="ptl-kv-row">
+          <dt>{r.label}</dt>
+          <dd>{r.mono ? <span className="mono">{r.value}</span> : r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
 
 /**
- * One patrol version as a person confirms it: the sentence it came from, then every field that drives a run, as
- * `devrounds patrol show` prints them, and any field the server added that this screen does not lay out yet.
+ * One patrol version as a person confirms it: the sentence it came from, then every field that drives a run, and any
+ * field the server added that this section does not lay out yet. Nothing a run uses is folded away.
  */
 export function PatrolSheet({ review }: { review: PatrolReviewJson }) {
   const extra = extraViewRows(review)
   return (
-    <Stack gap="sm">
+    <>
       {review.request ? (
-        <Text>
-          <span className="monitors-quote">“{review.request}”</span>
-        </Text>
+        <div className="sl-note">
+          <span className="ptl-quote">“{review.request}”</span>
+        </div>
       ) : (
-        <Text muted>Stored from a file, with no request.</Text>
+        <div className="sl-note">Esta versão veio de um arquivo, sem pedido escrito.</div>
       )}
-      <KeyValues label={`Patrol ${review.key} version ${review.version}`} items={items(sheetRows(review))} />
-      {extra.length > 0 ? <KeyValues label="Other fields" items={items(extra)} /> : null}
-    </Stack>
+      <Rows rows={sheetRows(review)} />
+      {extra.length > 0 ? <Rows rows={extra} /> : null}
+    </>
   )
 }
