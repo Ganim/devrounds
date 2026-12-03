@@ -28,10 +28,11 @@ import {
   type SeenAnswers,
   unseenAnswer,
   v2Agents,
+  v2Answer,
+  v2Asked,
   v2Footer,
   v2Ordered,
   v2Progress,
-  v2Said,
   v2State,
   v2Title,
 } from './v2.ts'
@@ -793,9 +794,11 @@ function Card({ session: s, title, state, footer, agents, selected, dragging, me
   const waiting = label === 'Aguardando'
   const live = s.state !== 'ended' && s.state !== 'parked' && s.run.state === 'running'
   const progress = v2Progress(s)
-  const said = v2Said(s)
-  const preview = useMemo(() => (said ? htmlOf(md(said)) : null), [said])
+  const asked = v2Asked(s)
+  const answer = v2Answer(s)
+  const preview = useMemo(() => (answer ? htmlOf(md(answer)) : null), [answer])
   const working = s.state === 'working' || s.state === 'stalled'
+  const busy = !working && agents > 0
   return (
     <div
       className={`card click tcard v2card glass${waiting ? ' waiting' : ''}${selected ? ' sel' : ''}${dragging ? ' dragging' : ''}${menuOpen ? ' menu-open' : ''}`}
@@ -842,13 +845,19 @@ function Card({ session: s, title, state, footer, agents, selected, dragging, me
         ) : null}
       </div>
       <div className="tc-prev scroll">
+        {/* cx-env terminalPreview: the prompt line, the run line, the answer (stored turns only hold ended turns). */}
         <div>
+          {asked ? (
+            <div className="tc-you" title={asked.slice(asked.indexOf(': ') + 2)}>
+              {asked}
+            </div>
+          ) : null}
           {working ? <div className="tc-run">Rodando…</div> : null}
-          {!working && agents > 0 ? (
+          {busy ? (
             <div className="tc-run">{`${plural(agents, 'subagente trabalhando', 'subagentes trabalhando')} em segundo plano…`}</div>
           ) : null}
-          {!working && preview ? preview : null}
-          {!working && agents === 0 && !preview ? <div className="tc-none">Sem conversa ainda.</div> : null}
+          {preview}
+          {!asked && !working && !busy && !preview ? <div className="tc-none">Sem conversa ainda.</div> : null}
         </div>
       </div>
       <div className="tc-foot">

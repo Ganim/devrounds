@@ -64,6 +64,21 @@ export const v2Progress = (s: SessionJson) =>
 export const v2Said = (s: SessionJson) =>
   (s.lastReport as { message?: string } | null)?.message ? lastReportText(s) : null
 
+/**
+ * The card's line over the answer (cx-env terminalPreview): `você: <last prompt>`, or `aviso: <summary>` when the
+ * prompt was a background task's notice, never its raw XML. Null before the first stored prompt.
+ */
+export function v2Asked(s: SessionJson): string | null {
+  const asked = s.lastExchange?.prompt
+  if (!asked) return null
+  if (!asked.startsWith('<task-notification>')) return `você: ${asked}`
+  const summary = /<summary>([\s\S]*?)(?:<\/summary>|$)/.exec(asked)?.[1] ?? 'tarefa em segundo plano'
+  return `aviso: ${summary.replace(/&amp;/g, '&').trim()}`
+}
+
+/** The answer under it: the stored turn's, or the hooks' last message for a session from before turns were kept. */
+export const v2Answer = (s: SessionJson) => s.lastExchange?.answer ?? (s.lastExchange?.prompt ? null : v2Said(s))
+
 /** Top-level sessions in the member's order: placed ones keep it, new ones first, newest first (P5-T30). */
 export function v2Ordered(sessions: SessionJson[], order: string[]): SessionJson[] {
   const rank = new Map(order.map((id, i) => [id, i]))

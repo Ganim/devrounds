@@ -66,6 +66,10 @@ export type SessionView = {
   context: { tokens: number; window: number; percent: number } | null
   // Its subagents: running now, of those how many in the background, and all it started in the transcript's tail.
   subagents: { running: number; background: number; total: number }
+  // The conversation's last exchange, from its stored turns (sessions/turns.ts): the card's preview, as cx-env's
+  // terminalPreview shows `você: <prompt>` over the answer. answer is null while the last prompt has none yet; both
+  // are cut (PREVIEW_PROMPT, PREVIEW_ANSWER), as the card shows one line of the prompt and the answer's end.
+  lastExchange: { prompt: string | null; answer: string | null }
   createdAt: Date
   endedAt: Date | null
 }
@@ -78,6 +82,37 @@ const PASTE_END = '\x1b[201~'
 /** The tenant context run `caller` acts in: as an agent, whoever created it. */
 export function runCtx(db: Ctx['db'], caller: RunCaller): Ctx {
   return { db, tenantId: caller.tenantId, actor: { id: caller.memberId, kind: 'agent' } }
+}
+
+/** The prompt's head the list carries: the card shows a single line of it. */
+const PREVIEW_PROMPT = 400
+/** The answer's tail the list carries: the card shows its end, under a fade. */
+const PREVIEW_ANSWER = 3000
+
+type TurnTip = { seq: number; body: string; length: number }
+
+// The newest turn of `role` in session `s`, cut to `keep` characters (the prompt's head, the answer's tail), in the
+// one list query: a correlated subquery per session on session_turns' (tenant_id, session_id, seq) index, no N+1.
+function lastTurn(role: 'user' | 'assistant', keep: number) {
+  const cut = role === 'user' ? sql`left(q.body, ${keep})` : sql`right(q.body, ${keep})`
+  return sql<TurnTip | null>`(select json_build_object('seq', q.seq, 'body', ${cut}, 'length', length(q.body))
+    from session_turns q where q.tenant_id = s.tenant_id and q.session_id = s.id and q.role = ${role}
+    order by q.seq desc limit 1)`
+}
+
+// An answer cut at its head starts mid-paragraph (maybe inside a code fence): from its first blank line on, whole
+// paragraphs render, and the card shows the end anyway.
+function answerTail(tip: TurnTip): string {
+  if (tip.length <= tip.body.length) return tip.body
+  const blank = tip.body.indexOf('\n\n')
+  return blank >= 0 ? tip.body.slice(blank + 2) : tip.body
+}
+
+function exchangeOf(prompt: TurnTip | null, answer: TurnTip | null): SessionView['lastExchange'] {
+  return {
+    prompt: prompt?.body ?? null,
+    answer: answer !== null && (prompt === null || answer.seq > prompt.seq) ? answerTail(answer) : null,
+  }
 }
 
 function sessionRows(trx: Trx) {
@@ -140,6 +175,8 @@ function sessionRows(trx: Trx) {
         .whereRef('i.session_id', '=', 's.id')
         .where('i.delivered_at', 'is', null)
         .as('pending'),
+      lastTurn('user', PREVIEW_PROMPT).as('last_prompt'),
+      lastTurn('assistant', PREVIEW_ANSWER).as('last_answer'),
     ])
 }
 
@@ -205,6 +242,7 @@ function viewOf(row: SessionRow): SessionView {
       ? { ...row.telemetry.context, percent: contextPercent(row.telemetry.context) ?? 0 }
       : null,
     subagents: subagentCounts(row.telemetry?.subagents ?? []),
+    lastExchange: exchangeOf(row.last_prompt, row.last_answer),
     createdAt: row.created_at,
     endedAt: row.ended_at,
   }

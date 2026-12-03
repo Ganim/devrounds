@@ -50,10 +50,37 @@ const CWD = 'C:/Users/fixture/devrounds'
 const ANSWER =
   'Revisei o **diff** da migração: os índices estão certos e os testes passam.\n\n- `sessions` ok\n- `prefs` ok'
 const QUESTION = 'Posso seguir com a migração no banco de produção?'
+// The card's "você:" line (F-0054): the running one shows it over "Rodando…", the idle one over its answer (the last
+// exchange of the modal's conversation); the waiting one has no stored prompt, so its hook question reads alone.
+const LAST_PROMPT = 'Revise de novo o diff da migração depois do rebase e confira se os índices continuam certos.'
 const TERMINALS = [
-  { id: 'ses-run-0001', name: 'Migração do banco', state: 'working', answer: null, ctx: null, cost: null },
-  { id: 'ses-idle-002', name: 'Revisão da PR', state: 'waiting_input', answer: ANSWER, ctx: 42, cost: 1.23 },
-  { id: 'ses-wait-003', name: 'Deploy do painel', state: 'question', answer: QUESTION, ctx: 18, cost: 0.4 },
+  {
+    id: 'ses-run-0001',
+    name: 'Migração do banco',
+    state: 'working',
+    prompt: 'Aplique a migração 0060 no banco de staging.',
+    answer: null,
+    ctx: null,
+    cost: null,
+  },
+  {
+    id: 'ses-idle-002',
+    name: 'Revisão da PR',
+    state: 'waiting_input',
+    prompt: LAST_PROMPT,
+    answer: ANSWER,
+    ctx: 42,
+    cost: 1.23,
+  },
+  {
+    id: 'ses-wait-003',
+    name: 'Deploy do painel',
+    state: 'question',
+    prompt: null,
+    answer: QUESTION,
+    ctx: 18,
+    cost: 0.4,
+  },
 ] as const
 
 // The session modal (`--hash terminal/ses-idle-002`, P5-T46): a long conversation with lists, inline code and a fenced
@@ -86,6 +113,7 @@ const CONVERSATION: { prompt: string; answer: string; at: number }[] = [
     answer:
       'O modal da sessão mostra a conversa guardada no control plane, com páginas de 40 turnos. Cada bolha copia e encaminha; código tem botão de copiar.',
   },
+  { at: NOW - 5 * MIN, prompt: LAST_PROMPT, answer: ANSWER },
 ]
 const SUBAGENTS = [
   { id: 'tu1', description: 'Mapear as rotas de sessão', type: 'Explore', status: 'completed', start: 9, end: 3 },
@@ -165,7 +193,7 @@ const cxTerminal = (t: (typeof TERMINALS)[number], i: number) => ({
           endedAt: a.end === null ? null : NOW - a.end * MIN,
         }))
       : [],
-  lastPrompt: null,
+  lastPrompt: t.prompt,
   lastAnswer: t.answer,
   liveTurn: null,
   launchId: null,
@@ -207,6 +235,8 @@ const drSession = (t: (typeof TERMINALS)[number], i: number) => ({
   model: t.id === MODAL ? MODEL : null,
   context: t.ctx === null ? null : { tokens: t.ctx * 2000, window: 200_000, percent: t.ctx },
   subagents: t.id === MODAL ? { running: 1, background: 0, total: 3 } : { running: 0, background: 0, total: 0 },
+  // Stored turns hold ended turns only: the running one has its prompt and no answer yet.
+  lastExchange: { prompt: t.prompt, answer: t.prompt === null ? null : t.answer },
   createdAt: new Date(NOW - (i + 1) * 60_000).toISOString(),
   endedAt: null,
 })
