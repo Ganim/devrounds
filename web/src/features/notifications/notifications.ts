@@ -27,13 +27,13 @@ export function pushedSources(value: string[] | null): Set<string> {
 }
 
 /**
- * Where an item opens: a chat message in the Messages screen at its conversation (the item id is
+ * Where an item opens: a chat message in the Slack screen at its conversation (the item id is
  * `<conversation>:<message>`), a local item at its own hash.
  */
 export function itemHref(source: string, item: DockItemJson): string {
   if (source !== 'messages') return item.url.startsWith('#') ? item.url : '#/'
   const conversation = item.id.split(':')[0]
-  return `#/messages?${new URLSearchParams({ c: conversation })}`
+  return `#slack/${conversation}`
 }
 
 /** A call link the dock offers to join: https only, so a crafted message never opens a script URL. */

@@ -1,0 +1,12 @@
+/* What the V2 Slack screen writes inline in page-v2.html @7d69dd2 (`slkComposerHtml`'s hint, the forward dialog's
+   head and hint); everything else is ui/v2/v2.css. */
+.slk-hint {
+  margin-right: auto;
+}
+.slk-fwd-hint {
+  font-size: 12px;
+}
+.slk-dlg-title {
+  flex: 1;
+  min-width: 0;
+}
