@@ -49,6 +49,7 @@ import type {
 import type { TraceRun, TraceRunSummary, TraceStepStat } from '../../../control-plane/src/flows/trace.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
+import type { BatchInput } from '../../../control-plane/src/jobs/batch-file.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
 import type { MachineView } from '../../../control-plane/src/machines/service.ts'
 import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
@@ -160,6 +161,8 @@ export type GateJson = Wire<GateView> & {
 }
 export type BatchListJson = { batches: Wire<BatchSummary>[]; nextCursor: string | null }
 export type BatchJson = Wire<BatchView>
+// The body of POST /batches (jobs/batch-file.ts).
+export type BatchInputJson = BatchInput
 export type ScheduleJson = Wire<ScheduleView>
 export type { ScheduleSettings }
 // Run and ops actions (P5-T34): POST /schedules/:schedule/fire, POST /queues/:queue/drain, GET /runs/:id/step-baselines
@@ -397,6 +400,8 @@ export const endpoints = {
   gateIndicators: get<GateIndicatorsJson>('/indicators/gates'),
   batches: get<BatchListJson>('/batches'),
   batch: get<BatchJson>('/batches/:id'),
+  // `devrounds batch submit`: the Worktrees screen's Excluir sends one worktree-delete job per folder (P5-T91).
+  submitBatch: act<BatchJson>('/batches'),
   schedules: get<ScheduleJson[]>('/schedules'),
   environments: get<EnvironmentsJson>('/environments'),
   setSchedule: put<ScheduleJson>('/schedules/:schedule'),
@@ -437,6 +442,8 @@ export const endpoints = {
   openSessionAgain: act<SessionJson>('/sessions/:id/again'),
   addSessionFile: act<SessionFileJson>('/sessions/:id/attachments'),
   machines: get<MachineJson[]>('/api/machines', false),
+  // Slots › Trava de RAM (P5-T92): a human member's.
+  setRamGate: tenant<{ name: string; bypassed: boolean }>('POST', '/api/machines/:name/ram-gate'),
   // Voice input (P5-T24): the recording goes up as audio/wav, its text comes back for the composer.
   speechStatus: tenant<SpeechStatusJson>('GET', '/api/speech'),
   transcribe: tenant<SpeechTextJson>('POST', '/api/speech/transcribe'),

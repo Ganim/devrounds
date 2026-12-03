@@ -17,6 +17,7 @@ import { V1BoardComposer } from '../features/sessions/V1BoardComposer.tsx'
 import {
   useQueueLoad,
   useSlotPanel,
+  V1CleanupBar,
   V1QueueScreen,
   V1SlotsScreen,
   V1SystemScreen,
@@ -261,7 +262,9 @@ export function V1Page({ screen, project, panel, emptyPanel, onClosePanel, child
           <NavButtons screen={screen} phone={false} load={load} onTools={() => setTools(true)} />
         </nav>
         <main id="main" className="scroll">
-          <div id="banner" />
+          <div id="banner">
+            <V1CleanupBar />
+          </div>
           <div id="screen">{children}</div>
         </main>
         <aside className="panel" id="aside">

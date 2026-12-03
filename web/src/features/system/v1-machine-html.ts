@@ -147,7 +147,17 @@ function headerHtml(g: V1Gauges, title: string, sub: string, action: string) {
 
 /* ---------- Slots ---------- */
 
-export type SlotsView = { gauges: V1Gauges; slots: V1Slot[]; queueLoad: number; selected: number | null; now: number }
+export type SlotsView = {
+  gauges: V1Gauges
+  slots: V1Slot[]
+  queueLoad: number
+  selected: number | null
+  now: number
+  /** The machine whose Trava de RAM the switch turns; null hides it (no machine paired). */
+  ramMachine: string | null
+  ramGateBypassed: boolean
+  ramBusy: boolean
+}
 
 export function slotsHtml(v: SlotsView): string {
   const { slots, now } = v
@@ -170,10 +180,14 @@ export function slotsHtml(v: SlotsView): string {
       </div>`
     })
     .join('')
-  // cx-env's RAM lock (slot-lease.sh) and default provider: DevRounds admits by each machine's room instead
-  // (scheduler/claim.ts), so the switch shows the lock that is always on.
-  const ramGate = `<span class="lbl">Trava de RAM</span><button type="button" class="sw ram" role="switch" aria-checked="true" aria-label="Trava de memória" disabled title="O DevRounds só põe um run onde a máquina tem memória livre para ele; não dá para desligar"></button>`
-  const controls = `<div class="card ctlrow" data-key="slot-controls">${ramGate}</div>`
+  // The machine's Trava de RAM (P5-T92): on, the scheduler places a run only where its memory need fits; off
+  // (machines.ram_gate_bypassed), it places with no room left. cx-env's Provedor seg shows only with 2+ providers, and
+  // DevRounds lanes have one (devlanes), so it never shows. data-ram-gate keeps cx-env's contract: "on" turns it off.
+  const bypass = v.ramGateBypassed
+  const ramGate = v.ramMachine
+    ? `<span class="lbl${bypass ? ' c-warn' : ''}">Trava de RAM</span><button type="button" class="sw ram${v.ramBusy ? ' busy' : ''}" role="switch" aria-checked="${bypass ? 'false' : 'true'}" aria-label="Trava de memória" data-ram-gate="${bypass ? 'off' : 'on'}" title="${bypass ? 'Sobe sem RAM livre — a máquina pode travar' : 'Só sobe com memória livre para o run'}"></button>`
+    : ''
+  const controls = ramGate ? `<div class="card ctlrow" data-key="slot-controls">${ramGate}</div>` : ''
   const empty =
     slots.length === 0
       ? '<div class="empty" data-key="slots-empty">Nenhuma worktree com ambiente ou run ao vivo. Um run com ambiente (lane) ocupa a próxima.</div>'
@@ -181,7 +195,8 @@ export function slotsHtml(v: SlotsView): string {
   return `${headerHtml(v.gauges, 'Slots', `${busy.length} de ${slots.length} em uso${unowned ? ` · ${unowned} sem TAG` : ''}`, subButton('slots', v.queueLoad))}${controls}<div class="grid2" data-key="slots">${cards}</div>${empty}`
 }
 
-export type SlotPanelState = { killArmed: boolean; regenArmed: boolean; busy: boolean }
+/** `pending`: the `<slot>/<unit>` switches whose start or stop is on its way. */
+export type SlotPanelState = { killArmed: boolean; regenArmed: boolean; busy: boolean; pending: Set<string> }
 
 /** The slot's side panel (cx-env `slotPanel`): its head kicker and title, and the body. */
 export function slotPanelHtml(
@@ -213,12 +228,15 @@ export function slotPanelHtml(
       ? `Confirmar: derruba e roda ${regen} de novo`
       : 'Regenerar ambiente'
     : `Rodar ${regen} de novo`
-  const svcRow = (x: V1Slot['services'][number]) =>
-    `<div class="svc" data-key="svc-${esc(x.name)}">
+  // Each switch runs `devlanes start|stop <unit>` in the slot's worktree, as the devlanes-unit job (P5-T92).
+  const svcRow = (x: V1Slot['services'][number]) => {
+    const busy = st.pending.has(`${s.slot}/${x.name}`)
+    return `<div class="svc" data-key="svc-${esc(x.name)}">
         <div class="l"><div class="n"><span class="dot ${x.up ? 'live' : ''}"></span>${esc(x.name)}</div><div class="m">${esc(x.state)}${x.port !== null ? ` · :${x.port}` : ''}</div></div>
         <div class="mem"></div>
-        <button class="sw" role="switch" aria-checked="${x.up ? 'true' : 'false'}" disabled title="A lane liga e desliga os serviços pelo devlanes"></button>
+        <button class="sw${busy ? ' busy' : ''}" role="switch" aria-checked="${x.up ? 'true' : 'false'}" data-service="${esc(x.name)}" data-slot="${s.slot}" data-up="${x.up ? 1 : 0}" ${busy ? 'disabled' : ''} title="${x.up ? 'Parar' : 'Subir'} ${esc(x.name)}"></button>
       </div>`
+  }
   const services =
     s.services.length === 0
       ? `<div class="empty">${s.processes > 0 ? 'A lane não informou serviços.' : 'Nenhum serviço de pé.'}</div>`
@@ -441,32 +459,60 @@ export function systemHtml(v: SystemView): string {
 /* ---------- Worktrees ---------- */
 
 export type WtGroup = 'in-use' | 'open' | 'merged' | 'no-pr' | 'detached' | 'closed' | 'loose'
-// [group, title, what it means]. cx-env's third column says what deleting does; DevRounds does not delete them yet.
-const WT_GROUPS: [WtGroup, string, string][] = [
-  ['in-use', 'Em uso', 'Slot, sessão do agente, processo ou lane com ambiente vivo. Nunca apagadas daqui.'],
-  ['open', 'PR aberta', 'Trabalho em review. Nunca apagadas daqui.'],
+// [group, title, what deleting does, whether the group deletes in bulk] (page.html `WT_GROUPS`).
+const WT_GROUPS: [WtGroup, string, string, boolean][] = [
+  ['in-use', 'Em uso', 'Slot, sessão do agente, processo ou lane com ambiente vivo. Nunca apagadas daqui.', false],
+  ['open', 'PR aberta', 'Trabalho em review. Nunca apagadas daqui.', false],
   [
     'merged',
     'Mergeadas',
     'O código já está na trunk: apaga a pasta e a branch local. Pula as com mudança não commitada ou commit depois da PR.',
+    true,
   ],
   [
     'no-pr',
     'Sem PR',
     'Apaga só as limpas e mantém a branch. Protege as com mudança, commit só local ou run em andamento.',
+    true,
   ],
-  ['detached', 'Sem branch', 'HEAD solto. Apaga só as limpas e sem commit só local.'],
-  ['closed', 'PR fechada sem merge', 'Uma a uma, de propósito: pode ser trabalho que você ainda quer. A branch fica.'],
-  ['loose', 'Órfãs', 'Pastas de lane que o git já não conhece (sobra de worktree removida pela metade).'],
+  ['detached', 'Sem branch', 'HEAD solto. Apaga só as limpas e sem commit só local.', true],
+  [
+    'closed',
+    'PR fechada sem merge',
+    'Uma a uma, de propósito: pode ser trabalho que você ainda quer. A branch fica.',
+    false,
+  ],
+  ['loose', 'Órfãs', 'Pastas de lane que o git já não conhece (sobra de worktree removida pela metade).', true],
 ]
+export const WT_TITLE = Object.fromEntries(WT_GROUPS.map(([g, title]) => [g, title])) as Record<WtGroup, string>
+/** The groups whose "Excluir N" deletes them all (cx-env's fourth column). */
+export const WT_BULK = new Set(WT_GROUPS.filter(([, , , bulk]) => bulk).map(([g]) => g))
+/** Whether a row of the group has its own trash button: never in use or in review. */
+export const wtSingle = (g: WtGroup) => g !== 'in-use' && g !== 'open'
 export type WtItem = {
   path: string
   name: string
   branch: string | null
   group: WtGroup
-  pr: { number: number; id: string } | null
+  pr: { number: number; id: string; headSha: string | null } | null
   bytes: number
   lastActivity: number | null
+}
+/**
+ * A cleanup as cx-env's `snap.worktrees.cleanup`, read from its batch (one worktree-delete job per folder): `deleted`
+ * are the finished jobs, `skipped` the ones a check kept (exit 3), the rest of `total - done` never ran.
+ */
+export type WtCleanup = {
+  id: string
+  label: string
+  running: boolean
+  paused: boolean
+  cancelled: boolean
+  total: number
+  done: number
+  deleted: string[]
+  skipped: { name: string; reason: string }[]
+  error: string | null
 }
 export type WorktreesView = {
   connected: boolean
@@ -474,10 +520,68 @@ export type WorktreesView = {
   scannedAt: number | null
   machine: string
   multi: boolean
+  running: boolean
   now: number
 }
 
-function wtRow(i: WtItem, now: number) {
+const bar = (p: number, cls = '') =>
+  `<div class="bar"><span class="${cls || level(p)}" style="width:${Math.max(0, Math.min(100, p || 0)).toFixed(1)}%"></span></div>`
+const wtGroupLabel = (label: string) => WT_TITLE[label as WtGroup] ?? label
+
+/** The cleanup's bar at the top of every V1 screen (page.html `cleanupBar`); '' once dismissed. */
+export function cleanupBarHtml(c: WtCleanup | null, seen: string | null): string {
+  if (!c || (!c.running && seen === c.id)) return ''
+  const p = c.total ? (c.done / c.total) * 100 : 0
+  const untouched = c.total - c.done
+  // Pause and cancel act between folders: the ones being deleted (up to 3) finish first, so the bar says "pausando".
+  const verb = c.cancelled ? 'Cancelando' : c.paused ? 'Pausada' : 'Excluindo worktrees'
+  const head = c.running
+    ? `${verb} · ${esc(wtGroupLabel(c.label))} · ${c.done} de ${c.total} · ${Math.round(p)}%${c.paused || c.cancelled ? ' · as que estavam saindo terminam' : ''}`
+    : `Limpeza ${c.cancelled ? 'cancelada' : 'concluída'} · ${c.deleted.length} apagada${c.deleted.length === 1 ? '' : 's'}${c.skipped.length ? ` · ${c.skipped.length} pulada${c.skipped.length === 1 ? '' : 's'}` : ''}${untouched > 0 ? ` · ${untouched} não tocada${untouched === 1 ? '' : 's'}` : ''}`
+  const controls = c.cancelled
+    ? ''
+    : `${
+        c.paused
+          ? '<button class="btn small" data-wt-control="resume" title="Volta a apagar de onde parou">Retomar</button>'
+          : '<button class="btn small" data-wt-control="pause" title="Termina as pastas que estão saindo e não começa outra">Pausar</button>'
+      }<button class="btn small danger" data-wt-control="cancel" title="Termina as pastas que estão saindo e encerra; o resto fica como está">Cancelar</button>`
+  const tail = c.running
+    ? controls
+    : `<button class="btn small" data-wt-report>Ver relatório</button><button class="iconbtn" data-wt-dismiss="${esc(c.id)}" title="Dispensar">${ICONS.close}</button>`
+  return `<div class="card jobbar" data-key="jobbar"><div class="jb-row"><span class="jb-t">${head}</span>${tail}</div>${bar(c.running || c.cancelled ? p : 100, 'progress')}${c.error ? `<div class="sub2" style="color:var(--warn)">${esc(c.error)}</div>` : ''}</div>`
+}
+
+/** The confirmation of a delete (page.html `openWorktreeDelete`): the inner form of the one dialog. */
+export function worktreeDeleteHtml(title: string, names: string[], note: string): string {
+  const rows = names
+    .slice(0, 300)
+    .map((n) => `<div class="opt"><span class="mono">${esc(n)}</span></div>`)
+    .join('')
+  return `<form method="dialog" class="dlg-form" data-wt-form>
+      <div class="dlg-head"><div style="flex:1;min-width:0"><h3>${esc(title)}</h3><div class="sub2">${note}</div></div><button class="iconbtn" value="cancel" formnovalidate title="Fechar">${ICONS.close}</button></div>
+      <div class="dlg-list scroll">${rows}</div>
+      <div class="dlg-actions"><button type="button" class="btn" data-dlg-cancel>Cancelar</button><button class="btn danger" value="delete">Excluir</button></div>
+    </form>`
+}
+
+/** The cleanup's report (page.html `openCleanupReport`). */
+export function cleanupReportHtml(c: WtCleanup): string {
+  const skipped = c.skipped
+    .map(
+      (x) =>
+        `<div class="opt"><div><span class="mono">${esc(x.name)}</span><div class="dim" style="font-size:12px">${esc(x.reason)}</div></div></div>`,
+    )
+    .join('')
+  const deleted = c.deleted.map((n) => `<div class="opt"><span class="mono">${esc(n)}</span></div>`).join('')
+  return `<form method="dialog" class="dlg-form">
+      <div class="dlg-head"><div style="flex:1;min-width:0"><h3>Relatório da limpeza</h3><div class="sub2">${esc(wtGroupLabel(c.label))}${c.cancelled ? ' · cancelada' : ''} · ${c.deleted.length} apagadas · ${c.skipped.length} puladas${c.total - c.done > 0 ? ` · ${c.total - c.done} não tocadas` : ''}${c.error ? ` · ${esc(c.error)}` : ''}</div></div><button class="iconbtn" value="cancel" formnovalidate title="Fechar">${ICONS.close}</button></div>
+      <div class="dlg-list scroll">${skipped ? `<div class="divider">Puladas</div>${skipped}` : ''}${deleted ? `<div class="divider">Apagadas</div>${deleted}` : ''}</div>
+    </form>`
+}
+
+// No "blocked" chip as cx-env's: the executor's disk scan has no git status, so each folder is checked right before it
+// goes (worktree-remove.ts) and the report lists what a check kept.
+function wtRow(i: WtItem, allowSingle: boolean, now: number) {
   const pr = i.pr ? `<a class="open" href="#/pulls/${esc(i.pr.id)}">#${i.pr.number}</a>` : ''
   const meta = [
     i.branch ? `<span class="mono">${esc(i.branch)}</span>` : 'HEAD solto',
@@ -486,23 +590,34 @@ function wtRow(i: WtItem, now: number) {
   ]
     .filter(Boolean)
     .join(' · ')
-  return `<div class="row" data-key="wt-${esc(i.path)}"><div class="name"><div>${esc(i.name)}</div><div class="dim" style="font-size:11.5px;white-space:normal">${meta}</div></div></div>`
+  const right = allowSingle
+    ? `<button class="iconbtn" data-wt-one="${esc(i.path)}" data-wt-name="${esc(i.name)}" title="Excluir esta worktree">${ICONS.trash}</button>`
+    : ''
+  return `<div class="row" data-key="wt-${esc(i.path)}"><div class="name"><div>${esc(i.name)}</div><div class="dim" style="font-size:11.5px;white-space:normal">${meta}</div></div>${right}</div>`
 }
 
 export function worktreesHtml(v: WorktreesView): string {
   const items = v.items
+  const running = v.running
   const sub =
     items === null
       ? 'sem leitura'
       : `${items.length} pastas${v.multi ? ` · ${esc(v.machine)}` : ''} · lidas ${since(v.scannedAt, v.now)}`
+  // A rescan on demand needs a command the executor protocol does not have yet; the executor rescans on its own.
   const head = `<div class="head" data-key="head">${backButton('worktrees', v.multi ? `#system/${v.machine}` : '#system')}<div><h1>Worktrees</h1><div class="sub">${liveDot(v.connected)}${sub}</div></div><span class="spacer"></span><button class="btn small" data-wt-scan disabled title="O executor relê o disco sozinho a cada varredura">Ler de novo</button></div>`
   if (items === null)
     return `${head}<div class="empty" data-key="wt-empty">Nenhuma leitura ainda: o executor desta máquina não mandou a varredura do disco.</div>`
-  const groups = WT_GROUPS.map(([g, title, why]) => {
+  const groups = WT_GROUPS.map(([g, title, why, bulk]) => {
     const list = items.filter((i) => i.group === g)
     if (list.length === 0) return ''
-    return `<div class="card wtgroup" data-key="wtg-${g}"><div class="wt-head"><div class="l"><div class="n">${title} <span class="dim">· ${list.length}</span></div><div class="d">${why}</div></div></div>
-        <details class="fold mem" data-key="wtf-${g}"><summary>Ver a lista<span class="chev">${ICONS.chevron}</span></summary><div class="rows">${list.map((i) => wtRow(i, v.now)).join('')}</div></details></div>`
+    const ok = list.length
+    const single = wtSingle(g)
+    const button =
+      bulk && ok > 0
+        ? `<button class="btn small danger" data-wt-group="${g}" ${running ? 'disabled' : ''}>Excluir ${ok}</button>`
+        : ''
+    return `<div class="card wtgroup" data-key="wtg-${g}"><div class="wt-head"><div class="l"><div class="n">${title} <span class="dim">· ${list.length}</span></div><div class="d">${why}</div></div>${button}</div>
+        <details class="fold mem" data-key="wtf-${g}"><summary>Ver a lista<span class="chev">${ICONS.chevron}</span></summary><div class="rows">${list.map((i) => wtRow(i, single && !running, v.now)).join('')}</div></details></div>`
   }).join('')
   return head + (groups || '<div class="empty" data-key="wt-none">Nenhuma worktree nesta máquina.</div>')
 }

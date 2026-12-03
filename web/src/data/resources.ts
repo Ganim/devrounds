@@ -1,4 +1,4 @@
-import { type QueryKey, useMutation, useQuery } from '@tanstack/react-query'
+import { type QueryKey, useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { formatBytes, shortId, when } from '../lib/format.ts'
 import { MERGE_METHOD_PREF, type MergeFacts, type MergeMethodName, mergeReadiness, methodOf } from '../lib/merge.ts'
@@ -6,6 +6,8 @@ import {
   type AgentBudgetJson,
   type ArtifactJson,
   type BaselineJson,
+  type BatchInputJson,
+  type BatchJson,
   type ChatMessageJson,
   type ConventionsDecidedJson,
   type ConversationPageJson,
@@ -33,6 +35,7 @@ import {
   type ReviewRequestResultJson,
   type RunFeedbackJson,
   type RunJson,
+  type RunListJson,
   type ScheduleJson,
   type ScheduleSettings,
   type SecretJson,
@@ -367,11 +370,56 @@ export function useScheduleToggle() {
  * <machine>`). The environments panel's actions are these runs: a lane or worktree action is a tenant job type.
  */
 export function useStartRun() {
-  const action = useWrite<{ jobType: string; cwd: string; machine: string }, RunJson, never>({
+  const action = useWrite<{ jobType: string; cwd: string; machine: string; args?: string[] }, RunJson, never>({
     send: (body) => write<RunJson>(urlOf(endpoints.startRun), { method: 'POST', action: 'run.start', body }),
     refresh: [projectKeyOf('environments'), projectKeyOf('runs'), projectKeyOf('jobs')],
   })
   return { start: action.write, pending: action.pending, error: action.error }
+}
+
+/** Submit a batch (`devrounds batch submit`): the Worktrees screen's cleanup, one job per folder. */
+export function useSubmitBatch() {
+  const action = useWrite<BatchInputJson, BatchJson, never>({
+    send: (body) => write<BatchJson>(urlOf(endpoints.submitBatch), { method: 'POST', action: 'batch.submit', body }),
+    refresh: [projectKeyOf('batches'), projectKeyOf('runs'), projectKeyOf('jobs'), projectKeyOf('queues')],
+  })
+  return { submit: action.write, pending: action.pending, error: action.error }
+}
+
+// A cleanup's jobs end one folder at a time; polled while any is open, so the bar moves without a live topic for it.
+const CLEANUP_POLL_MS = 4_000
+const WORKTREE_RUNS = new URLSearchParams({ jobType: 'worktree-delete', limit: '200' })
+
+/**
+ * The batches of one worktree cleanup (POST /batches takes 200 jobs, so a bigger group is several) and the
+ * worktree-delete runs, whose failure summary says why a check kept a folder. Nothing is read without `ids`.
+ */
+export function useCleanupBatches(ids: string[]): { batches: (BatchJson | null)[]; runs: RunListJson | null } {
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: queryKeyOf('batch', { id }),
+      queryFn: () => request<BatchJson>(urlOf(endpoints.batch, { id })),
+      refetchInterval: (q: { state: { data?: BatchJson } }) =>
+        q.state.data?.jobs.some((j) => j.state === 'open') === false ? false : CLEANUP_POLL_MS,
+    })),
+  })
+  const runs = useQuery({
+    queryKey: queryKeyOf('runs', {}, WORKTREE_RUNS.toString()),
+    queryFn: () => request<RunListJson>(urlOf(endpoints.runs, {}, WORKTREE_RUNS)),
+    enabled: ids.length > 0,
+    refetchInterval: results.some((r) => r.data?.jobs.some((j) => j.state === 'open')) ? CLEANUP_POLL_MS : false,
+  })
+  return { batches: results.map((r) => r.data ?? null), runs: runs.data ?? null }
+}
+
+/** Turn a machine's Trava de RAM off (`bypass`) or back on (Slots, P5-T92); the system view shows the new state. */
+export function useRamGate() {
+  const action = useWrite<{ machine: string; bypass: boolean }, { name: string; bypassed: boolean }, never>({
+    send: ({ machine, bypass }) =>
+      write(urlOf(endpoints.setRamGate, { name: machine }), { method: 'POST', action: 'ram-gate', body: { bypass } }),
+    refresh: [projectKeyOf('system'), projectKeyOf('machines')],
+  })
+  return { set: action.write, pending: action.pending, error: action.error }
 }
 
 // Patrols (P5-T27): the monitors screen. A version is read through the review route, which fills the document's

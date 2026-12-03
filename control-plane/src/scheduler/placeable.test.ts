@@ -6,6 +6,7 @@ import { FEATURES } from '../executor/protocol.ts'
 import { putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machines/pairing.ts'
+import { setRamGate } from '../machines/service.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { withTenant } from '../tenancy/scope.ts'
@@ -185,4 +186,15 @@ test('a running run counts its need minus what the machine used since it was idl
     await unplacedReasons(ctx, sessions, [heavy]),
     new Map([[heavy, { reason: 'memory', machine: 'build-01', needBytes: 20000 * MIB, freeBytes: busyRoom }]]),
   )
+})
+
+test('with the Trava de RAM off a run too big for the free memory is placeable; back on, it waits again', async () => {
+  const sessions = new Sessions()
+  const { tenant, ctx, machines, enqueue } = await setup(['build-01'])
+  connect(sessions, tenant.tenantId, machines[0].machineId, { available: 4 * GIB })
+  const heavy = await enqueue('heavy')
+  await setRamGate(ctx, 'build-01', true)
+  assert.deepEqual(await unplacedReasons(ctx, sessions, [heavy]), new Map())
+  await setRamGate(ctx, 'build-01', false)
+  assert.equal((await unplacedReasons(ctx, sessions, [heavy])).get(heavy)?.reason, 'memory')
 })

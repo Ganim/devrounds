@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  BatchInputJson,
   EnvironmentsJson,
   PullRequestJson,
   QueueJson,
@@ -8,17 +9,25 @@ import type {
 } from '../../data/contract.ts'
 import { useLiveConnected } from '../../data/live.ts'
 import {
+  useCleanupBatches,
   useEnvironments,
+  useMemberPref,
   usePullRequests,
+  useQueueAction,
+  useQueueSettings,
   useQueues,
+  useRamGate,
   useRunAction,
   useRuns,
   useStartRun,
+  useSubmitBatch,
   useSystem,
 } from '../../data/resources.ts'
 import { useV1Toast } from '../../ui/v1/kit.tsx'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import {
+  cleanupBarHtml,
+  cleanupReportHtml,
   isActiveJob,
   type MemGroup,
   type MemKind,
@@ -31,9 +40,14 @@ import {
   type V1Gauges,
   type V1Job,
   type V1Slot,
+  WT_BULK,
+  WT_TITLE,
+  type WtCleanup,
   type WtGroup,
   type WtItem,
+  worktreeDeleteHtml,
   worktreesHtml,
+  wtSingle,
 } from './v1-machine-html.ts'
 
 // Computador, Slots, Worktrees and Fila (P5-T57): DevRounds' reads shaped as cx-env's snapshot pieces for
@@ -247,17 +261,45 @@ export function V1SlotsScreen({ selected }: { selected: number | null }) {
   const queueLoad = useQueueLoad()
   const slots = useMemo(() => slotsOf(env, system?.machines ?? []), [env, system])
   const machine = pickMachine(system?.machines ?? [], slots[0]?.machine ?? '')
+  const ram = useRamGate()
+  const toast = useV1Toast()
+  const machineName = machine?.name ?? null
+  useEffect(() => {
+    const click = async (e: MouseEvent) => {
+      const toggle = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-ram-gate]') : null
+      if (!toggle || toggle.classList.contains('busy') || !machineName) return
+      const bypass = toggle.dataset.ramGate === 'on'
+      try {
+        await ram.set({ machine: machineName, bypass })
+        toast(
+          bypass
+            ? 'Trava de memória desligada: os jobs na fila tentam de novo sem ela.'
+            : 'Trava de memória religada.',
+          'ok',
+        )
+      } catch (err) {
+        toast(`Trava de memória: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    document.addEventListener('click', click)
+    return () => document.removeEventListener('click', click)
+  }, [machineName, ram.set, toast])
   const markup = slotsHtml({
     gauges: gaugesOf(machine, connected),
     slots,
     queueLoad,
     selected,
     now,
+    ramMachine: machineName,
+    ramGateBypassed: machine?.ramGateBypassed ?? false,
+    ramBusy: ram.pending,
   })
   return useMemo(() => htmlOf(markup), [markup])
 }
 
-/** One slot's panel (cx-env `slotPanel` with its kill, regenerate and open handlers). */
+const UNIT_PENDING_MS = 120_000
+
+/** One slot's panel (cx-env `slotPanel` with its kill, regenerate, open and service switch handlers). */
 export function useSlotPanel(n: number | null): { kicker: string; title: string; body: React.ReactNode } | null {
   const now = useNow()
   const toast = useV1Toast()
@@ -267,8 +309,24 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
   const { start } = useStartRun()
   const [armed, setArmed] = useState<{ kill: number; regen: number }>({ kill: 0, regen: 0 })
   const [busy, setBusy] = useState(false)
+  // `<slot>/<unit>` → whether the unit was up when its switch was clicked: pending until the lane reports the other
+  // state (cx-env's `mark`), or the run that turns it failed.
+  const [pending, setPending] = useState<Map<string, boolean>>(new Map())
   const slots = useMemo(() => slotsOf(env, system?.machines ?? []), [env, system])
   const s = slots.find((x) => x.slot === n) ?? null
+  useEffect(() => {
+    if (!s || pending.size === 0) return
+    const settled = [...pending].filter(([key, wasUp]) => {
+      const unit = s.services.find((x) => `${s.slot}/${x.name}` === key)
+      return !unit || unit.up !== wasUp
+    })
+    if (settled.length === 0) return
+    setPending((p) => {
+      const next = new Map(p)
+      for (const [key] of settled) next.delete(key)
+      return next
+    })
+  }, [s, pending])
   useEffect(() => {
     if (!s) return
     const stopLive = async () => {
@@ -280,6 +338,30 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
       const open = e.target.closest<HTMLElement>('[data-open-browser]')
       if (open) {
         location.hash = `#/browser?machine=${encodeURIComponent(s.machine)}`
+        return
+      }
+      const sw = e.target.closest<HTMLButtonElement>('button.sw[data-service]')
+      if (sw) {
+        if (sw.disabled) return
+        const name = sw.dataset.service ?? ''
+        const up = sw.dataset.up === '1'
+        const key = `${s.slot}/${name}`
+        const unmark = () =>
+          setPending((p) => {
+            const next = new Map(p)
+            next.delete(key)
+            return next
+          })
+        setPending((p) => new Map(p).set(key, up))
+        // A run that fails leaves the unit as it was; the switch comes back after devlanes start's own wait.
+        setTimeout(unmark, UNIT_PENDING_MS)
+        try {
+          await start({ jobType: 'devlanes-unit', cwd: s.cwd, machine: s.machine, args: [up ? 'stop' : 'start', name] })
+          toast(up ? `${name}: parando em wt${s.slot}.` : `${name}: subindo em wt${s.slot}; o log fica no run.`, 'ok')
+        } catch (err) {
+          unmark()
+          toast(`${name}: ${err instanceof Error ? err.message : String(err)}`)
+        }
         return
       }
       const kill = e.target.closest('[data-kill]')
@@ -312,7 +394,7 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
     ? slotPanelHtml(
         s,
         machine?.figures?.totalBytes ?? 0,
-        { killArmed: armed.kill > now, regenArmed: armed.regen > now, busy },
+        { killArmed: armed.kill > now, regenArmed: armed.regen > now, busy, pending: new Set(pending.keys()) },
         now,
       )
     : null
@@ -490,19 +572,257 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
         name: baseName(w.path),
         branch: w.branch,
         group: groupOf(w.branch, live.has(cwdKey(w.path)), pr),
-        pr: pr ? { number: pr.number, id: pr.id } : null,
+        pr: pr ? { number: pr.number, id: pr.id, headSha: pr.headSha } : null,
         bytes: w.bytes,
         lastActivity: ms(w.lastRunAt),
       }
     })
   }, [m, env, pulls])
+  const toast = useV1Toast()
+  const cleanup = useWorktreeCleanup()
+  const running = cleanup.view?.running === true
+  const [ask, setAsk] = useState<{ markup: string; items: WtItem[]; label: string } | null>(null)
+  const machineName = m?.name ?? ''
+  useEffect(() => {
+    const click = (e: MouseEvent) => {
+      if (!(e.target instanceof Element)) return
+      const group = e.target.closest<HTMLElement>('[data-wt-group]')
+      if (group) {
+        const g = group.dataset.wtGroup as WtGroup
+        if (!WT_BULK.has(g)) return
+        const ok = (items ?? []).filter((i) => i.group === g)
+        const note = `${g === 'merged' ? 'Pasta e branch local.' : 'Só a pasta; a branch fica.'} Roda em segundo plano, 3 por vez; cada uma é conferida de novo antes de sair.`
+        setAsk({
+          markup: worktreeDeleteHtml(
+            `Excluir ${ok.length} ${WT_TITLE[g].toLowerCase()}?`,
+            ok.map((i) => i.name),
+            note,
+          ),
+          items: ok,
+          label: g,
+        })
+        return
+      }
+      const one = e.target.closest<HTMLElement>('[data-wt-one]')
+      if (one) {
+        const item = (items ?? []).find((i) => i.path === one.dataset.wtOne)
+        if (!item || !wtSingle(item.group)) return
+        setAsk({
+          markup: worktreeDeleteHtml(
+            `Excluir ${item.name}?`,
+            [item.path],
+            'Só a pasta (a branch fica, exceto em PR mergeada). Conferida de novo antes de sair.',
+          ),
+          items: [item],
+          label: item.name,
+        })
+      }
+    }
+    document.addEventListener('click', click)
+    return () => document.removeEventListener('click', click)
+  }, [items])
+  const confirm = async () => {
+    if (!ask) return
+    try {
+      await cleanup.start(machineName, ask.items, ask.label)
+      toast('Limpeza iniciada: o progresso aparece no topo de qualquer aba.', 'ok')
+    } catch (err) {
+      toast(`Excluir worktrees: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   const markup = worktreesHtml({
     connected,
     items,
     scannedAt: ms(m?.disk?.scanned_at),
-    machine: m?.name ?? '',
+    machine: machineName,
     multi: machines.length > 1,
+    running,
     now,
   })
-  return useMemo(() => htmlOf(markup), [markup])
+  const screen = useMemo(() => htmlOf(markup), [markup])
+  return (
+    <>
+      {screen}
+      <HtmlDialog markup={ask?.markup ?? null} onClose={() => setAsk(null)} onSubmit={(v) => v === 'delete' && confirm()} />
+    </>
+  )
+}
+
+/* ---------- The cleanup (cx-env `snap.worktrees.cleanup`, `cleanupBar`, `openCleanupReport`) ---------- */
+
+// The queue every cleanup runs in: 3 folders at a time, as cx-env deletes them, and paused and drained by the bar's
+// Pausar, Retomar and Cancelar without touching other runs.
+const CLEANUP_QUEUE = 'worktrees'
+const CLEANUP_CONCURRENCY = 3
+// POST /batches takes at most 200 jobs (jobs/batch-file.ts).
+const BATCH_MAX = 200
+// The member's latest cleanup, shared by every device as cx-env's snapshot is: its batches, the group or folder it
+// deleted, the folder name of each job ref, and whether Cancelar drained it.
+type CleanupRef = { batches: string[]; label: string; names: Record<string, string>; cancelled: boolean }
+const CLEANUP_PREF = 'worktree-cleanup'
+// As cx-env's `cx-env.cleanup-seen`: a dismissed bar is this browser's, not the member's.
+const SEEN_KEY = 'devrounds.cleanup-seen'
+
+const parentOf = (path: string) => path.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '')
+/** The run's own line for a kept folder (`pulada: <reason>`, cli/commands.ts), else the failure summary's last line. */
+const skipReason = (summary: string | null) => {
+  const lines = (summary ?? '').split('\n').filter((l) => l.trim() !== '')
+  const own = lines.find((l) => l.startsWith('pulada: '))
+  return own ? own.slice('pulada: '.length) : (lines.at(-1) ?? 'falhou')
+}
+
+function useWorktreeCleanup() {
+  const pref = useMemberPref<CleanupRef | null>(CLEANUP_PREF, null)
+  const ref = pref.value
+  const { batches, runs } = useCleanupBatches(ref?.batches ?? [])
+  const queue = useQueues().data?.find((q) => q.key === CLEANUP_QUEUE) ?? null
+  const { submit } = useSubmitBatch()
+  const { save } = useQueueSettings()
+  const queueAction = useQueueAction()
+  const view = useMemo((): WtCleanup | null => {
+    if (!ref || batches.some((b) => b === null)) return null
+    const jobs = batches.flatMap((b) => b?.jobs ?? [])
+    const reasons = new Map((runs?.runs ?? []).map((r) => [r.id, r.failureSummary]))
+    const name = (r: string) => ref.names[r] ?? r
+    const deleted = jobs.filter((j) => j.state === 'finished').map((j) => name(j.ref))
+    const skipped = jobs
+      .filter((j) => j.state === 'failed')
+      .map((j) => ({ name: name(j.ref), reason: skipReason(reasons.get(j.runId) ?? null) }))
+    const running = jobs.some((j) => j.state === 'open')
+    return {
+      id: ref.batches[0] ?? '',
+      label: ref.label,
+      running,
+      paused: running && queue?.paused === true,
+      cancelled: ref.cancelled || jobs.some((j) => j.state === 'stopped'),
+      total: jobs.length,
+      done: deleted.length + skipped.length,
+      deleted,
+      skipped,
+      error: null,
+    }
+  }, [ref, batches, runs, queue])
+  /** Sends one worktree-delete job per folder; a merged folder takes its pull request's head (worktree-remove.ts). */
+  const start = async (machine: string, items: WtItem[], label: string) => {
+    await save({ key: CLEANUP_QUEUE, settings: { concurrency: CLEANUP_CONCURRENCY } })
+    // A cleanup paused and never resumed would hold the new one.
+    if (queue?.paused) await queueAction.run({ key: CLEANUP_QUEUE, verb: 'resume' })
+    const names: Record<string, string> = {}
+    const jobs: BatchInputJson['jobs'] = items.map((i, n) => {
+      const ref = `wt-${n + 1}`
+      names[ref] = i.name
+      const prHead = i.group === 'merged' && i.pr?.headSha ? ['--pr-head', i.pr.headSha] : []
+      return {
+        ref,
+        job_type: 'worktree-delete',
+        cwd: parentOf(i.path),
+        machine,
+        queue: CLEANUP_QUEUE,
+        args: [i.path, ...prHead],
+      }
+    })
+    const ids: string[] = []
+    for (let n = 0; n < jobs.length; n += BATCH_MAX) ids.push((await submit({ jobs: jobs.slice(n, n + BATCH_MAX) })).id)
+    await pref.set({ batches: ids, label, names, cancelled: false })
+  }
+  const control = async (action: 'pause' | 'resume' | 'cancel') => {
+    if (action !== 'cancel') return queueAction.run({ key: CLEANUP_QUEUE, verb: action })
+    await queueAction.run({ key: CLEANUP_QUEUE, verb: 'drain' })
+    // Drained, the queue stays as it was; a paused one would hold the next cleanup.
+    if (queue?.paused) await queueAction.run({ key: CLEANUP_QUEUE, verb: 'resume' })
+    if (ref) await pref.set({ ...ref, cancelled: true })
+  }
+  return { view, start, control }
+}
+
+/**
+ * One cx-env dialog (`openDialog`) whose content is markup: open while `markup` is set. A `<form method="dialog">`
+ * submit closes it and names the button that sent it; `[data-dlg-cancel]` and the backdrop close it.
+ */
+function HtmlDialog({
+  markup,
+  onClose,
+  onSubmit,
+}: {
+  markup: string | null
+  onClose: () => void
+  onSubmit?: (value: string) => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const content = useMemo(() => (markup === null ? null : htmlOf(markup)), [markup])
+  useEffect(() => {
+    const dlg = ref.current
+    if (!dlg) return
+    if (markup !== null && !dlg.open) dlg.showModal()
+    if (markup === null && dlg.open) dlg.close()
+  }, [markup])
+  useEffect(() => {
+    const dlg = ref.current
+    if (!dlg) return
+    const submit = (e: SubmitEvent) => {
+      const button = e.submitter instanceof HTMLButtonElement ? e.submitter : null
+      onSubmit?.(button?.value ?? '')
+    }
+    const click = (e: MouseEvent) => {
+      if (e.target === dlg || (e.target instanceof Element && e.target.closest('[data-dlg-cancel]'))) dlg.close()
+    }
+    dlg.addEventListener('submit', submit)
+    dlg.addEventListener('click', click)
+    return () => {
+      dlg.removeEventListener('submit', submit)
+      dlg.removeEventListener('click', click)
+    }
+  }, [onSubmit])
+  return (
+    <dialog className="dlg" ref={ref} onClose={onClose}>
+      {content}
+    </dialog>
+  )
+}
+
+/** The cleanup's bar at the top of every V1 screen, with its controls and report (page.html `cleanupBar`). */
+export function V1CleanupBar() {
+  const toast = useV1Toast()
+  const { view, control } = useWorktreeCleanup()
+  const [seen, setSeen] = useState(() => localStorage.getItem(SEEN_KEY))
+  const [report, setReport] = useState(false)
+  useEffect(() => {
+    const click = async (e: MouseEvent) => {
+      if (!(e.target instanceof Element)) return
+      if (e.target.closest('[data-wt-report]')) {
+        setReport(true)
+        return
+      }
+      const dismiss = e.target.closest<HTMLElement>('[data-wt-dismiss]')
+      if (dismiss) {
+        localStorage.setItem(SEEN_KEY, dismiss.dataset.wtDismiss ?? '')
+        setSeen(dismiss.dataset.wtDismiss ?? '')
+        return
+      }
+      const button = e.target.closest<HTMLElement>('[data-wt-control]')
+      if (!button) return
+      const action = button.dataset.wtControl as 'pause' | 'resume' | 'cancel'
+      const done = {
+        pause: 'Pausando: as pastas que estão saindo terminam, nenhuma nova começa.',
+        resume: 'Exclusão retomada.',
+        cancel: 'Cancelando: as pastas que estão saindo terminam e a limpeza encerra.',
+      }
+      try {
+        await control(action)
+        toast(done[action], 'ok')
+      } catch (err) {
+        toast(`Limpeza: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    document.addEventListener('click', click)
+    return () => document.removeEventListener('click', click)
+  }, [control, toast])
+  const markup = cleanupBarHtml(view, seen)
+  const bar = useMemo(() => (markup ? htmlOf(markup) : null), [markup])
+  return (
+    <>
+      {bar}
+      <HtmlDialog markup={report && view ? cleanupReportHtml(view) : null} onClose={() => setReport(false)} />
+    </>
+  )
 }
