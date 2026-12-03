@@ -272,7 +272,11 @@ export const slackMessaging: MessagingProvider = {
       return anyPerson(id, (b.user ?? {}) as Json)
     } catch (err) {
       // An id Slack does not know (a deleted guest of another workspace) stays unnamed; any other error is the call's.
-      if (/answered (user_not_found|user_not_visible)$/.test(String((err as { data?: { reason?: unknown } }).data?.reason ?? ''))) {
+      if (
+        /answered (user_not_found|user_not_visible)$/.test(
+          String((err as { data?: { reason?: unknown } }).data?.reason ?? ''),
+        )
+      ) {
         return null
       }
       throw err
@@ -363,7 +367,12 @@ export const slackMessaging: MessagingProvider = {
   async upload(io, conversation, file, { threadId, comment }) {
     // Slack's external upload (cx-env SlackClient.upload): reserve a URL, send the bytes there, then share the file
     // into the conversation. The two API methods take a form, not JSON.
-    const reserved = await call(io, 'files.getUploadURLExternal', { filename: file.name, length: file.data.length }, 'form')
+    const reserved = await call(
+      io,
+      'files.getUploadURLExternal',
+      { filename: file.name, length: file.data.length },
+      'form',
+    )
     const url = reserved.upload_url
     const fileId = str(reserved.file_id)
     // The token never goes to the upload URL: Slack signs it, and it is another host.

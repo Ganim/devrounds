@@ -1200,8 +1200,35 @@ export function useMessagingActions() {
       }),
     refresh: [at('conversations'), at('messagingFeed')],
   })
-  return { send: send.write, edit: edit.write, react: react.write, forward: forward.write, mark: mark.write }
+  const remove = useWrite<{ id: string; message: string }, { ok: true }, never>({
+    send: ({ id, message }) =>
+      write(urlOf(endpoints.deleteChatMessage, { id, message }), { method: 'DELETE', action: 'messaging.delete' }),
+    refresh: touched,
+  })
+  // One file per request, base64 in JSON; the screen sends a message's files in turn, its text with the first.
+  const upload = useWrite<
+    { id: string; name: string; data: string; thread?: string; comment?: string },
+    { ok: true },
+    never
+  >({
+    send: ({ id, ...body }) =>
+      write(urlOf(endpoints.uploadChatFile, { id }), { method: 'POST', action: 'messaging.upload', body }),
+    refresh: touched,
+  })
+  return {
+    send: send.write,
+    edit: edit.write,
+    react: react.write,
+    forward: forward.write,
+    mark: mark.write,
+    remove: remove.write,
+    upload: upload.write,
+  }
 }
+
+/** A message's link in the chat service's own app (the "copy link" menu item); a read, asked only when clicked. */
+export const chatMessageLink = (id: string, message: string) =>
+  request<{ url: string }>(urlOf(endpoints.chatMessageLink, { id, message }))
 
 // The notification dock (P5-T23). Parked flow runs and questions refresh it live (topics.ts); its chat bubble has no
 // live stream, so it also polls at the feed's pace (the engine caches the feed 30 s, so the dock and the Messages

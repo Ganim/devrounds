@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { ChatMessageJson, ConversationRowJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import {
+  chatMessageLink,
   useChatThread,
   useConversation,
   useConversations,
@@ -69,7 +70,7 @@ type Ref = {
   author: string
   files: string[]
 }
-type Pop = { kind: 'menu' | 'picker'; ref: Ref; top: number; left: number }
+type Pop = { kind: 'menu' | 'picker'; ref: Ref; anchor: { top: number; bottom: number; right: number } }
 
 /** The title row: Slack and the workspace's name (cx-env `slkTitle`). */
 export function V2SlackTitle() {
@@ -155,12 +156,9 @@ function SlackApp({ channel, thread, ready }: { channel: string | null; thread: 
         setPop(null)
         return
       }
-      // The popover's own size is known once drawn; cx-env places it under the button, flipped up near the bottom.
+      // Placed by PopOver once drawn, from its own size (cx-env `slkOpenPop`).
       const r = button.getBoundingClientRect()
-      const w = kind === 'picker' ? 320 : 220
-      const h = kind === 'picker' ? 260 : 170
-      const top = r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6
-      setPop({ kind, ref, top, left: Math.min(innerWidth - w - 8, Math.max(8, r.right - w)) })
+      setPop({ kind, ref, anchor: { top: r.top, bottom: r.bottom, right: r.right } })
     },
     thread: (ref) => go(`#slack/${ref.channel}/${ref.id}`),
     forward: (ref) => setForward(ref),
@@ -176,21 +174,45 @@ function SlackApp({ channel, thread, ready }: { channel: string | null; thread: 
       act(() => actions.send({ id: conversation, text, ...(inThread ? { thread: inThread } : {}) })).then(
         (out) => out !== null,
       ),
+    upload: async (conversation, inThread, file, comment) => {
+      try {
+        await actions.upload({
+          id: conversation,
+          name: file.name || 'arquivo',
+          data: await base64Of(file),
+          ...(inThread ? { thread: inThread } : {}),
+          ...(comment.trim() ? { comment } : {}),
+        })
+        return true
+      } catch (err) {
+        toast({ text: errorText(err), tone: 'danger' })
+        return false
+      }
+    },
     mark: (conversation, message) => {
       if (!hold.current.has(conversation)) void actions.mark({ id: conversation, message }).catch(() => {})
     },
+    toast: (text) => toast({ text, tone: 'danger' }),
   }
 
-  const menuAct = async (what: 'edit' | 'unread' | 'copy-text', ref: Ref, previous: string | null) => {
+  const copy = async (text: string, ok: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast({ text: ok, tone: 'ok' })
+    } catch {
+      toast({ text: 'O navegador não deixou copiar.', tone: 'danger' })
+    }
+  }
+  const menuAct = async (what: MenuAct, ref: Ref, previous: string | null) => {
     setPop(null)
     if (what === 'edit') setEditing({ id: ref.id, text: ref.text })
-    if (what === 'copy-text') {
-      try {
-        await navigator.clipboard.writeText(ref.text)
-        toast({ text: 'Mensagem copiada.', tone: 'ok' })
-      } catch {
-        toast({ text: 'O navegador não deixou copiar.', tone: 'danger' })
-      }
+    if (what === 'copy-text') await copy(ref.text, 'Mensagem copiada.')
+    if (what === 'copy-link') {
+      const out = await act(() => chatMessageLink(ref.channel, ref.id))
+      if (out) await copy(out.url, 'Link copiado.')
+    }
+    if (what === 'delete') {
+      await act(() => actions.remove({ id: ref.channel, message: ref.id }), 'Mensagem excluída.')
     }
     if (what === 'unread') {
       // Unread from this message: the read mark goes back to the message before it.
@@ -262,6 +284,7 @@ function SlackApp({ channel, thread, ready }: { channel: string | null; thread: 
       {pop
         ? createPortal(
             <PopOver
+              key={`${pop.kind}|${pop.ref.id}`}
               pop={pop}
               onPick={(name) => {
                 setPop(null)
@@ -305,7 +328,9 @@ type Tools = {
   edit: (id: string, text: string | null) => void
   save: (ref: Ref, text: string) => Promise<void>
   send: (conversation: string, text: string, thread: string | null) => Promise<boolean>
+  upload: (conversation: string, thread: string | null, file: File, comment: string) => Promise<boolean>
   mark: (conversation: string, message: string) => void
+  toast: (text: string) => void
 }
 
 function Sidebar({
@@ -499,8 +524,11 @@ function Pane(props: {
       </div>
       <Composer
         key={`${props.channel}|${props.thread ?? ''}`}
+        draftKey={`${props.channel}|${props.thread ?? ''}`}
         placeholder={props.placeholder}
         onSend={(text) => props.tools.send(props.channel, text, props.thread)}
+        onUpload={(file, comment) => props.tools.upload(props.channel, props.thread, file, comment)}
+        onRefuse={props.tools.toast}
       />
     </>
   )
@@ -722,18 +750,153 @@ function Editor({ message, initial, tools }: { message: Ref; initial: string; to
   )
 }
 
-function Composer({ placeholder, onSend }: { placeholder: string; onSend: (text: string) => Promise<boolean> }) {
+// cx-env SLK_UPLOAD_MAX: Slack takes bigger files, but the panel sends them through the control plane as base64.
+const UPLOAD_MAX = 20 * 1024 * 1024
+const ATTACH_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2L9.8 17a1.8 1.8 0 0 1-2.6-2.6l8-8"/></svg>'
+const fileSize = (n: number) =>
+  n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
+const base64Of = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'))
+    reader.readAsDataURL(file)
+  })
+// Files attached and not sent yet, per conversation and thread: they wait there while the person looks elsewhere, as
+// in the V2 (`slkAttach`).
+const drafts = new Map<string, File[]>()
+// A key per attached File object (two files may share a name; attaching one twice gives two objects).
+const fileIds = new WeakMap<File, number>()
+let nextFileId = 0
+const fileKey = (f: File) => {
+  let id = fileIds.get(f)
+  if (id === undefined) {
+    id = nextFileId++
+    fileIds.set(f, id)
+  }
+  return id
+}
+
+function Composer({
+  draftKey,
+  placeholder,
+  onSend,
+  onUpload,
+  onRefuse,
+}: {
+  draftKey: string
+  placeholder: string
+  onSend: (text: string) => Promise<boolean>
+  onUpload: (file: File, comment: string) => Promise<boolean>
+  onRefuse: (text: string) => void
+}) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [files, setFilesState] = useState<File[]>(() => drafts.get(draftKey) ?? [])
+  const [drop, setDrop] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const setFiles = (next: File[]) => {
+    if (next.length) drafts.set(draftKey, next)
+    else drafts.delete(draftKey)
+    setFilesState(next)
+  }
+  const add = (list: File[]) => {
+    const next = [...(drafts.get(draftKey) ?? [])]
+    for (const f of list) {
+      if (f.size > UPLOAD_MAX) onRefuse(`${f.name} passa de 20 MB.`)
+      else if (f.size > 0) next.push(f)
+    }
+    setFiles(next)
+    focusNext.current = true
+  }
+  const addRef = useRef(add)
+  addRef.current = add
+  // The box takes focus once the chips are drawn, so it scrolls into view where it ends up (cx-env draws, then focuses).
+  const focusNext = useRef(false)
+  useEffect(() => {
+    if (!focusNext.current) return
+    focusNext.current = false
+    form.current?.querySelector('textarea')?.focus()
+  })
+  // A file dropped anywhere on this composer's pane attaches to it (cx-env `slkDropForm`).
+  useEffect(() => {
+    const paneOf = (target: EventTarget | null) => (target as Element | null)?.closest?.('.slk-main, .slk-thread')
+    const mine = (target: EventTarget | null) => {
+      const pane = paneOf(target)
+      return pane != null && pane === form.current?.closest('.slk-main, .slk-thread')
+    }
+    const over = (e: DragEvent) => {
+      if (!mine(e.target) || !e.dataTransfer?.types.includes('Files')) return
+      e.preventDefault()
+      setDrop(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget || !mine(e.relatedTarget)) setDrop(false)
+    }
+    const dropped = (e: DragEvent) => {
+      if (!mine(e.target) || !e.dataTransfer?.files.length) return
+      e.preventDefault()
+      setDrop(false)
+      addRef.current([...e.dataTransfer.files])
+    }
+    document.addEventListener('dragover', over)
+    document.addEventListener('dragleave', leave)
+    document.addEventListener('drop', dropped)
+    return () => {
+      document.removeEventListener('dragover', over)
+      document.removeEventListener('dragleave', leave)
+      document.removeEventListener('drop', dropped)
+    }
+  }, [])
   const submit = async (e?: FormEvent) => {
     e?.preventDefault()
-    if (text.trim() === '' || sending) return
+    if ((text.trim() === '' && !files.length) || sending) return
     setSending(true)
-    if (await onSend(text)) setText('')
+    if (files.length) {
+      // One upload per file (Slack's flow takes one at a time); the typed text rides on the first as its comment.
+      // What was sent leaves the list, so a failure keeps only the rest.
+      let left = [...files]
+      let ok = true
+      for (const [i, file] of files.entries()) {
+        ok = await onUpload(file, i === 0 ? text : '')
+        if (!ok) break
+        left = left.slice(1)
+        setFiles(left)
+      }
+      if (ok) setText('')
+    } else if (await onSend(text)) setText('')
     setSending(false)
   }
   return (
-    <form className="slk-compose" onSubmit={submit}>
+    <form
+      ref={form}
+      className={`slk-compose${drop ? ' drop' : ''}`}
+      onSubmit={submit}
+      onPaste={(e) => {
+        const pasted = [...(e.clipboardData?.files ?? [])]
+        if (!pasted.length) return
+        e.preventDefault()
+        add(pasted)
+      }}
+    >
+      {files.length ? (
+        <div className="slk-attach">
+          {files.map((f, i) => (
+            <span className="slk-file" key={fileKey(f)}>
+              📎 {f.name} <span className="dim">{fileSize(f.size)}</span>
+              <button
+                type="button"
+                title="Tirar o arquivo"
+                aria-label="Tirar o arquivo"
+                onClick={() => setFiles(files.filter((_, j) => j !== i))}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <textarea
         className="dlg-input"
         name="text"
@@ -750,14 +913,34 @@ function Composer({ placeholder, onSend }: { placeholder: string; onSend: (text:
         }}
       />
       <div className="slk-compose-bar">
+        <button
+          type="button"
+          className="iconbtn"
+          title="Anexar arquivo (ou cole / arraste aqui)"
+          aria-label="Anexar arquivo"
+          onClick={(e) => e.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type=file]')?.click()}
+        >
+          {htmlOf(ATTACH_ICON)}
+        </button>
+        <input
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            add([...(e.target.files ?? [])])
+            e.target.value = ''
+          }}
+        />
         <span className="dim slk-hint">Enter envia · Shift+Enter quebra linha · sai como você</span>
         <button className="btn primary sm" type="submit" disabled={sending}>
-          {sending ? 'Enviando…' : 'Enviar'}
+          {sending && files.length ? 'Enviando…' : 'Enviar'}
         </button>
       </div>
     </form>
   )
 }
+
+type MenuAct = 'edit' | 'unread' | 'copy-link' | 'copy-text' | 'delete'
 
 function PopOver({
   pop,
@@ -766,18 +949,34 @@ function PopOver({
 }: {
   pop: Pop
   onPick: (name: string) => void
-  onMenu: (what: 'edit' | 'unread' | 'copy-text') => void
+  onMenu: (what: MenuAct) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
+  // Delete takes two clicks, like Slack's confirm: the first arms the item.
+  const [armed, setArmed] = useState(false)
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    el.style.top = `${pop.top}px`
-    el.style.left = `${pop.left}px`
+    // Under the button, right edges aligned, flipped up near the bottom (cx-env `slkOpenPop`). The rect is in screen
+    // px, the popover's size and style in CSS px: converted through V2's desktop zoom.
+    const z = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
+    const r = pop.anchor
+    const w = el.offsetWidth * z
+    const h = el.offsetHeight * z
+    const top = r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6
+    el.style.top = `${top / z}px`
+    el.style.left = `${Math.min(innerWidth - w - 8, Math.max(8, r.right - w)) / z}px`
     el.querySelector('input')?.focus()
   }, [pop])
-  const item = (what: 'edit' | 'unread' | 'copy-text', label: string) => (
-    <button type="button" className="slk-pop-item" onClick={() => onMenu(what)}>
+  const item = (what: MenuAct, label: string, cls = '') => (
+    <button
+      type="button"
+      className={`slk-pop-item${cls}`}
+      onClick={() => {
+        if (what === 'delete' && !armed) setArmed(true)
+        else onMenu(what)
+      }}
+    >
       {label}
     </button>
   )
@@ -788,7 +987,14 @@ function PopOver({
           {pop.ref.mine ? item('edit', 'Editar mensagem') : null}
           {item('unread', 'Marcar como não lida')}
           <hr />
+          {item('copy-link', 'Copiar link')}
           {item('copy-text', 'Copiar mensagem')}
+          {pop.ref.mine ? (
+            <>
+              <hr />
+              {item('delete', armed ? 'Clique de novo para excluir' : 'Excluir mensagem', ' danger')}
+            </>
+          ) : null}
         </div>
       ) : (
         <Picker onPick={onPick} />

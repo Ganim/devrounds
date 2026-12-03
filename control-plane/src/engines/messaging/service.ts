@@ -526,7 +526,7 @@ async function computeFeed(session: Session): Promise<MessagingFeed> {
   // The strangers pages already named too: the feed spends its requests on unread state, not on names.
   const strangers = [...memory.strangers.values()].flatMap((c) => (c.value === null ? [] : [c.value]))
   const { byId, names } = directory([...people, ...strangers])
-  const after =(id: string, lastRead: string | null) => lastRead === null || provider.compareIds(id, lastRead) > 0
+  const after = (id: string, lastRead: string | null) => lastRead === null || provider.compareIds(id, lastRead) > 0
 
   const directs = conversations.filter((c) => c.kind === 'dm' || c.kind === 'group')
   directs.sort((a, b) => b.priority - a.priority)

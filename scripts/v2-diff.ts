@@ -2865,6 +2865,24 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (values.hash.startsWith('slack/')) await page.waitForSelector('.slk-msg')
   if (values.hash.startsWith('slack/') && values.hash.split('/').length > 2)
     await page.waitForSelector('.slk-thread .slk-msg')
+  // Slack's open controls (P5-T62): `menu` the person's own message's menu, `delete` its delete armed by one click,
+  // `attach` a file attached to the conversation's composer.
+  if (values.hash.startsWith('slack/') && (values.act === 'menu' || values.act === 'delete')) {
+    const own = page.locator('.slk-main .slk-msg').last()
+    await own.hover()
+    await own.locator('[data-slk-act="menu"]').click()
+    await page.waitForSelector('.slk-pop .slk-menu')
+    if (values.act === 'delete') await page.locator('.slk-pop-item.danger').click()
+  }
+  if (values.hash.startsWith('slack/') && values.act === 'attach') {
+    await page.setInputFiles('.slk-main .slk-compose input[type=file]', {
+      name: 'checklist-deploy.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.alloc(1536 * 1024, 1),
+    })
+    await page.waitForSelector('.slk-main .slk-attach .slk-file')
+    await page.mouse.move(0, 0)
+  }
   if (values.hash.startsWith('google/mail')) await page.waitForSelector('.gg-mrow')
   if (/^google\/mail\/[^/]+\/./.test(values.hash)) await page.waitForSelector('.gg-msg')
   if (values.hash.startsWith('google/agenda')) await page.waitForSelector('.gg-ev')

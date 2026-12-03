@@ -74,7 +74,8 @@ function slack(scenario: string, method: string, args: Record<string, unknown>):
       }
     case 'conversations.history':
       // U0OLD left the workspace (users.list leaves them out); U0GONE is unknown to Slack.
-      if (scenario === 'strangers') return { body: { ok: true, messages: [{ ts: THEIRS, user: 'U0OLD', text: 'hi <@U0GONE>' }] } }
+      if (scenario === 'strangers')
+        return { body: { ok: true, messages: [{ ts: THEIRS, user: 'U0OLD', text: 'hi <@U0GONE>' }] } }
       return {
         body: {
           ok: true,
@@ -94,7 +95,9 @@ function slack(scenario: string, method: string, args: Record<string, unknown>):
       return { body: { ok: true, ts: '1700000000.000300' } }
     case 'users.info':
       if (args.user !== 'U0OLD') return { body: { ok: false, error: 'user_not_found' } }
-      return { body: { ok: true, user: { id: 'U0OLD', name: 'old', deleted: true, profile: { real_name: 'Old Timer' } } } }
+      return {
+        body: { ok: true, user: { id: 'U0OLD', name: 'old', deleted: true, profile: { real_name: 'Old Timer' } } },
+      }
     case 'files.getUploadURLExternal':
       return { body: { ok: true, upload_url: `${fakeUrl}/upload-target`, file_id: 'F1' } }
     case 'reactions.add':
@@ -266,7 +269,12 @@ test('a human sends, edits their own message, reacts, forwards and marks read; e
   assert.equal(sent().at(-1)?.method, 'conversations.replies')
   const deleted = await call(member, 'DELETE', `/conversations/C1/messages/${MINE}`)
   assert.equal(deleted.statusCode, 200, deleted.body)
-  assert.deepEqual(sent().at(-1), { scenario: 'writes', method: 'chat.delete', auth: sent()[0].auth, args: { channel: 'C1', ts: MINE } })
+  assert.deepEqual(sent().at(-1), {
+    scenario: 'writes',
+    method: 'chat.delete',
+    auth: sent()[0].auth,
+    args: { channel: 'C1', ts: MINE },
+  })
 
   // Reserve, send the bytes to the signed URL without the token, share into the thread with the comment.
   const uploaded = await call(member, 'POST', '/conversations/C1/files', {
