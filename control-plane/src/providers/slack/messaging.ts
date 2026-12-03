@@ -1,5 +1,6 @@
 import { Type } from '@sinclair/typebox'
 import type { HubIo } from '../../engines/hub/contract.ts'
+import { baseUrlProblem } from '../../engines/hub/http.ts'
 import {
   type ChatConversation,
   type ChatMention,
@@ -18,8 +19,8 @@ import { statusReason } from '../http-errors.ts'
 // sent as Bearer, never in a URL. Scopes the screen uses:
 //   read:  channels:read groups:read im:read mpim:read, channels:history groups:history im:history mpim:history,
 //          users:read, search:read (the mention feed)
-//   write: chat:write (send, edit, forward), reactions:write, channels:write groups:write im:write mpim:write
-//          (conversations.mark, the read state)
+//   write: chat:write (send, edit, delete, forward), files:write (attachments), reactions:write,
+//          channels:write groups:write im:write mpim:write (conversations.mark, the read state)
 // A token without one of them reads fine everywhere else; the call that needs it fails with DR506 naming the scope
 // (Slack's `needed`), never silently.
 //
@@ -28,6 +29,8 @@ import { statusReason } from '../http-errors.ts'
 // local fake; the default is Slack's.
 
 const SECRET = 'slack-token'
+// An upload's bytes may be up to the screen's 20 MB: more than the hub's default wait (cx-env waits 120 s too).
+const UPLOAD_TIMEOUT_MS = 120_000
 const DEFAULT_URL = 'https://slack.com/api'
 // Slack's page size for its list methods and how many pages one listing reads: 1000 people or conversations. A cursor
 // that never ends (a Slack bug, a huge workspace) stops here instead of spending the call's request budget.
@@ -64,15 +67,18 @@ function scopesOf(raw: unknown): string {
  * message become DR201 (the screen shows "not found", not a provider failure), a rate limit DR323 with Slack's wait,
  * the rest DR506 with Slack's error code, which names what was wrong and nothing of the request.
  */
-async function call(io: HubIo, method: string, params: Params, write = false): Promise<Json> {
+async function call(io: HubIo, method: string, params: Params, write: boolean | 'form' = false): Promise<Json> {
   const token = await io.secret(SECRET)
   const base = String(io.config.url ?? DEFAULT_URL).replace(/\/+$/, '')
   const defined = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined))
   const query = new URLSearchParams(Object.entries(defined).map(([k, v]) => [k, String(v)]))
+  const headers = { authorization: `Bearer ${token}` }
   const answer = await io.http(
-    write
-      ? { method: 'POST', url: `${base}/${method}`, headers: { authorization: `Bearer ${token}` }, body: defined }
-      : { method: 'GET', url: `${base}/${method}?${query}`, headers: { authorization: `Bearer ${token}` } },
+    write === 'form'
+      ? { method: 'POST', url: `${base}/${method}`, headers, form: Object.fromEntries(query) }
+      : write
+        ? { method: 'POST', url: `${base}/${method}`, headers, body: defined }
+        : { method: 'GET', url: `${base}/${method}?${query}`, headers },
   )
   const body = (answer.body ?? {}) as Json
   if (answer.status === 429 || body.error === 'ratelimited') {
@@ -89,7 +95,7 @@ async function call(io: HubIo, method: string, params: Params, write = false): P
   if (error === 'message_not_found' || error === 'thread_not_found') {
     fail('DR201', { kind: 'message', key: String(params.ts ?? params.timestamp ?? '') })
   }
-  if (error === 'cant_update_message' || error === 'edit_window_closed') {
+  if (error === 'cant_update_message' || error === 'edit_window_closed' || error === 'cant_delete_message') {
     fail('DR457', { message: String(params.ts ?? ''), conversation: String(params.channel ?? '') })
   }
   return io.failure(`${method} answered ${error}`)
@@ -173,6 +179,11 @@ function toPerson(u: Json): ChatPerson | null {
   if (id === null || u.deleted === true || u.is_bot === true || u.is_app_user === true || id === 'USLACKBOT') {
     return null
   }
+  return anyPerson(id, u)
+}
+
+/** A person's name and picture, whatever kind of account it is: for naming an author `people` left out. */
+function anyPerson(id: string, u: Json): ChatPerson {
   const profile = (u.profile ?? {}) as Json
   const handle = String(u.name ?? '')
   const name =
@@ -188,7 +199,7 @@ export const slackMessaging: MessagingProvider = {
     engine: MESSAGING_ENGINE,
     version: '1.0.0',
     contract: MESSAGING_CONTRACT,
-    capabilities: ['conversations', 'post', 'react', 'edit', 'mentions'],
+    capabilities: ['conversations', 'post', 'react', 'edit', 'delete', 'upload', 'mentions'],
     secrets: [{ name: SECRET }],
     tools: [],
   },
@@ -254,6 +265,18 @@ export const slackMessaging: MessagingProvider = {
   },
   async people(io) {
     return (await paged(io, 'users.list', 'members', {})).flatMap((u) => toPerson(u) ?? [])
+  },
+  async person(io, id) {
+    try {
+      const b = await call(io, 'users.info', { user: id })
+      return anyPerson(id, (b.user ?? {}) as Json)
+    } catch (err) {
+      // An id Slack does not know (a deleted guest of another workspace) stays unnamed; any other error is the call's.
+      if (/answered (user_not_found|user_not_visible)$/.test(String((err as { data?: { reason?: unknown } }).data?.reason ?? ''))) {
+        return null
+      }
+      throw err
+    }
   },
   async conversations(io) {
     const all = await paged(io, 'users.conversations', 'channels', {
@@ -333,6 +356,33 @@ export const slackMessaging: MessagingProvider = {
   },
   async edit(io, conversation, id, text) {
     await call(io, 'chat.update', { channel: conversation, ts: id, text }, true)
+  },
+  async remove(io, conversation, id) {
+    await call(io, 'chat.delete', { channel: conversation, ts: id }, true)
+  },
+  async upload(io, conversation, file, { threadId, comment }) {
+    // Slack's external upload (cx-env SlackClient.upload): reserve a URL, send the bytes there, then share the file
+    // into the conversation. The two API methods take a form, not JSON.
+    const reserved = await call(io, 'files.getUploadURLExternal', { filename: file.name, length: file.data.length }, 'form')
+    const url = reserved.upload_url
+    const fileId = str(reserved.file_id)
+    // The token never goes to the upload URL: Slack signs it, and it is another host.
+    if (typeof url !== 'string' || baseUrlProblem(url) !== null || fileId === null) {
+      return io.failure('files.getUploadURLExternal gave no usable upload URL')
+    }
+    const sent = await io.http({ method: 'POST', url, bytes: file.data, timeoutMs: UPLOAD_TIMEOUT_MS })
+    if (sent.status >= 400) return io.failure(`the file upload answered ${statusReason(sent.status, sent.body)}`)
+    await call(
+      io,
+      'files.completeUploadExternal',
+      {
+        files: JSON.stringify([{ id: fileId, title: file.name }]),
+        channel_id: conversation,
+        thread_ts: threadId ?? undefined,
+        initial_comment: comment ?? undefined,
+      },
+      'form',
+    )
   },
   async react(io, conversation, id, name, add) {
     try {

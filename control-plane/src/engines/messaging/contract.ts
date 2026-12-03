@@ -94,6 +94,11 @@ export type MessagingProvider = {
 
   identity(io: HubIo): Promise<ChatIdentity>
   people(io: HubIo): Promise<ChatPerson[]>
+  /**
+   * One person by id, whoever they are: one `people` leaves out (deactivated, a bot, Slackbot, someone of another
+   * workspace in a shared channel). Null when the service does not know the id. Only to name an author or a mention.
+   */
+  person?(io: HubIo, id: string): Promise<ChatPerson | null>
   conversations(io: HubIo): Promise<ChatConversation[]>
   readState(io: HubIo, conversation: string): Promise<ChatReadState>
   /** Newest first: the latest `limit` messages, or the ones before `before` (exclusive), or after `after` (exclusive). */
@@ -112,6 +117,15 @@ export type MessagingProvider = {
 
   post(io: HubIo, conversation: string, text: string, threadId: string | null): Promise<{ id: string }>
   edit(io: HubIo, conversation: string, id: string, text: string): Promise<void>
+  /** Deletes message `id`; DR457 when the service refuses (someone else's). */
+  remove(io: HubIo, conversation: string, id: string): Promise<void>
+  /** Shares a file in the conversation (in thread `threadId` when given), `comment` as its message text. */
+  upload(
+    io: HubIo,
+    conversation: string,
+    file: { name: string; data: Uint8Array },
+    options: { threadId: string | null; comment: string | null },
+  ): Promise<void>
   react(io: HubIo, conversation: string, id: string, name: string, add: boolean): Promise<void>
   /** Moves the user's read state of the conversation to `id`. */
   mark(io: HubIo, conversation: string, id: string): Promise<void>

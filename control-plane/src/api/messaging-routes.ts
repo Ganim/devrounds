@@ -3,17 +3,21 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import {
+  deleteMessage,
   editMessage,
   forwardMessage,
   listConversations,
   MAX_TEXT_CHARS,
+  MAX_UPLOAD_BYTES,
   markRead,
+  messageLink,
   messagingStatus,
   reactToMessage,
   readConversation,
   readFeed,
   readThread,
   sendMessage,
+  uploadFile,
 } from '../engines/messaging/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { mutateIdempotent } from './idempotency.ts'
@@ -24,6 +28,9 @@ const Headers = Type.Object({ 'idempotency-key': Type.Optional(Type.String({ min
 const Text = Type.String({ minLength: 1, maxLength: MAX_TEXT_CHARS })
 const Conversation = Type.Object({ id: Id })
 const Message = Type.Object({ id: Id, message: Id })
+const BASE64 = '^[A-Za-z0-9+/]*={0,2}$'
+// The base64 of the largest file, plus the rest of the body.
+const UPLOAD_BODY_LIMIT = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + MAX_TEXT_CHARS * 4 + 4096
 
 // Messaging from the web (engines/messaging): the Messages screen and, later, the notification dock. Reads are any
 // member's; writes are a human's (DR453), and each is the service's to check, ids and text included.
@@ -94,6 +101,53 @@ export const messagingRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; 
           conversation: request.params.id,
           message: request.params.message,
           text: request.body.text,
+        }),
+      ),
+  )
+
+  app.delete(
+    '/conversations/:id/messages/:message',
+    { schema: { params: Message, headers: Headers } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        deleteMessage(db, vault, ctx, { conversation: request.params.id, message: request.params.message }),
+      ),
+  )
+
+  app.get('/conversations/:id/messages/:message/permalink', { schema: { params: Message } }, (request) =>
+    messageLink(db, vault, memberCtx(db, request), {
+      conversation: request.params.id,
+      message: request.params.message,
+    }),
+  )
+
+  // A file as base64 in JSON, as the web's other writes: one file per request, so the body stays near 27 MB.
+  app.post(
+    '/conversations/:id/files',
+    {
+      bodyLimit: UPLOAD_BODY_LIMIT,
+      schema: {
+        params: Conversation,
+        headers: Headers,
+        body: Type.Object(
+          {
+            name: Type.String({ minLength: 1, maxLength: 255 }),
+            data: Type.String({ minLength: 1, maxLength: Math.ceil(MAX_UPLOAD_BYTES / 3) * 4, pattern: BASE64 }),
+            thread: Type.Optional(Id),
+            comment: Type.Optional(Type.String({ maxLength: MAX_TEXT_CHARS })),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        uploadFile(db, vault, ctx, {
+          conversation: request.params.id,
+          name: request.body.name,
+          data: Buffer.from(request.body.data, 'base64'),
+          threadId: request.body.thread,
+          comment: request.body.comment,
         }),
       ),
   )

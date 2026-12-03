@@ -444,7 +444,7 @@ export const WORDS: Record<ErrorCode, Words> = {
   },
   DR457: {
     text: 'Message {message} in {conversation} was not written by the account the messaging credential belongs to.',
-    hint: 'Only your own messages can be edited; reply or react to this one instead.',
+    hint: 'Only your own messages can be edited or deleted; reply or react to this one instead.',
     httpStatus: 403,
     keys: ['message', 'conversation'],
   },

@@ -73,6 +73,8 @@ function slack(scenario: string, method: string, args: Record<string, unknown>):
         body: { ok: true, channel: { id: args.channel, name: 'general', last_read: MINE, unread_count_display: 1 } },
       }
     case 'conversations.history':
+      // U0OLD left the workspace (users.list leaves them out); U0GONE is unknown to Slack.
+      if (scenario === 'strangers') return { body: { ok: true, messages: [{ ts: THEIRS, user: 'U0OLD', text: 'hi <@U0GONE>' }] } }
       return {
         body: {
           ok: true,
@@ -90,6 +92,11 @@ function slack(scenario: string, method: string, args: Record<string, unknown>):
       return { body: { ok: true, permalink: 'https://acme.slack.com/archives/C1/p1700000000000200' } }
     case 'chat.postMessage':
       return { body: { ok: true, ts: '1700000000.000300' } }
+    case 'users.info':
+      if (args.user !== 'U0OLD') return { body: { ok: false, error: 'user_not_found' } }
+      return { body: { ok: true, user: { id: 'U0OLD', name: 'old', deleted: true, profile: { real_name: 'Old Timer' } } } }
+    case 'files.getUploadURLExternal':
+      return { body: { ok: true, upload_url: `${fakeUrl}/upload-target`, file_id: 'F1' } }
     case 'reactions.add':
       return { body: { ok: false, error: 'already_reacted' } }
     default:
@@ -102,16 +109,26 @@ before(async () => {
   app = buildServer({ db: t.db, logger: false, vault })
   await app.ready()
   fake = createServer((req, res) => {
-    let raw = ''
-    req.on('data', (chunk) => {
-      raw += chunk
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => {
+      chunks.push(chunk)
     })
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://fake')
       const method = url.pathname.split('/').at(-1) ?? ''
-      const args = raw === '' ? Object.fromEntries(url.searchParams) : (JSON.parse(raw) as Record<string, unknown>)
+      const raw = Buffer.concat(chunks)
+      const type = req.headers['content-type'] ?? ''
+      const args: Record<string, unknown> =
+        raw.length === 0
+          ? Object.fromEntries(url.searchParams)
+          : type.includes('octet-stream')
+            ? { bytes: raw.toString('utf8') }
+            : type.includes('urlencoded')
+              ? Object.fromEntries(new URLSearchParams(raw.toString('utf8')))
+              : (JSON.parse(raw.toString('utf8')) as Record<string, unknown>)
       const auth = req.headers.authorization ?? ''
-      const scenario = auth.split('-').at(-1) ?? ''
+      // The upload URL is Slack's signed one: no token reaches it, so it is told apart by the last caller's scenario.
+      const scenario = auth === '' ? (seen.at(-1)?.scenario ?? '') : (auth.split('-').at(-1) ?? '')
       seen.push({ scenario, method, auth, args })
       const { status = 200, body } = slack(scenario, method, args)
       res.writeHead(status, { 'content-type': 'application/json', ...(status === 429 ? { 'retry-after': '7' } : {}) })
@@ -137,7 +154,12 @@ async function setup(scenario: string, opts: { grant?: boolean } = {}) {
   await setProvider(human, 'messaging', 'slack', { config: { url: fakeUrl } })
   const member = await bearer('human')
   const agent = await bearer('agent')
-  const call = async (authorization: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) => {
+  const call = async (
+    authorization: string,
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    payload?: object,
+  ) => {
     const res = await app.inject({
       method,
       url: `/api/messaging${url}`,
@@ -191,6 +213,8 @@ test('any member reads, only a human writes, and the token goes to the fake as B
     ['POST', `/conversations/C1/messages/${THEIRS}/reactions`, { name: 'eyes', add: true }],
     ['POST', `/conversations/C1/messages/${THEIRS}/forward`, { target: 'D1' }],
     ['POST', '/conversations/C1/read', { message: THEIRS }],
+    ['DELETE', `/conversations/C1/messages/${MINE}`, undefined],
+    ['POST', '/conversations/C1/files', { name: 'a.txt', data: 'aGk=' }],
   ] as const) {
     const refused = await call(agent, method, url, body)
     assert.equal(refused.json().code, 'DR453', `${url}: ${refused.body}`)
@@ -236,6 +260,45 @@ test('a human sends, edits their own message, reacts, forwards and marks read; e
   assert.equal(broadcast.json().code, 'DR101', broadcast.body)
   assert.equal(sent().at(-1)?.method, 'conversations.mark')
 
+  // Someone else's message is never deleted, even by a token that could.
+  const notMine = await call(member, 'DELETE', `/conversations/C1/messages/${THEIRS}`)
+  assert.equal(notMine.json().code, 'DR457', notMine.body)
+  assert.equal(sent().at(-1)?.method, 'conversations.replies')
+  const deleted = await call(member, 'DELETE', `/conversations/C1/messages/${MINE}`)
+  assert.equal(deleted.statusCode, 200, deleted.body)
+  assert.deepEqual(sent().at(-1), { scenario: 'writes', method: 'chat.delete', auth: sent()[0].auth, args: { channel: 'C1', ts: MINE } })
+
+  // Reserve, send the bytes to the signed URL without the token, share into the thread with the comment.
+  const uploaded = await call(member, 'POST', '/conversations/C1/files', {
+    name: 'notes.txt',
+    data: Buffer.from('hello file').toString('base64'),
+    thread: THEIRS,
+    comment: 'see attached',
+  })
+  assert.equal(uploaded.statusCode, 200, uploaded.body)
+  assert.deepEqual(
+    sent()
+      .slice(-3)
+      .map((s) => [s.method, s.auth === '' ? 'no token' : 'token', s.args]),
+    [
+      ['files.getUploadURLExternal', 'token', { filename: 'notes.txt', length: '10' }],
+      ['upload-target', 'no token', { bytes: 'hello file' }],
+      [
+        'files.completeUploadExternal',
+        'token',
+        {
+          files: JSON.stringify([{ id: 'F1', title: 'notes.txt' }]),
+          channel_id: 'C1',
+          thread_ts: THEIRS,
+          initial_comment: 'see attached',
+        },
+      ],
+    ],
+  )
+
+  const link = await call(member, 'GET', `/conversations/C1/messages/${THEIRS}/permalink`)
+  assert.deepEqual(link.json(), { url: 'https://acme.slack.com/archives/C1/p1700000000000200' })
+
   const calls = await listHubCalls(human, { limit: 20 })
   assert.deepEqual(calls.map((c) => [c.tool, c.risk, c.outcome, c.run]).reverse(), [
     ['slack_send', 'publish-external', 'ok', null],
@@ -244,6 +307,9 @@ test('a human sends, edits their own message, reacts, forwards and marks read; e
     ['slack_react', 'publish-external', 'ok', null],
     ['slack_forward', 'publish-external', 'ok', null],
     ['slack_mark', 'write-internal', 'ok', null],
+    ['slack_delete', 'publish-external', 'error', null],
+    ['slack_delete', 'publish-external', 'ok', null],
+    ['slack_upload', 'publish-external', 'ok', null],
   ])
   assert.ok(!JSON.stringify(calls).includes('on it'), 'the audit keeps digests, never the text')
 })
@@ -274,4 +340,17 @@ test('a workspace listing that never stops paging stops at MAX_PAGES', async () 
   const list = await call(member, 'GET', '/conversations')
   assert.equal(list.statusCode, 200, list.body)
   assert.equal(sent().filter((s) => s.method === 'users.list').length, MAX_PAGES)
+})
+
+test('an author or mention the directory leaves out is named by a lookup, remembered, misses included', async () => {
+  const { member, call, sent } = await setup('strangers')
+  const page = (await call(member, 'GET', '/conversations/C1')).json()
+  assert.deepEqual(
+    page.messages.map((m: { author: string; text: string }) => [m.author, m.text]),
+    [['Old Timer', 'hi @U0GONE']],
+  )
+  const lookups = () => sent().filter((s) => s.method === 'users.info').length
+  assert.equal(lookups(), 2)
+  await call(member, 'GET', '/conversations/C1')
+  assert.equal(lookups(), 2)
 })

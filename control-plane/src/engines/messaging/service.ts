@@ -53,8 +53,11 @@ export const THREAD_LIMIT = 200
 export const MAX_TEXT_CHARS = 40_000
 // Requests one engine call may send (engines/hub/http.ts): a cold read lists people and conversations (up to
 // MAX_PAGES each) before its own call; the feed checks up to FEED_MAX_CHECKS DMs (two requests each), searches
-// mentions and reads FEED_MENTION_CONVERSATIONS read states.
-const READ_MAX_REQUESTS = 20
+// mentions and reads FEED_MENTION_CONVERSATIONS read states. A page then names up to NAME_LOOKUPS strangers.
+const READ_MAX_REQUESTS = 30
+// People a page may look up one by one (authors and mentions the directory leaves out: deactivated, bots, another
+// workspace's in a shared channel), remembered for PEOPLE_TTL_MS, misses included. More wait for the next page.
+const NAME_LOOKUPS = 8
 const FEED_MAX_REQUESTS = 60
 // Per feed: the DMs ranked busiest, a rotating slice of the rest (so each is checked within a few feeds), and those
 // unread last time (so reading elsewhere clears them at once), up to FEED_MAX_CHECKS (cx-env inbox()).
@@ -178,6 +181,8 @@ type Memory = {
   conversations?: Cached<ChatConversation[]>
   feed?: Cached<MessagingFeed>
   feeding?: Promise<MessagingFeed>
+  // People looked up by id because the directory leaves them out; null when the service did not know the id.
+  strangers: Map<string, Cached<ChatPerson | null>>
   // Unread messages per conversation, as the last feed found them.
   unread: Map<string, number>
   // Where the next feed's rotating slice of quieter DMs starts.
@@ -190,7 +195,7 @@ function memoryOf(tenantId: string, provider: string): Memory {
   const key = `${tenantId}/${provider}`
   let memory = memories.get(key)
   if (!memory) {
-    memory = { unread: new Map(), rotation: 0 }
+    memory = { strangers: new Map(), unread: new Map(), rotation: 0 }
     memories.set(key, memory)
   }
   return memory
@@ -338,6 +343,42 @@ async function headOf(session: Session, id: string, fallbackName: string | null)
   return { id, kind: 'channel', label: fallbackName === null ? id : `#${fallbackName}`, url }
 }
 
+/**
+ * `people` plus whoever `messages` were written by or mention that the directory leaves out, looked up one by one
+ * (NAME_LOOKUPS per page) so the screen shows a name instead of an id. A failed lookup leaves that one an id: names
+ * never fail a read.
+ */
+async function withStrangers(session: Session, people: ChatPerson[], messages: ChatMessage[]): Promise<ChatPerson[]> {
+  const { provider, io, memory } = session
+  const known = new Set(people.map((p) => p.id))
+  const wanted = new Set<string>()
+  for (const m of messages) {
+    if (m.user !== null) wanted.add(m.user)
+    for (const id of provider.render(m.text, new Map()).mentions) wanted.add(id)
+  }
+  const found: ChatPerson[] = []
+  const ask: string[] = []
+  for (const id of wanted) {
+    if (known.has(id)) continue
+    const cached = memory.strangers.get(id)
+    if (fresh(cached, PEOPLE_TTL_MS)) {
+      if (cached.value !== null) found.push(cached.value)
+    } else if (provider.person && provider.personId.test(id) && ask.length < NAME_LOOKUPS) ask.push(id)
+  }
+  const looked = await Promise.all(
+    ask.map(async (id) => {
+      try {
+        const person = (await provider.person?.(io, id)) ?? null
+        memory.strangers.set(id, { at: Date.now(), value: person })
+        return person
+      } catch {
+        return null
+      }
+    }),
+  )
+  return [...people, ...found, ...looked.filter((p): p is ChatPerson => p !== null)]
+}
+
 function present(
   provider: MessagingProvider,
   messages: ChatMessage[],
@@ -428,9 +469,10 @@ export async function readConversation(
     ])
     const messages = [...page].reverse()
     const newest = messages.at(-1)?.id
+    const head = await headOf(session, conversation, state.name)
     return {
-      conversation: await headOf(session, conversation, state.name),
-      messages: present(provider, messages, me, people, false),
+      conversation: head,
+      messages: present(provider, messages, me, await withStrangers(session, people, messages), false),
       more: page.length >= PAGE_SIZE,
       unread:
         before === undefined &&
@@ -458,10 +500,11 @@ export async function readThread(
       session.people(),
       provider.thread(io, conversation, threadId, THREAD_LIMIT),
     ])
+    const head = await headOf(session, conversation, null)
     return {
-      conversation: await headOf(session, conversation, null),
+      conversation: head,
       threadId,
-      messages: present(provider, messages, me, people, true),
+      messages: present(provider, messages, me, await withStrangers(session, people, messages), true),
     }
   })
 }
@@ -480,8 +523,10 @@ async function skipGone<T>(call: Promise<T>): Promise<T | null> {
 async function computeFeed(session: Session): Promise<MessagingFeed> {
   const { provider, io, memory } = session
   const [me, people, conversations] = await Promise.all([session.identity(), session.people(), session.conversations()])
-  const { byId, names } = directory(people)
-  const after = (id: string, lastRead: string | null) => lastRead === null || provider.compareIds(id, lastRead) > 0
+  // The strangers pages already named too: the feed spends its requests on unread state, not on names.
+  const strangers = [...memory.strangers.values()].flatMap((c) => (c.value === null ? [] : [c.value]))
+  const { byId, names } = directory([...people, ...strangers])
+  const after =(id: string, lastRead: string | null) => lastRead === null || provider.compareIds(id, lastRead) > 0
 
   const directs = conversations.filter((c) => c.kind === 'dm' || c.kind === 'group')
   directs.sort((a, b) => b.priority - a.priority)
@@ -745,6 +790,80 @@ export async function editMessage(
     }
     await provider.edit(io, input.conversation, input.message, input.text)
     return { conversation: input.conversation, id: input.message }
+  })
+}
+
+/** Deletes one of the user's own messages (DR457 for anyone else's, checked before the service is asked). */
+export async function deleteMessage(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  input: { conversation: string; message: string },
+): Promise<{ ok: true }> {
+  requireHuman(ctx, 'delete a message')
+  const checked = await providerFor(ctx)
+  checkId(checked.conversationId, '/id', input.conversation)
+  checkId(checked.messageId, '/message', input.message)
+  return audited(db, vault, ctx, 'delete', 'publish-external', input, async (session) => {
+    const { provider, io } = session
+    // As editMessage: an admin's token could delete anyone's message, the screen never does (cx-env ownMessage).
+    const [me, message] = await Promise.all([
+      session.identity(),
+      provider.message(io, input.conversation, input.message),
+    ])
+    if (message === null) fail('DR201', { kind: 'message', key: input.message })
+    if (message.user !== me.userId) fail('DR457', { message: input.message, conversation: input.conversation })
+    await provider.remove(io, input.conversation, input.message)
+    return { ok: true as const }
+  })
+}
+
+/** A message's link in the service's own app, for the screen's "copy link". A read: no audit row. */
+export async function messageLink(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  input: { conversation: string; message: string },
+): Promise<{ url: string }> {
+  const checked = await providerFor(ctx)
+  checkId(checked.conversationId, '/id', input.conversation)
+  checkId(checked.messageId, '/message', input.message)
+  return withSession(db, vault, ctx, 'permalink', READ_MAX_REQUESTS, async ({ provider, io }) => ({
+    url: await provider.permalink(io, input.conversation, input.message),
+  }))
+}
+
+// The screen refuses a bigger file before reading it (cx-env SLK_UPLOAD_MAX); this is the same limit, server side.
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+/**
+ * Shares one file in a conversation, or in thread `threadId`, with `comment` as its message text. The screen sends a
+ * message's files one by one, the text with the first.
+ */
+export async function uploadFile(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  input: { conversation: string; name: string; data: Uint8Array; threadId?: string; comment?: string },
+): Promise<{ ok: true }> {
+  requireHuman(ctx, 'upload a file')
+  const checked = await providerFor(ctx)
+  checkId(checked.conversationId, '/id', input.conversation)
+  if (input.threadId !== undefined) checkId(checked.messageId, '/thread', input.threadId)
+  if (input.data.length === 0) fail('DR101', { path: '/data', reason: 'is empty' })
+  if (input.data.length > MAX_UPLOAD_BYTES) fail('DR101', { path: '/data', reason: 'is over 20 MB' })
+  const comment = input.comment?.trim() ?? ''
+  if (comment !== '') checkText(checked, comment)
+  // The audit digests what was shared and where, never the bytes.
+  const args = { conversation: input.conversation, threadId: input.threadId, name: input.name, size: input.data.length }
+  return audited(db, vault, ctx, 'upload', 'publish-external', args, async ({ provider, io }) => {
+    await provider.upload(
+      io,
+      input.conversation,
+      { name: input.name, data: input.data },
+      { threadId: input.threadId ?? null, comment: comment === '' ? null : comment },
+    )
+    return { ok: true as const }
   })
 }
 

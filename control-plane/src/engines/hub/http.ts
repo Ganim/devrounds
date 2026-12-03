@@ -70,7 +70,9 @@ export function httpFor(
     const started = performance.now()
     const headers: Record<string, string> = { accept: 'application/json', ...request.headers }
     if (request.form !== undefined) headers['content-type'] = 'application/x-www-form-urlencoded'
+    else if (request.bytes !== undefined) headers['content-type'] = 'application/octet-stream'
     else if (request.body !== undefined) headers['content-type'] = 'application/json'
+    const timeoutMs = Math.max(REQUEST_TIMEOUT_MS, request.timeoutMs ?? 0)
     let text: string
     let status: number
     let retryAfterS: number | undefined
@@ -81,11 +83,13 @@ export function httpFor(
         body:
           request.form !== undefined
             ? new URLSearchParams(request.form).toString()
-            : request.body === undefined
-              ? undefined
-              : JSON.stringify(request.body),
+            : request.bytes !== undefined
+              ? new Uint8Array(request.bytes)
+              : request.body === undefined
+                ? undefined
+                : JSON.stringify(request.body),
         redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
       status = response.status
       entry.status = status
@@ -97,7 +101,7 @@ export function httpFor(
       const name = (err as Error).name
       const reason =
         name === 'TimeoutError'
-          ? `no answer within ${REQUEST_TIMEOUT_MS / 1000} s`
+          ? `no answer within ${timeoutMs / 1000} s`
           : (err as Error).message.startsWith('answer over')
             ? (err as Error).message
             : 'the request failed before an answer (network, TLS or a redirect)'

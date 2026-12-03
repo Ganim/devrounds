@@ -46,6 +46,10 @@ export type HttpRequest = {
   body?: unknown
   // Sent as an HTML form instead (application/x-www-form-urlencoded): what OAuth token endpoints take (RFC 6749 §4.1.3).
   form?: Record<string, string>
+  // Sent as raw bytes instead (application/octet-stream): a file upload to a URL the provider handed out.
+  bytes?: Uint8Array
+  // A longer wait than REQUEST_TIMEOUT_MS, for a request whose body is large (an upload); never shorter.
+  timeoutMs?: number
 }
 
 // retryAfterS: the answer's Retry-After in seconds, when it gave one (a rate limit says how long to wait).
