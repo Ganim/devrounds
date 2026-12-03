@@ -4,7 +4,7 @@
 // - cx-env: its own page builder (src/ui/page-source.ts) over src/ui/page-v2.html, with the fixture as the `/events` snapshot;
 // - DevRounds: web/dist with the API answered from the same fixture (no control plane, no database: the shell reads
 //   only the session, the projects, the machines and the dock, and a fixture at this layer keeps both sides in one file);
-// - `#screen` (the screen body) is hidden on both sides: the shell (header, title row, tab bar, dock) is what is compared;
+// - the whole page is compared, screen body and both corners (projects, notification dock) included: no mask;
 // - headless Chrome through playwright-core (`channel: 'chrome'`), as cx-env's own preview script.
 // Exits 1 when a variant differs by more than LIMIT_PCT.
 
@@ -42,8 +42,114 @@ mkdirSync(OUT, { recursive: true })
 const GIB = 1024 ** 3
 const FIXTURE = { project: 'DevRounds', key: 'devrounds', cpuPct: 23, cpuCount: 8, total: 16 * GIB, used: 7.2 * GIB }
 
+// Three terminals, as the Terminais screen shows them: one running in no section ("Avulsos"), one idle with an answer
+// in the "Revisão" section, one waiting on the person in the "Manhã" routine. Online and timeless (no "visto há"), so
+// nothing in them moves between the two shots.
+const NOW = Date.now()
+const CWD = 'C:/Users/fixture/devrounds'
+const ANSWER =
+  'Revisei o **diff** da migração: os índices estão certos e os testes passam.\n\n- `sessions` ok\n- `prefs` ok'
+const QUESTION = 'Posso seguir com a migração no banco de produção?'
+const TERMINALS = [
+  { id: 'ses-run-0001', name: 'Migração do banco', state: 'working', answer: null, ctx: null, cost: null },
+  { id: 'ses-idle-002', name: 'Revisão da PR', state: 'waiting_input', answer: ANSWER, ctx: 42, cost: 1.23 },
+  { id: 'ses-wait-003', name: 'Deploy do painel', state: 'question', answer: QUESTION, ctx: 18, cost: 0.4 },
+] as const
+const SECTIONS = [
+  { id: 'sect-review', name: 'Revisão', members: ['ses-idle-002'], routine: false },
+  { id: 'sect-morning', name: 'Manhã', members: ['ses-wait-003'], routine: true },
+]
+const cxTerminal = (t: (typeof TERMINALS)[number], i: number) => ({
+  sessionId: t.id,
+  terminalId: t.id,
+  kind: 'interactive',
+  isOnline: true,
+  isWorking: t.state === 'working',
+  firstSeenAt: NOW - (i + 1) * 60_000,
+  lastSeenAt: NOW,
+  activity: null,
+  cwd: CWD,
+  tag: null,
+  stage: null,
+  step: null,
+  progress: null,
+  contextPercent: t.ctx,
+  costUsd: t.cost,
+  subagents: [],
+  lastPrompt: null,
+  lastAnswer: t.answer,
+  liveTurn: null,
+  launchId: null,
+  // The waiting one answered an empty instruction: "Aguardando" with no "você:" line, as a hook question reads here.
+  instructions:
+    t.state === 'question'
+      ? [
+          {
+            id: 'i1',
+            text: '',
+            images: [],
+            createdAt: NOW,
+            state: 'answered',
+            deliveredAt: NOW,
+            answer: QUESTION,
+            answeredAt: NOW,
+          },
+        ]
+      : [],
+})
+const drSession = (t: (typeof TERMINALS)[number], i: number) => ({
+  id: t.id,
+  mode: 'interactive',
+  state: t.state,
+  stateAt: new Date(NOW - i * 1000).toISOString(),
+  lastReport:
+    t.answer === null ? null : { event: t.state === 'question' ? 'question' : 'notification', message: t.answer },
+  jobType: 'claude',
+  cwd: CWD,
+  task: null,
+  taskTitle: null,
+  taskState: null,
+  progress: null,
+  costUsd: t.cost,
+  tokens: null,
+  run: { id: `run-${i}`, state: 'running', machine: 'fixture' },
+  parent: null,
+  pending: 0,
+  model: null,
+  context: t.ctx === null ? null : { tokens: t.ctx * 2000, window: 200_000, percent: t.ctx },
+  subagents: { running: 0, background: 0, total: 0 },
+  createdAt: new Date(NOW - (i + 1) * 60_000).toISOString(),
+  endedAt: null,
+})
+const NAMES = Object.fromEntries(TERMINALS.map((t) => [t.id, t.name]))
+
+// The dock: meetings, mail and chat with their counts, the same three bubbles on both sides (cx-env's Gmail and Slack
+// are DevRounds' mail and messages, drawn with the same marks).
+const inboxSource = (id: string, label: string, count: number) => ({ id, label, count, items: [], error: null })
+const CX_INBOX = [
+  inboxSource('calendar', 'Reuniões', 2),
+  inboxSource('gmail', 'Gmail', 81),
+  inboxSource('slack', 'Slack', 3),
+]
+const DR_INBOX = [
+  inboxSource('calendar', 'Reuniões', 2),
+  inboxSource('mail', 'Gmail', 81),
+  inboxSource('messages', 'Slack', 3),
+]
+
 const cxSnapshot = {
-  terminals: [],
+  terminals: TERMINALS.map(cxTerminal),
+  prefs: {
+    taskNames: NAMES,
+    taskOrder: TERMINALS.map((t) => t.id),
+    sections: SECTIONS.map((s) => ({
+      id: s.id,
+      name: s.name,
+      members: s.members,
+      routine: s.routine ? s.members.map((id) => ({ id })) : [],
+      autoOpen: false,
+    })),
+  },
   slots: [],
   tasks: [],
   project: { name: FIXTURE.project },
@@ -57,7 +163,7 @@ const cxSnapshot = {
 
 const devroundsApi: Record<string, unknown> = {
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
-  '/api/projects': { projects: [{ key: FIXTURE.key, name: FIXTURE.project, online: 0, waiting: 0, running: 0 }] },
+  '/api/projects': { projects: [{ key: FIXTURE.key, name: FIXTURE.project, online: 3, waiting: 2, running: 0 }] },
   '/api/system': {
     queued: 0,
     machines: [
@@ -82,8 +188,18 @@ const devroundsApi: Record<string, unknown> = {
       },
     ],
   },
-  [`/api/projects/${FIXTURE.key}/sessions`]: { sessions: [] },
-  [`/api/projects/${FIXTURE.key}/notifications`]: { sources: [] },
+  [`/api/projects/${FIXTURE.key}/sessions`]: { sessions: TERMINALS.map(drSession) },
+  [`/api/projects/${FIXTURE.key}/notifications`]: { sources: DR_INBOX },
+  [`/api/projects/${FIXTURE.key}/prefs/sessions.names`]: { name: 'sessions.names', value: NAMES, updatedAt: null },
+  [`/api/projects/${FIXTURE.key}/prefs/sessions.layout`]: {
+    name: 'sessions.layout',
+    value: {
+      order: TERMINALS.map((t) => t.id),
+      sections: SECTIONS.map((s) => ({ id: s.id, name: s.name, sessions: s.members, routine: s.routine })),
+      dismissed: [],
+    },
+    updatedAt: null,
+  },
 }
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
@@ -107,7 +223,7 @@ async function cxEnvServer(): Promise<Server> {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(page)
     } else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(cxSnapshot)}\n\n`)
-    else if (path === '/api/inbox') json(res, 200, { sources: [] })
+    else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
     else json(res, 404, {})
   })
 }
@@ -147,7 +263,9 @@ const listen = (server: Server) =>
 async function shoot(page: Page, url: string): Promise<PNG> {
   await page.goto(url)
   await page.waitForSelector('header.v2-top .meters')
-  await page.addStyleTag({ content: '#screen { visibility: hidden !important; }' })
+  // The dock and the cards arrive by their own requests after the shell.
+  await page.waitForSelector('#v2-inbox .ibub', { state: 'attached' })
+  if (values.hash === 'terminals') await page.waitForSelector('.v2card')
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   return PNG.sync.read(await page.screenshot({ animations: 'disabled', caret: 'hide' }))
@@ -213,7 +331,7 @@ try {
 const report = [
   `# V2 pixel diff (${new Date().toISOString()})`,
   '',
-  `cx-env ${CX_UI} vs DevRounds web/dist, limit ${LIMIT_PCT}% (pixelmatch threshold 0.1), #screen hidden on both.`,
+  `cx-env ${CX_UI} vs DevRounds web/dist, limit ${LIMIT_PCT}% (pixelmatch threshold 0.1), whole page, no mask.`,
   'Each PNG: cx-env V2 | DevRounds | diff.',
   '',
   '| variant | viewport | pixels | diff | result |',

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { DockItemJson, DockSourceJson } from '../../data/contract.ts'
-import { useNotificationActions, useNotifications } from '../../data/resources.ts'
-import { useToast } from '../../ui/index.ts'
-import { ago, plural } from '../../ui/v2/format.ts'
-import { V2_ICONS } from '../../ui/v2/icons.ts'
-import { svgOf } from '../../ui/v2/svg.tsx'
-import { callHref, countLabel, itemHref } from './notifications.ts'
+import type { DockItemJson, DockSourceJson } from '../data/contract.ts'
+import { useNotificationActions, useNotifications } from '../data/resources.ts'
+import { callHref, countLabel, itemHref } from '../features/notifications/notifications.ts'
+import { useToast } from '../ui/index.ts'
+import { ago, plural } from '../ui/v2/format.ts'
+import { V2_ICONS } from '../ui/v2/icons.ts'
+import { CALENDAR_LOGO, MAIL_LOGO, SLACK_MARK } from '../ui/v2/logos.ts'
+import { svgOf } from '../ui/v2/svg.tsx'
 
 // The notification dock at the bottom right (P5-T51), a copy of cx-env page-v2.html @7d69dd2 `v2InboxHtml`: one
 // overlapping logo bubble per source with its red count, and the open source's list above them. Only the data differs:
@@ -13,14 +14,8 @@ import { callHref, countLabel, itemHref } from './notifications.ts'
 // Messages, a mail thread in Mail) where the panel opened its Slack modal, so Mail, Calendar and Messages stay one
 // click away without the old round bubbles.
 
-// The marks the panel draws (`INBOX_CALENDAR_LOGO`, `INT_LOGO.gmail`, `SLACK_MARK`), verbatim. Chat wears Slack's
+// The marks the panel draws (ui/v2/logos.ts). Chat wears Slack's
 // mark as on the panel; DevRounds' own sources take the panel glyph closest to them, else its `integrations` fallback.
-const CALENDAR_LOGO =
-  '<svg viewBox="-6 -14 99.5 100"><path fill="#00832d" d="M49.5 36l8.53 9.75 11.47 7.33 2-17.02-2-16.64-11.69 6.44z"/><path fill="#0066da" d="M0 51.5V66c0 3.315 2.685 6 6 6h14.5l3-10.96-3-9.54-9.95-3z"/><path fill="#e94235" d="M20.5 0L0 20.5l10.55 3 9.95-3 2.95-9.41z"/><path fill="#2684fc" d="M20.5 20.5H0v31h20.5z"/><path fill="#00ac47" d="M82.6 8.68L69.5 19.42v33.66l13.16 10.79c1.97 1.54 4.85.135 4.85-2.37V11c0-2.535-2.945-3.925-4.91-2.32zM49.5 36v15.5h-29V72h43c3.315 0 6-2.685 6-6V53.08z"/><path fill="#ffba00" d="M63.5 0h-43v20.5h29V36l20-16.57V6c0-3.315-2.685-6-6-6z"/></svg>'
-const MAIL_LOGO =
-  '<svg viewBox="0 0 32 32"><path fill="#4285F4" d="M4 10v14.5A1.5 1.5 0 0 0 5.5 26H9V13.8z"/><path fill="#34A853" d="M23 26h3.5a1.5 1.5 0 0 0 1.5-1.5V10l-5 3.8z"/><path fill="#EA4335" d="M9 13.8 16 19l7-5.2V8l-7 5.2L9 8z"/><path fill="#FBBC04" d="M23 8v5.8l5-3.8V8.6c0-1.6-1.9-2.6-3.2-1.6z"/><path fill="#C5221F" d="M4 10l5 3.8V8L7.2 6.9C5.9 6 4 7 4 8.6z"/></svg>'
-const SLACK_MARK =
-  '<svg viewBox="0 0 122.8 122.8" class="brand"><path fill="#E01E5A" d="M25.8 77.6c0 7.1-5.8 12.9-12.9 12.9S0 84.7 0 77.6s5.8-12.9 12.9-12.9h12.9zm6.5 0c0-7.1 5.8-12.9 12.9-12.9s12.9 5.8 12.9 12.9v32.3c0 7.1-5.8 12.9-12.9 12.9s-12.9-5.8-12.9-12.9z"/><path fill="#36C5F0" d="M45.2 25.8c-7.1 0-12.9-5.8-12.9-12.9S38.1 0 45.2 0s12.9 5.8 12.9 12.9v12.9zm0 6.5c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9H12.9C5.8 58.1 0 52.3 0 45.2s5.8-12.9 12.9-12.9z"/><path fill="#2EB67D" d="M97 45.2c0-7.1 5.8-12.9 12.9-12.9s12.9 5.8 12.9 12.9-5.8 12.9-12.9 12.9H97zm-6.5 0c0 7.1-5.8 12.9-12.9 12.9s-12.9-5.8-12.9-12.9V12.9C64.7 5.8 70.5 0 77.6 0s12.9 5.8 12.9 12.9z"/><path fill="#ECB22E" d="M77.6 97c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9-12.9-5.8-12.9-12.9V97zm0-6.5c-7.1 0-12.9-5.8-12.9-12.9s5.8-12.9 12.9-12.9h32.3c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9z"/></svg>'
 const LOGOS: Record<string, string> = {
   calendar: CALENDAR_LOGO,
   mail: MAIL_LOGO,
