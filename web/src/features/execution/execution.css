@@ -9,7 +9,8 @@ html[data-ui="v2"] .ex-sum {
   margin-left: 4px;
   font-size: 13.5px;
   color: var(--v2-dim);
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 html[data-ui="v2"] .ex-bar {
   display: flex;
