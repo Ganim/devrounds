@@ -1567,7 +1567,26 @@ const FLUXO_AREAS = (() => {
       { id: 4001, at: NOW - 3 * H, tokens: 31_000, costUsd: null, runId: null },
     ],
   }
+  // Propostas (`--hash fluxo/propostas`, `fluxo/propostas/12`; P5-T85): numeric ids on both sides (convention versions).
+  const proposalCards = [
+    { id: 12, title: 'Convenções v12', status: 'open', agent: 'architect', kind: 'definition', at: NOW - 40 * MIN },
+    { id: 11, title: 'Convenções v11', status: 'applied', agent: 'architect', kind: 'definition', at: NOW - 26 * H },
+  ]
+  const proposals = (status: string | null) => ({
+    proposals: status === 'all' ? proposalCards : proposalCards.filter((p) => p.status === 'open'),
+  })
+  const proposal = {
+    ...proposalCards[0],
+    task: 'P5-T85',
+    runId: null,
+    decidedBy: null,
+    decidedAt: null,
+    decision: null,
+    body: { targets: [{ path: 'AGENTS.md' }], rules: [{ id: 'no-raw-sql', title: 'Sem SQL cru', globs: ['**/*.ts'] }] },
+  }
   return {
+    proposals,
+    proposal,
     cx: { queues, queue, agents, agent },
     dr: {
       queues,
@@ -2046,6 +2065,8 @@ const V1_HASHES = [
   'fluxo/filas/executor',
   'fluxo/agentes',
   'fluxo/agentes/architect',
+  'fluxo/propostas',
+  'fluxo/propostas/12',
   'trace',
   'trace/run',
   'system',
@@ -3020,6 +3041,8 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/flow/queues/executor') json(res, 200, FLUXO_AREAS.cx.queue)
     else if (path === '/api/flow/agents') json(res, 200, FLUXO_AREAS.cx.agents)
     else if (path === '/api/flow/agents/architect') json(res, 200, FLUXO_AREAS.cx.agent)
+    else if (path === '/api/flow/proposals') json(res, 200, FLUXO_AREAS.proposals(query.get('status')))
+    else if (path === '/api/flow/proposals/12') json(res, 200, FLUXO_AREAS.proposal)
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
         conflicts: [PAIR],
@@ -3094,6 +3117,9 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/queues/executor`) return json(res, 200, FLUXO_AREAS.dr.queue)
     if (path === `${P}/fluxo/agents`) return json(res, 200, FLUXO_AREAS.dr.agents)
     if (path === `${P}/fluxo/agents/architect`) return json(res, 200, FLUXO_AREAS.dr.agent)
+    if (path === `${P}/fluxo/proposals`)
+      return json(res, 200, FLUXO_AREAS.proposals(new URL(req.url ?? '/', 'http://x').searchParams.get('status')))
+    if (path === `${P}/fluxo/proposals/12`) return json(res, 200, FLUXO_AREAS.proposal)
     if (path === `${P}/trace/runs`) {
       const tag = new URL(req.url ?? '/', 'http://x').searchParams.get('tag')
       return json(res, 200, { runs: tag ? TRACE.drRows.filter((r) => r.tag === tag) : TRACE.drRows })
@@ -3132,15 +3158,17 @@ async function shoot(page: Page, url: string): Promise<PNG> {
         ? '.prr'
         : '.dk-stats'
       : isTriggers || isFluxo
-        ? ['gatilhos', 'fluxo/execucoes', 'fluxo/filas', 'fluxo/agentes'].includes(values.hash)
+        ? ['gatilhos', 'fluxo/execucoes', 'fluxo/filas', 'fluxo/agentes', 'fluxo/propostas'].includes(values.hash)
           ? '.rcard'
           : values.hash === 'fluxo/filas/executor'
             ? '[data-key="fq-items"]'
             : values.hash === 'fluxo/agentes/architect'
               ? '[data-key="fa-use"]'
-              : values.hash === 'fluxo'
-                ? '.flow-lines'
-                : '[data-key="fr-res"]'
+              : values.hash === 'fluxo/propostas/12'
+                ? '[data-key="fp-body"]'
+                : values.hash === 'fluxo'
+                  ? '.flow-lines'
+                  : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'

@@ -6,7 +6,7 @@ import { putQueue, setQueuePaused } from '../queues/service.ts'
 import { testDb } from '../test-support/db.ts'
 import type { FlowDocument } from './document.ts'
 import { fluxoDigest, fluxoFlowStats, fluxoOverview, fluxoRun, fluxoRunStats, fluxoRuns } from './fluxo.ts'
-import { fluxoAgents, fluxoQueue, fluxoQueues, setAgentHeld } from './fluxo-areas.ts'
+import { fluxoAgents, fluxoProposal, fluxoProposals, fluxoQueue, fluxoQueues, setAgentHeld } from './fluxo-areas.ts'
 import { putFlow, startFlowRun } from './service.ts'
 
 // Why: "Precisam de você" is the Fluxo home's first list. A parked run a newer run of its task and flow took over must
@@ -74,4 +74,6 @@ test('Fluxo lists the parked runs still waiting on a person, newest of their tas
   await assert.rejects(fluxoQueue(ctx, 'beta', 'executor'), { code: 'DR201' })
   assert.deepEqual((await fluxoAgents(ctx, 'alpha')).agents, [])
   await assert.rejects(setAgentHeld(ctx, 'alpha', 'nobody', true), { code: 'DR201' })
+  assert.deepEqual(await fluxoProposals(ctx, 'alpha', 'all'), { proposals: [] })
+  await assert.rejects(fluxoProposal(ctx, 'alpha', '1'), { code: 'DR201' })
 })

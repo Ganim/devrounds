@@ -226,12 +226,20 @@ const FLUXO_READS = [
   'fluxoQueue',
   'fluxoAgents',
   'fluxoAgent',
+  'fluxoProposals',
+  'fluxoProposal',
+  'conventions',
+  'conventionsVersion',
 ] as const
 // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes).
 export const useFluxoQueues = () => usePolled('fluxoQueues', FLUXO_POLL_MS)
 export const useFluxoQueue = (queue: string) => usePolled('fluxoQueue', FLUXO_POLL_MS, { queue }, queue !== '')
 export const useFluxoAgents = () => usePolled('fluxoAgents', FLUXO_POLL_MS)
 export const useFluxoAgent = (agent: string) => usePolled('fluxoAgent', FLUXO_POLL_MS, { agent }, agent !== '')
+// Propostas (P5-T85): `status` is open or all, as cx-env's segment.
+export const useFluxoProposals = (status: string) =>
+  usePolled('fluxoProposals', FLUXO_POLL_MS, {}, true, new URLSearchParams({ status }))
+export const useFluxoProposal = (id: string) => usePolled('fluxoProposal', FLUXO_POLL_MS, { id }, id !== '')
 /** The endpoints a Fluxo button may call (cx-env `flowAct` paths). */
 export type FluxoActPath =
   | 'pauseDispatch'
@@ -246,6 +254,8 @@ export type FluxoActPath =
   | 'stopRun'
   | 'killAgent'
   | 'liftAgent'
+  | 'approveConventions'
+  | 'rejectConventions'
 export const useFluxoOverview = () => usePolled('fluxoOverview', FLUXO_POLL_MS)
 export const useFluxoDigest = () => usePolled('fluxoDigest', FLUXO_POLL_MS)
 export const useFluxoRuns = (status: string) =>

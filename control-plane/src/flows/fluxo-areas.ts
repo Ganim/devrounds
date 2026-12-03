@@ -1,4 +1,6 @@
 import { sql } from 'kysely'
+import { type VersionSummary, versionList, versionView } from '../conventions/service.ts'
+import type { ConventionSetState } from '../db/schema.ts'
 import { setBudget } from '../engines/agent-runtime/budgets.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
@@ -349,4 +351,68 @@ export async function setAgentHeld(
     })
   }
   return { held }
+}
+
+// Propostas (P5-T85): cx-env's `proposal_list|show` read off the project's convention versions, the one kind of
+// proposal DevRounds keeps. A version is "open" while proposed, "applied" once active (or later superseded) and
+// "dismissed" once rejected or withdrawn; its id is the version number, its agent the member who proposed it.
+export type FluxoProposalStatus = 'open' | 'applied' | 'dismissed'
+const PROPOSAL_STATUS: Record<ConventionSetState, FluxoProposalStatus> = {
+  proposed: 'open',
+  active: 'applied',
+  superseded: 'applied',
+  rejected: 'dismissed',
+  withdrawn: 'dismissed',
+}
+const PROPOSALS = 50
+
+export type FluxoProposalCard = {
+  id: number
+  title: string
+  status: FluxoProposalStatus
+  agent: string
+  kind: 'definition'
+  at: number
+}
+
+export type FluxoProposal = FluxoProposalCard & {
+  task: string
+  runId: null
+  decidedBy: string | null
+  decidedAt: number | null
+  decision: string | null
+  body: unknown
+}
+
+const proposalCard = (v: VersionSummary): FluxoProposalCard => ({
+  id: v.version,
+  title: `Convenções v${v.version}`,
+  status: PROPOSAL_STATUS[v.state],
+  agent: v.proposedBy,
+  kind: 'definition',
+  at: ms(v.proposedAt) as number,
+})
+
+/** The newest proposals, only the open ones unless `status` is `all`. */
+export async function fluxoProposals(
+  ctx: TenantCtx,
+  projectKey: string,
+  status: 'open' | 'all',
+): Promise<{ proposals: FluxoProposalCard[] }> {
+  const cards = (await versionList(ctx, projectKey, PROPOSALS)).map(proposalCard)
+  return { proposals: status === 'all' ? cards : cards.filter((p) => p.status === 'open') }
+}
+
+/** One proposal with its document; a version of another project answers DR201 kind `conventions`. */
+export async function fluxoProposal(ctx: TenantCtx, projectKey: string, id: string): Promise<FluxoProposal> {
+  const v = await versionView(ctx, projectKey, id)
+  return {
+    ...proposalCard(v),
+    task: v.task,
+    runId: null,
+    decidedBy: v.decidedBy,
+    decidedAt: ms(v.decidedAt),
+    decision: v.reason,
+    body: v.document,
+  }
 }

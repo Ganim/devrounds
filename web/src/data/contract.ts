@@ -51,6 +51,8 @@ import type {
 import type {
   FluxoAgent,
   FluxoAgentCard,
+  FluxoProposal,
+  FluxoProposalCard,
   FluxoQueue,
   FluxoQueueCard,
 } from '../../../control-plane/src/flows/fluxo-areas.ts'
@@ -332,6 +334,9 @@ export type FluxoQueuesJson = { queues: FluxoQueueCard[]; dispatchPaused: string
 export type FluxoQueueJson = FluxoQueue
 export type FluxoAgentsJson = { agents: FluxoAgentCard[]; globalKill: null }
 export type FluxoAgentJson = FluxoAgent
+// Fluxo Propostas (P5-T85): convention versions in cx-env's proposal shape.
+export type FluxoProposalsJson = { proposals: FluxoProposalCard[] }
+export type FluxoProposalJson = FluxoProposal
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 // The PRs screen's Slack settings (#prs/ajustes, P5-T111) and its composer's answer (P5-T112).
@@ -541,6 +546,8 @@ export const endpoints = {
   fluxoAgent: get<FluxoAgentJson>('/fluxo/agents/:agent'),
   killAgent: act<{ held: boolean }>('/fluxo/agents/:agent/kill'),
   liftAgent: act<{ held: boolean }>('/fluxo/agents/:agent/lift'),
+  fluxoProposals: get<FluxoProposalsJson>('/fluxo/proposals'),
+  fluxoProposal: get<FluxoProposalJson>('/fluxo/proposals/:id'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),

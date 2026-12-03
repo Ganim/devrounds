@@ -111,6 +111,14 @@ export function conventionsSummary(ctx: TenantCtx, projectKey: string): Promise<
   })
 }
 
+/** The newest versions without their documents, in any state (the Fluxo Propostas list, P5-T85). */
+export function versionList(ctx: TenantCtx, projectKey: string, limit: number): Promise<VersionSummary[]> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    return (await rowsOf(trx, project.id).orderBy('c.version', 'desc').limit(limit).execute()).map(summaryOf)
+  })
+}
+
 /** A version by number, or `active`. A version of another project or tenant answers DR201 kind `conventions`. */
 export function versionView(ctx: TenantCtx, projectKey: string, version: string): Promise<VersionView> {
   return run(ctx, async (trx) => loadVersion(trx, (await findProject(trx, projectKey)).id, projectKey, version))

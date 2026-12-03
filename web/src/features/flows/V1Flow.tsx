@@ -7,6 +7,8 @@ import {
   useFluxoDigest,
   useFluxoFlowStats,
   useFluxoOverview,
+  useFluxoProposal,
+  useFluxoProposals,
   useFluxoQueue,
   useFluxoQueues,
   useFluxoRun,
@@ -17,7 +19,14 @@ import { showTagOnTrace } from '../../lib/trace-view.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import { dkPage, dkSide } from '../../ui/v2/detail-kit.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
-import { fluxoAgentHtml, fluxoAgentsHtml, fluxoQueueHtml, fluxoQueuesHtml } from './fluxo-areas-html.ts'
+import {
+  fluxoAgentHtml,
+  fluxoAgentsHtml,
+  fluxoProposalHtml,
+  fluxoProposalsHtml,
+  fluxoQueueHtml,
+  fluxoQueuesHtml,
+} from './fluxo-areas-html.ts'
 import {
   FLUXO_RUN_FILTERS,
   type FluxoAct,
@@ -27,12 +36,14 @@ import {
   fluxoRunWaitHtml,
 } from './fluxo-html.ts'
 
-// The Fluxo home and Execuções of the V1 page (P5-T80, P5-T81), drawn from fluxo-html.ts. Clicks go through the
+// The Fluxo home, Execuções and areas of the V1 page (P5-T80, P5-T81, P5-T110, P5-T84, P5-T85), drawn from fluxo-html.ts. Clicks go through the
 // markup's `data-flow-*` / `data-dk-trace` attributes, listened on the document as cx-env's are, so the run's side
 // panel (drawn by V1Page, outside this screen) answers too.
 
 /** Module state, as cx-env's `flowRunsFilter`: the segment survives opening a run and coming back. */
 let runsFilter = 'attention'
+/** cx-env's `flowProposalFilter`, kept the same way. */
+let proposalsFilter = 'open'
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now())
@@ -71,6 +82,11 @@ function useFlowEvents(redraw: () => void) {
       const seg = at('[data-flow-runs]')
       if (seg) {
         runsFilter = seg.dataset.flowRuns ?? 'attention'
+        return live.current.redraw()
+      }
+      const props = at('[data-flow-props]')
+      if (props) {
+        proposalsFilter = props.dataset.flowProps ?? 'open'
         return live.current.redraw()
       }
       if (at('[data-flow-refresh]')) return void refreshFluxo()
@@ -150,7 +166,24 @@ function Agent({ name }: { name: string }): ReactElement {
   )
 }
 
-export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents'] as const
+function Proposals(): ReactElement {
+  const [, setTick] = useState(0)
+  useFlowEvents(() => setTick((t) => t + 1))
+  const p = useFluxoProposals(proposalsFilter)
+  const now = useNow()
+  return <div>{htmlOf(fluxoProposalsHtml(proposalsFilter, p.data ?? null, p.error?.message ?? null, now))}</div>
+}
+
+function Proposal({ id }: { id: string }): ReactElement {
+  useFlowEvents(() => undefined)
+  const p = useFluxoProposal(id)
+  const now = useNow()
+  return (
+    <div>{htmlOf(fluxoProposalHtml(id, p.data ?? null, p.error?.code === 'DR201', p.error?.message ?? null, now))}</div>
+  )
+}
+
+export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents', 'proposals'] as const
 export type FlowView = (typeof FLOW_VIEWS)[number]
 
 export function V1Flow({
@@ -167,6 +200,7 @@ export function V1Flow({
   if (run) return <Run id={run} wide={wide} />
   if (view === 'queues') return item ? <Queue name={item} /> : <Queues />
   if (view === 'agents') return item ? <Agent name={item} /> : <Agents />
+  if (view === 'proposals') return item ? <Proposal id={item} /> : <Proposals />
   return view === 'runs' ? <Runs /> : <Home />
 }
 

@@ -22,7 +22,15 @@ import {
   fluxoRuns,
   setDispatchPaused,
 } from '../flows/fluxo.ts'
-import { fluxoAgent, fluxoAgents, fluxoQueue, fluxoQueues, setAgentHeld } from '../flows/fluxo-areas.ts'
+import {
+  fluxoAgent,
+  fluxoAgents,
+  fluxoProposal,
+  fluxoProposals,
+  fluxoQueue,
+  fluxoQueues,
+  setAgentHeld,
+} from '../flows/fluxo-areas.ts'
 import {
   cancelFlowRun,
   type FlowCancelInput,
@@ -237,6 +245,22 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
   )
   app.get('/fluxo/agents/:agent', { schema: { params: Type.Object({ key: Key, agent: Key }) } }, (r) =>
     fluxoAgent(memberCtx(db, r), r.params.key, r.params.agent),
+  )
+  // Aplicar and Descartar post to /conventions/:version/approve|reject (convention-routes.ts).
+  app.get(
+    '/fluxo/proposals',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({ status: Type.Optional(Type.Union([Type.Literal('open'), Type.Literal('all')])) }),
+      },
+    },
+    (r) => fluxoProposals(memberCtx(db, r), r.params.key, r.query.status ?? 'open'),
+  )
+  app.get(
+    '/fluxo/proposals/:id',
+    { schema: { params: Type.Object({ key: Key, id: Type.String({ pattern: '^[1-9][0-9]{0,8}$' }) }) } },
+    (r) => fluxoProposal(memberCtx(db, r), r.params.key, r.params.id),
   )
   for (const [verb, held] of [
     ['kill', true],

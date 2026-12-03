@@ -84,7 +84,8 @@ export const FLUXO_HREF = {
   queue: (q: string) => `#fluxo/filas/${encodeURIComponent(q)}`,
   agents: '#fluxo/agentes',
   agent: (a: string) => `#fluxo/agentes/${encodeURIComponent(a)}`,
-  proposals: '#configuracoes/convencoes',
+  proposals: '#fluxo/propostas',
+  proposal: (id: number) => `#fluxo/propostas/${id}`,
   alerts: '#configuracoes/notificacoes',
   triggers: '#gatilhos',
   flow: (flow: string) => `#flow?flow=${encodeURIComponent(flow)}`,
@@ -216,7 +217,7 @@ export function fluxoRunsHtml(filter: string, runs: FluxoRunCardJson[] | null, e
   return `<div class="rs rs-list" data-key="fr-list">${top}<div class="mono rs-count" data-key="fr-count">${plural(runs.length, 'execução', 'execuções')}</div>${body}</div>`
 }
 
-function flowJson(value: unknown): string {
+export function flowJson(value: unknown): string {
   if (value === null || value === undefined) return ''
   // An empty object/list is no output to show (an approval or a park step).
   if (typeof value === 'object' && Object.keys(value).length === 0) return ''

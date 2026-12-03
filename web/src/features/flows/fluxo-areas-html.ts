@@ -1,8 +1,16 @@
-import type { FluxoAgentJson, FluxoAgentsJson, FluxoQueueJson, FluxoQueuesJson } from '../../data/contract.ts'
+import type {
+  FluxoAgentJson,
+  FluxoAgentsJson,
+  FluxoProposalJson,
+  FluxoProposalsJson,
+  FluxoQueueJson,
+  FluxoQueuesJson,
+} from '../../data/contract.ts'
 import { traceWhen } from '../../lib/trace-format.ts'
 import { dkEsc as esc, TRACE_SVG } from '../../ui/v2/detail-kit.ts'
 import {
   FLOW_JOB_STATE,
+  FLOW_PROPOSAL_STATUS,
   FLOW_QUEUE_STATE,
   FLOW_ROLE,
   flowActor,
@@ -18,6 +26,7 @@ import {
   flowChip,
   flowGone,
   flowHead,
+  flowJson,
   flowWait,
   plural,
   ref,
@@ -172,4 +181,68 @@ export function fluxoAgentHtml(
     )
     .join('')
   return `<div class="rs" data-key="fa-one">${back}${header}<div class="mono rs-count" data-key="fa-days-c">por dia (7 dias)</div><div class="rs-box flow-table" data-key="fa-days">${days || '<div class="flow-row"><span>Nenhum gasto nos últimos 7 dias.</span></div>'}</div><div class="mono rs-count" data-key="fa-use-c">últimas tentativas</div><div class="rs-box flow-table" data-key="fa-use">${usage || '<div class="flow-row"><span>Nenhuma ainda.</span></div>'}</div></div>`
+}
+
+// Propostas (P5-T85): cx-env `flowProposalsScreen` and `flowProposalScreen`. A proposal is a convention version
+// (fluxo-areas.ts); Aplicar approves it and Descartar rejects it with cx-env's default reason, both one click.
+export const FLUXO_PROPOSAL_FILTERS: ReadonlyArray<[string, string]> = [
+  ['open', 'Abertas'],
+  ['all', 'Todas'],
+]
+
+/** cx-env `flowProposalsScreen`; `filter` is the segment (open or all). */
+export function fluxoProposalsHtml(
+  filter: string,
+  data: FluxoProposalsJson | null,
+  err: string | null,
+  now: number,
+): string {
+  const seg = `<div class="rs-seg flow-seg2" data-key="fp-seg" role="group" aria-label="Filtrar propostas">${FLUXO_PROPOSAL_FILTERS.map(([id, label]) => `<button type="button" class="${filter === id ? 'on' : ''}" data-flow-props="${id}">${label}</button>`).join('')}</div>`
+  const top = `<div class="rs-top" data-key="fp-top">${flowBack(FLUXO_HREF.home, 'Fluxo')}${flowHead('Propostas', 'fp-hd')}${seg}</div>`
+  if (data === null) return `<div class="rs rs-list" data-key="fp-list">${top}${flowWait('fp-wait', err)}</div>`
+  const cards = data.proposals
+    .map(
+      (p) =>
+        `<a class="rcard" data-key="fp-${p.id}" href="${FLUXO_HREF.proposal(p.id)}"><div class="r1"><span class="tg">${esc(p.title)}</span>${TRACE_SVG.next}</div><div class="r2">${flowChip(FLOW_PROPOSAL_STATUS, p.status)}<span class="mono">${esc(p.agent)}</span><span>${p.kind === 'definition' ? 'mudança de definição' : 'nota'}</span><span>${flowWhen(p.at, now)}</span></div></a>`,
+    )
+    .join('')
+  return `<div class="rs rs-list" data-key="fp-list">${top}${cards ? `<div class="rs-cards" data-key="fp-cards">${cards}</div>` : flowGone('fp-empty', 'Nenhuma proposta.')}</div>`
+}
+
+/** cx-env `flowProposalScreen`; `gone` when the proposal does not exist. */
+export function fluxoProposalHtml(
+  id: string,
+  p: FluxoProposalJson | null,
+  gone: boolean,
+  err: string | null,
+  now: number,
+): string {
+  const back = flowBack(FLUXO_HREF.proposals, 'Propostas')
+  if (gone) return `<div class="rs" data-key="fp-one">${back}${flowGone('fp-gone', 'Essa proposta não existe.')}</div>`
+  if (p === null) return `<div class="rs" data-key="fp-one">${back}${flowWait('fp-wait', err)}</div>`
+  const acts =
+    p.status === 'open'
+      ? flowButtons('fp-act', [
+          {
+            label: 'Aplicar',
+            path: 'approveConventions',
+            params: { version: id },
+            body: { reason: 'aplicada no painel' },
+            ok: 'Proposta aplicada.',
+            cls: 'cta',
+          },
+          {
+            label: 'Descartar',
+            path: 'rejectConventions',
+            params: { version: id },
+            body: { reason: 'descartada no painel' },
+            ok: 'Proposta descartada.',
+          },
+        ])
+      : ''
+  const decided = p.decidedBy
+    ? `<div class="rs-legend" style="margin:0">${esc(FLOW_PROPOSAL_STATUS[p.status]?.[0] ?? p.status)} por ${esc(p.decidedBy)} ${flowWhen(p.decidedAt, now)}${p.decision ? `: ${esc(p.decision)}` : ''}</div>`
+    : ''
+  const header = `<header class="rs-box rs-hcard" data-key="fp-head"><div class="r1"><span class="tg">${esc(p.title)}</span>${flowChip(FLOW_PROPOSAL_STATUS, p.status)}</div><div class="meta" style="flex-wrap:wrap"><span>de <b>${esc(p.agent)}</b></span><span>${flowWhen(p.at, now)}</span></div>${decided}${acts}</header>`
+  return `<div class="rs" data-key="fp-one">${back}${header}<div class="mono rs-count" data-key="fp-body-c">conteúdo</div><pre class="rs-box flow-pre" data-key="fp-body">${esc(flowJson(p.body))}</pre></div>`
 }

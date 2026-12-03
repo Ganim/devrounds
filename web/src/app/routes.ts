@@ -178,6 +178,9 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   issue: { pattern: '/issues/:id', title: 'Issue', master: 'issues' },
 }
 
+// The `#fluxo/<area>` path words and the Fluxo view each opens (V1Flow.tsx FLOW_VIEWS).
+const AREA_VIEW: Record<string, string> = { filas: 'queues', agentes: 'agents', propostas: 'proposals' }
+
 // Paths older links still use: bookmarks and P1-era notes say #/run/<id>; pages link #/runs/<id> since P5-T12.
 const ALIASES: [pattern: string, name: RouteName][] = [['/run/:id', 'run']]
 
@@ -361,10 +364,10 @@ export function matchRoute(hash: string): Route {
       const params = { view: fluxo[1] === 'esteira' ? 'esteira' : 'runs', run: (fluxo[2] ?? '').toLowerCase() }
       return { name: 'flows', params, query, screen: 'flow' }
     }
-    // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes): the list, or one queue or agent by its key.
-    const area = /^fluxo\/(filas|agentes)(?:\/([A-Za-z0-9._-]{1,200}))?$/.exec(path)
+    // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes, P5-T85 Propostas): the list, or one queue, agent or proposal.
+    const area = /^fluxo\/(filas|agentes|propostas)(?:\/([A-Za-z0-9._-]{1,200}))?$/.exec(path)
     if (area) {
-      const params = { view: area[1] === 'filas' ? 'queues' : 'agents', item: area[2] ?? '' }
+      const params = { view: AREA_VIEW[area[1]] ?? 'home', item: area[2] ?? '' }
       return { name: 'flows', params, query, screen: 'flow' }
     }
     // cx-env's `#trace/<id>`: one run of Atividade (P5-T55), a flow run's uuid here.
