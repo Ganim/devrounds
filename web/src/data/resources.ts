@@ -204,7 +204,30 @@ const FLUXO_READS = [
   'fluxoRun',
   'fluxoRunStats',
   'fluxoFlowStats',
+  'fluxoQueues',
+  'fluxoQueue',
+  'fluxoAgents',
+  'fluxoAgent',
 ] as const
+// The Fluxo areas (P5-T110 Filas, P5-T84 Agentes).
+export const useFluxoQueues = () => usePolled('fluxoQueues', FLUXO_POLL_MS)
+export const useFluxoQueue = (queue: string) => usePolled('fluxoQueue', FLUXO_POLL_MS, { queue }, queue !== '')
+export const useFluxoAgents = () => usePolled('fluxoAgents', FLUXO_POLL_MS)
+export const useFluxoAgent = (agent: string) => usePolled('fluxoAgent', FLUXO_POLL_MS, { agent }, agent !== '')
+/** The endpoints a Fluxo button may call (cx-env `flowAct` paths). */
+export type FluxoActPath =
+  | 'pauseDispatch'
+  | 'resumeDispatch'
+  | 'sendDigest'
+  | 'cancelFlowRun'
+  | 'rerunFlowRun'
+  | 'pauseQueue'
+  | 'resumeQueue'
+  | 'drainQueue'
+  | 'retryRun'
+  | 'stopRun'
+  | 'killAgent'
+  | 'liftAgent'
 export const useFluxoOverview = () => usePolled('fluxoOverview', FLUXO_POLL_MS)
 export const useFluxoDigest = () => usePolled('fluxoDigest', FLUXO_POLL_MS)
 export const useFluxoRuns = (status: string) =>
@@ -218,7 +241,7 @@ export const refreshFluxo = (): Promise<unknown> =>
   Promise.all(FLUXO_READS.map((n) => queryClient.invalidateQueries({ queryKey: projectKeyOf(n) })))
 /** A Fluxo write (cx-env `flowAct`): `path` names the endpoint, `params` fill it; every Fluxo read refreshes after. */
 export async function fluxoAct(
-  path: 'pauseDispatch' | 'resumeDispatch' | 'sendDigest' | 'cancelFlowRun' | 'rerunFlowRun',
+  path: FluxoActPath,
   params: Record<string, string> = {},
   body: unknown = {},
 ): Promise<unknown> {

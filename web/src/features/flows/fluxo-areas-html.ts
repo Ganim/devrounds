@@ -1,0 +1,175 @@
+import type { FluxoAgentJson, FluxoAgentsJson, FluxoQueueJson, FluxoQueuesJson } from '../../data/contract.ts'
+import { traceWhen } from '../../lib/trace-format.ts'
+import { dkEsc as esc, TRACE_SVG } from '../../ui/v2/detail-kit.ts'
+import {
+  FLOW_JOB_STATE,
+  FLOW_QUEUE_STATE,
+  FLOW_ROLE,
+  flowActor,
+  flowBudgetShare,
+  flowMoney,
+  flowTokens,
+} from './flow-format.ts'
+import {
+  FLUXO_HREF,
+  type FluxoAct,
+  flowBack,
+  flowButtons,
+  flowChip,
+  flowGone,
+  flowHead,
+  flowWait,
+  plural,
+  ref,
+} from './fluxo-html.ts'
+
+// The Fluxo areas (P5-T110 Filas, P5-T84 Agentes): cx-env page.html @7d69dd2 `flowQueuesScreen`, `flowQueueScreen`,
+// `flowAgentsScreen`, `flowAgentScreen` and `flowKillChip` as the same markup strings. As in fluxo-html.ts, every write
+// is one click without cx-env's reason modal, and ids are uuids printed as `#` and their first 4 characters. The data
+// mapping (queue items are jobs, "desligado" is a budget hold) is in control-plane/src/flows/fluxo-areas.ts.
+
+const flowWhen = (at: number | null | undefined, now: number) => (at ? traceWhen(at, now) : '–')
+
+/** cx-env `flowQueuesScreen`; `data` null while it is read. */
+export function fluxoQueuesHtml(data: FluxoQueuesJson | null, err: string | null): string {
+  const top = `<div class="rs-top" data-key="fq-top">${flowBack(FLUXO_HREF.home, 'Fluxo')}${flowHead('Filas', 'fq-hd')}</div>`
+  if (data === null) return `<div class="rs rs-list" data-key="fq-list">${top}${flowWait('fq-wait', err)}</div>`
+  const cards = data.queues
+    .map((q) => {
+      const parked = q.counts.parked ?? 0
+      const firing = q.alerts.filter((a) => a.firing).length
+      return `<a class="rcard" data-key="fq-${esc(q.queue)}" href="${FLUXO_HREF.queue(q.queue)}"><div class="r1"><span class="mono tg">${esc(q.queue)}</span>${flowChip(FLOW_QUEUE_STATE, q.state)}${TRACE_SVG.next}</div><div class="meta"><span>na fila <b>${q.counts.queued ?? 0}</b></span><span>rodando <b>${q.active}</b></span><span>paradas <b>${parked}</b></span></div>${firing > 0 ? `<div class="rs-legend" style="margin:0;color:#fbbf24">${plural(firing, 'alerta disparado', 'alertas disparados')}</div>` : ''}</a>`
+    })
+    .join('')
+  const paused = data.dispatchPaused
+    ? `<div class="rs-legend" data-key="fq-paused" style="color:#fbbf24">Despacho pausado: ${esc(data.dispatchPaused)}</div>`
+    : ''
+  return `<div class="rs rs-list" data-key="fq-list">${top}${paused}${cards ? `<div class="rs-cards" data-key="fq-cards">${cards}</div>` : flowGone('fq-empty', 'Nenhuma fila definida.')}</div>`
+}
+
+/** cx-env `flowQueueScreen`; `gone` when the queue does not exist. */
+export function fluxoQueueHtml(
+  name: string,
+  data: FluxoQueueJson | null,
+  gone: boolean,
+  err: string | null,
+  now: number,
+): string {
+  const back = flowBack(FLUXO_HREF.queues, 'Filas')
+  if (gone) return `<div class="rs" data-key="fq-one">${back}${flowGone('fq-gone', 'Essa fila não existe.')}</div>`
+  if (data === null) return `<div class="rs" data-key="fq-one">${back}${flowWait('fq-wait', err)}</div>`
+  const s = data.stats
+  const state = s?.state ?? 'active'
+  const params = { queue: name }
+  const acts = flowButtons('fq-act', [
+    state !== 'active' ? { label: 'Retomar', path: 'resumeQueue', params, ok: 'Fila retomada.', cls: 'cta' } : null,
+    state === 'active' ? { label: 'Pausar', path: 'pauseQueue', params, ok: 'Fila pausada.' } : null,
+    state === 'active'
+      ? { label: 'Esvaziar', path: 'drainQueue', params, ok: 'Fila esvaziando.', cls: 'danger' }
+      : null,
+  ])
+  const alerts = (s?.alerts ?? [])
+    .map(
+      (a) =>
+        `<span>${esc(a.rule === 'depth' ? 'na fila' : a.rule === 'parked' ? 'paradas' : 'espera (s)')} <b>${a.value}</b> de ${a.gt}${a.firing ? ' · disparado' : ''}</span>`,
+    )
+    .join('')
+  const oldest =
+    s?.oldestWaitSec === null || s?.oldestWaitSec === undefined ? '–' : `${Math.round(s.oldestWaitSec / 60)} min`
+  const header = `<header class="rs-box rs-hcard" data-key="fq-head"><div class="r1"><span class="mono tg">${esc(name)}</span>${flowChip(FLOW_QUEUE_STATE, state)}</div><div class="meta" style="flex-wrap:wrap"><span>na fila <b>${s?.counts.queued ?? 0}</b></span><span>rodando <b>${s?.active ?? 0}</b></span><span>mais antigo <b>${oldest}</b></span><span>versão <b>${esc(data.version ?? '–')}</b></span></div>${alerts ? `<div class="meta" style="flex-direction:column;align-items:flex-start;gap:6px">${alerts}</div>` : ''}${acts}</header>`
+  const items = data.items
+    .map((it) => {
+      const parked = it.state === 'parked'
+      const itemActs = flowButtons(`fqi-act-${it.id}`, [
+        parked
+          ? { label: 'Tentar de novo', path: 'retryRun', params: { id: it.id }, ok: 'Item de volta na fila.' }
+          : null,
+        it.state === 'queued'
+          ? { label: 'Cancelar', path: 'stopRun', params: { id: it.id }, ok: 'Item cancelado.', cls: 'danger' }
+          : null,
+      ])
+      return `<div class="rcard" data-key="fqi-${it.id}"><div class="r1"><span class="mono tg">${ref(it.id)} ${esc(it.title ?? it.tag)}</span></div><div class="r2"><span class="pl">${esc(FLOW_JOB_STATE[it.state] ?? it.state)}</span><span>${flowWhen(it.createdAt, now)}</span></div>${it.waitReason ? `<div class="rs-legend" style="margin:0">${esc(it.waitReason)}</div>` : ''}${itemActs}</div>`
+    })
+    .join('')
+  return `<div class="rs" data-key="fq-one">${back}${header}<div class="mono rs-count" data-key="fq-items-c">itens recentes</div>${items ? `<div class="rs-cards" data-key="fq-items">${items}</div>` : flowGone('fq-noitems', 'Nenhum item.')}</div>`
+}
+
+function flowKillChip(a: { kill: unknown; enabled?: boolean }): string {
+  if (a.kill) return flowChip({ k: ['desligado', 's-fail'] }, 'k')
+  if (a.enabled === false) return flowChip({ d: ['fora da configuração', 's-abort'] }, 'd')
+  return flowChip({ a: ['ligado', 's-pr'] }, 'a')
+}
+
+const budgetBar = (share: number | null) =>
+  share === null
+    ? ''
+    : `<div class="flow-bar" title="do orçamento do dia"><i style="width:${Math.min(100, share * 100).toFixed(0)}%" class="${share >= 0.9 ? 'hot' : ''}"></i></div>`
+
+/** cx-env `flowAgentsScreen`. "Desligar todos" holds every agent; there is no global switch to lift. */
+export function fluxoAgentsHtml(data: FluxoAgentsJson | null, err: string | null): string {
+  const top = `<div class="rs-top" data-key="fa-top">${flowBack(FLUXO_HREF.home, 'Fluxo')}${flowHead('Agentes', 'fa-hd')}</div>`
+  if (data === null) return `<div class="rs rs-list" data-key="fa-list">${top}${flowWait('fa-wait', err)}</div>`
+  const killAll: FluxoAct = {
+    label: 'Desligar todos',
+    path: 'killAgent',
+    params: { agent: '_all' },
+    ok: 'Todos os agentes desligados.',
+    cls: 'danger',
+  }
+  const global = flowButtons('fa-global-act', [killAll])
+  const cards = data.agents
+    .map((a) => {
+      const share = flowBudgetShare(a.last24h, a.budget)
+      return `<a class="rcard" data-key="fa-${esc(a.name)}" href="${FLUXO_HREF.agent(a.name)}"><div class="r1"><span class="mono tg">${esc(a.name)}</span>${flowKillChip(a)}${TRACE_SVG.next}</div><div class="meta"><span>24 h <b>${flowTokens(a.last24h.tokens)}</b> tokens</span><span><b>${flowMoney(a.last24h.usd)}</b></span>${a.live > 0 ? `<span>rodando <b>${a.live}</b></span>` : ''}</div>${budgetBar(share)}</a>`
+    })
+    .join('')
+  return `<div class="rs rs-list" data-key="fa-list">${top}${global}${cards ? `<div class="rs-cards" data-key="fa-cards">${cards}</div>` : flowGone('fa-empty', 'Nenhum agente definido.')}</div>`
+}
+
+/** cx-env `flowAgentScreen`. */
+export function fluxoAgentHtml(
+  name: string,
+  data: FluxoAgentJson | null,
+  gone: boolean,
+  err: string | null,
+  now: number,
+): string {
+  const back = flowBack(FLUXO_HREF.agents, 'Agentes')
+  if (gone) return `<div class="rs" data-key="fa-one">${back}${flowGone('fa-gone', 'Esse agente não existe.')}</div>`
+  if (data === null) return `<div class="rs" data-key="fa-one">${back}${flowWait('fa-wait', err)}</div>`
+  const def = data.definition
+  const b = def.budget ?? {}
+  const share = flowBudgetShare(data.last24h, def.budget)
+  const params = { agent: name }
+  // cx-env names who switched it off in the confirmation modal; DevRounds has none, so the toast says it.
+  const killBtn: FluxoAct = data.kill
+    ? {
+        label: 'Religar',
+        path: 'liftAgent',
+        params,
+        ok: `Agente religado (desligado por ${flowActor(data.kill.actor)}).`,
+        cls: 'cta',
+      }
+    : { label: 'Desligar', path: 'killAgent', params, ok: 'Agente desligado.', cls: 'danger' }
+  const budget = (
+    [
+      ['Tokens por dia', b.tokensPerDay],
+      ['US$ por execução', b.usdPerRun],
+      ['US$ por dia', b.usdPerDay],
+    ] as Array<[string, number | undefined]>
+  ).filter(([, v]) => v !== undefined)
+  const header = `<header class="rs-box rs-hcard" data-key="fa-head"><div class="r1"><span class="mono tg">${esc(name)}</span>${flowKillChip(data)}</div><div class="meta" style="flex-wrap:wrap"><span>papel <b>${esc(FLOW_ROLE[def.role] ?? def.role)}</b></span><span>modelo <b>${esc(def.model ?? '–')}</b></span><span>rodando <b>${data.live}</b></span></div><div class="meta"><span>24 h <b>${flowTokens(data.last24h.tokens)}</b> tokens</span><span><b>${flowMoney(data.last24h.usd)}</b></span><span><b>${data.last24h.attempts}</b> tentativas</span></div>${budgetBar(share)}${budget.length > 0 ? `<div class="meta" style="flex-direction:column;align-items:flex-start;gap:6px">${budget.map(([k, v]) => `<span>${esc(k)} <b>${esc(typeof v === 'number' && k.startsWith('Tokens') ? flowTokens(v) : String(v))}</b></span>`).join('')}</div>` : '<div class="rs-legend" style="margin:0">Sem orçamento definido.</div>'}${flowButtons('fa-act', [killBtn])}</header>`
+  const days = data.daily
+    .map(
+      (d) =>
+        `<div class="flow-row" data-key="fad-${esc(d.day)}"><span class="mono">${esc(d.day.slice(8, 10))}/${esc(d.day.slice(5, 7))}</span><b class="mono">${flowTokens(d.tokens)}</b><span class="mono">${flowMoney(d.usd)}</span><span>${plural(d.attempts, 'tentativa', 'tentativas')}</span></div>`,
+    )
+    .join('')
+  const usage = data.usage
+    .map(
+      (u) =>
+        `<div class="flow-row" data-key="fau-${u.id}"><span>${flowWhen(u.at, now)}</span><b class="mono">${flowTokens(u.tokens)}</b><span class="mono">${u.costUsd === null ? '–' : flowMoney(u.costUsd)}</span>${u.runId ? `<a class="mono" href="${FLUXO_HREF.run(u.runId)}">${ref(u.runId)}</a>` : '<span></span>'}</div>`,
+    )
+    .join('')
+  return `<div class="rs" data-key="fa-one">${back}${header}<div class="mono rs-count" data-key="fa-days-c">por dia (7 dias)</div><div class="rs-box flow-table" data-key="fa-days">${days || '<div class="flow-row"><span>Nenhum gasto nos últimos 7 dias.</span></div>'}</div><div class="mono rs-count" data-key="fa-use-c">últimas tentativas</div><div class="rs-box flow-table" data-key="fa-use">${usage || '<div class="flow-row"><span>Nenhuma ainda.</span></div>'}</div></div>`
+}

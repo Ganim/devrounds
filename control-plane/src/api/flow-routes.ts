@@ -22,6 +22,7 @@ import {
   fluxoRuns,
   setDispatchPaused,
 } from '../flows/fluxo.ts'
+import { fluxoAgent, fluxoAgents, fluxoQueue, fluxoQueues, setAgentHeld } from '../flows/fluxo-areas.ts'
 import {
   cancelFlowRun,
   type FlowCancelInput,
@@ -222,6 +223,31 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
     { schema: { params: Type.Object({ key: Key }), headers: Headers, body: DispatchBody } },
     (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setDispatchPaused(ctx, r.params.key, false, r.body.reason)),
   )
+
+  // Fluxo areas (P5-T110 Filas, P5-T84 Agentes): cx-env's `/api/flow/{queues,agents}` reads, flows/fluxo-areas.ts. The
+  // queue writes are the existing /queues/:queue/{pause,resume,drain} and /runs/:id/{retry,stop}.
+  app.get('/fluxo/queues', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    fluxoQueues(memberCtx(db, r), r.params.key),
+  )
+  app.get('/fluxo/queues/:queue', { schema: { params: Type.Object({ key: Key, queue: Key }) } }, (r) =>
+    fluxoQueue(memberCtx(db, r), r.params.key, r.params.queue),
+  )
+  app.get('/fluxo/agents', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    fluxoAgents(memberCtx(db, r), r.params.key),
+  )
+  app.get('/fluxo/agents/:agent', { schema: { params: Type.Object({ key: Key, agent: Key }) } }, (r) =>
+    fluxoAgent(memberCtx(db, r), r.params.key, r.params.agent),
+  )
+  for (const [verb, held] of [
+    ['kill', true],
+    ['lift', false],
+  ] as const) {
+    app.post(
+      `/fluxo/agents/:agent/${verb}`,
+      { schema: { params: Type.Object({ key: Key, agent: Key }), headers: Headers } },
+      (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setAgentHeld(ctx, r.params.key, r.params.agent, held)),
+    )
+  }
 
   app.get('/flow-runs/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>
     flowRunView(memberCtx(db, r), r.params.key, r.params.id),

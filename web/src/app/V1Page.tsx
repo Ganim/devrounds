@@ -10,7 +10,7 @@ import {
 } from 'react'
 import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
-import { useFlowRunPanel, V1Flow } from '../features/flows/V1Flow.tsx'
+import { FLOW_VIEWS, type FlowView, useFlowRunPanel, V1Flow } from '../features/flows/V1Flow.tsx'
 import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
 import { usePrsPanel, V1Prs } from '../features/pulls/V1Prs.tsx'
 import { useTraceRunPage, V1TraceList } from '../features/runs/V1Trace.tsx'
@@ -414,7 +414,13 @@ export function V1FlowPage({ project, params }: { project: string; params: Recor
   const panel = useFlowRunPanel(wide ? run : null)
   return (
     <V1Page screen="flow" project={project} panel={panel}>
-      <V1Flow key={run ?? params.view} view={params.view === 'runs' ? 'runs' : 'home'} run={run} wide={wide} />
+      <V1Flow
+        key={`${run ?? params.view}/${params.item ?? ''}`}
+        view={FLOW_VIEWS.includes(params.view as FlowView) ? (params.view as FlowView) : 'home'}
+        run={run}
+        item={params.item || null}
+        wide={wide}
+      />
     </V1Page>
   )
 }

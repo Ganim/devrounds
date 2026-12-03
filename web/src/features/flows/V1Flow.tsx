@@ -2,9 +2,13 @@ import { type ReactElement, useEffect, useRef, useState } from 'react'
 import {
   fluxoAct,
   refreshFluxo,
+  useFluxoAgent,
+  useFluxoAgents,
   useFluxoDigest,
   useFluxoFlowStats,
   useFluxoOverview,
+  useFluxoQueue,
+  useFluxoQueues,
   useFluxoRun,
   useFluxoRunStats,
   useFluxoRuns,
@@ -13,6 +17,7 @@ import { showTagOnTrace } from '../../lib/trace-view.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import { dkPage, dkSide } from '../../ui/v2/detail-kit.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
+import { fluxoAgentHtml, fluxoAgentsHtml, fluxoQueueHtml, fluxoQueuesHtml } from './fluxo-areas-html.ts'
 import {
   FLUXO_RUN_FILTERS,
   type FluxoAct,
@@ -115,8 +120,53 @@ function Run({ id, wide }: { id: string; wide: boolean }): ReactElement {
   return <div>{htmlOf(dkPage('fr-one', html.main, html.side, wide))}</div>
 }
 
-export function V1Flow({ view, run, wide }: { view: 'home' | 'runs'; run: string | null; wide: boolean }) {
+function Queues(): ReactElement {
+  useFlowEvents(() => undefined)
+  const q = useFluxoQueues()
+  return <div>{htmlOf(fluxoQueuesHtml(q.data ?? null, q.error?.message ?? null))}</div>
+}
+
+function Queue({ name }: { name: string }): ReactElement {
+  useFlowEvents(() => undefined)
+  const q = useFluxoQueue(name)
+  const now = useNow()
+  return (
+    <div>{htmlOf(fluxoQueueHtml(name, q.data ?? null, q.error?.code === 'DR201', q.error?.message ?? null, now))}</div>
+  )
+}
+
+function Agents(): ReactElement {
+  useFlowEvents(() => undefined)
+  const a = useFluxoAgents()
+  return <div>{htmlOf(fluxoAgentsHtml(a.data ?? null, a.error?.message ?? null))}</div>
+}
+
+function Agent({ name }: { name: string }): ReactElement {
+  useFlowEvents(() => undefined)
+  const a = useFluxoAgent(name)
+  const now = useNow()
+  return (
+    <div>{htmlOf(fluxoAgentHtml(name, a.data ?? null, a.error?.code === 'DR201', a.error?.message ?? null, now))}</div>
+  )
+}
+
+export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents'] as const
+export type FlowView = (typeof FLOW_VIEWS)[number]
+
+export function V1Flow({
+  view,
+  run,
+  item,
+  wide,
+}: {
+  view: FlowView
+  run: string | null
+  item: string | null
+  wide: boolean
+}) {
   if (run) return <Run id={run} wide={wide} />
+  if (view === 'queues') return item ? <Queue name={item} /> : <Queues />
+  if (view === 'agents') return item ? <Agent name={item} /> : <Agents />
   return view === 'runs' ? <Runs /> : <Home />
 }
 

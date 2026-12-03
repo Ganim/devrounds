@@ -48,6 +48,12 @@ import type {
   FluxoRunDetail,
 } from '../../../control-plane/src/flows/fluxo.ts'
 import type {
+  FluxoAgent,
+  FluxoAgentCard,
+  FluxoQueue,
+  FluxoQueueCard,
+} from '../../../control-plane/src/flows/fluxo-areas.ts'
+import type {
   FlowBoard,
   FlowRunSummary,
   FlowRunView,
@@ -314,6 +320,11 @@ export type FluxoRunCardJson = FluxoRunCard
 export type FluxoRunDetailJson = FluxoRunDetail
 export type FluxoJobJson = FluxoJobInsight
 export type FluxoFlowStatsJson = FluxoFlowStats
+// Fluxo areas (P5-T110, P5-T84).
+export type FluxoQueuesJson = { queues: FluxoQueueCard[]; dispatchPaused: string | null }
+export type FluxoQueueJson = FluxoQueue
+export type FluxoAgentsJson = { agents: FluxoAgentCard[]; globalKill: null }
+export type FluxoAgentJson = FluxoAgent
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 
@@ -513,6 +524,12 @@ export const endpoints = {
   pauseDispatch: act<{ dispatchPaused: string | null }>('/fluxo/dispatch/pause'),
   resumeDispatch: act<{ dispatchPaused: string | null }>('/fluxo/dispatch/resume'),
   sendDigest: act<PushDeliveryJson>('/fluxo/digest/send'),
+  fluxoQueues: get<FluxoQueuesJson>('/fluxo/queues'),
+  fluxoQueue: get<FluxoQueueJson>('/fluxo/queues/:queue'),
+  fluxoAgents: get<FluxoAgentsJson>('/fluxo/agents'),
+  fluxoAgent: get<FluxoAgentJson>('/fluxo/agents/:agent'),
+  killAgent: act<{ held: boolean }>('/fluxo/agents/:agent/kill'),
+  liftAgent: act<{ held: boolean }>('/fluxo/agents/:agent/lift'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),

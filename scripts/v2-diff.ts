@@ -1465,6 +1465,88 @@ const FLUXO = (() => {
   }
 })()
 
+// Fluxo areas (`--hash fluxo/filas`, `fluxo/filas/executor`, `fluxo/agentes`, `fluxo/agentes/architect`; P5-T110,
+// P5-T84). The same JSON both sides; item and run ids are numbers in cx-env and uuids starting with those digits here.
+const FLUXO_AREAS = (() => {
+  const H = 60 * MIN
+  const uuid = (n: number) => `${n}0000-0000-4000-8000-000000000000`
+  const queues = {
+    queues: [
+      { queue: 'executor', state: 'active', counts: { queued: 3, parked: 1 }, active: 2, alerts: [] },
+      { queue: 'gates', state: 'paused', counts: { queued: 0, parked: 0 }, active: 0, alerts: [] },
+    ],
+    dispatchPaused: null,
+  }
+  const item = (n: number, title: string, state: string, ago: number, waitReason: string | null) => ({
+    id: n,
+    title,
+    tag: null,
+    state,
+    createdAt: NOW - ago,
+    waitReason,
+  })
+  const items = [
+    item(3104, 'claude-task · P5-T110', 'queued', 4 * MIN, 'esperando a próxima tentativa'),
+    item(3103, 'claude-task · P5-T84', 'queued', 9 * MIN, null),
+    item(3102, 'devrounds-test', 'running', 25 * MIN, null),
+    item(3101, 'devrounds-typecheck', 'done', 2 * H, null),
+  ]
+  const queue = {
+    queue: 'executor',
+    version: null,
+    stats: { ...queues.queues[0], oldestWaitSec: 9 * 60 },
+    items,
+  }
+  const card = {
+    name: 'architect',
+    enabled: true,
+    kill: null,
+    live: 1,
+    last24h: { tokens: 182_000, usd: 1.84, attempts: 6 },
+    budget: { tokensPerDay: 400_000, usdPerDay: 5 },
+  }
+  const agents = {
+    agents: [
+      card,
+      {
+        name: 'reviewer',
+        enabled: true,
+        kill: { actor: 'Guilherme', reason: 'orçamento retido', at: NOW - 3 * H },
+        live: 0,
+        last24h: { tokens: 41_000, usd: 0.38, attempts: 2 },
+        budget: null,
+      },
+    ],
+    globalKill: null,
+  }
+  const day = (back: number) => new Date(NOW - back * 24 * H).toISOString().slice(0, 10)
+  const agent = {
+    ...card,
+    definition: { role: 'claude-code', model: 'claude-opus-5-5', budget: card.budget },
+    globalKill: null,
+    daily: [
+      { day: day(0), tokens: 182_000, usd: 1.84, attempts: 6 },
+      { day: day(1), tokens: 95_000, usd: 0.91, attempts: 3 },
+    ],
+    usage: [
+      { id: 4002, at: NOW - 20 * MIN, tokens: 64_000, costUsd: 0.62, runId: 1207 },
+      { id: 4001, at: NOW - 3 * H, tokens: 31_000, costUsd: null, runId: null },
+    ],
+  }
+  return {
+    cx: { queues, queue, agents, agent },
+    dr: {
+      queues,
+      queue: { ...queue, items: items.map((x) => ({ ...x, id: uuid(x.id) })) },
+      agents,
+      agent: {
+        ...agent,
+        usage: agent.usage.map((u) => ({ ...u, id: uuid(u.id), runId: u.runId === null ? null : uuid(u.runId) })),
+      },
+    },
+  }
+})()
+
 // Atividade (`--hash trace`, `trace/run`; P5-T55): cx-env's Rastro reads `/api/trace/*`, DevRounds the same JSON off its
 // flow runs. cx-env's run ids are numbers and DevRounds' uuids, so a uuid starts with the number's digits and both
 // sides print the same `#1200` in "Execuções desta TAG".
@@ -1925,6 +2007,10 @@ const V1_HASHES = [
   'fluxo',
   'fluxo/execucoes',
   'fluxo/execucoes/run',
+  'fluxo/filas',
+  'fluxo/filas/executor',
+  'fluxo/agentes',
+  'fluxo/agentes/architect',
   'trace',
   'trace/run',
   'system',
@@ -2892,6 +2978,10 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === `/api/flow/runs/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.detail)
     else if (path === `/api/stats/run/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.stats)
     else if (path === '/api/stats/flow/task-to-pr') json(res, 200, FLUXO.cx.flowStats)
+    else if (path === '/api/flow/queues') json(res, 200, FLUXO_AREAS.cx.queues)
+    else if (path === '/api/flow/queues/executor') json(res, 200, FLUXO_AREAS.cx.queue)
+    else if (path === '/api/flow/agents') json(res, 200, FLUXO_AREAS.cx.agents)
+    else if (path === '/api/flow/agents/architect') json(res, 200, FLUXO_AREAS.cx.agent)
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
         conflicts: [PAIR],
@@ -2960,6 +3050,10 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/runs/${FLUXO.dr.id}`) return json(res, 200, FLUXO.dr.detail)
     if (path === `${P}/fluxo/runs/${FLUXO.dr.id}/stats`) return json(res, 200, FLUXO.dr.stats)
     if (path === `${P}/fluxo/flows/task-to-pr/stats`) return json(res, 200, FLUXO.dr.flowStats)
+    if (path === `${P}/fluxo/queues`) return json(res, 200, FLUXO_AREAS.dr.queues)
+    if (path === `${P}/fluxo/queues/executor`) return json(res, 200, FLUXO_AREAS.dr.queue)
+    if (path === `${P}/fluxo/agents`) return json(res, 200, FLUXO_AREAS.dr.agents)
+    if (path === `${P}/fluxo/agents/architect`) return json(res, 200, FLUXO_AREAS.dr.agent)
     if (path === `${P}/trace/runs`) {
       const tag = new URL(req.url ?? '/', 'http://x').searchParams.get('tag')
       return json(res, 200, { runs: tag ? TRACE.drRows.filter((r) => r.tag === tag) : TRACE.drRows })
@@ -2998,11 +3092,15 @@ async function shoot(page: Page, url: string): Promise<PNG> {
         ? '.prr'
         : '.dk-stats'
       : isTriggers || isFluxo
-        ? values.hash === 'gatilhos' || values.hash === 'fluxo/execucoes'
+        ? ['gatilhos', 'fluxo/execucoes', 'fluxo/filas', 'fluxo/agentes'].includes(values.hash)
           ? '.rcard'
-          : values.hash === 'fluxo'
-            ? '.flow-lines'
-            : '[data-key="fr-res"]'
+          : values.hash === 'fluxo/filas/executor'
+            ? '[data-key="fq-items"]'
+            : values.hash === 'fluxo/agentes/architect'
+              ? '[data-key="fa-use"]'
+              : values.hash === 'fluxo'
+                ? '.flow-lines'
+                : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'

@@ -6,6 +6,7 @@ import type {
   FluxoRunCardJson,
   FluxoRunDetailJson,
 } from '../../data/contract.ts'
+import type { FluxoActPath } from '../../data/resources.ts'
 import { traceClock, traceDur, traceHm, traceWhen } from '../../lib/trace-format.ts'
 import { V1_ICONS } from '../../ui/v1/icons.ts'
 import {
@@ -48,13 +49,13 @@ import {
 // - A run's and a job's id is a uuid: the screens print `#` and its first 4 characters; links carry the whole uuid.
 // - Every write is one click (`data-flow-confirm` carries the call, V1Flow.tsx makes it), no confirmation modal:
 //   DevRounds keeps who and when. cx-env's "Tentar de novo o item" is a rerun of the parked run from its last node.
-// - The areas cx-env has and DevRounds draws elsewhere for now point there (Filas, Agentes, Propostas, Alertas: until
-//   P5-T110, P5-T84, P5-T85, P5-T86); a flow's page is the Esteira's (until P5-T82).
+// - Filas and Agentes are fluxo-areas-html.ts. The areas DevRounds still draws elsewhere point there (Propostas,
+//   Alertas: until P5-T85, P5-T86); a flow's page is the Esteira's (until P5-T82).
 
 const esc = dkEsc
 const ICONS = V1_ICONS
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-const ref = (id: string) => `#${id.slice(0, 4)}`
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+export const ref = (id: string) => `#${id.slice(0, 4)}`
 // DevRounds node kinds cx-env has no word for (flows/document.ts).
 const NODE_TYPE: Record<string, string> = {
   ...FLOW_NODE_TYPE,
@@ -79,8 +80,10 @@ export const FLUXO_HREF = {
   esteira: '#fluxo/esteira',
   runs: '#fluxo/execucoes',
   run: (id: string) => `#fluxo/execucoes/${id}`,
-  queues: '#configuracoes/filas',
-  agents: '#execucao/balanco',
+  queues: '#fluxo/filas',
+  queue: (q: string) => `#fluxo/filas/${encodeURIComponent(q)}`,
+  agents: '#fluxo/agentes',
+  agent: (a: string) => `#fluxo/agentes/${encodeURIComponent(a)}`,
   proposals: '#configuracoes/convencoes',
   alerts: '#configuracoes/notificacoes',
   triggers: '#gatilhos',
@@ -91,7 +94,7 @@ export const FLUXO_HREF = {
 /** One write: the endpoint name V1Flow.tsx calls, its params and body, the toast once it is done. */
 export type FluxoAct = {
   label: string
-  path: 'pauseDispatch' | 'resumeDispatch' | 'sendDigest' | 'cancelFlowRun' | 'rerunFlowRun'
+  path: FluxoActPath
   params?: Record<string, string>
   body?: Record<string, unknown>
   ok: string
@@ -99,22 +102,22 @@ export type FluxoAct = {
 }
 
 /** A row of buttons, each one write (cx-env `flowButtons`, the modal left out). */
-function flowButtons(key: string, list: Array<FluxoAct | null>): string {
+export function flowButtons(key: string, list: Array<FluxoAct | null>): string {
   const items = list.filter((o): o is FluxoAct => o !== null)
   if (items.length === 0) return ''
   return `<div class="flow-acts" data-key="${key}">${items.map((o) => `<button type="button" class="btn sm ${o.cls ?? ''}" data-flow-confirm="${esc(JSON.stringify(o))}">${esc(o.label)}</button>`).join('')}</div>`
 }
-const flowChip = (map: Record<string, [string, string]>, status: string) => {
+export const flowChip = (map: Record<string, [string, string]>, status: string) => {
   const [label, cls] = map[status] ?? [status, 's-abort']
   return `<span class="chip ${cls}"><i class="dot"></i>${esc(label)}</span>`
 }
-const flowHead = (title: string, key: string) =>
+export const flowHead = (title: string, key: string) =>
   `<div class="rs-hd" data-key="${key}"><div><span class="mono ov">cx-env · fluxo</span><h1>${esc(title)}</h1></div><button type="button" class="iconbtn" data-flow-refresh title="Ler de novo" aria-label="Ler de novo">${ICONS.refresh}</button></div>`
-const flowBack = (href: string, label: string) =>
+export const flowBack = (href: string, label: string) =>
   `<a class="rs-back" data-key="fl-back" href="${href}">${TRACE_SVG.back}${esc(label)}</a>`
-const flowWait = (key: string, err: string | null) =>
+export const flowWait = (key: string, err: string | null) =>
   `<div class="rs-empty" data-key="${key}">${err ? `sem leitura agora: ${esc(err)}` : 'lendo…'}</div>`
-const flowGone = (key: string, text: string) => `<div class="rs-empty" data-key="${key}">${esc(text)}</div>`
+export const flowGone = (key: string, text: string) => `<div class="rs-empty" data-key="${key}">${esc(text)}</div>`
 
 function flowRunCard(x: FluxoRunCardJson, now: number): string {
   const subject = flowRunSubject(x)

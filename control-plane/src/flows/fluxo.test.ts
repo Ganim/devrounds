@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Ctx } from '../planning/resolve.ts'
 import { addTask, createProject } from '../planning/service.ts'
+import { putQueue, setQueuePaused } from '../queues/service.ts'
 import { testDb } from '../test-support/db.ts'
 import type { FlowDocument } from './document.ts'
 import { fluxoDigest, fluxoFlowStats, fluxoOverview, fluxoRun, fluxoRunStats, fluxoRuns } from './fluxo.ts'
+import { fluxoAgents, fluxoQueue, fluxoQueues, setAgentHeld } from './fluxo-areas.ts'
 import { putFlow, startFlowRun } from './service.ts'
 
 // Why: "Precisam de você" is the Fluxo home's first list. A parked run a newer run of its task and flow took over must
@@ -59,4 +61,17 @@ test('Fluxo lists the parked runs still waiting on a person, newest of their tas
   assert.equal(stats.perDay.length, 14)
   assert.equal(stats.perDay.at(-1)?.counts.parked, 3)
   assert.equal((await fluxoDigest(ctx, 'alpha')).digest.totals.parked, 3)
+
+  // The areas (P5-T110, P5-T84): a paused queue reads paused with no items, an unknown queue or agent is DR201.
+  await putQueue(ctx, 'alpha', { key: 'executor' })
+  await setQueuePaused(ctx, 'alpha', 'executor', true)
+  const queues = await fluxoQueues(ctx, 'alpha')
+  assert.deepEqual(
+    queues.queues.find((q) => q.queue === 'executor'),
+    { queue: 'executor', state: 'paused', counts: { queued: 0, parked: 0 }, active: 0, alerts: [] },
+  )
+  assert.deepEqual((await fluxoQueue(ctx, 'alpha', 'executor')).items, [])
+  await assert.rejects(fluxoQueue(ctx, 'beta', 'executor'), { code: 'DR201' })
+  assert.deepEqual((await fluxoAgents(ctx, 'alpha')).agents, [])
+  await assert.rejects(setAgentHeld(ctx, 'alpha', 'nobody', true), { code: 'DR201' })
 })
