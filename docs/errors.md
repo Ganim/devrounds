@@ -592,7 +592,7 @@ Message {message} in {conversation} was not written by the account the messaging
 
 ### Fix
 
-Only your own messages can be edited; reply or react to this one instead.
+Only your own messages can be edited or deleted; reply or react to this one instead.
 
 ## DR458
 
