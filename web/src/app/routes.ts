@@ -244,6 +244,9 @@ export function matchRoute(hash: string): Route {
     // cx-env's `#terminal/<id>`: Terminais with that session's modal open over it (page-v2.html `route`).
     const panel = /^terminal\/([A-Za-z0-9_-]+)$/.exec(path)
     if (panel) return { name: 'sessions', params: { id: panel[1] }, query, screen: 'terminals' }
+    // cx-env's `#tarefas/<id>`: Tarefas with that card's modal open over the board (P5-T48).
+    const card = /^tarefas\/([A-Za-z0-9_.-]+)$/.exec(path)
+    if (card) return { name: 'work', params: { id: card[1] }, query, screen: 'tarefas' }
     const wanted = `#${path}`
     const screen = (Object.keys(V2_SCREENS) as V2Screen[]).find(
       (id) => V2_SCREENS[id].hash === wanted || V2_SCREENS[id].aliases?.includes(wanted),

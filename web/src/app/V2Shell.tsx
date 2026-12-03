@@ -5,6 +5,7 @@ import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
+import { V2Tarefas, V2TarefasTitle } from '../features/work/V2Tarefas.tsx'
 import { formatBytes, shortId } from '../lib/format.ts'
 import { Icon, useToast } from '../ui/index.ts'
 import type { V2IconName } from '../ui/v2/icons.ts'
@@ -148,6 +149,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
           <div id="screen">
             {shown.screen === 'terminals' ? (
               <V2Terminals panelId={shown.params.id ?? null} intent={shown.query.get('new') ?? undefined} />
+            ) : shown.screen === 'tarefas' ? (
+              <V2Tarefas panelId={shown.params.id ?? null} />
             ) : (
               <div
                 className={`v2-legacy${master ? ' has-detail' : ''}`}
@@ -305,6 +308,7 @@ function V2Title({ route }: { route: Route }) {
       </>
     )
   }
+  if (route.screen === 'tarefas') return <V2TarefasTitle />
   if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>
   const name = route.name ?? 'sessions'
   return <h1>{ROUTES[ROUTES[name].master ?? name].title}</h1>

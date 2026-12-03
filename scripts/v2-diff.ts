@@ -137,6 +137,236 @@ const DR_INBOX = [
   inboxSource('messages', 'Slack', 3),
 ]
 
+// The Tarefas board (P5-T48): DevRounds' own P5 tasks in every place a card can sit. Execução (P5-T48 implementing,
+// P5-T47 parked, red), Revisão (P5-T46 shipping), Correção (a round on P5-T44's PR), PR aberta (P5-T45, CI red: it
+// needs action), Aguardando aprovação (P5-T31) and two merged under Aprovadas. #39 and #41 change the same file, so the
+// conflict bar has a pair. Times sit mid-minute so "há N min" reads the same in both shots.
+const MIN = 60_000
+const REPO = 'Ganim/devrounds'
+type BoardPr = { n: number; state: 'open' | 'merged'; ci: 'pass' | 'fail'; approved: boolean; mergedAgo?: number }
+type BoardCard = {
+  tag: string
+  title: string
+  state: 'in_progress' | 'done'
+  flow: 'task-to-pr' | 'pr-round'
+  run: 'running' | 'done' | 'parked'
+  node: string | null
+  process: string
+  startedAgo: number
+  endedAgo: number | null
+  reason?: string
+  pr?: BoardPr
+}
+const BOARD: BoardCard[] = [
+  {
+    tag: 'P5-T48',
+    title: 'Tarefas board copied from the V2',
+    state: 'in_progress',
+    flow: 'task-to-pr',
+    run: 'running',
+    node: 'implement',
+    process: 'work',
+    startedAgo: 12.5 * MIN,
+    endedAgo: null,
+  },
+  {
+    tag: 'P5-T46',
+    title: 'Session modal copied from the V2, with the conversation stored on the control plane',
+    state: 'in_progress',
+    flow: 'task-to-pr',
+    run: 'running',
+    node: 'ship',
+    process: 'ship',
+    startedAgo: 41.5 * MIN,
+    endedAgo: null,
+  },
+  {
+    tag: 'P5-T44',
+    title: 'V2 kit: vendored V2 CSS, header, dock and menu, routes, V2 login',
+    state: 'in_progress',
+    flow: 'pr-round',
+    run: 'running',
+    node: 'fix',
+    process: 'pr-round',
+    startedAgo: 3.5 * MIN,
+    endedAgo: null,
+    pr: { n: 39, state: 'open', ci: 'pass', approved: false },
+  },
+  {
+    tag: 'P5-T47',
+    title: 'Session backend gaps for the V2: context, model and voice pickers, subagents',
+    state: 'in_progress',
+    flow: 'task-to-pr',
+    run: 'parked',
+    node: 'implement',
+    process: 'work',
+    startedAgo: 95.5 * MIN,
+    endedAgo: 60.5 * MIN,
+    reason: 'AGENT_NO_OUTCOME: the agent ended without a state',
+  },
+  {
+    tag: 'P5-T45',
+    title: 'Terminais screen copied from the V2',
+    state: 'in_progress',
+    flow: 'task-to-pr',
+    run: 'done',
+    node: null,
+    process: 'work',
+    startedAgo: 130.5 * MIN,
+    endedAgo: 20.5 * MIN,
+    pr: { n: 41, state: 'open', ci: 'fail', approved: false },
+  },
+  {
+    tag: 'P5-T31',
+    title: 'PR conflicts, board bulk bar and tries Gantt',
+    state: 'in_progress',
+    flow: 'task-to-pr',
+    run: 'done',
+    node: null,
+    process: 'work',
+    startedAgo: 200.5 * MIN,
+    endedAgo: 30.5 * MIN,
+    pr: { n: 40, state: 'open', ci: 'pass', approved: false },
+  },
+  {
+    tag: 'P5-T60',
+    title: 'Empty states: a real first-run and empty design for every screen',
+    state: 'done',
+    flow: 'task-to-pr',
+    run: 'done',
+    node: null,
+    process: 'work',
+    startedAgo: 300.5 * MIN,
+    endedAgo: 120.5 * MIN,
+    pr: { n: 37, state: 'merged', ci: 'pass', approved: true, mergedAgo: 110.5 * MIN },
+  },
+  {
+    tag: 'P5-T51',
+    title: 'Corner bubbles and running-agent avatars copied from the V2',
+    state: 'done',
+    flow: 'task-to-pr',
+    run: 'done',
+    node: null,
+    process: 'work',
+    startedAgo: 320.5 * MIN,
+    endedAgo: 150.5 * MIN,
+    pr: { n: 38, state: 'merged', ci: 'pass', approved: true, mergedAgo: 140.5 * MIN },
+  },
+]
+const PAIR = { a: 41, b: 39, files: ['web/src/app/V2Shell.tsx'] }
+const withPr = BOARD.filter((c): c is BoardCard & { pr: BoardPr } => c.pr !== undefined)
+const openPrs = withPr.filter((c) => c.pr.state === 'open')
+const prTitle = (c: BoardCard) => `${c.tag} ${c.title}`
+const prUrl = (n: number) => `https://github.com/${REPO}/pull/${n}`
+const prId = (n: number) => `00000000-0000-4000-8000-0000000000${n}`
+const cxRun = (c: BoardCard, i: number) => ({
+  runId: 100 + i,
+  tag: c.tag,
+  flow: c.flow === 'task-to-pr' ? 'work' : 'pr-round',
+  process: c.process,
+  group: c.run === 'running' ? 'active' : c.run === 'parked' ? 'stopped' : 'done',
+  createdAt: NOW - c.startedAgo,
+  endedAt: c.endedAgo === null ? null : NOW - c.endedAgo,
+  nodeLabel: c.run === 'running' ? c.node : null,
+  step: null,
+  stopReason: c.reason ?? null,
+  traceRunId: null,
+  pullRequest: c.pr
+    ? {
+        number: c.pr.n,
+        state: c.pr.state,
+        ci: c.pr.ci,
+        title: prTitle(c),
+        url: prUrl(c.pr.n),
+        mergeState: 'CLEAN',
+        reviewDecision: c.pr.approved ? 'APPROVED' : 'REVIEW_REQUIRED',
+        reviews: [],
+        requestedReviewers: [],
+        requiredApprovals: 1,
+        checks: { total: 3, done: 3, failed: c.pr.ci === 'fail' ? 1 : 0 },
+        failedChecks: c.pr.ci === 'fail' ? ['test'] : [],
+        threads: [],
+        mergedAt: c.pr.mergedAgo === undefined ? null : NOW - c.pr.mergedAgo,
+      }
+    : null,
+})
+const drPr = (c: BoardCard & { pr: BoardPr }) => {
+  const at = new Date(NOW - (c.pr.mergedAgo ?? 0)).toISOString()
+  return {
+    id: prId(c.pr.n),
+    provider: 'github',
+    repo: REPO,
+    number: c.pr.n,
+    title: prTitle(c),
+    state: c.pr.state,
+    draft: false,
+    headRef: c.tag.toLowerCase(),
+    headSha: null,
+    baseRef: 'main',
+    ci: c.pr.ci === 'pass' ? 'success' : 'failure',
+    checks: { success: c.pr.ci === 'fail' ? 2 : 3, failure: c.pr.ci === 'fail' ? 1 : 0, pending: 0 },
+    review: c.pr.approved ? 'approved' : null,
+    mergeable: true,
+    behind: false,
+    labels: [],
+    url: prUrl(c.pr.n),
+    task: c.tag,
+    taskTitle: c.title,
+    taskState: c.state,
+    flowRuns: [],
+    lastEvent: null,
+    sourceUpdatedAt: at,
+    lastEventAt: at,
+  }
+}
+const drTask = (c: BoardCard) => ({
+  key: c.tag,
+  title: c.title,
+  description: '',
+  state: c.state,
+  assignee: null,
+  estimateHours: null,
+  parent: null,
+  blockedBy: [],
+  startedAt: new Date(NOW - c.startedAgo).toISOString(),
+  finishedAt: null,
+  version: 1,
+  criteria: [],
+  links: [],
+  sourceKey: null,
+})
+const drRun = (c: BoardCard, i: number) => ({
+  id: `00000000-0000-4000-9000-00000000010${i}`,
+  flow: c.flow,
+  version: 1,
+  task: c.tag,
+  sourceKey: null,
+  state: c.run,
+  reason: c.reason ?? null,
+  startedAt: new Date(NOW - c.startedAgo).toISOString(),
+  endedAt: c.endedAgo === null ? null : new Date(NOW - c.endedAgo).toISOString(),
+  reruns: 0,
+  node: c.node,
+  input: { repo: REPO },
+})
+const DELIVERY = {
+  key: 'task-to-pr',
+  version: 1,
+  sha: 'fixture',
+  created: false,
+  createdAt: new Date(NOW).toISOString(),
+  document: {
+    key: 'task-to-pr',
+    start: 'implement',
+    nodes: {
+      implement: { kind: 'job', next: { done: 'ship' } },
+      ship: { kind: 'job', next: { opened: 'pr' } },
+      pr: { kind: 'pull_request', flow: 'pr-round', next: { merged: 'end' } },
+      end: { kind: 'finish' },
+    },
+  },
+}
+
 const cxSnapshot = {
   terminals: TERMINALS.map(cxTerminal),
   prefs: {
@@ -152,6 +382,8 @@ const cxSnapshot = {
   },
   slots: [],
   tasks: [],
+  engineTasks: BOARD.map(cxRun),
+  linear: Object.fromEntries(BOARD.map((c) => [c.tag, { title: c.title }])),
   project: { name: FIXTURE.project },
   machine: {
     cpuPct: FIXTURE.cpuPct,
@@ -191,6 +423,38 @@ const devroundsApi: Record<string, unknown> = {
   [`/api/projects/${FIXTURE.key}/sessions`]: { sessions: TERMINALS.map(drSession) },
   [`/api/projects/${FIXTURE.key}/notifications`]: { sources: DR_INBOX },
   [`/api/projects/${FIXTURE.key}/prefs/sessions.names`]: { name: 'sessions.names', value: NAMES, updatedAt: null },
+  [`/api/projects/${FIXTURE.key}/plan`]: {
+    project: { key: FIXTURE.key, name: FIXTURE.project },
+    phases: [],
+    unphased: BOARD.map(drTask),
+  },
+  [`/api/projects/${FIXTURE.key}/flows/task-to-pr`]: DELIVERY,
+  [`/api/projects/${FIXTURE.key}/flows/pr-round`]: {
+    ...DELIVERY,
+    key: 'pr-round',
+    document: { key: 'pr-round', start: 'fix', nodes: { fix: { kind: 'job', next: { done: 'end' } }, end: { kind: 'finish' } } },
+  },
+  [`/api/projects/${FIXTURE.key}/flows/task-to-pr/board`]: {
+    flows: ['task-to-pr', 'pr-round'],
+    runs: BOARD.map(drRun),
+    nextCursor: null,
+  },
+  [`/api/projects/${FIXTURE.key}/pull-requests`]: { pullRequests: withPr.map(drPr) },
+  [`/api/projects/${FIXTURE.key}/pull-request-conflicts`]: {
+    pullRequests: openPrs.map((c) => ({
+      id: prId(c.pr.n),
+      repo: REPO,
+      number: c.pr.n,
+      title: prTitle(c),
+      mergeable: true,
+      ready: false,
+      files: 1,
+      truncated: false,
+    })),
+    overlaps: [{ a: prId(PAIR.a), b: prId(PAIR.b), files: PAIR.files, more: 0 }],
+    order: [prId(39), prId(40), prId(41)],
+    skipped: [],
+  },
   [`/api/projects/${FIXTURE.key}/prefs/sessions.layout`]: {
     name: 'sessions.layout',
     value: {
@@ -224,6 +488,15 @@ async function cxEnvServer(): Promise<Server> {
       res.end(page)
     } else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(cxSnapshot)}\n\n`)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
+    else if (path === '/api/prs/conflicts')
+      json(res, 200, {
+        conflicts: [PAIR],
+        trunkConflicts: [],
+        prs: openPrs.map((c) => ({ number: c.pr.n, tag: c.tag })),
+        order: [39, 40, 41],
+        at: NOW,
+      })
+    else if (path === '/api/prs') json(res, 200, { rows: [] })
     else json(res, 404, {})
   })
 }
@@ -266,6 +539,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   // The dock and the cards arrive by their own requests after the shell.
   await page.waitForSelector('#v2-inbox .ibub', { state: 'attached' })
   if (values.hash === 'terminals') await page.waitForSelector('.v2card')
+  if (values.hash === 'tarefas') await page.waitForSelector('.kb-card')
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   return PNG.sync.read(await page.screenshot({ animations: 'disabled', caret: 'hide' }))

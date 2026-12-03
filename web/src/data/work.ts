@@ -5,6 +5,7 @@ import {
   type FlowRunJson,
   type OpenedTaskJson,
   type PromotedJson,
+  type ReviewRequestResultJson,
 } from './contract.ts'
 import { urlOf, write } from './http.ts'
 import { queryKeyOf } from './query.tsx'
@@ -73,7 +74,13 @@ export function useWorkWrites() {
       }),
     refresh: refreshed(),
   })
-  return { openTask, start, cancel, resume, rerun }
+  // The Tarefas bulk bar's "Publicar no Slack" (P5-T48): one review request per picked PR, to the project's channel.
+  const requestReview = useWrite<{ id: string }, ReviewRequestResultJson, never>({
+    send: ({ id }) =>
+      write(urlOf(endpoints.requestReview, { id }), { method: 'POST', action: 'pulls.request-review', body: {} }),
+    refresh: [queryKeyOf('reviewRequest').slice(0, 2)],
+  })
+  return { openTask, start, cancel, resume, rerun, requestReview }
 }
 
 /**
