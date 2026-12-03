@@ -431,22 +431,25 @@ function Card({ i, menuOpen }: { i: Item; menuOpen: boolean }) {
   const [hintDot, hint] = hintOf(i)
   const [label, cls] = buttonOf(i)
   const openIt = (confirm = false) => setView({ dialog: { id: i.id, confirm }, menu: null })
+  // A click anywhere on the card opens it, as in cx-env; the keyboard reaches the same dialog through the foot button,
+  // so the card itself stays a plain container instead of a button holding buttons.
+  const cardRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const card = cardRef.current
+    if (!card) return
+    const onClick = (e: MouseEvent) => {
+      if (!(e.target as Element).closest('button, a, .v2menu'))
+        setView({ dialog: { id: i.id, confirm: false }, menu: null })
+    }
+    card.addEventListener('click', onClick)
+    return () => card.removeEventListener('click', onClick)
+  }, [i.id])
   return (
-    // biome-ignore lint/a11y/useSemanticElements: cx-env's card is a div role=button holding its own buttons.
     <div
+      ref={cardRef}
       className={`intcard glass${menuOpen ? ' menu-open' : ''}`}
-      role="button"
-      tabIndex={0}
+      role="group"
       aria-label={`${m.name}: ${state}`}
-      onClick={(e) => {
-        if ((e.target as Element).closest('button, a, .v2menu')) return
-        openIt()
-      }}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
-        e.preventDefault()
-        openIt()
-      }}
     >
       <div className="ic-head">
         <span className={`int-logo ${i.id}`}>
