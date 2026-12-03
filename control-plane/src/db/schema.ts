@@ -645,6 +645,16 @@ export interface SessionInstructionsTable {
   delivered_via: 'hook' | 'typed' | 'launch' | null
 }
 
+// The conversation of a session, one row per turn (0060_session_turns.ts, sessions/turns.ts).
+export interface SessionTurnsTable {
+  seq: Generated<string>
+  tenant_id: string
+  session_id: string
+  role: 'user' | 'assistant'
+  body: string
+  created_at: Timestamp
+}
+
 // The audit of terminal attaches (api/session-routes.ts).
 export interface SessionAttachesTable {
   id: Generated<string>
@@ -1244,6 +1254,7 @@ export interface Database {
   run_feedback: RunFeedbackTable
   sessions: SessionsTable
   session_instructions: SessionInstructionsTable
+  session_turns: SessionTurnsTable
   session_attaches: SessionAttachesTable
   runs: RunsTable
   learned_needs: LearnedNeedsTable

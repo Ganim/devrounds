@@ -61,6 +61,7 @@ import type { IndicatorRow } from '../runs/indicators.ts'
 import type { RunView } from '../runs/view.ts'
 import type { Unplaced } from '../scheduler/placeable.ts'
 import { readTranscriptTail, scanCommands, type Telemetry, transcriptTelemetry } from '../sessions/telemetry.ts'
+import { lastAnswer, MAX_TURN_TEXT } from '../sessions/turns.ts'
 import { parseVisualFile, specLine, targetUrl, visualTargets } from '../visual/file.ts'
 import type { BaselineView, CheckView, TargetView } from '../visual/service.ts'
 import { failYamlIssue, parseYamlFile } from '../yaml-file.ts'
@@ -1577,8 +1578,20 @@ const sessionCommands: Spec[] = [
           notification_type?: unknown
           transcript_path?: unknown
           cwd?: unknown
+          prompt?: unknown
         }
-        const telemetry = await hookTelemetry(event, input.transcript_path, input.cwd)
+        const transcript =
+          event !== 'prompt' && typeof input.transcript_path === 'string'
+            ? await readTranscriptTail(input.transcript_path)
+            : null
+        const telemetry = await hookTelemetry(event, transcript, input.cwd)
+        // The conversation (sessions/turns.ts): the prompt as typed, the answer the turn ended with.
+        const turn =
+          event === 'prompt' && typeof input.prompt === 'string'
+            ? input.prompt
+            : event === 'stop' && transcript !== null
+              ? lastAnswer(transcript)
+              : null
         const api = await sessionConnect(inv, connect, deps)()
         const answer = await api.send<{ instruction: string | null }>(
           'POST',
@@ -1590,6 +1603,7 @@ const sessionCommands: Spec[] = [
               ? { notificationType: input.notification_type.slice(0, 100) }
               : {}),
             ...(telemetry ? { telemetry } : {}),
+            ...(turn ? { turn: turn.slice(0, MAX_TURN_TEXT) } : {}),
           },
           'application/json',
           { retry: false },
@@ -1612,9 +1626,8 @@ const sessionCommands: Spec[] = [
 
 // What a hook reports besides its event (sessions/telemetry.ts). Not at prompt: UserPromptSubmit holds the person's
 // prompt until the hook returns, and nothing it would read changed since the last stop. The commands only at start.
-async function hookTelemetry(event: string, transcriptPath: unknown, cwd: unknown): Promise<Telemetry | null> {
+async function hookTelemetry(event: string, text: string | null, cwd: unknown): Promise<Telemetry | null> {
   if (event === 'prompt') return null
-  const text = typeof transcriptPath === 'string' ? await readTranscriptTail(transcriptPath) : null
   const telemetry: Telemetry = text === null ? {} : transcriptTelemetry(text)
   if (event === 'start' && typeof cwd === 'string') {
     telemetry.commands = await scanCommands(cwd, process.env.CLAUDE_CONFIG_DIR)

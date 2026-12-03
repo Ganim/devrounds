@@ -86,6 +86,7 @@ import type { SecretView, UseView } from '../../../control-plane/src/secrets/ser
 import type { SessionFileView } from '../../../control-plane/src/sessions/attachments.ts'
 import type { LaunchSource, SessionDefaultsInput } from '../../../control-plane/src/sessions/defaults.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
+import type { TurnsPage } from '../../../control-plane/src/sessions/turns.ts'
 import type { BaselineView, TargetView } from '../../../control-plane/src/visual/service.ts'
 
 export type {
@@ -195,6 +196,9 @@ export type SessionJson = Wire<SessionView>
 export type SessionListJson = { sessions: SessionJson[] }
 export type SessionDetailJson = Wire<SessionDetail>
 export type SessionInstructionJson = SessionDetailJson['instructions'][number]
+// The session modal's conversation (P5-T46, sessions/turns.ts): a page of turns, oldest first.
+export type SessionTurnsJson = Wire<TurnsPage>
+export type SessionTurnJson = SessionTurnsJson['turns'][number]
 // What the agent's hooks read on its machine (P5-T47, sessions/telemetry.ts): its subagents (Subtarefas) and the slash
 // commands its checkout, user and plugins add to the job type's own.
 export type SessionSubagentJson = SessionDetailJson['subagentList'][number]

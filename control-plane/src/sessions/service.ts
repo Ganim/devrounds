@@ -16,6 +16,7 @@ import { isUuid } from '../runs/view.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
+import { recordTurn } from './turns.ts'
 import { contextPercent, type SessionCommand, type Subagent, type Telemetry } from './telemetry.ts'
 
 // Terminal sessions (P4-T08, the cx-env model): an agent CLI running interactively in a run's pseudo console. A
@@ -538,7 +539,7 @@ export async function report(
   vault: Vault,
   caller: RunCaller,
   event: HookEvent,
-  input: { message?: string; notificationType?: string; telemetry?: Telemetry },
+  input: { message?: string; notificationType?: string; telemetry?: Telemetry; turn?: string },
 ): Promise<{ state: SessionState; instruction: string | null }> {
   const ctx = runCtx(db, caller)
   let delivery: Delivery | null = null
@@ -561,8 +562,14 @@ export async function report(
       state = NOTIFICATION_STATES[input.notificationType ?? ''] ?? row.state
       if (state === 'waiting_input' && next && row.machine_id !== null) delivery = deliveryOf(row, row.machine_id, next)
     }
+    // The conversation (sessions/turns.ts): the prompt the person typed at prompt, the agent's answer at stop. An
+    // instruction the Stop hook hands out never passes UserPromptSubmit, so it is recorded here, after the answer.
+    if (input.turn && (event === 'prompt' || event === 'stop')) {
+      await recordTurn(trx, ctx.tenantId, row.id, event === 'prompt' ? 'user' : 'assistant', input.turn)
+    }
     if (event === 'stop') {
       instruction = next && !isCommand(next.body) ? await claim(trx, next.id, 'hook') : null
+      if (instruction !== null) await recordTurn(trx, ctx.tenantId, row.id, 'user', instruction)
       state = instruction === null ? 'waiting_input' : 'working'
     }
     const message = input.message?.slice(0, MAX_REPORT_TEXT)

@@ -44,6 +44,7 @@ import {
   sessionJobTypes,
 } from '../sessions/service.ts'
 import { TelemetrySchema } from '../sessions/telemetry.ts'
+import { listTurns, MAX_TURN_TEXT } from '../sessions/turns.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { memberCtx, memberOf } from './members.ts'
 
@@ -159,6 +160,8 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
             message: Type.Optional(Type.String({ maxLength: 20000 })),
             notificationType: Type.Optional(Type.String({ maxLength: 100 })),
             telemetry: Type.Optional(TelemetrySchema),
+            // The prompt (at prompt) or the answer (at stop) for the conversation (sessions/turns.ts).
+            turn: Type.Optional(Type.String({ maxLength: MAX_TURN_TEXT })),
           },
           { additionalProperties: false },
         ),
@@ -198,6 +201,21 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
   // The terminal job types with what their runtime offers a composer: slash commands and models (P5-T16).
   app.get('/sessions/job-types', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
     sessionJobTypes(memberCtx(db, request), request.params.key),
+  )
+
+  // The session modal's conversation, a page at a time from the newest back (sessions/turns.ts).
+  app.get(
+    '/sessions/:id/turns',
+    {
+      schema: {
+        params: SessionParams,
+        querystring: Type.Object(
+          { before: Type.Optional(Type.String({ maxLength: 20 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request) => listTurns(memberCtx(db, request), request.params.key, request.params.id, request.query),
   )
 
   app.get('/sessions/:id', { schema: { params: SessionParams } }, (request) =>
