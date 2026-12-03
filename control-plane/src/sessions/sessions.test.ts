@@ -224,6 +224,12 @@ test('a slash command is typed when the agent is idle, never handed to the Stop 
     assert.deepEqual(typed, ['\x1b[200~/model claude-haiku-5-5\x1b[201~\r'])
     assert.equal((await report('prompt')).body.state, 'working')
     assert.deepEqual((await report('stop')).body, { state: 'working', instruction: 'after the command' })
+    // A new terminal has no Stop coming: its start types what waits. A compact starts mid-turn and types nothing.
+    await send('queued while starting')
+    assert.equal((await report('start', { source: 'compact' })).body.state, 'working')
+    assert.equal(typed.length, 1)
+    assert.equal((await report('start', { source: 'startup' })).body.state, 'waiting_input')
+    assert.deepEqual(typed.at(-1), '\x1b[200~queued while starting\x1b[201~\r')
 
     const types = await call(humanToken, 'GET', '/sessions/job-types')
     assert.equal(types.status, 200)
@@ -245,7 +251,7 @@ test('a slash command is typed when the agent is idle, never handed to the Stop 
       telemetry: { context: { tokens: 50_000, window: 200_000 }, subagents: [{ ...subagent, ...at }] },
     })
     const detail = (await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body
-    assert.equal(detail.state, 'working')
+    assert.equal(detail.state, 'waiting_input')
     assert.deepEqual(detail.lastReport, lastReport)
     assert.equal(detail.model, 'claude-opus-5-5')
     assert.deepEqual(detail.context, { tokens: 50_000, window: 200_000, percent: 25 })
@@ -258,7 +264,7 @@ test('a slash command is typed when the agent is idle, never handed to the Stop 
 })
 
 // A session whose agent never runs a hook (a question in its hidden terminal nobody answers) shows `stalled` once its
-// run has run FIRST_HOOK_S, instead of working forever; the agent's first hook (start) clears it.
+// run has run FIRST_HOOK_S, instead of working forever; the agent's first hook (start) clears it: at its input box.
 test('a running session with no hook since its run started shows stalled until one comes', async () => {
   const { call, running, open, humanToken } = await setup()
   const opened = await open(humanToken)
@@ -275,8 +281,8 @@ test('a running session with no hook since its run started shows stalled until o
   assert.equal(await show(), 'working')
   await startedAgo(FIRST_HOOK_S + 30)
   assert.equal(await show(), 'stalled')
-  assert.equal((await call(runToken, 'POST', '/sessions/report', { event: 'start' })).body.state, 'working')
-  assert.equal(await show(), 'working')
+  assert.equal((await call(runToken, 'POST', '/sessions/report', { event: 'start' })).body.state, 'waiting_input')
+  assert.equal(await show(), 'waiting_input')
 })
 
 // The terminal WebSocket the web view attaches through (P5-T17, api/session-routes.ts): a member of the session's

@@ -159,6 +159,8 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
             ]),
             message: Type.Optional(Type.String({ maxLength: 20000 })),
             notificationType: Type.Optional(Type.String({ maxLength: 100 })),
+            // At start: startup, resume, clear or compact (hook input `source`).
+            source: Type.Optional(Type.String({ maxLength: 20 })),
             telemetry: Type.Optional(TelemetrySchema),
             // The prompt (at prompt) or the answer (at stop) for the conversation (sessions/turns.ts).
             turn: Type.Optional(Type.String({ maxLength: MAX_TURN_TEXT })),

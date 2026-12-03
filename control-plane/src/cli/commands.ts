@@ -1579,6 +1579,7 @@ const sessionCommands: Spec[] = [
           transcript_path?: unknown
           cwd?: unknown
           prompt?: unknown
+          source?: unknown
         }
         const transcript =
           event !== 'prompt' && typeof input.transcript_path === 'string'
@@ -1602,6 +1603,7 @@ const sessionCommands: Spec[] = [
             ...(typeof input.notification_type === 'string'
               ? { notificationType: input.notification_type.slice(0, 100) }
               : {}),
+            ...(event === 'start' && typeof input.source === 'string' ? { source: input.source.slice(0, 20) } : {}),
             ...(telemetry ? { telemetry } : {}),
             ...(turn ? { turn: turn.slice(0, MAX_TURN_TEXT) } : {}),
           },

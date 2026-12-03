@@ -539,7 +539,7 @@ export async function report(
   vault: Vault,
   caller: RunCaller,
   event: HookEvent,
-  input: { message?: string; notificationType?: string; telemetry?: Telemetry; turn?: string },
+  input: { message?: string; notificationType?: string; source?: string; telemetry?: Telemetry; turn?: string },
 ): Promise<{ state: SessionState; instruction: string | null }> {
   const ctx = runCtx(db, caller)
   let delivery: Delivery | null = null
@@ -558,6 +558,13 @@ export async function report(
     let instruction: string | null = null
     let state: SessionState = row.state
     if (event === 'prompt') state = 'working'
+    // A started, resumed or cleared agent sits at its input box (a launch's first prompt comes right after as its own
+    // prompt event), so what the panel queued for a new terminal is typed now: no Stop would ever hand it out. A
+    // compact starts mid-turn.
+    if (event === 'start' && input.source !== 'compact') {
+      state = 'waiting_input'
+      if (next && row.machine_id !== null) delivery = deliveryOf(row, row.machine_id, next)
+    }
     if (event === 'notification') {
       state = NOTIFICATION_STATES[input.notificationType ?? ''] ?? row.state
       if (state === 'waiting_input' && next && row.machine_id !== null) delivery = deliveryOf(row, row.machine_id, next)
