@@ -15,6 +15,7 @@ import {
 import { useWorkWrites } from '../../data/work.ts'
 import { useToast } from '../../ui/index.ts'
 import { BOARD_COLORS } from '../../ui/v2/board-colors.ts'
+import { cssVar } from '../../ui/v2/css-var.ts'
 import { V2Dialog } from '../../ui/v2/Dialog.tsx'
 import { ago, dur, plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
@@ -32,7 +33,6 @@ import {
   columnsOf,
   conflictPeers,
   conflictsOf,
-  DEFAULT_COLUMNS,
   DRAWER_SORTS,
   type DrawerSort,
   drawerMatch,
@@ -51,6 +51,7 @@ import {
   visibleItems,
 } from './board.ts'
 import { DEFAULT_FLOW, inputNamesOf, roundFlowOf, shipNodes } from './work.ts'
+import './tarefas.css'
 
 // cx-env V2's Tarefas screen (page-v2.html @7d69dd2 `kanbanScreen`, `kbCard`, `kbConflictBar`, `kbBulkBar`,
 // `kbDrawerHtml`, `kbEditorHtml`, `boardTaskPanel`) over DevRounds tasks, flow runs and pull requests: the same markup
@@ -146,7 +147,8 @@ function PrChip({ pr }: { pr: PullRequestJson }) {
       {inner}
     </a>
   ) : (
-    <a className={state} title={tip}>
+    // No host link yet: the pull request's own DevRounds page.
+    <a className={state} href={`#/pulls/${pr.id}`} title={tip}>
       {inner}
     </a>
   )
@@ -154,7 +156,7 @@ function PrChip({ pr }: { pr: PullRequestJson }) {
 
 /** The PR's conflicts as badges: one for the peer PRs, one for the trunk (cx-env kbConflictBadges). */
 function ConflictBadges({ pr, conflicts }: { pr: PullRequestJson | null; conflicts: Conflicts | null }) {
-  if (!pr || pr.state !== 'open') return null
+  if (pr?.state !== 'open') return null
   const peers = conflictPeers(pr.number, conflicts)
   const trunk = pr.mergeable === false || conflicts?.trunk.includes(pr.number)
   if (peers.length === 0 && !trunk) return null
@@ -225,7 +227,12 @@ function Card({
       data-task={it.id}
       data-go={`#tarefas/${it.id}`}
       onClick={(e) => {
-        if ((e.target as Element).closest('a')) return
+        if ((e.target as Element).closest('a, .kb-pr')) return
+        if (selecting) on.onPick()
+        else go(`#tarefas/${encodeURIComponent(it.id)}`)
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || e.target !== e.currentTarget) return
         if (selecting) on.onPick()
         else go(`#tarefas/${encodeURIComponent(it.id)}`)
       }}
@@ -254,7 +261,7 @@ function Card({
           </span>
         ) : null}
         {pr ? (
-          <span className="kb-pr" onClick={(e) => e.stopPropagation()} onKeyDown={undefined}>
+          <span className="kb-pr">
             <PrChip pr={pr} />
           </span>
         ) : null}
@@ -546,7 +553,7 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
       key={id}
       type="button"
       className={`kb-menu s-${kind}${drawer === id ? ' on' : ''}`}
-      style={{ ['--kc' as string]: color }}
+      ref={cssVar('--kc', color)}
       title={`Abrir ${label}`}
       onClick={() => setDrawer(drawer === id ? null : id)}
     >
@@ -584,7 +591,7 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
           <button
             type="button"
             className="kb-menu kb-need"
-            style={{ ['--kc' as string]: BOARD_COLORS.alert }}
+            ref={cssVar('--kc', BOARD_COLORS.alert)}
             title="Selecionar as tasks com PR que precisa de ação, para solicitar a correção em lote"
             onClick={() =>
               toggle(
@@ -621,7 +628,7 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
               <section
                 key={c.id}
                 className={`kb-col s-${c.source.kind}`}
-                style={{ ['--kc' as string]: c.color }}
+                ref={cssVar('--kc', c.color)}
                 aria-label={c.label}
               >
                 <header className="kb-head">
@@ -747,6 +754,10 @@ function Drawer(props: {
       onClick={(e) => {
         if (e.target === e.currentTarget) ref.current?.close()
       }}
+      // Esc closes this dialog only: the board's own Esc would clear the selection under it.
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
     >
       {col ? (
         <>
@@ -829,7 +840,7 @@ function Drawer(props: {
               </div>
             </div>
           ) : null}
-          <div className="dr-body scroll kb-dr" style={{ ['--kc' as string]: col.color }}>
+          <div className="dr-body scroll kb-dr" ref={cssVar('--kc', col.color)}>
             {props.id === NO_COLUMN ? (
               <p className="kb-dr-hint">
                 Nenhuma coluna reflete o processo ou a etapa destas tarefas. Inclua o processo numa coluna (ou{' '}
@@ -897,6 +908,9 @@ function ColumnsEditor(props: {
       onClick={(e) => {
         if (e.target === e.currentTarget) props.onClose()
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
     >
       <form
         method="dialog"
@@ -907,7 +921,7 @@ function ColumnsEditor(props: {
         }}
       >
         <div className="dlg-head">
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="kbe-title">
             <h3>Colunas do quadro</h3>
             <div className="sub2">
               Um cartão em execução vai para a primeira coluna que reflete o processo dele (<code>*</code> pega os
@@ -921,7 +935,7 @@ function ColumnsEditor(props: {
         </div>
         <ol className="kbe-list">
           {edit.map((c, i) => (
-            <li key={c.id} className="kbe-row" style={{ ['--kc' as string]: c.color }}>
+            <li key={c.id} className="kbe-row" ref={cssVar('--kc', c.color)}>
               <span className="kbe-move">
                 <button
                   type="button"
@@ -1107,7 +1121,7 @@ function RunRow({ run }: { run: FlowRunSummaryJson }) {
     run.state === 'running' ? `há ${ago(run.startedAt)}` : run.endedAt ? `${label} há ${ago(run.endedAt)}` : label
   const why = run.state === 'parked' || run.state === 'cancelled' ? stopText(run.reason ?? 'parked') : null
   return (
-    <div className="rtask click" onClick={() => go(runHref(run))} onKeyDown={undefined}>
+    <a className="rtask click" href={runHref(run)}>
       <span className={`dot ${dot}`} />
       <div className="rt-main">
         <div className="rt-ttl">
@@ -1121,7 +1135,7 @@ function RunRow({ run }: { run: FlowRunSummaryJson }) {
           </div>
         ) : null}
       </div>
-    </div>
+    </a>
   )
 }
 
@@ -1218,7 +1232,7 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
       </div>
       <div id="aside-strip" />
       <div className="panel-body scroll" id="aside-body">
-        <nav className="bt-tabs" role="tablist" aria-label="Seções da tarefa">
+        <div className="bt-tabs" role="tablist" aria-label="Seções da tarefa">
           {BT_SLIDES.map((l, i) => (
             <button
               key={l}
@@ -1231,7 +1245,7 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
               {l}
             </button>
           ))}
-        </nav>
+        </div>
         <div
           className="bt-cols"
           ref={colsRef}
@@ -1297,9 +1311,7 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
               ))}
             </ol>
             {item ? null : (
-              <div className="dim" style={{ marginTop: 6 }}>
-                Fora do quadro agora: terminou há mais de 3 dias ou sem PR.
-              </div>
+              <div className="dim bt-off">Fora do quadro agora: terminou há mais de 3 dias ou sem PR.</div>
             )}
             {live ? (
               <div className="bt-now">

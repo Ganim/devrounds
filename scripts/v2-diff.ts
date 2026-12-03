@@ -432,7 +432,11 @@ const devroundsApi: Record<string, unknown> = {
   [`/api/projects/${FIXTURE.key}/flows/pr-round`]: {
     ...DELIVERY,
     key: 'pr-round',
-    document: { key: 'pr-round', start: 'fix', nodes: { fix: { kind: 'job', next: { done: 'end' } }, end: { kind: 'finish' } } },
+    document: {
+      key: 'pr-round',
+      start: 'fix',
+      nodes: { fix: { kind: 'job', next: { done: 'end' } }, end: { kind: 'finish' } },
+    },
   },
   [`/api/projects/${FIXTURE.key}/flows/task-to-pr/board`]: {
     flows: ['task-to-pr', 'pr-round'],

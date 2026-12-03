@@ -1,0 +1,13 @@
+/* What the V2 Tarefas screen writes inline in page-v2.html @7d69dd2 (`kbEditorHtml`'s title block, `boardTaskPanel`'s
+   note under the stepper); everything else is ui/v2/v2.css. */
+.kbe-title {
+  flex: 1;
+  min-width: 0;
+}
+.bt-off {
+  margin-top: 6px;
+}
+/* The run rows are links (to the run in Fluxo): the text keeps the row colors, not the link blue. */
+.bt-col a.rtask {
+  color: inherit;
+}
