@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { IndicatorRow } from '../../data/contract.ts'
-import { useDeliveryIndicators, useGateIndicators, useIndicators } from '../../data/resources.ts'
-import { formatDuration, formatTokens, formatUsd, sumSet } from '../../lib/format.ts'
+import { useGateIndicators, useIndicators } from '../../data/resources.ts'
+import { formatBytes, formatDuration, formatTokens, formatUsd, sumSet } from '../../lib/format.ts'
 import { percent, rate, sumBy } from '../../lib/ops.ts'
 import type { Tone } from '../../lib/tones.ts'
 import { Loading, ProgressBar, Section, Segmented, Stack, type Stat, StatStrip, Table, Text } from '../../ui/index.ts'
@@ -9,9 +9,10 @@ import { Loading, ProgressBar, Section, Segmented, Stack, type Stat, StatStrip, 
 type Period = 'day' | 'week'
 
 const PERIODS = [
-  { value: 'day' as const, label: 'Last 14 days' },
-  { value: 'week' as const, label: 'Last 12 weeks' },
+  { value: 'day' as const, label: 'Últimos 14 dias' },
+  { value: 'week' as const, label: 'Últimas 12 semanas' },
 ]
+const periodHead = (period: Period) => (period === 'day' ? 'Dia' : 'Semana (segunda)')
 
 // Past this share of failed runs or red checks the figure turns warn, past twice it danger (cx-env meters: ok/warn/
 // danger past a threshold). A judgment, not a goal: the project sets none yet.
@@ -22,9 +23,9 @@ const toneOf = (r: number | null, worse: 'high' | 'low'): Tone | undefined => {
   return bad > 2 * WARN ? 'danger' : bad > WARN ? 'warn' : 'ok'
 }
 
-// Delivery-side numbers of the window: merged pull requests (GET /indicators/pull-requests), runs with their agent
-// spend (GET /indicators), gates and their checks (GET /indicators/gates). Per job type and percentile detail per
-// period stays on Balance; this page sums the window and shows the trend per period.
+// Execução › Indicadores (P5-T74; was Run metrics, `#/metrics/runs`): the runs of the window with their agent spend
+// (GET /indicators), gates and their checks (GET /indicators/gates), the trend per period and the detail per job type.
+// Delivery (merged pull requests) lives on the Métricas screen.
 export function MetricsPage() {
   const [period, setPeriod] = useState<Period>('day')
   const runs = useIndicators(period)
@@ -47,39 +48,39 @@ export function MetricsPage() {
   const ratedBad = runRows.reduce((n, r) => n + r.ratedBad, 0)
   const badRate = rate(ratedBad, rated)
   const stats: Stat[] = [
-    { key: 'runs', label: 'Runs ended', value: ran },
+    { key: 'runs', label: 'Runs terminados', value: ran },
     {
       key: 'failed',
-      label: 'Failed runs',
+      label: 'Runs com falha',
       value: percent(failRate),
-      of: `${failed} of ${ran}`,
+      of: `${failed} de ${ran}`,
       ring: failRate === null ? undefined : { value: failRate, tone: toneOf(failRate, 'high') },
     },
-    { key: 'retries', label: 'Retries', value: retries },
+    { key: 'retries', label: 'Novas tentativas', value: retries },
     {
       key: 'pass',
-      label: 'Gate pass rate',
+      label: 'Gates aprovados',
       value: percent(passRate),
-      of: `${gatesPassed} of ${gatesPassed + gatesFailed}`,
+      of: `${gatesPassed} de ${gatesPassed + gatesFailed}`,
       ring: passRate === null ? undefined : { value: passRate, tone: toneOf(passRate, 'low') },
     },
     {
       key: 'cache',
-      label: 'Checks from cache',
+      label: 'Checagens do cache',
       value: percent(hitRate),
-      of: `${cached} of ${checks}`,
+      of: `${cached} de ${checks}`,
       ring: hitRate === null ? undefined : { value: hitRate },
     },
     {
       key: 'rated-bad',
-      label: 'Rated bad',
+      label: 'Avaliados como ruins',
       value: percent(badRate),
-      of: `${ratedBad} of ${rated} rated`,
+      of: `${ratedBad} de ${rated} avaliados`,
       ring: badRate === null ? undefined : { value: badRate, tone: toneOf(badRate, 'high') },
     },
     {
       key: 'spend',
-      label: 'Agent spend',
+      label: 'Gasto dos agentes',
       value: formatUsd(sumSet(runRows.map((r) => r.costUsd))),
       of: `${formatTokens(sumSet(runRows.map((r) => r.tokens)))} tokens`,
     },
@@ -88,16 +89,16 @@ export function MetricsPage() {
   return (
     <Stack gap="lg">
       <div>
-        <Segmented label="Window" options={PERIODS} value={period} onChange={setPeriod} />
+        <Segmented label="Janela" options={PERIODS} value={period} onChange={setPeriod} />
       </div>
       <Loading data={runs.data && gates.data} error={runs.error ?? gates.error}>
-        <StatStrip label="Window totals" stats={stats} />
-        <Delivery period={period} />
+        <StatStrip label="Totais da janela" stats={stats} />
         <RunTrend rows={runRows} period={period} />
         <SpendTable rows={runRows} />
         <FeedbackTable rows={runRows} />
         <GateTable rows={gateRows} />
         <CheckTable rows={checkRows} />
+        <RunsByType rows={runRows} period={period} />
       </Loading>
     </Stack>
   )
@@ -110,18 +111,18 @@ function RunTrend({ rows, period }: { rows: IndicatorRow[]; period: Period }) {
   )
   const most = Math.max(1, ...periods.map((p) => p.runs))
   return (
-    <Section title="Runs per period" meta="Per job type and percentiles: Balance">
+    <Section title="Runs por período">
       {periods.length === 0 ? (
-        <Text muted>No runs ended in this window.</Text>
+        <Text muted>Nenhum run terminou nesta janela.</Text>
       ) : (
         <Table>
           <thead>
             <tr>
-              <th>{period === 'day' ? 'Day' : 'Week of (Monday)'}</th>
+              <th>{periodHead(period)}</th>
               <th className="dr-num">Runs</th>
               <th />
-              <th className="dr-num">Failed</th>
-              <th className="dr-num">Retries</th>
+              <th className="dr-num">Falharam</th>
+              <th className="dr-num">Tentativas</th>
             </tr>
           </thead>
           <tbody>
@@ -131,7 +132,7 @@ function RunTrend({ rows, period }: { rows: IndicatorRow[]; period: Period }) {
                 <td className="dr-num">{p.runs}</td>
                 <td>
                   <ProgressBar
-                    label={`${p.finished} finished, ${p.failed} failed, ${p.skipped} skipped`}
+                    label={`${p.finished} concluídos, ${p.failed} falharam, ${p.skipped} pulados`}
                     segments={[
                       { key: 'finished', value: p.finished, tone: 'ok' },
                       { key: 'failed', value: p.failed, tone: 'danger' },
@@ -147,70 +148,6 @@ function RunTrend({ rows, period }: { rows: IndicatorRow[]; period: Period }) {
           </tbody>
         </Table>
       )}
-    </Section>
-  )
-}
-
-// Pull requests merged per period (GET /indicators/pull-requests, P5-T33): how many, how long from the task's start to
-// the merge, how many came back for another round, and what the agents spent on their tasks.
-function Delivery({ period }: { period: Period }) {
-  const delivery = useDeliveryIndicators(period)
-  const rows = [...(delivery.data?.periods ?? [])].sort((a, b) => b.period.localeCompare(a.period))
-  const merged = rows.reduce((n, r) => n + r.merged, 0)
-  const reworked = rows.reduce((n, r) => n + r.reworked, 0)
-  const spent = sumSet(rows.map((r) => r.costUsd))
-  const days = period === 'day' ? 14 : 84
-  const stats: Stat[] = [
-    { key: 'merged', label: 'Pull requests merged', value: merged, of: `${(merged / days).toFixed(1)} a day` },
-    { key: 'open', label: 'Open now', value: delivery.data?.open ?? '—' },
-    {
-      key: 'rework',
-      label: 'Came back',
-      value: percent(rate(reworked, merged)),
-      of: `${reworked} of ${merged}`,
-      ring: merged === 0 ? undefined : { value: reworked / merged, tone: toneOf(rate(reworked, merged), 'high') },
-    },
-    {
-      key: 'spend',
-      label: 'Spend per merged',
-      value: spent === null || merged === 0 ? '—' : formatUsd(spent / merged),
-    },
-  ]
-  return (
-    <Section title="Delivery" meta="Lead time: task started to merged. Came back: more than one flow run or a rerun">
-      <Loading data={delivery.data} error={delivery.error}>
-        <Stack>
-          <StatStrip label="Delivery totals" stats={stats} />
-          {rows.length === 0 ? (
-            <Text muted>No pull request was merged in this window.</Text>
-          ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <th>{period === 'day' ? 'Day' : 'Week of (Monday)'}</th>
-                  <th className="dr-num">Merged</th>
-                  <th className="dr-num">Lead time p50 / p90</th>
-                  <th className="dr-num">Came back</th>
-                  <th className="dr-num">Spend</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.period}>
-                    <td className="dr-nowrap">{r.period}</td>
-                    <td className="dr-num">{r.merged}</td>
-                    <td className="dr-num">
-                      {formatDuration(r.leadTimeP50Ms)} / {formatDuration(r.leadTimeP90Ms)}
-                    </td>
-                    <td className="dr-num">{r.reworked}</td>
-                    <td className="dr-num">{formatUsd(r.costUsd)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Stack>
-      </Loading>
     </Section>
   )
 }
@@ -231,18 +168,21 @@ function SpendTable({ rows }: { rows: IndicatorRow[] }) {
   const sorted = [...byType].sort(([a, x], [b, y]) => (y.usd ?? 0) - (x.usd ?? 0) || a.localeCompare(b))
   const most = Math.max(0, ...sorted.map(([, t]) => t.usd ?? 0))
   return (
-    <Section title="Spend" meta="Agent cost the runtime recorded on each run; budgets on Overview">
+    <Section
+      title="Gasto"
+      meta="O custo de agente que cada run registrou; os limites ficam em Configurações › Orçamentos"
+    >
       {sorted.length === 0 ? (
-        <Text muted>No run recorded a cost in this window.</Text>
+        <Text muted>Nenhum run registrou custo nesta janela.</Text>
       ) : (
         <Table>
           <thead>
             <tr>
-              <th>Job type</th>
+              <th>Tipo de job</th>
               <th className="dr-num">Runs</th>
-              <th className="dr-num">Spend</th>
+              <th className="dr-num">Gasto</th>
               <th />
-              <th className="dr-num">Per run</th>
+              <th className="dr-num">Por run</th>
               <th className="dr-num">Tokens</th>
             </tr>
           </thead>
@@ -256,7 +196,7 @@ function SpendTable({ rows }: { rows: IndicatorRow[] }) {
                 <td className="dr-num">{formatUsd(t.usd)}</td>
                 <td>
                   <ProgressBar
-                    label={`${formatUsd(t.usd)} of ${formatUsd(most)}`}
+                    label={`${formatUsd(t.usd)} de ${formatUsd(most)}`}
                     value={most > 0 ? (t.usd ?? 0) / most : 0}
                   />
                 </td>
@@ -278,17 +218,20 @@ function FeedbackTable({ rows }: { rows: IndicatorRow[] }) {
     .filter((t) => t.rated > 0)
     .sort((a, b) => b.ratedBad / b.rated - a.ratedBad / a.rated || a.key.localeCompare(b.key))
   return (
-    <Section title="Feedback" meta="Runs people rated on the run page; a run counts as bad when anyone rated it bad">
+    <Section
+      title="Avaliações"
+      meta="Runs que alguém avaliou na página do run; um run conta como ruim quando alguém o avaliou assim"
+    >
       {byType.length === 0 ? (
-        <Text muted>No run was rated in this window.</Text>
+        <Text muted>Nenhum run foi avaliado nesta janela.</Text>
       ) : (
         <Table>
           <thead>
             <tr>
-              <th>Job type</th>
+              <th>Tipo de job</th>
               <th className="dr-num">Runs</th>
-              <th className="dr-num">Rated</th>
-              <th className="dr-num">Rated bad</th>
+              <th className="dr-num">Avaliados</th>
+              <th className="dr-num">Ruins</th>
               <th />
             </tr>
           </thead>
@@ -305,7 +248,7 @@ function FeedbackTable({ rows }: { rows: IndicatorRow[] }) {
                 </td>
                 <td>
                   <ProgressBar
-                    label={`${t.ratedBad} of ${t.rated} rated bad`}
+                    label={`${t.ratedBad} de ${t.rated} avaliados como ruins`}
                     tone={toneOf(rate(t.ratedBad, t.rated), 'high')}
                     value={rate(t.ratedBad, t.rated) ?? 0}
                   />
@@ -330,18 +273,18 @@ function GateTable({ rows }: { rows: GateRow[] }) {
   return (
     <Section title="Gates">
       {byKey.length === 0 ? (
-        <Text muted>No gate ended in this window.</Text>
+        <Text muted>Nenhum gate terminou nesta janela.</Text>
       ) : (
         <Table>
           <thead>
             <tr>
               <th>Gate</th>
               <th className="dr-num">Gates</th>
-              <th className="dr-num">Passed</th>
-              <th className="dr-num">Failed</th>
-              <th className="dr-num">Cancelled</th>
-              <th className="dr-num">Pass rate</th>
-              <th className="dr-num">Wall p50 / p90 (latest)</th>
+              <th className="dr-num">Passaram</th>
+              <th className="dr-num">Falharam</th>
+              <th className="dr-num">Cancelados</th>
+              <th className="dr-num">Aprovação</th>
+              <th className="dr-num">Duração p50 / p90 (último)</th>
             </tr>
           </thead>
           <tbody>
@@ -350,7 +293,7 @@ function GateTable({ rows }: { rows: GateRow[] }) {
               return (
                 <tr key={g.key}>
                   <td>
-                    <a href={`#/gates?gate=${encodeURIComponent(g.key)}`}>{g.key}</a>
+                    <a href={`#execucao/gates?gate=${encodeURIComponent(g.key)}`}>{g.key}</a>
                   </td>
                   <td className="dr-num">{g.gates}</td>
                   <td className="dr-num">{g.passed}</td>
@@ -376,19 +319,19 @@ function CheckTable({ rows }: { rows: CheckRow[] }) {
     (a, b) => b.red / b.checks - a.red / a.checks || a.key.localeCompare(b.key),
   )
   return (
-    <Section title="Checks">
+    <Section title="Checagens">
       {byType.length === 0 ? (
-        <Text muted>No gate checks in this window.</Text>
+        <Text muted>Nenhuma checagem de gate nesta janela.</Text>
       ) : (
         <Table>
           <thead>
             <tr>
-              <th>Check job type</th>
-              <th className="dr-num">Checks</th>
-              <th className="dr-num">Red</th>
+              <th>Tipo da checagem</th>
+              <th className="dr-num">Checagens</th>
+              <th className="dr-num">Vermelhas</th>
               <th />
-              <th className="dr-num">Failed</th>
-              <th className="dr-num">Cached</th>
+              <th className="dr-num">Falharam</th>
+              <th className="dr-num">Do cache</th>
             </tr>
           </thead>
           <tbody>
@@ -399,13 +342,72 @@ function CheckTable({ rows }: { rows: CheckRow[] }) {
                 <td className="dr-num">{percent(rate(c.red, c.checks))}</td>
                 <td>
                   <ProgressBar
-                    label={`${c.red} of ${c.checks} red`}
+                    label={`${c.red} de ${c.checks} vermelhas`}
                     tone={toneOf(rate(c.red, c.checks), 'high')}
                     value={rate(c.red, c.checks) ?? 0}
                   />
                 </td>
                 <td className="dr-num">{c.failed}</td>
                 <td className="dr-num">{c.cached}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Section>
+  )
+}
+
+const pair = (p50: number | null, p90: number | null) => `${formatDuration(p50)} / ${formatDuration(p90)}`
+
+// Runs that ended in each period by job type with their percentiles (moved here from the old Balance page).
+function RunsByType({ rows, period }: { rows: IndicatorRow[]; period: Period }) {
+  const sorted = [...rows].sort((a, b) => b.period.localeCompare(a.period) || a.jobType.localeCompare(b.jobType))
+  return (
+    <Section title="Runs por tipo de job" meta="Espera na fila, admissão, duração e memória de pico por período">
+      {sorted.length === 0 ? (
+        <Text muted>Nenhum run terminou nesta janela.</Text>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <th>{periodHead(period)}</th>
+              <th>Tipo de job</th>
+              <th className="dr-num">Runs</th>
+              <th className="dr-num">Falharam</th>
+              <th>Classes de falha</th>
+              <th className="dr-num">Tentativas</th>
+              <th className="dr-num">Voltas à fila</th>
+              <th className="dr-num">Fila p50 / p90</th>
+              <th className="dr-num">Admissão p50</th>
+              <th className="dr-num">Duração p50 / p90</th>
+              <th className="dr-num">Pico p50 / máx.</th>
+              <th className="dr-num">CPU (s)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r) => (
+              <tr key={`${r.period} ${r.jobType}`}>
+                <td className="dr-nowrap">{r.period}</td>
+                <td>{r.jobType}</td>
+                <td className="dr-num">{r.runs}</td>
+                <td className="dr-num">{r.failed}</td>
+                <td>
+                  <Text as="span" muted>
+                    {Object.entries(r.failureClasses)
+                      .map(([failureClass, n]) => `${failureClass} ${n}`)
+                      .join(' · ')}
+                  </Text>
+                </td>
+                <td className="dr-num">{r.retries}</td>
+                <td className="dr-num">{r.requeues}</td>
+                <td className="dr-num">{pair(r.queueWaitP50Ms, r.queueWaitP90Ms)}</td>
+                <td className="dr-num">{formatDuration(r.admissionDelayP50Ms)}</td>
+                <td className="dr-num">{pair(r.runTimeP50Ms, r.runTimeP90Ms)}</td>
+                <td className="dr-num">
+                  {formatBytes(r.peakP50Bytes)} / {formatBytes(r.peakMaxBytes)}
+                </td>
+                <td className="dr-num">{r.cpuSeconds === null ? '—' : Number(r.cpuSeconds.toFixed(1))}</td>
               </tr>
             ))}
           </tbody>

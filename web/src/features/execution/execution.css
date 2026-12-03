@@ -1,0 +1,225 @@
+/* Execução (P5 IA spec §5): the V2 slot cards (.slg/.slcard) for gates, lotes and jobs, the V2 chips as filters, and
+   the detail modal (.dlg.sl-wide) with a body that scrolls on its own so the modal shell never does. Tokens only. */
+
+html[data-ui="v2"] .ex {
+  display: grid;
+  gap: 18px;
+}
+html[data-ui="v2"] .ex-sum {
+  margin-left: 4px;
+  font-size: 13.5px;
+  color: var(--v2-dim);
+  white-space: nowrap;
+}
+html[data-ui="v2"] .ex-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+html[data-ui="v2"] .ex-bar .spacer {
+  flex: 1;
+}
+html[data-ui="v2"] .ex-k {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .ex .slcard {
+  padding: 18px 18px 12px;
+}
+html[data-ui="v2"] .ex .slcard .sl-name {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .ex a.slcard {
+  color: inherit;
+  text-decoration: none;
+}
+html[data-ui="v2"] .ex a.slcard:hover {
+  border-color: color-mix(in srgb, var(--v2-primary) 35%, transparent);
+}
+html[data-ui="v2"] .ex .int-st .dot.bad {
+  background: var(--v2-danger);
+}
+html[data-ui="v2"] .ex .int-st .dot.warn {
+  background: var(--warn);
+}
+
+/* The share of checks that ended, red when any failed. */
+html[data-ui="v2"] .ex-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--v2-hair);
+  overflow: hidden;
+}
+html[data-ui="v2"] .ex-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ok);
+}
+html[data-ui="v2"] .ex-meter.bad > span {
+  background: var(--v2-danger);
+}
+html[data-ui="v2"] .ex-meter.run > span {
+  background: var(--v2-primary);
+}
+
+html[data-ui="v2"] .ex-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+html[data-ui="v2"] .ex-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  font-size: 13.5px;
+}
+html[data-ui="v2"] .ex-row:hover {
+  background: var(--v2-glass);
+}
+html[data-ui="v2"] .ex-row .grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .ex-row .dim {
+  color: var(--v2-dim);
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .ex-row .mono,
+html[data-ui="v2"] .ex .mono {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .ex-log {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--v2-danger);
+  background: color-mix(in srgb, var(--v2-danger) 8%, transparent);
+}
+
+/* The detail modal: head, a body with its own scroll, the actions. */
+html[data-ui="v2"] .dlg.ex-dlg .dlg-form {
+  max-height: min(86dvh, 760px);
+}
+html[data-ui="v2"] .ex-dlg .ex-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 0 18px 14px;
+}
+
+/* Balanço: one bar per period, the done count beside it. */
+html[data-ui="v2"] .ex-bars {
+  display: grid;
+  gap: 6px;
+}
+html[data-ui="v2"] .ex-bars .r {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 132px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+html[data-ui="v2"] .ex-bars .r .when {
+  color: var(--v2-dim);
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui="v2"] .ex-bars .r .n {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 640px) {
+  html[data-ui="v2"] .ex-bars .r {
+    grid-template-columns: 70px minmax(0, 1fr) 96px;
+  }
+}
+
+/* Visual: the proposed picture beside the approved one and their diff, inside a card. */
+html[data-ui="v2"] .ex .vb-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+html[data-ui="v2"] .ex .vb-picture {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+html[data-ui="v2"] .ex .vb-picture figcaption {
+  font-size: 12.5px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .ex .vb-frame {
+  display: grid;
+  place-items: center;
+  min-height: 110px;
+  max-height: 380px;
+  border-radius: 12px;
+  border: 1px solid var(--v2-hair);
+  background: var(--v2-glass);
+  overflow: hidden;
+  color: var(--v2-dim);
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .ex .vb-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 380px;
+  object-fit: contain;
+  object-position: top;
+}
+html[data-ui="v2"] .ex .vb-frame.none {
+  border-style: dashed;
+  padding: 16px;
+  text-align: center;
+}
+html[data-ui="v2"] .ex-reason {
+  display: grid;
+  gap: 8px;
+}
+html[data-ui="v2"] .ex-reason textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 64px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--v2-fg);
+  background: var(--v2-glass-strong);
+  border: 1px solid var(--v2-hair);
+  resize: vertical;
+}
+
+html[data-ui="v2"] .ex-dlg .dlg-head > .ex-grow {
+  flex: 1;
+  min-width: 0;
+}
+/* The ⋯ menu's count on Execução sits at the row's end, as on the Configurações sections. */
+html[data-ui="v2"] .tabs [role="menuitem"] .cfgm-badge {
+  margin-left: auto;
+}

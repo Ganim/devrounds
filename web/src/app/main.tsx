@@ -5,18 +5,12 @@ import { useLive } from '../data/live.ts'
 import { DataProvider } from '../data/query.tsx'
 import { getSession, type Remote, signOut, usePlan } from '../data/resources.ts'
 import { ArtifactsPage } from '../features/artifacts/ArtifactsPage.tsx'
-import { VisualPage } from '../features/artifacts/VisualPage.tsx'
-import { BalancePage } from '../features/balance/BalancePage.tsx'
-import { BatchesPage } from '../features/batches/BatchesPage.tsx'
-import { BatchPage } from '../features/batches/BatchPage.tsx'
 import { BrowserPage } from '../features/browser/BrowserPage.tsx'
 import { ConventionsPage } from '../features/conventions/ConventionsPage.tsx'
 import { EnvironmentsPage } from '../features/environments/EnvironmentsPage.tsx'
 import { WorktreePanel } from '../features/environments/WorktreePanel.tsx'
 import { FindingsPage } from '../features/findings/FindingsPage.tsx'
 import { FlowsPage } from '../features/flows/FlowsPage.tsx'
-import { GatePage } from '../features/gates/GatePage.tsx'
-import { GatesPage } from '../features/gates/GatesPage.tsx'
 import { HistoryPage } from '../features/history/HistoryPage.tsx'
 import { HubCallsPage } from '../features/integrations/HubCallsPage.tsx'
 import { IntegrationsPage } from '../features/integrations/IntegrationsPage.tsx'
@@ -25,7 +19,6 @@ import { IssuesPage } from '../features/integrations/IssuesPage.tsx'
 import { ProviderPanel } from '../features/integrations/ProviderPanel.tsx'
 import { SecretPanel } from '../features/integrations/SecretPanel.tsx'
 import { VaultPage } from '../features/integrations/VaultPage.tsx'
-import { JobsPage } from '../features/jobs/JobsPage.tsx'
 import { MachinesPage } from '../features/machines/MachinesPage.tsx'
 import { CalendarPage } from '../features/mail-calendar/CalendarPage.tsx'
 import { MailPage } from '../features/mail-calendar/MailPage.tsx'
@@ -34,7 +27,6 @@ import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
 import { MonitorPanel } from '../features/monitors/MonitorPanel.tsx'
 import { MonitorsPage } from '../features/monitors/MonitorsPage.tsx'
 import { NotificationsPage } from '../features/notifications/NotificationsPage.tsx'
-import { OverviewPage } from '../features/overview/OverviewPage.tsx'
 import { BoardPage } from '../features/planning/BoardPage.tsx'
 import { PhasePage } from '../features/planning/PhasePage.tsx'
 import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
@@ -83,23 +75,17 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   flows: ({ query }) => <FlowsPage filters={query} />,
   pulls: ({ query }) => <PullRequestsPage filters={query} selected={selectedId('pull')} />,
   pull: ({ params }) => <PullRequestPanel pullId={params.id} />,
-  // Overview stops being a screen (P5 IA spec, decision 8): until P5-T74 splits it, Execução › Balanço draws it on top.
-  balance: (_, plan) => (
-    <>
-      <OverviewPage plan={plan} />
-      <a href="#/metrics/runs">Indicadores dos runs: gasto, falhas e gates por período</a>
-      <BalancePage />
-    </>
-  ),
+  // Execução draws these itself (features/execution/ExecutionScreen.tsx); their old hashes redirect there (routes.ts).
+  balance: () => null,
   history: () => <HistoryPage />,
   conventions: () => <ConventionsPage />,
-  overview: (_, plan) => <OverviewPage plan={plan} />,
+  overview: () => null,
   machines: () => <MachinesPage />,
   system: () => <SystemPage />,
   environments: () => <EnvironmentsPage selected={selectedId('environment')} />,
   environment: ({ params }) => <WorktreePanel worktreeId={params.id} />,
   queues: () => <QueuesPage />,
-  jobs: () => <JobsPage />,
+  jobs: () => null,
   runs: ({ query }) => <RunsPage filters={query} />,
   run: ({ params }) => <RunPage runId={params.id} />,
   // Never drawn: V2Shell redirects the sessions list to the Terminais screen (app/routes.ts v2Redirect), which it
@@ -115,21 +101,22 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
     />
   ),
   artifacts: ({ query }) => <ArtifactsPage filters={query} />,
-  visual: ({ query }) => <VisualPage filters={query} />,
+  visual: () => null,
   browser: ({ query }) => <BrowserPage query={query} />,
   findings: (_, plan) => <FindingsPage plan={plan} />,
   // A list beside its open detail gets the route of the list only; the selected id comes from the hash.
-  gates: ({ query }) => <GatesPage filters={query} selected={selectedId('gate')} />,
-  gate: ({ params }) => <GatePage gateId={params.id} />,
-  batches: () => <BatchesPage selected={selectedId('batch')} />,
-  batch: ({ params }) => <BatchPage batchId={params.id} />,
+  gates: () => null,
+  gate: () => null,
+  batches: () => null,
+  batch: () => null,
   schedules: () => <SchedulesPage />,
   triggers: ({ query }) => <TriggersPage filters={query} selected={selectedId('trigger')} />,
   trigger: ({ params }) => <TriggerPanel triggerKey={params.id} />,
   monitors: ({ query }) => <MonitorsPage filters={query} selected={selectedId('monitor')} />,
   monitor: ({ params }) => <MonitorPanel patrol={params.id} />,
-  // The V2 screen draws `metrics` (V2Shell); its old page stays as Run metrics.
+  // The V2 screen draws `metrics` (V2Shell); the run indicators are Execução › Indicadores.
   metrics: () => <MetricsPage />,
+  // Execução › Indicadores (features/execution/ExecutionScreen.tsx draws it as its tab).
   runMetrics: () => <MetricsPage />,
   messages: ({ query }) => <MessagesPage query={query} />,
   mail: ({ query }) => <MailPage query={query} />,

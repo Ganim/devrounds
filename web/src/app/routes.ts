@@ -275,6 +275,8 @@ export const EXECUTION_TABS = {
   lotes: { label: 'Lotes', list: 'batches', detail: 'batch', param: 'id' },
   jobs: { label: 'Jobs', list: 'jobs' },
   balanco: { label: 'Balanço', list: 'balance' },
+  // The run indicators (was Run metrics, `#/metrics/runs`): Execução is where runs are read (P5-T74).
+  indicadores: { label: 'Indicadores', list: 'runMetrics' },
 } as const satisfies Record<string, ScreenTab>
 export type PlanTab = keyof typeof PLAN_TABS
 export type ExecutionTab = keyof typeof EXECUTION_TABS
@@ -289,10 +291,10 @@ export const SCREEN_TABS: Partial<Record<V2Screen, Record<string, ScreenTab>>> =
  * routes.test.ts holds every nav route to a home: a menu entry, a section, a tab, or one of these.
  */
 export const LINKED_FROM: Partial<Record<RouteName, string>> = {
-  artifacts: 'a run, from its artifacts strip (features/runs/RunPage.tsx)',
+  artifacts:
+    'a run, from its artifacts strip (features/runs/RunPage.tsx), and a gate check (features/execution/ExecGates.tsx)',
   browser: 'Integrações, from the hub card (features/integrations/V2Integrations.tsx)',
   machines: 'Computador, from its header (features/system/SystemPage.tsx); moves inside it with P5-T57',
-  runMetrics: 'Execução › Balanço, from its link (app/main.tsx); P5-T74 decides its place in Execução',
 }
 
 // `name` null: no route matches, or a hand-typed param is not valid percent-encoding (#/phase/%); the app shows the
@@ -459,8 +461,10 @@ const OLD_TO_HOME: Partial<Record<RouteName, string>> = {
   batch: 'execucao/lotes/:id',
   jobs: 'execucao/jobs',
   balance: 'execucao/balanco',
-  // Overview stops being a screen (P5 IA spec, decision 8); until P5-T74 splits it, Balanço draws it above the balance.
+  // Overview stops being a screen (P5 IA spec, decision 8): what waits for a person is the dock's "Aguardando você"
+  // (control-plane notifications/dock.ts), what got worse and the measured fixes are Balanço.
   overview: 'execucao/balanco',
+  runMetrics: 'execucao/indicadores',
 }
 
 /** The V2 hash an old DevRounds list hash moves to, filters kept (`#/runs?state=failed` → `#trace?state=failed`). */

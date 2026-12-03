@@ -3,7 +3,7 @@ import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
 import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
-import { ExecutionScreen, ExecutionTitle } from '../features/execution/ExecutionScreen.tsx'
+import { ExecutionBadge, ExecutionScreen, ExecutionTitle } from '../features/execution/ExecutionScreen.tsx'
 import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { V2Metrics, V2MetricsTitle } from '../features/metrics/V2Metrics.tsx'
@@ -212,7 +212,9 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
             ) : shown.screen === 'plano' ? (
               <PlanScreen tab={tab}>{legacy}</PlanScreen>
             ) : shown.screen === 'execucao' ? (
-              <ExecutionScreen tab={tab}>{legacy}</ExecutionScreen>
+              <ExecutionScreen tab={tab} item={shown.params.id || null} query={shown.query}>
+                {legacy}
+              </ExecutionScreen>
             ) : (
               legacy
             )}
@@ -417,6 +419,7 @@ function V2Nav({ route, onSignOut }: { route: Route; onSignOut: () => void }) {
       <>
         {icon ? <V2Icon name={icon} /> : null}
         {V2_SCREENS[t.id].label}
+        {t.id === 'execucao' ? <ExecutionBadge /> : null}
       </>
     )
     return t.v1 ? (
