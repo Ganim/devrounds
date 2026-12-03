@@ -1,34 +1,16 @@
 import { Type } from '@sinclair/typebox'
 import { HUB_CONTRACT, type HubIo, type HubProvider, tool } from '../../engines/hub/contract.ts'
-import { statusReason } from '../http-errors.ts'
+import { BOARD_TOOLS } from './board.ts'
+import { DEFAULT_URL, graphql, SECRET } from './graphql.ts'
 
 // Linear's GraphQL API as hub tools, the set the Clickmax pipeline uses today through the Linear plugin (P4 design
 // §2.B 15). The key is a personal API key (`lin_api_...`, sent as is) or an OAuth token (sent as Bearer), stored as
 // vault secret `linear-api-key` and granted to provider `linear`. Issues are named by id or identifier (`ENG-123`);
 // teams by key; states by name, resolved to ids here so an agent never handles Linear ids it did not read.
 
-const SECRET = 'linear-api-key'
-const DEFAULT_URL = 'https://api.linear.app/graphql'
-
 const Text = (max: number) => Type.String({ minLength: 1, maxLength: max })
 const IssueRef = Type.String({ minLength: 1, maxLength: 100, description: 'Issue id or identifier, e.g. ENG-123' })
 const TeamKey = Type.String({ minLength: 1, maxLength: 20, description: 'Team key, e.g. ENG' })
-
-async function graphql(io: HubIo, query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const key = await io.secret(SECRET)
-  const answer = await io.http({
-    method: 'POST',
-    url: String(io.config.url ?? DEFAULT_URL),
-    headers: { authorization: key.startsWith('lin_api_') ? key : `Bearer ${key}` },
-    body: { query, variables },
-  })
-  const body = answer.body as { data?: Record<string, unknown>; errors?: { message?: unknown }[] } | null
-  const message = body?.errors?.[0]?.message
-  if (answer.status >= 400 || typeof message === 'string' || !body?.data) {
-    io.failure(statusReason(answer.status, typeof message === 'string' ? message : answer.body))
-  }
-  return body.data
-}
 
 const ISSUE_FIELDS = `id identifier title description url priority priorityLabel createdAt updatedAt
   state { name type } team { key name } assignee { name email } project { name }
@@ -222,7 +204,7 @@ const saveComment = tool({
   },
 })
 
-const TOOLS = [getIssue, listIssues, listStatuses, saveIssue, saveComment]
+const TOOLS = [getIssue, listIssues, listStatuses, saveIssue, saveComment, ...BOARD_TOOLS]
 
 export const linear: HubProvider = {
   manifest: {

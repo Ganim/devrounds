@@ -796,7 +796,109 @@ const ARCHITECT = (() => {
     dr: { items: drItems, summary: { open, triager: null, autoRun: false, triageFlow: true } },
   }
 })()
-const V1_HASHES = ['architect', 'architect/new']
+// Projetos (`--hash linear`, `linear/mine`; P5-T54): Linear's projects and my open cards, the same JSON on both sides
+// (cx-env `/api/linear/*` + the snapshot's `linearMine`, DevRounds' hub reads `linear_*`, ported from it).
+const LINEAR = (() => {
+  const teams = [
+    { id: 'team-dr', key: 'DR', name: 'DevRounds' },
+    { id: 'team-ops', key: 'OPS', name: 'Operações' },
+  ]
+  const year = new Date(NOW).getFullYear()
+  const project = (
+    n: number,
+    name: string,
+    state: [string, string, string],
+    progress: number,
+    counts: number[],
+    team: number[],
+    target: string | null,
+  ) => {
+    const [backlog, unstarted, started, completed, canceled] = counts
+    return {
+      id: `0000000${n}-0000-4000-8000-00000000000${n}`,
+      name,
+      state: state[0],
+      stateType: state[1],
+      stateColor: state[2],
+      progress,
+      targetDate: target,
+      counts: { backlog, unstarted, started, completed, canceled },
+      total: counts.reduce((a, b) => a + b, 0),
+      partial: false,
+      teams: team.map((i) => teams[i]),
+    }
+  }
+  const STARTED: [string, string, string] = ['Em andamento', 'started', '#f2c94c']
+  const PLANNED: [string, string, string] = ['Planejado', 'planned', '#bec2c8']
+  const projects = [
+    project(1, 'Painel V2 pixel perfect', STARTED, 0.62, [2, 3, 4, 12, 1], [0], `${year}-12-19`),
+    project(2, 'Gate em 3 minutos', STARTED, 0.35, [1, 4, 2, 4, 0], [0, 1], null),
+    project(3, 'Nuvem na VPS', PLANNED, 0.1, [5, 2, 0, 1, 0], [1], `${year + 1}-01-30`),
+    project(4, 'Notificações do sistema', STARTED, 0.8, [0, 1, 1, 8, 0], [0], null),
+  ]
+  const ref = (p: (typeof projects)[number]) => ({
+    id: p.id,
+    name: p.name,
+    state: p.state,
+    stateType: p.stateType,
+    stateColor: p.stateColor,
+    progress: p.progress,
+  })
+  const DAY = 24 * 60 * MIN
+  const issue = (
+    tag: string,
+    title: string,
+    state: [string, string, string],
+    priority: number,
+    p: number | null,
+    labels: [string, string][],
+    days: number,
+  ) => ({
+    tag,
+    title,
+    url: `https://linear.app/devrounds/issue/${tag.toLowerCase()}`,
+    state: state[0],
+    stateType: state[1],
+    stateColor: state[2],
+    priority,
+    updatedAt: new Date(NOW - days * DAY).toISOString(),
+    project: p === null ? null : ref(projects[p]),
+    labels: labels.map(([name, color]) => ({ name, color })),
+  })
+  const DOING: [string, string, string] = ['In Progress', 'started', '#f2c94c']
+  const TODO: [string, string, string] = ['Todo', 'unstarted', '#e2e2e2']
+  const BACKLOG: [string, string, string] = ['Backlog', 'backlog', '#bec2c8']
+  const BUG: [string, string] = ['Bug', '#eb5757']
+  const UI: [string, string] = ['UI', '#5e6ad2']
+  const mine = [
+    issue('DR-54', 'Copiar a tela Projetos do V1', DOING, 2, 0, [UI], 0),
+    issue('DR-52', 'Gate roda os testes em paralelo', DOING, 1, 1, [], 1),
+    issue('DR-60', 'Empty states novos', TODO, 3, 0, [UI], 2),
+    issue('DR-61', 'Botão Atualizar gira sem parar', TODO, 2, 3, [BUG], 3),
+    issue('DR-33', 'Backup antes de cada migração', BACKLOG, 4, 2, [], 6),
+    issue('DR-70', 'Atalho de teclado para a busca', BACKLOG, 0, null, [], 9),
+  ]
+  const loose = mine.filter((i) => i.project === null)
+  const overview = {
+    scope: 'relevant',
+    projects,
+    hasMore: false,
+    loose: { counts: { backlog: 1, unstarted: 0, started: 0, completed: 0, canceled: 0 }, total: 1, partial: false },
+  }
+  return {
+    overview,
+    mine: { issues: mine, hasMore: false },
+    loose: { issues: loose, hasMore: false },
+    cxMine: { status: 'ready', issues: mine, hasMore: false, at: NOW, retryInMs: null, error: null },
+    reads: {
+      linear_projects_overview: overview,
+      linear_my_open_issues: { issues: mine, hasMore: false },
+      linear_loose_issues: { issues: loose, hasMore: false },
+    } as Record<string, unknown>,
+  }
+})()
+const V1_HASHES = ['architect', 'architect/new', 'linear', 'linear/mine']
+const isLinear = values.hash.startsWith('linear')
 const isV1 = V1_HASHES.includes(values.hash)
 
 // Integrações (#integrations, P5-T52): five cards both sides can draw, in the panel's order. The browser and Linear
@@ -923,6 +1025,7 @@ const drSecrets = INTEGRATIONS.flatMap((i) =>
 
 const devroundsApi: Record<string, unknown> = {
   [`/api/projects/${FIXTURE.key}/architect`]: ARCHITECT.dr,
+  [`/api/projects/${FIXTURE.key}/prefs/linear.projects`]: { name: 'linear.projects', value: null, updatedAt: null },
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
   '/api/providers': drProviders,
   '/api/secrets': drSecrets,
@@ -1085,7 +1188,11 @@ async function cxEnvServer(): Promise<Server> {
   const page = buildPage(CX_UI, 'page-v2.html')
   // The V1 panel the V2 dock's "Agentes" opens (`/v1/#architect`).
   const v1Page = (buildPage as (dir: string, file: 'page.html') => string)(CX_UI, 'page.html')
-  const snapshot = isV1 ? { ...cxSnapshot, board: ARCHITECT.cx.summary } : cxSnapshot
+  const snapshot = isLinear
+    ? { ...cxSnapshot, linearMine: LINEAR.cxMine }
+    : isV1
+      ? { ...cxSnapshot, board: ARCHITECT.cx.summary }
+      : cxSnapshot
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     const [path, search] = (req.url ?? '/').split('?')
     const query = new URLSearchParams(search ?? '')
@@ -1122,6 +1229,9 @@ async function cxEnvServer(): Promise<Server> {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(v1Page)
     } else if (path === '/api/board') json(res, 200, ARCHITECT.cx)
+    else if (path === '/api/linear/projects')
+      json(res, 200, { ...LINEAR.overview, scope: query.get('scope') ?? 'relevant' })
+    else if (path === '/api/linear/loose') json(res, 200, LINEAR.loose)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
@@ -1151,6 +1261,19 @@ const TYPES: Record<string, string> = {
 function devroundsServer(): Server {
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     const path = (req.url ?? '/').split('?')[0]
+    // A hub read answers by the tool in its body (the Projetos screen's `linear_*`).
+    if (req.method === 'POST' && path === '/api/hub/reads') {
+      let raw = ''
+      req.on('data', (chunk: Buffer) => {
+        raw += chunk
+      })
+      req.on('end', () => {
+        const tool = (JSON.parse(raw || '{}') as { tool?: string }).tool ?? ''
+        if (tool in LINEAR.reads) json(res, 200, { result: LINEAR.reads[tool] })
+        else json(res, 404, { code: 'DR404', text: 'not in the fixture', hint: '' })
+      })
+      return
+    }
     if (req.method !== 'GET' && path.startsWith('/api/')) return json(res, 200, { ok: true })
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
@@ -1178,7 +1301,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (isV1) {
     // The V1 page: its rail, then the board's own request.
     await page.waitForSelector('#rail button', { state: 'attached' })
-    await page.waitForSelector('.bitem')
+    await page.waitForSelector(isLinear ? (values.hash === 'linear' ? '.lpc .lstages' : '.lin-row') : '.bitem')
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(400)
     if (process.env.V2_DUMP) writeFileSync(join(OUT, `${new URL(url).port}.html`), await page.content())

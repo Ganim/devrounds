@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
+import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
 import { V1BoardComposer } from '../features/sessions/V1BoardComposer.tsx'
 import { architectPanel, V1Architect } from '../features/work/V1Architect.tsx'
 import type { V1IconName } from '../ui/v1/icons.ts'
@@ -315,6 +316,32 @@ export function V1ArchitectPage({ project, composing }: { project: string; compo
       onClosePanel={close}
     >
       <V1Architect />
+    </V1Page>
+  )
+}
+
+/** The view the Projetos screen keeps while a card or a project is open beside it (cx-env's module `linearView`). */
+let linearView: LinearView = 'projects'
+
+/** The whole V1 page for `#linear…` (cx-env `linearScreen` + `linearPanel`): the list on the left, the card or project beside it. */
+export function V1LinearPage({ project, params }: { project: string; params: Record<string, string> }) {
+  const issue = params.issue || null
+  const card = params.project || null
+  if (params.view === 'mine' || params.view === 'loose') linearView = params.view
+  else if (!issue && !card) linearView = 'projects'
+  const close = () => {
+    location.hash = linearView === 'projects' ? '#linear' : `#linear/${linearView}`
+  }
+  const panel = issue ? linearPanel('issue', issue, close) : card ? linearPanel('project', card, close) : null
+  return (
+    <V1Page
+      screen="linear"
+      project={project}
+      panel={panel}
+      emptyPanel="Escolha uma task ou um projeto na lista para ler a descrição e os comentários."
+      onClosePanel={close}
+    >
+      <V1Linear view={linearView} openIssue={issue} openProject={card} />
     </V1Page>
   )
 }

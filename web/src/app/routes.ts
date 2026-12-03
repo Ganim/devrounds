@@ -257,6 +257,15 @@ export function matchRoute(hash: string): Route {
       const params = { tab: google[1], box: mail ? (google[2] ?? '') : '', thread: mail ? (google[3] ?? '') : '' }
       return { name: 'mail', params, query, screen: 'google' }
     }
+    // cx-env's Linear routes (P5-T54): `#linear/mine|loose` pick the view; a card or a project opens beside the last one.
+    const lin =
+      /^linear\/(?:(mine|loose)|issue\/([A-Z][A-Z0-9]+(?:-[A-Z][A-Z0-9]+)?-\d+)|project\/([0-9a-fA-F-]{36}))$/.exec(
+        path,
+      )
+    if (lin) {
+      const params = { view: lin[1] ?? '', issue: lin[2] ?? '', project: (lin[3] ?? '').toLowerCase() }
+      return { name: 'issues', params, query, screen: 'linear' }
+    }
     // cx-env's `#architect/new`: the Agentes screen with the new-item composer open (the sheet on a phone, P5-T53).
     if (path === 'architect/new') return { name: 'issues', params: { new: '1' }, query, screen: 'architect' }
     const wanted = `#${path}`

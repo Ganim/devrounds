@@ -876,6 +876,9 @@ export function useHubRead<T>(tool: string, args: Record<string, unknown> | null
   }
 }
 
+/** "Atualizar" on the Projetos screen (P5-T54): every provider read on screen asks again, one audited call each. */
+export const refreshHubReads = (): Promise<void> => queryClient.invalidateQueries({ queryKey: ['hubRead'] })
+
 /**
  * A human member's write to an issue tracker (POST /api/hub/writes, P5-T35): `tool` is the tracker's write tool
  * (`<provider>_save_issue`, `<provider>_save_comment`). The tracker has no live stream here, so a done write refreshes
