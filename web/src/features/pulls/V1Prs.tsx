@@ -74,30 +74,30 @@ function usePrsEvents(
   useEffect(() => {
     const el = root.current
     if (!el) return
-    const L = () => live.current
+    const cur = () => live.current
     const copy = async (numbers: number[]) => {
-      const urls = numbers.map((n) => L().byNumber.get(n)?.url).filter(Boolean)
-      if (urls.length === 0) return L().toast('Nenhuma dessas PRs tem link.')
+      const urls = numbers.map((n) => cur().byNumber.get(n)?.url).filter(Boolean)
+      if (urls.length === 0) return cur().toast('Nenhuma dessas PRs tem link.')
       try {
         await navigator.clipboard.writeText(urls.join('\n'))
-        L().toast(urls.length === 1 ? 'Link da PR copiado.' : `${urls.length} links copiados.`, 'ok')
+        cur().toast(urls.length === 1 ? 'Link da PR copiado.' : `${urls.length} links copiados.`, 'ok')
       } catch (err) {
-        L().toast(`Copiar: ${(err as Error).message ?? err}`)
+        cur().toast(`Copiar: ${(err as Error).message ?? err}`)
       }
     }
     // One click posts: the conversation is the member's (Configurações › PRs, or the old page's dialog).
     const publish = async (numbers: number[]) => {
       let posted = 0
       for (const n of numbers) {
-        const p = L().byNumber.get(n)
+        const p = cur().byNumber.get(n)
         if (!p) continue
         try {
           if ((await requestReviewOf(p.id)).posted) posted += 1
         } catch (err) {
-          return L().toast(`Publicar #${n}: ${(err as Error).message ?? err}`)
+          return cur().toast(`Publicar #${n}: ${(err as Error).message ?? err}`)
         }
       }
-      L().toast(
+      cur().toast(
         posted === 0
           ? 'Já publicado para o último commit.'
           : posted === 1
@@ -108,13 +108,13 @@ function usePrsEvents(
       void refreshPullRequests()
     }
     const merge = async (n: number) => {
-      const p = L().byNumber.get(n)
+      const p = cur().byNumber.get(n)
       if (!p?.headSha) return
       try {
-        const result = await mergePullRequestOf(p.id, { method: L().method, sha: p.headSha })
-        L().toast(result.merged ? `PR #${n} mergeada.` : 'O GitHub não mergeou.', result.merged ? 'ok' : '')
+        const result = await mergePullRequestOf(p.id, { method: cur().method, sha: p.headSha })
+        cur().toast(result.merged ? `PR #${n} mergeada.` : 'O GitHub não mergeou.', result.merged ? 'ok' : '')
       } catch (err) {
-        L().toast(`Mergear: ${(err as Error).message ?? err}`)
+        cur().toast(`Mergear: ${(err as Error).message ?? err}`)
       }
       void refreshPullRequests()
     }
@@ -124,9 +124,9 @@ function usePrsEvents(
       const parts: string[] = []
       let bad = false
       for (const n of numbers) {
-        const p = L().byNumber.get(n)
-        if (!p || p.state !== 'open') continue
-        const label = L().rows?.find((r) => r.pr === n)?.tag || `#${n}`
+        const p = cur().byNumber.get(n)
+        if (p?.state !== 'open') continue
+        const label = cur().rows?.find((r) => r.pr === n)?.tag || `#${n}`
         try {
           await startPullRequestRoundOf(p.id)
           parts.push(`${label}: rodada aberta`)
@@ -140,9 +140,9 @@ function usePrsEvents(
           }
         }
       }
-      if (parts.length > 0) L().toast(parts.join(' · '), bad ? '' : 'ok')
+      if (parts.length > 0) cur().toast(parts.join(' · '), bad ? '' : 'ok')
       void refreshPullRequests()
-      L().redraw()
+      cur().redraw()
     }
     const onClick = (e: MouseEvent) => {
       const t = e.target as Element
@@ -158,7 +158,7 @@ function usePrsEvents(
       const f = at('[data-prs-filter]')
       if (f) {
         filter = f.dataset.prsFilter ?? 'all'
-        return L().redraw()
+        return cur().redraw()
       }
       if (at('[data-prs-refresh]')) return void refreshPullRequests()
       const slack = at('[data-prs-slack]')
@@ -169,7 +169,7 @@ function usePrsEvents(
       if (at('[data-prs-slack-sel]')) return void publish([...selected])
       if (at('[data-prs-clear]')) {
         selected.clear()
-        return L().redraw()
+        return cur().redraw()
       }
       const m = at('[data-prs-merge]')
       if (m) return void merge(Number(m.dataset.prsMerge))
@@ -180,7 +180,7 @@ function usePrsEvents(
       const t = e.target as HTMLInputElement
       if (t.matches('[data-prs-q]')) {
         query = t.value
-        L().redraw()
+        cur().redraw()
       }
     }
     const onChange = (e: Event) => {
@@ -190,19 +190,19 @@ function usePrsEvents(
         const n = Number(box.dataset.prsSel)
         if (box.checked) selected.add(n)
         else selected.delete(n)
-        return L().redraw()
+        return cur().redraw()
       }
       const sec = t.closest<HTMLInputElement>('[data-prs-secsel]')
       if (sec) {
         const now = Date.now()
-        const shown = prFilter(L().rows ?? [], { term: query, filter, now }).rows
+        const shown = prFilter(cur().rows ?? [], { term: query, filter, now }).rows
         // The section's rows, as prSections groups them (stalled ones sit in "action").
         const ids = shown.filter((x) => x.state === 'open' && sectionOf(x, now) === sec.dataset.prsSecsel)
         for (const x of ids) {
           if (sec.checked) selected.add(x.pr)
           else selected.delete(x.pr)
         }
-        L().redraw()
+        cur().redraw()
       }
     }
     el.addEventListener('click', onClick)

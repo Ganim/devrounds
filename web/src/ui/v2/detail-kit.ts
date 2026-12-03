@@ -267,3 +267,22 @@ export function dkDayLabel(start: number, dayMs = 86_400_000): string {
 export function dkColumnsOf(buckets: ReadonlyArray<{ start: number; counts: Record<string, number> }>): DkColumn[] {
   return buckets.map((b) => ({ label: dkDayLabel(b.start), title: `até ${dkDayLabel(b.start)}`, parts: b.counts }))
 }
+
+// Shared by the V1 detail screens (PRs, Gatilhos; P5-T56): cx-env's TRACE_SVG, dkPage/dkSide and a Fluxo run link.
+export const TRACE_SVG = {
+  search:
+    '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg>',
+  next: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>',
+  back: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"></path></svg>',
+  warn: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"></path><path d="M8 6.5v3M8 11.2v.1"></path></svg>',
+}
+/** A detail page (cx-env `dkPage`): on a wide screen the side cards go to the right panel. */
+export const dkPage = (key: string, main: string, side: string, wide: boolean) =>
+  wide
+    ? `<div class="rs dk" data-key="${key}">${main}</div>`
+    : `<div class="rs dk" data-key="${key}">${main}${side}</div>`
+/** The side cards in the right panel (cx-env's `detailAside.body`). */
+export const dkSide = (key: string, side: string) => `<div class="rs dk-side" data-key="${key}-side">${side}</div>`
+/** A flow run on the Fluxo screen, observed. */
+export const runHref = (flow: string, id: string) =>
+  `#/flows?flow=${encodeURIComponent(flow)}&mode=observe&run=${encodeURIComponent(id)}`

@@ -2,8 +2,8 @@ import { type ReactElement, type RefObject, useEffect, useRef, useState } from '
 import type { TriggerJson } from '../../data/contract.ts'
 import { useTrigger, useTriggers, useTriggerToggle } from '../../data/resources.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
+import { dkPage, dkSide } from '../../ui/v2/detail-kit.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
-import { dkPage, dkSide } from '../pulls/prs-html.ts'
 import { triggerDetailHtml, triggersListHtml } from './triggers-html.ts'
 
 // The Gatilhos screen of the V1 page (P5-T56), drawn from triggers-html.ts; clicks go through the markup's

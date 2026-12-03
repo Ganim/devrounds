@@ -947,11 +947,71 @@ const PRS = (() => {
   const min = 60_000
   const hour = 60 * min
   const list = [
-    { n: 101, tag: 'FLOWS-3301', title: 'FLOWS-3301 Corrige o reenvio do webhook', state: 'open', ci: 'red', human: null, conflict: false, head: 2 * hour, live: null, last: null, post: null },
-    { n: 102, tag: 'FLOWS-3302', title: 'FLOWS-3302 Ajusta o cache do quadro', state: 'open', ci: 'pending', human: null, conflict: false, head: 20 * min, live: 5 * min, last: null, post: null },
-    { n: 103, tag: 'PLAT-1100', title: 'PLAT-1100 Novo filtro de PRs', state: 'open', ci: 'green', human: 'approved', conflict: false, head: 4 * hour, live: null, last: 3 * hour, post: hour },
-    { n: 104, tag: null, title: 'Atualiza as dependências do painel', state: 'open', ci: 'green', human: null, conflict: true, head: 10 * min, live: null, last: null, post: null },
-    { n: 105, tag: 'DESIGN-300', title: 'DESIGN-300 Ícones do menu', state: 'merged', ci: 'green', human: 'approved', conflict: false, head: 26 * hour, live: null, last: null, post: null },
+    {
+      n: 101,
+      tag: 'FLOWS-3301',
+      title: 'FLOWS-3301 Corrige o reenvio do webhook',
+      state: 'open',
+      ci: 'red',
+      human: null,
+      conflict: false,
+      head: 2 * hour,
+      live: null,
+      last: null,
+      post: null,
+    },
+    {
+      n: 102,
+      tag: 'FLOWS-3302',
+      title: 'FLOWS-3302 Ajusta o cache do quadro',
+      state: 'open',
+      ci: 'pending',
+      human: null,
+      conflict: false,
+      head: 20 * min,
+      live: 5 * min,
+      last: null,
+      post: null,
+    },
+    {
+      n: 103,
+      tag: 'PLAT-1100',
+      title: 'PLAT-1100 Novo filtro de PRs',
+      state: 'open',
+      ci: 'green',
+      human: 'approved',
+      conflict: false,
+      head: 4 * hour,
+      live: null,
+      last: 3 * hour,
+      post: hour,
+    },
+    {
+      n: 104,
+      tag: null,
+      title: 'Atualiza as dependências do painel',
+      state: 'open',
+      ci: 'green',
+      human: null,
+      conflict: true,
+      head: 10 * min,
+      live: null,
+      last: null,
+      post: null,
+    },
+    {
+      n: 105,
+      tag: 'DESIGN-300',
+      title: 'DESIGN-300 Ícones do menu',
+      state: 'merged',
+      ci: 'green',
+      human: 'approved',
+      conflict: false,
+      head: 26 * hour,
+      live: null,
+      last: null,
+      post: null,
+    },
   ] as const
   const cx = list.map((p) => ({
     pr: p.n,
@@ -972,8 +1032,21 @@ const PRS = (() => {
     updatedAt: NOW - p.head,
     live: p.live === null ? null : { runId: p.n },
     round: p.live === null ? null : { phase: 'running', runId: p.n, startedAt: NOW - p.live, actor: 'human' },
-    lastRound: p.last === null ? null : { status: 'done', runId: p.n, startedAt: NOW - p.last - 10 * min, endedAt: NOW - p.last, reason: null },
-    posts: p.post === null ? [] : [{ kind: 'channel', channelName: 'dev-review', permalink: 'https://slack.com/archives/C1/p1', postedAt: NOW - p.post }],
+    lastRound:
+      p.last === null
+        ? null
+        : { status: 'done', runId: p.n, startedAt: NOW - p.last - 10 * min, endedAt: NOW - p.last, reason: null },
+    posts:
+      p.post === null
+        ? []
+        : [
+            {
+              kind: 'channel',
+              channelName: 'dev-review',
+              permalink: 'https://slack.com/archives/C1/p1',
+              postedAt: NOW - p.post,
+            },
+          ],
     posted: p.post !== null,
     channel: null,
     channelBy: null,
@@ -1001,16 +1074,28 @@ const PRS = (() => {
     taskTitle: null,
     taskState: null,
     flowRuns: [
-      ...(p.live === null ? [] : [{ id: `run-${p.n}`, flow: 'pr-round', state: 'running', startedAt: iso(p.live), endedAt: null }]),
+      ...(p.live === null
+        ? []
+        : [{ id: `run-${p.n}`, flow: 'pr-round', state: 'running', startedAt: iso(p.live), endedAt: null }]),
       ...(p.last === null
         ? []
-        : [{ id: `run-${p.n}`, flow: 'pr-round', state: 'done', startedAt: iso(p.last + 10 * min), endedAt: iso(p.last) }]),
+        : [
+            {
+              id: `run-${p.n}`,
+              flow: 'pr-round',
+              state: 'done',
+              startedAt: iso(p.last + 10 * min),
+              endedAt: iso(p.last),
+            },
+          ]),
     ],
     lastEvent: null,
     sourceUpdatedAt: iso(p.head),
     lastEventAt: iso(p.head),
     lastReviewPost:
-      p.post === null ? null : { conversation: 'dev-review', url: 'https://slack.com/archives/C1/p1', postedAt: iso(p.post) },
+      p.post === null
+        ? null
+        : { conversation: 'dev-review', url: 'https://slack.com/archives/C1/p1', postedAt: iso(p.post) },
   }))
   return { cx, dr, detail: 104 }
 })()
@@ -1028,14 +1113,31 @@ const TRIGGERS = (() => {
   const off = { provider: 'github', event: 'pull_request', actions: ['closed'] }
   const legend = (o: typeof on) => `${o.provider} ${o.event} (${o.actions.join(', ')})`
   const cxList = [
-    { name: 'ci-vermelho', type: 'event', status: 'active', emit: 'flow:fix-ci', lastFireAt: NOW - 2 * hour, pending: 0, detail: legend(on) },
-    { name: 'pr-fechada', type: 'event', status: 'disabled', emit: 'flow:cleanup', lastFireAt: null, pending: 0, detail: legend(off) },
+    {
+      name: 'ci-vermelho',
+      type: 'event',
+      status: 'active',
+      emit: 'flow:fix-ci',
+      lastFireAt: NOW - 2 * hour,
+      pending: 0,
+      detail: legend(on),
+    },
+    {
+      name: 'pr-fechada',
+      type: 'event',
+      status: 'disabled',
+      emit: 'flow:cleanup',
+      lastFireAt: null,
+      pending: 0,
+      detail: legend(off),
+    },
   ]
   const days = 14
   const perDay = Array.from({ length: days }, (_, i) => {
     const start = NOW - (days - i) * 24 * hour
     const counts: Record<string, number> = {}
-    for (const f of fires) if (NOW - f.ago > start && NOW - f.ago <= start + 24 * hour) counts[f.cx] = (counts[f.cx] ?? 0) + 1
+    for (const f of fires)
+      if (NOW - f.ago > start && NOW - f.ago <= start + 24 * hour) counts[f.cx] = (counts[f.cx] ?? 0) + 1
     return { start, counts }
   })
   const cxDetail = {
@@ -1047,9 +1149,24 @@ const TRIGGERS = (() => {
     nextDueAt: null,
     paused: null,
     lastError: null,
-    fires: fires.map((f, i) => ({ createdAt: NOW - f.ago, status: f.cx, runId: f.run ? 7 - i : null, jobId: null, occurrences: 1, error: null })),
+    fires: fires.map((f, i) => ({
+      createdAt: NOW - f.ago,
+      status: f.cx,
+      runId: f.run ? 7 - i : null,
+      jobId: null,
+      occurrences: 1,
+      error: null,
+    })),
   }
-  const cxStats = { total: 3, perDay, byStatus: { emitted: 2, skipped: 1 }, latencyP50Ms: null, latencyP90Ms: null, occurrences: 3, runOutcomes: { done: 1, parked: 1 } }
+  const cxStats = {
+    total: 3,
+    perDay,
+    byStatus: { emitted: 2, skipped: 1 },
+    latencyP50Ms: null,
+    latencyP90Ms: null,
+    occurrences: 3,
+    runOutcomes: { done: 1, parked: 1 },
+  }
   const view = (key: string, flow: string, o: typeof on, enabled: boolean, last: number | null) => ({
     key,
     flow,
@@ -1063,7 +1180,15 @@ const TRIGGERS = (() => {
     flowVersion: 3,
     fires24h: 2,
     pending: 0,
-    lastFire: last === null ? null : { at: new Date(NOW - last).toISOString(), subject: `github:${REPO}#101`, outcome: 'started', errorCode: null },
+    lastFire:
+      last === null
+        ? null
+        : {
+            at: new Date(NOW - last).toISOString(),
+            subject: `github:${REPO}#101`,
+            outcome: 'started',
+            errorCode: null,
+          },
   })
   const drList = [view('ci-vermelho', 'fix-ci', on, true, 2 * hour), view('pr-fechada', 'cleanup', off, false, null)]
   const drDetail = {

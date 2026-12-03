@@ -14,8 +14,9 @@ import {
   dkStats,
   dkTable,
   dkWindow,
+  runHref,
+  TRACE_SVG,
 } from '../../ui/v2/detail-kit.ts'
-import { runHref, TRACE_SVG } from '../pulls/prs-html.ts'
 
 // The Gatilhos screen (P5-T56): cx-env page.html @7d69dd2 `triggersScreen` and `triggerScreen` as the same HTML strings.
 // A DevRounds trigger is a code host event that starts a flow (engines/webhooks/triggers.ts), so its type is "evento",

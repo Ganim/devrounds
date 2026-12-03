@@ -1,6 +1,19 @@
 import type { PullRequestJson } from '../../data/contract.ts'
 import { V1_ICONS } from '../../ui/v1/icons.ts'
-import { dkCard, dkEsc, dkFeed, dkHead, dkKv, dkStats } from '../../ui/v2/detail-kit.ts'
+import {
+  dkCard,
+  dkEsc,
+  dkFeed,
+  dkHead,
+  dkKv,
+  dkPage,
+  dkSide,
+  dkStats,
+  runHref,
+  TRACE_SVG,
+} from '../../ui/v2/detail-kit.ts'
+
+export { dkPage, dkSide, runHref, TRACE_SVG }
 
 // The PRs screen (P5-T56): cx-env page.html @7d69dd2 `prsScreen`, `prsRowHtml`, `prsDetailScreen` and the rules of
 // src/ui/pr-format.ts, as the same HTML strings (rendered by ui/v2/html.tsx), so the DOM, classes and words are the
@@ -10,21 +23,9 @@ const esc = dkEsc
 const ICONS = V1_ICONS
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const safeUrl = (u: string | null | undefined) => (/^https?:\/\//i.test(String(u ?? '')) ? esc(u) : '#')
-export const TRACE_SVG = {
-  search:
-    '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg>',
-  next: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>',
-  back: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"></path></svg>',
-  warn: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2z"></path><path d="M8 6.5v3M8 11.2v.1"></path></svg>',
-}
 /** A related entity: label, value (HTML), chevron (or a chip). */
 const dkLink = (href: string, k: string, v: string, tail = '') =>
   `<a class="dk-link" href="${esc(href)}"${/^https?:\/\//i.test(href) ? ' target="_blank" rel="noreferrer"' : ''}><span class="k">${esc(k)}</span><span class="v">${v}</span>${tail || TRACE_SVG.next}</a>`
-/** A detail page (cx-env `dkPage`): on a wide screen the side cards go to the right panel. */
-export const dkPage = (key: string, main: string, side: string, wide: boolean) =>
-  wide ? `<div class="rs dk" data-key="${key}">${main}</div>` : `<div class="rs dk" data-key="${key}">${main}${side}</div>`
-/** The side cards in the right panel (cx-env's `detailAside.body`). */
-export const dkSide = (key: string, side: string) => `<div class="rs dk-side" data-key="${key}-side">${side}</div>`
 
 /* ---------- pr-format.ts ---------- */
 
@@ -193,8 +194,6 @@ const LIVE_RUN = new Set(['running'])
 const TAG = /\b[A-Z][A-Z0-9]*-\d+\b/
 const ms = (at: string | null) => (at === null ? null : Date.parse(at))
 /** A flow run's link: the flow open in observe mode on that run (features/flows/FlowsPage.tsx). */
-export const runHref = (flow: string, id: string) =>
-  `#/flows?flow=${encodeURIComponent(flow)}&mode=observe&run=${encodeURIComponent(id)}`
 
 /**
  * One DevRounds pull request as the row cx-env's pr-panel.ts builds. Not recorded by DevRounds, so drawn as unknown:
@@ -212,8 +211,7 @@ export function rowOf(pr: PullRequestJson): PrRow {
   }))
   const round = rounds.find((r) => LIVE_RUN.has(r.status)) ?? null
   const post = pr.lastReviewPost
-  const ci: Ci =
-    pr.ci === 'success' ? 'green' : pr.ci === 'failure' ? 'red' : pr.ci === 'pending' ? 'pending' : 'none'
+  const ci: Ci = pr.ci === 'success' ? 'green' : pr.ci === 'failure' ? 'red' : pr.ci === 'pending' ? 'pending' : 'none'
   return {
     id: pr.id,
     pr: pr.number,
@@ -376,7 +374,9 @@ export function prsListHtml(s: PrsListState, now: number): string {
         : term !== '' && shown.counts.all === 0
           ? 'Nenhuma PR com esse texto.'
           : 'Nenhuma PR nesse filtro.'
-  const read = s.readAt ? ` · lido do GitHub ${prAgo(s.readAt, now)}${s.error ? ` · última leitura falhou: ${esc(s.error)}` : ''}` : ''
+  const read = s.readAt
+    ? ` · lido do GitHub ${prAgo(s.readAt, now)}${s.error ? ` · última leitura falhou: ${esc(s.error)}` : ''}`
+    : ''
   const count = `<div class="mono rs-count" data-key="pr-count">${plural(shown.rows.length, 'PR', 'PRs')}${read}</div>`
   const bulk =
     s.selected.size === 0
@@ -526,5 +526,3 @@ export function prsDetailHtml(
     title: `PR #${x.pr}`,
   }
 }
-
-
