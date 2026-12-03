@@ -7,6 +7,7 @@ import { V2Integrations, V2IntegrationsTitle } from '../features/integrations/V2
 import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { V2Settings, V2SettingsTitle } from '../features/notifications/V2Settings.tsx'
+import { LaunchSettings } from '../features/projects/LaunchSettings.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
@@ -169,7 +170,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
                 thread={shown.params.thread ?? ''}
               />
             ) : shown.screen === 'settings' ? (
-              <V2Settings />
+              <V2Settings launchDialog={LaunchSettings} />
             ) : shown.screen === 'integrations' ? (
               <V2Integrations />
             ) : shown.screen === 'tarefas' ? (

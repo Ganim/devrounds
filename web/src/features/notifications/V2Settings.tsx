@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { type ComponentType, Fragment, useCallback, useEffect, useState } from 'react'
 import { setDevicePref, useDevicePref } from '../../data/prefs.ts'
 import {
   useMachines,
@@ -11,7 +11,6 @@ import {
 import { useToast } from '../../ui/index.ts'
 import { plural } from '../../ui/v2/format.ts'
 import { V2Icon } from '../../ui/v2/svg.tsx'
-import { LaunchSettings } from '../projects/LaunchSettings.tsx'
 import { PUSH_PREF, pushedSources, SOURCES } from './notifications.ts'
 import { type BrowserPush, browserPush, subscribeBrowser, unsubscribeBrowser } from './push.ts'
 
@@ -49,7 +48,10 @@ export function V2SettingsTitle() {
   )
 }
 
-export function V2Settings() {
+/** The Novo terminal dialog belongs to the projects feature; the shell hands it in so the features stay apart. */
+type LaunchDialog = ComponentType<{ open: boolean; onClose: () => void }>
+
+export function V2Settings({ launchDialog }: { launchDialog: LaunchDialog }) {
   return (
     <div className="cfg">
       <section className="cfg-sec">
@@ -63,7 +65,7 @@ export function V2Settings() {
           </div>
         </header>
         <div className="slg">
-          <LaunchCard />
+          <LaunchCard dialog={launchDialog} />
           <PushCard />
         </div>
       </section>
@@ -71,7 +73,7 @@ export function V2Settings() {
   )
 }
 
-function LaunchCard() {
+function LaunchCard({ dialog: LaunchSettings }: { dialog: LaunchDialog }) {
   const defaults = useSessionDefaults()
   const jobTypes = useSessionJobTypes().data?.jobTypes ?? []
   const machines = useMachines().data ?? []

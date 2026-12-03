@@ -640,7 +640,7 @@ function IntDialog({ i, confirm, onClose }: { i: Item; confirm: boolean; onClose
           <span className={`int-logo ${i.id}`}>
             <IntLogo id={i.id} />
           </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="intdlg-title">
             <h3>{m.name}</h3>
             <div className="sub2">{m.cat}</div>
           </div>
@@ -656,7 +656,7 @@ function IntDialog({ i, confirm, onClose }: { i: Item; confirm: boolean; onClose
               <div>
                 <span>Situação</span>
                 <b>
-                  <span className="int-st" style={{ padding: 0 }}>
+                  <span className="int-st flush">
                     <span className={`dot ${dot}`} />
                     {state}
                   </span>

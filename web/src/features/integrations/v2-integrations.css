@@ -4,3 +4,12 @@ html[data-ui="v2"] .v2-title .int-search input {
   font-family: Arial, sans-serif;
   line-height: normal;
 }
+
+/* The dialog head's title column and the state chip inside the key list, as cx-env sets them inline. */
+html[data-ui="v2"] .intdlg .intdlg-title {
+  flex: 1;
+  min-width: 0;
+}
+html[data-ui="v2"] .intdlg .int-st.flush {
+  padding: 0;
+}
