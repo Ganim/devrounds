@@ -1418,7 +1418,229 @@ const SETTINGS_FIXTURE = {
   ],
 }
 
+// Execução (P5-T74): a red gate with its checks, a running one, their lotes, live runs on two machines, a picture to
+// decide, the balance with what got worse and a measured fix. Fixed times, so nothing moves between the two shots.
+const EXEC_AT = '2026-12-03T13:00:00.000Z'
+const execId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const execCounts = (c: Partial<Record<'open' | 'finished' | 'failed' | 'stopped' | 'skipped', number>>) => ({
+  open: 0,
+  finished: 0,
+  failed: 0,
+  stopped: 0,
+  skipped: 0,
+  ...c,
+})
+const execGate = (n: number, key: string, state: string, checks: ReturnType<typeof execCounts>) => ({
+  id: execId(n),
+  key,
+  state,
+  machine: 'guilherme-pc',
+  cwd: CWD,
+  headSha: `${n}f3c9a1be04d7c2e9a8b1f0d3c4e5f6a7b8c9d0e`.slice(0, 40),
+  dirty: false,
+  batch: execId(100 + n),
+  createdAt: EXEC_AT,
+  finishedAt: state === 'running' ? null : EXEC_AT,
+  wallMs: state === 'running' ? null : 412_000,
+  checks,
+})
+const execCheck = (ref: string, runState: string, n: number, extra: Record<string, unknown> = {}) => ({
+  ref,
+  jobType: ref,
+  state: runState === 'failed' ? 'failed' : runState === 'finished' ? 'finished' : 'open',
+  runId: execId(200 + n),
+  runState,
+  attempt: 1,
+  cachedFrom: null,
+  failureClass: null,
+  failureSummary: null,
+  durationMs: runState === 'finished' || runState === 'failed' ? 38_000 + n * 7_000 : null,
+  exitCode: runState === 'finished' ? 0 : runState === 'failed' ? 1 : null,
+  unplaced: null,
+  ...extra,
+})
+const execRun = (n: number, state: string, jobType: string, machine: string | null) => ({
+  id: execId(300 + n),
+  state,
+  attempt: 1,
+  cause: 'first',
+  jobType,
+  queue: jobType === 'agent' ? 'agents' : 'checks',
+  machine,
+  queuedAt: EXEC_AT,
+  finishedAt: null,
+  failureClass: null,
+  cachedFrom: null,
+  totalMs: null,
+})
+const EXEC_RUNS = [
+  execRun(1, 'running', 'web-test', 'guilherme-pc'),
+  execRun(2, 'running', 'agent', 'guilherme-pc'),
+  execRun(3, 'admitted', 'typecheck', 'vps-16'),
+  execRun(4, 'queued', 'e2e', null),
+]
+const execBaseline = (n: number, state: string, extra: Record<string, unknown> = {}) => ({
+  id: execId(400 + n),
+  target: 'terminais-claro',
+  state,
+  artifact: execId(500 + n),
+  diff: null,
+  diffRatio: null,
+  comparedTo: null,
+  engine: { binary: 'chrome', revision: '131' },
+  run: execId(600 + n),
+  createdAt: EXEC_AT,
+  decidedAt: state === 'approved' ? EXEC_AT : null,
+  ...extra,
+})
+const P = `/api/projects/${FIXTURE.key}`
+const EXEC_API: Record<string, unknown> = {
+  [`${P}/gates`]: {
+    gates: [
+      execGate(1, 'pr', 'failed', execCounts({ finished: 4, failed: 1 })),
+      execGate(2, 'pr', 'running', execCounts({ finished: 2, open: 3 })),
+      execGate(3, 'nightly', 'passed', execCounts({ finished: 6 })),
+    ],
+    nextCursor: null,
+  },
+  [`${P}/gates/${execId(1)}`]: {
+    ...execGate(1, 'pr', 'failed', execCounts({ finished: 4, failed: 1 })),
+    checks: [
+      execCheck('lint', 'finished', 1),
+      execCheck('typecheck', 'finished', 2),
+      execCheck('web-test', 'failed', 3, {
+        failureClass: 'check_red',
+        failureSummary:
+          'web/src/app/routes.test.ts: every nav route has a home\n  AssertionError: runMetrics has no home (menu, section, tab or LINKED_FROM)',
+      }),
+      execCheck('control-plane-test', 'finished', 4),
+      execCheck('visual', 'finished', 5, { cachedFrom: execId(250) }),
+    ],
+  },
+  [`${P}/batches`]: {
+    batches: [
+      {
+        id: execId(101),
+        createdAt: EXEC_AT,
+        createdBy: 'Guilherme',
+        gate: { id: execId(1), key: 'pr' },
+        jobs: execCounts({ finished: 4, failed: 1 }),
+      },
+      {
+        id: execId(102),
+        createdAt: EXEC_AT,
+        createdBy: 'Guilherme',
+        gate: { id: execId(2), key: 'pr' },
+        jobs: execCounts({ finished: 2, open: 3 }),
+      },
+      { id: execId(110), createdAt: EXEC_AT, createdBy: 'agente', gate: null, jobs: execCounts({ finished: 2 }) },
+    ],
+    nextCursor: null,
+  },
+  [`${P}/jobs`]: {
+    jobs: [
+      {
+        id: execId(701),
+        ref: 'web-test',
+        batch: execId(101),
+        jobType: 'web-test',
+        state: 'failed',
+        attempts: 1,
+        dependsOn: ['typecheck'],
+        lastRun: { id: execId(203), state: 'failed', failureClass: 'check_red' },
+      },
+      {
+        id: execId(702),
+        ref: 'typecheck',
+        batch: execId(101),
+        jobType: 'typecheck',
+        state: 'finished',
+        attempts: 1,
+        dependsOn: [],
+        lastRun: { id: execId(202), state: 'finished', failureClass: null },
+      },
+      {
+        id: execId(703),
+        ref: null,
+        batch: null,
+        jobType: 'agent',
+        state: 'open',
+        attempts: 2,
+        dependsOn: [],
+        lastRun: { id: execId(302), state: 'running', failureClass: null },
+      },
+    ],
+    nextCursor: null,
+  },
+  [`${P}/artifacts`]: { artifacts: [] },
+  [`${P}/visual`]: {
+    targets: [
+      {
+        key: 'terminais-claro',
+        spec: { kind: 'route', ref: '#terminals', width: 1280, height: 800, theme: 'light', fullPage: false },
+        threshold: 0.5,
+        last: { outcome: 'changed', at: EXEC_AT, ratio: 3.2 },
+        approved: [execBaseline(1, 'approved')],
+        proposed: [execBaseline(2, 'proposed', { comparedTo: execId(401), diff: execId(503), diffRatio: 3.2 })],
+      },
+    ],
+  },
+  [`${P}/balance`]: [6, 4, 9, 3, 7, 5, 8].map((done, i) => ({
+    periodStart: ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03'][i],
+    done,
+    opened: done + 1,
+    cancelled: i % 3 === 0 ? 1 : 0,
+    hoursInProgress: done * 3,
+    avgCycleHours: 4 + i,
+  })),
+  [`${P}/reports/improvement`]: {
+    day: '2026-12-02',
+    timeZone: 'America/Sao_Paulo',
+    findings: [
+      {
+        sourceKey: 'step:web-test:build',
+        kind: 'step_growth',
+        title: 'web-test: build ficou 38% mais lento',
+        evidence: 'p50 41 s contra 30 s',
+      },
+    ],
+    slowestSteps: [{ jobType: 'web-test', step: 'build', p50Ms: 41_000, runs: 12 }],
+  },
+  [`${P}/measurements`]: {
+    measurements: [
+      {
+        id: execId(801),
+        task: 'F-0054',
+        indicator: 'step_p50_ms:web-test:build',
+        before: { value: 41_000, samples: 12 },
+        after: { value: 29_500, samples: 9 },
+        verdict: 'improved',
+        revertTask: null,
+        pullRequest: { number: 214, url: null },
+        mergedAt: EXEC_AT,
+      },
+    ],
+  },
+  [`${P}/indicators/now`]: {
+    queues: [
+      { key: 'checks', depth: 1, oldestWaitMs: 95_000 },
+      { key: 'agents', depth: 0, oldestWaitMs: null },
+    ],
+    machines: [
+      { name: 'guilherme-pc', freeBytes: 9.1 * GIB, reservedBytes: 3 * GIB, reserveBytes: 2 * GIB },
+      { name: 'vps-16', freeBytes: 11 * GIB, reservedBytes: 1.5 * GIB, reserveBytes: 2 * GIB },
+    ],
+    learnedNeeds: [{ jobType: 'web-test', machine: 'guilherme-pc', needBytes: 2.4 * GIB, samples: 31 }],
+  },
+}
+/** GET /runs filters by one state (`?state=running`), as Execução › Jobs reads it. */
+const execRuns = (state: string | null) => ({ runs: EXEC_RUNS.filter((r) => r.state === state), nextCursor: null })
+// The pictures of the visual fixture: a flat card per artifact, the diff in red.
+const execPicture = (id: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="${id.endsWith('503') ? '#fde8e8' : '#eef1f8'}"/><rect x="40" y="40" width="560" height="56" rx="12" fill="#c7cde3"/><rect x="40" y="128" width="260" height="220" rx="16" fill="#d9deee"/><rect x="340" y="128" width="260" height="${id.endsWith('502') ? 160 : 220}" rx="16" fill="${id.endsWith('503') ? '#e5484d' : '#d9deee'}"/></svg>`
+
 const devroundsApi: Record<string, unknown> = {
+  ...EXEC_API,
   [`/api/projects/${FIXTURE.key}/schedules`]: SETTINGS_FIXTURE.schedules,
   [`/api/projects/${FIXTURE.key}/queues`]: SETTINGS_FIXTURE.queues,
   [`/api/projects/${FIXTURE.key}/agent-budgets`]: SETTINGS_FIXTURE.budgets,
@@ -1677,6 +1899,12 @@ function devroundsServer(): Server {
       return
     }
     if (req.method !== 'GET' && path.startsWith('/api/')) return json(res, 200, { ok: true })
+    if (path === `${P}/runs`)
+      return json(res, 200, execRuns(new URL(req.url ?? '/', 'http://x').searchParams.get('state')))
+    if (path.startsWith(`${P}/artifacts/`)) {
+      res.writeHead(200, { 'content-type': 'image/svg+xml' })
+      return res.end(execPicture(path))
+    }
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
     // Anything else the shell does not need (the plan included: the header falls back to the project's name).
@@ -1740,6 +1968,11 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (values.hash.startsWith('google/agenda')) await page.waitForSelector('.gg-ev')
   if (values.hash === 'integrations') await page.waitForSelector('.intcard')
   if (values.hash.startsWith('metricas')) await page.waitForSelector('.mx-tiles')
+  // Execução is DevRounds' own (cx-env draws its home for the hash): wait for the cards only where they come.
+  if (values.hash.startsWith('execucao'))
+    await page.waitForSelector('.ex .slcard, .ex .v2-empty, .ex table', { timeout: 8000 }).catch(() => undefined)
+  if (/^execucao\/(gates|lotes)\/./.test(values.hash))
+    await page.waitForSelector('.ex-dlg .ex-row', { timeout: 8000 }).catch(() => undefined)
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   // V2_DUMP=1 keeps each side's DOM next to the shots, to read where two pictures part.
