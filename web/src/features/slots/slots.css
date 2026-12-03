@@ -1,0 +1,17 @@
+/* Configurações › Slots de trabalho (P5-T63): the cards and dialogs are v2.css's own (.slcard, .sldlg). These rules
+   are only where the frame differs from the panel: the controls of its title row sit at the top of the section, and
+   the dialog title's inline style is a class here. */
+html[data-ui="v2"] .sl-screen .cfg-sec > header {
+  align-items: center;
+  margin-top: 0;
+}
+html[data-ui="v2"] .sl-screen .sl-ctl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+}
+html[data-ui="v2"] .sldlg .sl-dlg-title {
+  flex: 1;
+  min-width: 0;
+}

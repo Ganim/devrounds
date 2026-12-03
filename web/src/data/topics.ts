@@ -64,6 +64,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     // A run's recorded cost: today's spend of each agent budget, and a merged pull request's spend (P5-T33).
     'agentBudgets',
     'deliveryIndicators',
+    // A work slot's card reads its verb's run (busy, outcome); work_slots itself is not a watched table (P5-T63).
+    'slots',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).

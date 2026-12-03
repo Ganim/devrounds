@@ -145,9 +145,20 @@ export async function slotsView(ctx: Ctx, projectKey: string, o: { fresh?: boole
     const project = await findProject(trx, projectKey)
     const rows = await loadRows(trx, project.id)
     const settings = await settingsOf(trx, project.id)
+    // The handoff dialog names the branch it opens, and that prefix is the job type's (work-slot.yaml).
+    const type = await trx
+      .selectFrom('job_types')
+      .select('env_set')
+      .where('project_id', '=', project.id)
+      .where('key', '=', SLOT_JOB_TYPE)
+      .executeTakeFirst()
+    const envSet = (type?.env_set ?? {}) as Record<string, unknown>
     return {
       slots: await Promise.all(rows.map((r) => view(trx, r, now))),
-      settings: { autoRefreshMinutes: settings?.auto_refresh_minutes ?? 10 },
+      settings: {
+        autoRefreshMinutes: settings?.auto_refresh_minutes ?? 10,
+        branchPrefix: typeof envSet.DEVROUNDS_BRANCH_PREFIX === 'string' ? envSet.DEVROUNDS_BRANCH_PREFIX : '',
+      },
       options: (settings?.options as SlotOptions | null) ?? NO_OPTIONS,
       at: now,
       idle: rows.filter((r) => !isBusy(r)).map((r) => r.name),

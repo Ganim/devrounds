@@ -82,7 +82,7 @@ export type SlotView = {
 
 export type SlotsView = {
   slots: SlotView[]
-  settings: { autoRefreshMinutes: number }
+  settings: { autoRefreshMinutes: number; branchPrefix: string }
   options: SlotOptions
   at: number
 }

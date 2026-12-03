@@ -115,6 +115,7 @@ import type { SessionFileView } from '../../../control-plane/src/sessions/attach
 import type { LaunchSource, LaunchTarget, SessionDefaultsInput } from '../../../control-plane/src/sessions/defaults.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
 import type { TurnsPage } from '../../../control-plane/src/sessions/turns.ts'
+import type { SlotsView, SlotView } from '../../../control-plane/src/slots/contract.ts'
 import type { DeliveryReport } from '../../../control-plane/src/stats/delivery.ts'
 import type { Goal } from '../../../control-plane/src/stats/goals.ts'
 import type { BaselineView, TargetView } from '../../../control-plane/src/visual/service.ts'
@@ -172,6 +173,9 @@ export type DeliveryIndicatorsJson = DeliveryIndicators
 // GET /stats/delivery (stats/delivery.ts): the Métricas screen's report of a period, its goals evaluated (P5-T64).
 export type DeliveryReportJson = DeliveryReport
 export type GoalJson = Goal
+// GET /slots (slots/service.ts): Configurações › Slots de trabalho in cx-env's /api/slots shape (P5-T63).
+export type SlotsJson = SlotsView
+export type SlotJson = SlotView
 // GET/PUT /prefs/:name (prefs/service.ts): an unset pref reads as value null.
 export type PrefJson = Wire<Pref>
 // What a planning write answers (planning/service.ts Mutation, plus `delivered` on moves that can deliver a phase).
@@ -414,6 +418,11 @@ export const endpoints = {
   deliveryIndicators: get<DeliveryIndicatorsJson>('/indicators/pull-requests'),
   deliveryReport: get<DeliveryReportJson>('/stats/delivery'),
   setGoals: put<GoalJson[]>('/stats/goals'),
+  // Work slots (P5-T63): a verb answers the run it queued, and the card follows that run (busy, steps, outcome).
+  slots: get<SlotsJson>('/slots'),
+  createSlot: act<{ name: string; verb: string; run: string }>('/slots'),
+  slotSettings: put<{ autoRefreshMinutes: number }>('/slots/settings'),
+  slotVerb: act<{ name: string }>('/slots/:name/:verb'),
   queues: get<QueueJson[]>('/queues'),
   jobs: get<JobListJson>('/jobs'),
   runs: get<RunListJson>('/runs'),

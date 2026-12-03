@@ -69,7 +69,9 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
     group: 'Projeto',
     icon: 'slots',
     perProject: true,
-    description: 'Worktrees já preparadas para começar uma tarefa sem esperar.',
+    // cx-env V2's own sentence for the section (page-v2.html @7d69dd2 settingsScreen).
+    description:
+      'Worktrees já preparadas (install, build, migrations e banco modelo) para começar uma task sem esperar. Cada slot tem a própria lane do devlanes: escolha o perfil e as unidades, suba quando quiser e entregue para uma task quando o trabalho começar.',
   },
   {
     id: 'convencoes',

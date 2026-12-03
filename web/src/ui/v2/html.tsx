@@ -39,7 +39,7 @@ function styleOf(css: string): Record<string, string> {
   )
 }
 
-function toNode(node: Node, key: number): ReactNode {
+function toNode(node: Node, key: number, form: boolean): ReactNode {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent
   if (node.nodeType !== Node.ELEMENT_NODE) return null
   const el = node as Element
@@ -55,12 +55,26 @@ function toNode(node: Node, key: number): ReactNode {
     props.defaultValue = props.value
     delete props.value
   }
-  const children = [...el.childNodes].map(toNode)
+  // A form drawn once (a dialog): its checkboxes and selects start where the markup says and are the person's after.
+  // Markup redrawn from state (a selection) keeps `checked` controlled, so a new render moves it.
+  if (form && tag === 'input' && 'checked' in props) {
+    props.defaultChecked = props.checked
+    delete props.checked
+  }
+  if (form && tag === 'option') delete props.selected
+  if (form && tag === 'select') {
+    const picked = el.querySelector('option[selected]') ?? el.querySelector('option')
+    if (picked) props.defaultValue = picked.getAttribute('value') ?? picked.textContent
+  }
+  const children = [...el.childNodes].map((child, i) => toNode(child, i, form))
   return createElement(el.tagName.toLowerCase(), props, ...(children.length > 0 ? children : []))
 }
 
-/** HTML markup as React elements (one fragment), parsed each call: callers memoize by the text they render. */
-export function htmlOf(markup: string): ReactElement {
+/**
+ * HTML markup as React elements (one fragment), parsed each call: callers memoize by the text they render. `form`
+ * leaves every field uncontrolled (see toNode).
+ */
+export function htmlOf(markup: string, { form = false } = {}): ReactElement {
   const doc = new DOMParser().parseFromString(`<body>${markup}</body>`, 'text/html')
-  return createElement(Fragment, null, ...[...doc.body.childNodes].map(toNode))
+  return createElement(Fragment, null, ...[...doc.body.childNodes].map((node, i) => toNode(node, i, form)))
 }

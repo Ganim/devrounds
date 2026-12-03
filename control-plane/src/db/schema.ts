@@ -1243,7 +1243,7 @@ export interface SessionDefaultsTable {
   updated_at: Timestamp
 }
 
-// A work slot of Configurações › Slots de trabalho (0067_work_slots.ts, slots/service.ts).
+// A work slot of Configurações › Slots de trabalho (0068_work_slots.ts, slots/service.ts).
 export interface WorkSlotsTable {
   id: Generated<string>
   tenant_id: string

@@ -3030,6 +3030,155 @@ const stream = (res: ServerResponse, first?: string) => {
   res.write(first ?? ': open\n\n')
 }
 
+// Configurações › Slots de trabalho (P5-T63): one slot in each state a card draws (on the air with its URL and last
+// start, a refresh running with its steps, a failed refresh, a dirty one the auto-refresh waits on). Both sides read the
+// same JSON: DevRounds's GET /slots answers cx-env's /api/slots shape.
+const slotHealth = (o: {
+  head: string
+  behind?: number
+  changes?: number
+  running?: boolean
+  db: string
+  url?: string
+  blocker?: string
+  template?: string
+}) => ({
+  worktree: {
+    exists: true,
+    clean: (o.changes ?? 0) === 0,
+    detached: true,
+    head: o.head,
+    behind: o.behind ?? 0,
+    changes: o.changes ?? 0,
+  },
+  lane: {
+    reference: null,
+    running: o.running ?? false,
+    live: o.running ? ['api', 'web', 'worker', 'queue'] : [],
+    db: o.db,
+    url: o.url ?? null,
+  },
+  templateDb: { name: o.template ?? null, exists: o.template ? true : null },
+  refreshBlocker: o.blocker ?? null,
+  marker: { fresh: true, prepHead: o.head, preparedAt: NOW - 2 * 60 * MIN },
+})
+const SLOTS = {
+  slots: [
+    {
+      name: 'guilherme',
+      state: 'ready',
+      path: 'C:\\Code\\WorkTree\\slot-guilherme',
+      baseRef: 'origin/trunk',
+      profile: 'web',
+      extraUnits: ['+queue'],
+      autoRefresh: true,
+      prepHead: '5c6a9982e44',
+      preparedAt: NOW - 2 * 60 * MIN,
+      templateDb: 'clickmax_slot_guilherme_tpl',
+      lastError: null,
+      lastRefresh: { fetch: 2_140, reset: 810, install: 39_200, 'build-deps': 61_300, migrate: 12_400, total: 115_850 },
+      lastStartMs: 52_300,
+      machine: 'GANIM-PC',
+      health: slotHealth({
+        head: '5c6a9982e44',
+        running: true,
+        db: 'clickmax_slot_guilherme',
+        url: 'https://app.clickmax3.localhost',
+        template: 'clickmax_slot_guilherme_tpl',
+      }),
+      healthAt: NOW - MIN,
+      action: { action: 'start', startedAt: NOW - 21 * MIN, finishedAt: NOW - 20 * MIN, ok: true, detail: null, result: null },
+      busy: null,
+    },
+    {
+      name: 'reserva',
+      state: 'refreshing',
+      path: 'C:\\Code\\WorkTree\\slot-reserva',
+      baseRef: 'origin/trunk',
+      profile: 'default',
+      extraUnits: [],
+      autoRefresh: true,
+      prepHead: 'faf0f2c5c63',
+      preparedAt: NOW - 26 * 60 * MIN,
+      templateDb: null,
+      lastError: null,
+      lastRefresh: { fetch: 1_920, reset: 700 },
+      lastStartMs: null,
+      machine: 'GANIM-PC',
+      health: slotHealth({ head: 'faf0f2c5c63', behind: 4, db: 'clickmax_slot_reserva' }),
+      healthAt: NOW - 3 * MIN,
+      action: { action: 'refresh', startedAt: NOW - 90_000, finishedAt: null, ok: null, detail: null, result: null },
+      busy: 'refresh: install',
+    },
+    {
+      name: 'quebrado',
+      state: 'failed',
+      path: 'C:\\Code\\WorkTree\\slot-quebrado',
+      baseRef: 'origin/trunk',
+      profile: 'default',
+      extraUnits: [],
+      autoRefresh: true,
+      prepHead: null,
+      preparedAt: null,
+      templateDb: null,
+      lastError: 'pnpm install saiu com 1: ERR_PNPM_FETCH_404',
+      lastRefresh: null,
+      lastStartMs: null,
+      machine: 'GANIM-PC',
+      health: slotHealth({ head: '1e0a420c637', db: 'clickmax_slot_quebrado' }),
+      healthAt: NOW - 8 * MIN,
+      action: {
+        action: 'refresh',
+        startedAt: NOW - 14 * MIN,
+        finishedAt: NOW - 12 * MIN,
+        ok: false,
+        detail: 'pnpm install saiu com 1: ERR_PNPM_FETCH_404',
+        result: null,
+      },
+      busy: null,
+    },
+    {
+      name: 'meet-fix',
+      state: 'ready',
+      path: 'C:\\Code\\WorkTree\\slot-meet-fix',
+      baseRef: 'origin/trunk',
+      profile: 'default',
+      extraUnits: ['api-blog'],
+      autoRefresh: false,
+      prepHead: '17e4f9f2593',
+      preparedAt: NOW - 3 * 24 * 60 * MIN,
+      templateDb: null,
+      lastError: null,
+      lastRefresh: null,
+      lastStartMs: null,
+      machine: 'GANIM-PC',
+      health: slotHealth({
+        head: '17e4f9f2593',
+        behind: 5,
+        changes: 3,
+        db: 'clickmax_slot_meet_fix',
+        blocker: '3 alterações locais',
+      }),
+      healthAt: NOW - 4 * MIN,
+      action: null,
+      busy: null,
+    },
+  ],
+  settings: { autoRefreshMinutes: 10, branchPrefix: 'ganim/' },
+  options: {
+    profiles: [
+      { name: 'default', include: '' },
+      { name: 'web', include: 'api, web' },
+    ],
+    units: [
+      { name: 'queue', label: 'Fila (RabbitMQ)', tags: ['queue'], optional: true },
+      { name: 'api-blog', label: 'API do blog', tags: [], optional: true },
+    ],
+    errors: [],
+  },
+  at: NOW,
+}
+
 async function cxEnvServer(): Promise<Server> {
   const { buildPage } = (await import(pathToFileURL(join(CX_UI, 'page-source.ts')).href)) as {
     buildPage: (dir: string, file: 'page-v2.html') => string
@@ -3093,6 +3242,7 @@ async function cxEnvServer(): Promise<Server> {
     else if (path.startsWith('/api/linear/team-options/')) json(res, 200, LINEAR.options)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
+    else if (path === '/api/slots') json(res, 200, SLOTS)
     else if (path === '/api/stats/delivery') json(res, 200, metricsReport)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
     else if (path === '/api/prs/conflicts' && isPrs) json(res, 200, PRS.cxConflicts)
@@ -3181,6 +3331,7 @@ function devroundsServer(): Server {
     if (isPrs && path === `${P}/pull-request-conflicts`) return json(res, 200, PRS.drConflicts)
     if (isPrs && path === `${P}/review-settings`) return json(res, 200, { settings: SETTINGS })
     if (isPrs && path === '/api/messaging/directory') return json(res, 200, PRS.directory)
+    if (path === `${P}/slots`) return json(res, 200, SLOTS)
     if (path === `${P}/triggers`) return json(res, 200, { triggers: TRIGGERS.drList })
     if (path === `${P}/triggers/${TRIGGERS.name}`) return json(res, 200, TRIGGERS.drDetail)
     if (path === `${P}/fluxo/overview`) return json(res, 200, FLUXO.dr.overview)
