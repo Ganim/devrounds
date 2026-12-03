@@ -242,7 +242,18 @@ async function suitesOf(io: HubIo, repo: string, sha: string): Promise<Record<st
 function reconcileId(repo: string, event: string, action: string, pull: PullUpdate): string {
   const digest = createHash('sha256')
     .update(
-      JSON.stringify([repo, event, action, pull.number, pull.state, pull.headSha, pull.sourceUpdatedAt, pull.suites]),
+      JSON.stringify([
+        repo,
+        event,
+        action,
+        pull.number,
+        pull.state,
+        pull.headSha,
+        pull.sourceUpdatedAt,
+        pull.suites,
+        pull.mergeable,
+        pull.behind,
+      ]),
     )
     .digest('hex')
   return `reconcile-${digest.slice(0, 40)}`
@@ -284,6 +295,16 @@ async function reconcile(io: HubIo, repo: string, known: KnownPull[]): Promise<S
     seen.add(pull.number)
     const before = byNumber.get(pull.number)
     if (pull.headSha === undefined) continue
+    // The list leaves `mergeable` out and a delivery carries null while GitHub works it out (F-0051), so a pull request
+    // without a stored answer is read on its own: the read also starts GitHub's computation, and a later pass stores
+    // the answer when this one still gets null.
+    let mergeChanged = false
+    if (before === undefined || before.mergeable === null || before.headSha !== pull.headSha) {
+      const one = pullOf(obj(await rest(io, repo, { method: 'GET', path: `/repos/${repo}/pulls/${pull.number}` })))
+      if (one.mergeable !== undefined) pull.mergeable = one.mergeable
+      if (one.behind !== undefined) pull.behind = one.behind
+      mergeChanged = before !== undefined && pull.mergeable != null && pull.mergeable !== before.mergeable
+    }
     const results = await suitesOf(io, repo, pull.headSha)
     const suites = { sha: pull.headSha, results, replace: true }
     const moved =
@@ -297,7 +318,7 @@ async function reconcile(io: HubIo, repo: string, known: KnownPull[]): Promise<S
     const newer =
       before?.sourceUpdatedAt == null ||
       (pull.sourceUpdatedAt !== undefined && Date.parse(pull.sourceUpdatedAt) > Date.parse(before.sourceUpdatedAt))
-    if (moved !== null || newer) events.push(made(repo, 'pull_request', moved ?? 'edited', pull))
+    if (moved !== null || newer || mergeChanged) events.push(made(repo, 'pull_request', moved ?? 'edited', pull))
     const ci = ciOf(results)
     const ciBefore = before === undefined || moved === 'synchronize' ? null : ciOf(before.ciSuites)
     if (ci !== ciBefore && !(ci === 'pending' && ciBefore === null)) {

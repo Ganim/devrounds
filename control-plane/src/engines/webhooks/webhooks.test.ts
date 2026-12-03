@@ -489,12 +489,14 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
     updated_at: '2026-11-28T11:00:00Z',
   })
   s.host.suites.c8 = [{ id: 81, status: 'completed', conclusion: 'failure' }]
+  // The list never says whether #8 merges cleanly; only its own read does (F-0051).
+  s.host.pulls[8] = pullJson(8, 'c8', { mergeable: false, mergeable_state: 'dirty' })
   await loop().reconcileOnce()
 
   const prs = await s.inTenant((trx) =>
     trx
       .selectFrom('pull_requests')
-      .select(['number', 'state', 'ci', 'merged_at', 'merge_commit_sha'])
+      .select(['number', 'state', 'ci', 'merged_at', 'merge_commit_sha', 'mergeable'])
       .orderBy('number')
       .execute(),
   )
@@ -505,8 +507,9 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
       ci: null,
       merged_at: new Date('2026-11-28T10:59:00Z'),
       merge_commit_sha: 'a'.repeat(40),
+      mergeable: null,
     },
-    { number: 8, state: 'open', ci: 'failure', merged_at: null, merge_commit_sha: null },
+    { number: 8, state: 'open', ci: 'failure', merged_at: null, merge_commit_sha: null, mergeable: false },
   ])
   const fires = await s.inTenant((trx) => trx.selectFrom('trigger_fires').select(['outcome', 'subject']).execute())
   assert.deepEqual(fires, [{ outcome: 'started', subject: `github:${REPO}#8` }])

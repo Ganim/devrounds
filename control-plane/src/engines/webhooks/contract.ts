@@ -121,6 +121,8 @@ export type KnownPull = {
   headSha: string | null
   sourceUpdatedAt: string | null
   ciSuites: Record<string, PullRequestCi>
+  // Null while the host has not said whether it merges cleanly: the source asks again (F-0051).
+  mergeable: boolean | null
 }
 
 export type WebhookSource = {
