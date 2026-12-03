@@ -8,10 +8,10 @@ import {
   useSessionDefaults,
   useSessionJobTypes,
 } from '../../data/resources.ts'
-import { LaunchSettings } from '../projects/LaunchSettings.tsx'
 import { useToast } from '../../ui/index.ts'
 import { plural } from '../../ui/v2/format.ts'
 import { V2Icon } from '../../ui/v2/svg.tsx'
+import { LaunchSettings } from '../projects/LaunchSettings.tsx'
 import { PUSH_PREF, pushedSources, SOURCES } from './notifications.ts'
 import { type BrowserPush, browserPush, subscribeBrowser, unsubscribeBrowser } from './push.ts'
 
@@ -109,9 +109,7 @@ function LaunchCard() {
           {rows.map(([k, v]) => (
             <Fragment key={`k-${k}`}>
               <dt>{k}</dt>
-              <dd className={k === 'Pasta' ? 'mono' : undefined}>
-                {v}
-              </dd>
+              <dd className={k === 'Pasta' ? 'mono' : undefined}>{v}</dd>
             </Fragment>
           ))}
         </dl>
@@ -173,7 +171,9 @@ function PushCard() {
     try {
       const sent = await actions.test()
       const reached = [
-        sent.toasts > 0 ? plural(sent.toasts, 'máquina (notificação do sistema)', 'máquinas (notificação do sistema)') : '',
+        sent.toasts > 0
+          ? plural(sent.toasts, 'máquina (notificação do sistema)', 'máquinas (notificação do sistema)')
+          : '',
         sent.sent > 0 ? plural(sent.sent, 'navegador', 'navegadores') : '',
       ].filter(Boolean)
       toast({
