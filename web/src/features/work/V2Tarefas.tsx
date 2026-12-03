@@ -1115,6 +1115,15 @@ function DkCard({ title, meta, children }: { title: string; meta?: ReactNode; ch
 }
 
 /** One flow run of the task (cx-env runTaskRow): what it is, when, why it stopped. */
+// A task's state as the panel says it (the plan's states, in Portuguese).
+const TASK_STATE: Record<string, string> = {
+  todo: 'A fazer',
+  in_progress: 'Em andamento',
+  blocked: 'Bloqueada',
+  done: 'Concluída',
+  cancelled: 'Cancelada',
+}
+
 function RunRow({ run }: { run: FlowRunSummaryJson }) {
   const [label, dot] = RUN_STATE[run.state] ?? [run.state, '']
   const when =
@@ -1265,7 +1274,7 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
                 <>
                   <div className="ltitle">{task.title}</div>
                   <div className="lmeta">
-                    <span className="chip">{task.state.replace('_', ' ')}</span>
+                    <span className="chip">{TASK_STATE[task.state] ?? task.state}</span>
                     {task.assignee ? <span className="chip">{task.assignee}</span> : null}
                   </div>
                   <div className="groupname">Descrição</div>
