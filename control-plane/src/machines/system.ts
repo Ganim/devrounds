@@ -31,6 +31,8 @@ export type SystemMachine = {
   id: string
   name: string
   executorVersion: string
+  // Trava de RAM off (migrations/0065_ram_gate.ts).
+  ramGateBypassed: boolean
   reportAt: Date | null
   // null until the machine sent a report.
   figures: {
@@ -182,6 +184,7 @@ export async function systemView(ctx: TenantCtx, now = new Date()): Promise<Syst
         id: m.id,
         name: m.name,
         executorVersion: m.executorVersion,
+        ramGateBypassed: m.ramGateBypassed,
         reportAt: m.reportAt,
         figures,
         memory: report?.memory ?? null,

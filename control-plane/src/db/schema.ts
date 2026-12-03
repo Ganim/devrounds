@@ -157,6 +157,7 @@ export interface MachinesTable {
   last_seen_at: NullableTimestamp
   last_report: ColumnType<unknown, string | null | undefined, string | null>
   last_seq: ColumnType<string, string | number | bigint | undefined, string | number | bigint>
+  ram_gate_bypassed: Generated<boolean>
 }
 
 export interface PairingCodesTable {

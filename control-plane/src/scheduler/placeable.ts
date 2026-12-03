@@ -7,7 +7,18 @@ import { defaultReserve } from './claim.ts'
 // A machine whose last MachineReport is older than this may be gone or wedged; its free memory is not trusted.
 const REPORT_FRESH_MS = 30_000
 
-export type Placeable = { machineId: string; available: bigint; reserve: bigint; runningUsed: bigint; room: bigint }
+export type Placeable = {
+  machineId: string
+  available: bigint
+  reserve: bigint
+  runningUsed: bigint
+  room: bigint
+  // Trava de RAM off (migrations/0065_ram_gate.ts): the machine takes any run and its Offers carry no memory need.
+  ramGateBypassed: boolean
+}
+
+// What a bypassed machine reports as free: more than any run's need, far below 2^63.
+const UNBOUNDED = 1n << 50n
 
 /**
  * Memory the machine's running runs already hold, so already missing from its free memory: what it used since its
@@ -52,6 +63,17 @@ export async function placeable(trx: Trx, sessions: Sessions, tenantId: string, 
     .where('state', 'in', ['offered', 'admitted', 'running'])
     .groupBy('machine_id')
     .execute()
+  const bypassedRows = await trx
+    .selectFrom('machines')
+    .select('id')
+    .where(
+      'id',
+      'in',
+      live.map((s) => s.machineId),
+    )
+    .where('ram_gate_bypassed', '=', true)
+    .execute()
+  const bypassed = new Set(bypassedRows.map((m) => m.id))
   const machines = live.map((s) => {
     const report = s.report as MachineMemory
     const reserve = defaultReserve(report.totalMemory)
@@ -60,12 +82,22 @@ export async function placeable(trx: Trx, sessions: Sessions, tenantId: string, 
     const used = runningUsed(report)
     const ahead = BigInt(row?.running_need ?? 0) - used
     const need = BigInt(row?.need ?? 0) + (ahead > 0n ? ahead : 0n)
+    if (bypassed.has(s.machineId))
+      return {
+        machineId: s.machineId,
+        available: UNBOUNDED,
+        reserve: 0n,
+        runningUsed: used,
+        room: UNBOUNDED,
+        ramGateBypassed: true,
+      }
     return {
       machineId: s.machineId,
       available: report.availableMemory,
       reserve,
       runningUsed: used,
       room: report.availableMemory - reserve - need,
+      ramGateBypassed: false,
     }
   })
   return machines.sort((a, b) => (a.room > b.room ? -1 : a.room < b.room ? 1 : 0))

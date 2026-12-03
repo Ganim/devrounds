@@ -5,7 +5,7 @@ import type { Database } from '../db/schema.ts'
 import { browserPoolView, type PoolReports } from '../engines/browser/pool.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { createPairingCode, MACHINE_NAME } from '../machines/pairing.ts'
-import { closeRevoked, listMachines, revokeMachine } from '../machines/service.ts'
+import { closeRevoked, listMachines, revokeMachine, setRamGate } from '../machines/service.ts'
 import { runEvents } from '../runs/dispatch.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -43,6 +43,20 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{
       const { code, expiresAt } = await createPairingCode(memberCtx(db, request), request.body.name)
       return { code, expiresAt, machineName: request.body.name }
     },
+  )
+
+  // Slots › Trava de RAM (P5-T92). The scheduler reads it on its next pass; a wake places what was waiting for room.
+  app.post(
+    '/:name/ram-gate',
+    {
+      schema: {
+        headers: Headers,
+        params: Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }) }),
+        body: Type.Object({ bypass: Type.Boolean() }, { additionalProperties: false }),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) => setRamGate(ctx, request.params.name, request.body.bypass)),
   )
 
   app.post(

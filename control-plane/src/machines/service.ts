@@ -28,6 +28,8 @@ export type MachineView = {
   // last_seen_at moves with every report and with Hello, and the executor reports right after Hello and then every
   // 10 s, so it dates the report to within one interval.
   reportAt: Date | null
+  // Trava de RAM off (migrations/0065_ram_gate.ts): the scheduler places runs here with no free memory for them.
+  ramGateBypassed: boolean
 }
 
 type StoredReport = Pick<MachineReport, 'total_memory' | 'available_memory'>
@@ -54,6 +56,7 @@ export function listMachines(ctx: TenantCtx): Promise<MachineView[]> {
         'paired_at',
         'last_seen_at',
         'last_report',
+        'ram_gate_bypassed',
       ])
       .where('revoked_at', 'is', null)
       .orderBy('name')
@@ -76,8 +79,28 @@ export function listMachines(ctx: TenantCtx): Promise<MachineView[]> {
         reservedBytes: Number(need ?? 0),
         reserveBytes: report ? Number(defaultReserve(BigInt(report.total_memory))) : null,
         reportAt: report ? row.last_seen_at : null,
+        ramGateBypassed: row.ram_gate_bypassed,
       }
     })
+  })
+}
+
+/**
+ * Turns the Trava de RAM of the live machine `name` off (`bypassed`) or back on. Human members only (DR453): with it
+ * off the machine can run out of memory and freeze, as cx-env's own bypass warns.
+ */
+export async function setRamGate(ctx: Ctx, name: string, bypassed: boolean): Promise<{ name: string; bypassed: boolean }> {
+  requireHuman(ctx, 'switch the RAM lock')
+  return run(ctx, async (trx) => {
+    const row = await trx
+      .updateTable('machines')
+      .set({ ram_gate_bypassed: bypassed })
+      .where('name', '=', name)
+      .where('revoked_at', 'is', null)
+      .returning('id')
+      .executeTakeFirst()
+    if (!row) fail('DR201', { kind: 'machine', key: name })
+    return { name, bypassed }
   })
 }
 

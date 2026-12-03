@@ -198,7 +198,9 @@ export class Scheduler {
             offerTimeoutS,
           })
           if (!claim) return null
-          return claimedOffer(trx, tenantId, claim.runId, claim.memoryNeed, telemetry, { vault: this.#vault, features })
+          // A bypassed machine's executor would still delay the run by its need; a zero need admits it at once.
+          const need = machine.ramGateBypassed ? 0n : claim.memoryNeed
+          return claimedOffer(trx, tenantId, claim.runId, need, telemetry, { vault: this.#vault, features })
         })
         if (!claimed) break
         // A run refused its secrets ended at the claim; the next one may fit this machine all the same.

@@ -38,6 +38,7 @@ import type {
 import { parseTriggerFile, type TriggerView } from '../engines/webhooks/triggers.ts'
 import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
+import { removeWorktree, SKIPPED_EXIT } from '../machines/worktree-remove.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { parseFlowFile } from '../flows/document.ts'
 import { parseGateFile } from '../gates/file.ts'
@@ -2712,6 +2713,25 @@ export const COMMANDS: Spec[] = [
       const task = arg(inv, 0, '<task>')
       const r = await api.get<{ measurements: MeasurementJson[] }>(path('findings', task, 'measurement'))
       return measurementShow(task, r.measurements)
+    },
+  },
+  {
+    // Local to the machine, no API: the worktree-delete job runs it (machines/worktree-remove.ts).
+    path: ['worktree', 'remove'],
+    usage:
+      'worktree remove <path> [--pr-head <sha>]   removes a linked worktree checked clean (exit 3 when a check keeps it); with --pr-head, only without commits after it, and its local branch too',
+    args: 1,
+    options: { 'pr-head': str },
+    run: async (inv) => {
+      const path = arg(inv, 0, '<path>')
+      const result = await removeWorktree(path, { prHead: text(inv, 'pr-head') })
+      if (!result.removed)
+        return { failures: [], body: [`pulada: ${result.reason}`], next: '', exitCode: SKIPPED_EXIT }
+      return {
+        failures: [],
+        body: [`apagada: ${path}${result.branch ? ` e a branch ${result.branch}` : ''}`],
+        next: '',
+      }
     },
   },
   {
