@@ -13,6 +13,7 @@ import {
   type Endpoint,
   endpoints,
   type FiredScheduleJson,
+  type GoalJson,
   type HubReadJson,
   type LiveLogJson,
   type LogPageJson,
@@ -732,6 +733,28 @@ export const useMeasurements = () =>
   useEndpoint('measurements', {}, new URLSearchParams({ limit: String(MEASUREMENTS_LIMIT) }))
 export const useDeliveryIndicators = (period: string) =>
   useEndpoint('deliveryIndicators', {}, new URLSearchParams({ period }))
+/** The Métricas screen's report (P5-T64): `days` ending today, or a custom `since`/`until` range in ms. */
+export const useDeliveryReport = (period: { days: number } | { since: number; until: number }) =>
+  useEndpoint(
+    'deliveryReport',
+    {},
+    new URLSearchParams(
+      'days' in period ? { days: String(period.days) } : { since: String(period.since), until: String(period.until) },
+    ),
+  )
+
+/** "Editar metas" (`PUT /stats/goals`): `{ key: target }` saves the project's own, `{ key: null }` the default. */
+export function useSaveGoals() {
+  const action = useWrite<Record<string, number | null>, GoalJson[], never>({
+    send: (goals) =>
+      write<GoalJson[]>(urlOf(endpoints.setGoals), { method: 'PUT', action: 'stats.goals', body: { goals } }),
+    refresh: [projectKeyOf('deliveryReport')],
+  })
+  return { save: action.write, pending: action.pending, error: action.error }
+}
+/** Métricas' "Ler de novo": reads every period's report again. */
+export const useRefreshDelivery = () => () =>
+  queryClient.invalidateQueries({ queryKey: projectKeyOf('deliveryReport') })
 // The task panel's sessions: those opened on the task (`session open --task`).
 export const useTaskSessions = (task: string) => useEndpoint('sessions', {}, new URLSearchParams({ task }))
 

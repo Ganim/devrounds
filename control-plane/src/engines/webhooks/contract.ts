@@ -70,6 +70,8 @@ export type PullUpdate = {
   // and reverts (flows/correction.ts).
   mergedAt?: string
   mergeCommitSha?: string
+  // When the host created the pull request (ISO 8601): the start of PR → merge on the Métricas screen.
+  openedAt?: string
 }
 
 /** One inline review comment on a pull request, as the code host last told it. */

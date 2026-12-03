@@ -38,6 +38,7 @@ export type RouteName =
   | 'monitors'
   | 'monitor'
   | 'metrics'
+  | 'runMetrics'
   | 'environments'
   | 'environment'
   | 'messages'
@@ -142,6 +143,13 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   monitors: { pattern: '/monitors', title: 'Monitors', nav: { label: 'Monitors', group: 'operate', phone: 'more' } },
   monitor: { pattern: '/monitors/:id', title: 'Patrol', master: 'monitors' },
   metrics: { pattern: '/metrics', title: 'Metrics', nav: { label: 'Metrics', group: 'operate', phone: 'more' } },
+  // P5-T64: the run indicators the old Metrics page showed (spend, failures, gates by period), kept beside the V2
+  // Métricas screen, which reads delivery instead.
+  runMetrics: {
+    pattern: '/metrics/runs',
+    title: 'Run metrics',
+    nav: { label: 'Run metrics', group: 'operate', phone: 'more' },
+  },
   // P5-T05: the chat workspace. The open conversation and thread live in the query (`?c=<id>&t=<thread>`), so a
   // phone shows one pane at a time and Back goes from the thread to the conversation to the list.
   messages: { pattern: '/messages', title: 'Messages', nav: { label: 'Messages', group: 'connect', phone: 'more' } },
@@ -266,6 +274,9 @@ export function matchRoute(hash: string): Route {
       const params = { view: lin[1] ?? '', issue: lin[2] ?? '', project: (lin[3] ?? '').toLowerCase() }
       return { name: 'issues', params, query, screen: 'linear' }
     }
+    // cx-env's `#metricas/<tab>`: one of Métricas' categories (P5-T64); no tab is Visão geral.
+    const metrics = /^(?:metricas|metrics)\/(fluxo|qualidade|volume|custo)$/.exec(path)
+    if (metrics) return { name: 'metrics', params: { tab: metrics[1] }, query, screen: 'metrics' }
     // cx-env's `#architect/new`: the Agentes screen with the new-item composer open (the sheet on a phone, P5-T53).
     if (path === 'architect/new') return { name: 'issues', params: { new: '1' }, query, screen: 'architect' }
     const wanted = `#${path}`

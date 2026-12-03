@@ -1023,7 +1023,244 @@ const drSecrets = INTEGRATIONS.flatMap((i) =>
     })),
 )
 
+// Métricas (#metricas[/<tab>], P5-T64): one delivery report of 30 days ending today, served to both sides as is (cx-env
+// `/api/stats/delivery`, DevRounds `/stats/delivery`), with every section populated so each chart kind is drawn.
+const M_MIN = 60_000
+const M_HOUR = 60 * M_MIN
+const M_DAY = 24 * M_HOUR
+const metricsReport = (() => {
+  const today = new Date(NOW)
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29).getTime()
+  const until = start + 30 * M_DAY
+  // A repeatable wave per day, so the lines and columns have shape without randomness.
+  const wave = (i: number, base: number, amp: number) => Math.max(0, Math.round(base + amp * Math.sin(i / 2.3)))
+  const perDay = Array.from({ length: 30 }, (_, i) => {
+    const at = new Date(start)
+    at.setDate(at.getDate() + i)
+    const merged = wave(i, 3, 2)
+    return {
+      day: `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`,
+      start: at.getTime(),
+      tasks: wave(i + 1, 4, 2),
+      opened: wave(i + 2, 4, 2),
+      merged,
+      rounds: wave(i + 3, 2, 2),
+      conflicts: i % 6 === 0 ? 1 : 0,
+      errors: wave(i + 4, 1, 1),
+      usd: Math.round((6 + 4 * Math.sin(i / 3)) * 100) / 100,
+      cycleP50: merged === 0 ? null : Math.round((2.5 + Math.sin(i / 4)) * M_HOUR),
+    }
+  })
+  const sum = (k: 'tasks' | 'opened' | 'merged' | 'rounds' | 'conflicts' | 'errors' | 'usd') =>
+    perDay.reduce((t, d) => t + d[k], 0)
+  const merged = sum('merged')
+  const opened = sum('opened')
+  const usd = Math.round(sum('usd') * 100) / 100
+  const summary = (n: number, p50: number, p90: number) => ({ n, avg: Math.round((p50 + p90) / 2), p50, p90 })
+  const leadTime = {
+    cardToPr: summary(opened, 50 * M_MIN, 2 * M_HOUR),
+    prToReady: summary(merged, 40 * M_MIN, 3 * M_HOUR),
+    readyToMerge: summary(merged, 25 * M_MIN, 90 * M_MIN),
+    approval: summary(merged - 3, 70 * M_MIN, 4 * M_HOUR),
+    prToMerge: summary(merged, 80 * M_MIN, 5 * M_HOUR),
+    cardToMerge: summary(merged, 2.4 * M_HOUR, 7 * M_HOUR),
+  }
+  const kpis = {
+    prsMerged: merged,
+    prsOpened: opened,
+    prsOpenAtEnd: 6,
+    tasksWorked: sum('tasks'),
+    cardToMergeP50: leadTime.cardToMerge.p50,
+    cardToMergeP90: leadTime.cardToMerge.p90,
+    cardToPrP50: leadTime.cardToPr.p50,
+    prToReadyP50: leadTime.prToReady.p50,
+    readyToMergeP50: leadTime.readyToMerge.p50,
+    rounds: sum('rounds'),
+    roundsPerPr: 1.6,
+    firstPassRate: 0.42,
+    conflictsPerPr: Math.round((sum('conflicts') / opened) * 100) / 100,
+    errorsPerPr: Math.round((sum('errors') / opened) * 100) / 100,
+    errors: sum('errors'),
+    usd,
+    usdPerMergedPr: Math.round((usd / merged) * 100) / 100,
+    usdPerTask: Math.round((usd / sum('tasks')) * 100) / 100,
+    prepFailRate: 0.08,
+  }
+  const previous = Object.fromEntries(
+    Object.entries(kpis).map(([k, v], i) => [
+      k,
+      Math.round(v * (i % 3 === 0 ? 1.25 : i % 3 === 1 ? 0.8 : 1) * 100) / 100,
+    ]),
+  )
+  const goal = (
+    key: string,
+    label: string,
+    unit: string,
+    better: 'lower' | 'higher',
+    target: number,
+    status: string,
+    trend: string | null,
+  ) => {
+    const value = kpis[key as keyof typeof kpis]
+    return {
+      key,
+      label,
+      unit,
+      better,
+      default: target,
+      min: 0,
+      max: unit === 'pct' ? 1 : 30 * M_DAY,
+      target,
+      isDefault: key !== 'cardToMergeP50',
+      value,
+      previous: previous[key],
+      status,
+      trend,
+    }
+  }
+  return {
+    since: start,
+    until,
+    timeZone: 'America/Sao_Paulo',
+    tasks: {
+      worked: sum('tasks'),
+      started: sum('tasks') + 4,
+      startedRuns: 131,
+      outcomes: { done: 96, parked: 14, cancelled: 9, running: 3 },
+      successRate: 0.81,
+    },
+    prs: {
+      opened,
+      merged,
+      open: 6,
+      byTeam: [
+        { team: 'P5', tasks: 61, opened: 58, merged: 52, rounds: 41, conflicts: 3 },
+        { team: 'P4', tasks: 22, opened: 20, merged: 18, rounds: 12, conflicts: 1 },
+        { team: 'P6', tasks: 9, opened: 8, merged: 6, rounds: 7, conflicts: 1 },
+      ],
+    },
+    leadTime,
+    ship: { n: 0, avg: null, p50: null, p90: null },
+    prep: { attempts: 40, failed: 3 },
+    phases: [
+      ['implement', 'flow', 98, 6, 38 * M_MIN, 80 * M_MIN, 0.46],
+      ['ship', 'flow', 96, 4, 14 * M_MIN, 30 * M_MIN, 0.21],
+      ['round', 'flow', 61, 2, 9 * M_MIN, 22 * M_MIN, 0.13],
+      ['test', 'gate', 140, 11, 6 * M_MIN, 12 * M_MIN, 0.58],
+      ['typecheck', 'gate', 140, 5, 2 * M_MIN, 4 * M_MIN, 0.24],
+    ].map(([name, source, n, failed, p50, p90, share]) => ({
+      name,
+      source,
+      n,
+      failed,
+      avg: p50,
+      p50,
+      p90,
+      totalMs: (n as number) * (p50 as number),
+      share,
+    })),
+    conflicts: {
+      prs: 4,
+      episodes: sum('conflicts'),
+      list: [
+        { pr: 412, tag: 'P5-T48', episodes: 2, total: 2, lastAt: start + 20 * M_DAY, merged: true },
+        { pr: 433, tag: 'P5-T52', episodes: 1, total: 1, lastAt: start + 24 * M_DAY, merged: false },
+      ],
+    },
+    errors: {
+      byClass: [
+        { kind: 'gate', cls: 'code', n: 9 },
+        { kind: 'run', cls: 'transient', n: 6 },
+        { kind: 'run', cls: 'capacity', n: 3 },
+      ],
+      byCiCheck: [
+        { check: 'test', rounds: 14, prs: 11 },
+        { check: 'typecheck', rounds: 6, prs: 5 },
+      ],
+      byGateStep: [
+        { step: 'test', failed: 11, ran: 140 },
+        { step: 'typecheck', failed: 5, ran: 140 },
+      ],
+      top: [
+        {
+          text: 'expected <n> to equal <n>',
+          n: 7,
+          lastAt: start + 27 * M_DAY,
+          example: 'expected 3 to equal 4',
+        },
+        { text: 'connection reset by peer', n: 4, lastAt: start + 22 * M_DAY, example: 'connection reset by peer' },
+      ],
+      total: sum('errors'),
+    },
+    bottlenecks: {
+      queueWait: {
+        gate: summary(140, 3 * M_MIN, 11 * M_MIN),
+        run: summary(260, 90_000, 6 * M_MIN),
+      },
+      roundsPerPr: {
+        prs: 44,
+        avg: 1.6,
+        max: 5,
+        firstPass: 32,
+        merged: 76,
+        top: [
+          { pr: 401, tag: 'P5-T41', rounds: 5 },
+          { pr: 418, tag: 'P5-T49', rounds: 4 },
+          { pr: 427, tag: 'P5-T50', rounds: 3 },
+        ],
+      },
+      parkedByReason: [
+        { flow: 'task-to-pr', reason: 'human-needed', n: 8 },
+        { flow: 'task-to-pr', reason: 'gate-red', n: 6 },
+      ],
+      stages: [],
+      capacity: { deferrals: 3, oom: 0, restarts: 2, refused: 1 },
+    },
+    spend: {
+      usd,
+      byAgent: [
+        { agent: 'work', usd: Math.round(usd * 0.62 * 100) / 100, n: 98 },
+        { agent: 'ship', usd: Math.round(usd * 0.38 * 100) / 100, n: 96 },
+      ],
+      perMergedPr: kpis.usdPerMergedPr,
+      perTask: kpis.usdPerTask,
+    },
+    perDay,
+    waits: {
+      unit: 'day',
+      buckets: perDay.map((d, i) => ({
+        start: d.start,
+        n: d.merged,
+        cardToPr: d.merged ? wave(i, 50, 20) * M_MIN : 0,
+        prToReady: d.merged ? wave(i + 5, 40, 25) * M_MIN : 0,
+        readyToMerge: d.merged ? wave(i + 9, 25, 15) * M_MIN : 0,
+      })),
+    },
+    histogram: { edges: [], cardToMerge: [9, 14, 22, 16, 9, 4, 2], prToMerge: [20, 18, 16, 12, 6, 3, 1] },
+    sources: {
+      runsSince: start - 60 * M_DAY,
+      usageSince: start - 60 * M_DAY,
+      conflictSince: start - 10 * M_DAY,
+      facts: 0,
+      factsFromGithub: 0,
+      workRuns: 0,
+      workRunsWithImplement: 0,
+    },
+    kpis,
+    previous: { since: start - 30 * M_DAY, until: start, partial: false, kpis: previous },
+    goals: [
+      goal('cardToMergeP50', 'Card → merge (p50)', 'ms', 'lower', 2 * M_HOUR, 'near', 'better'),
+      goal('cardToPrP50', 'Card → PR (p50)', 'ms', 'lower', 45 * M_MIN, 'near', 'worse'),
+      goal('prToReadyP50', 'PR → pronta (p50)', 'ms', 'lower', 30 * M_MIN, 'far', 'flat'),
+      goal('roundsPerPr', 'Rodadas por PR corrigida', 'ratio', 'lower', 1.2, 'far', 'worse'),
+      goal('firstPassRate', 'Mergeadas sem rodada', 'pct', 'higher', 0.45, 'near', 'better'),
+      goal('conflictsPerPr', 'Conflitos por PR aberta', 'ratio', 'lower', 0.1, 'met', null),
+    ],
+  }
+})()
+
 const devroundsApi: Record<string, unknown> = {
+  [`/api/projects/${FIXTURE.key}/stats/delivery`]: metricsReport,
   [`/api/projects/${FIXTURE.key}/architect`]: ARCHITECT.dr,
   [`/api/projects/${FIXTURE.key}/prefs/linear.projects`]: { name: 'linear.projects', value: null, updatedAt: null },
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
@@ -1234,6 +1471,7 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/linear/loose') json(res, 200, LINEAR.loose)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
+    else if (path === '/api/stats/delivery') json(res, 200, metricsReport)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
@@ -1324,6 +1562,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (/^google\/mail\/[^/]+\/./.test(values.hash)) await page.waitForSelector('.gg-msg')
   if (values.hash.startsWith('google/agenda')) await page.waitForSelector('.gg-ev')
   if (values.hash === 'integrations') await page.waitForSelector('.intcard')
+  if (values.hash.startsWith('metricas')) await page.waitForSelector('.mx-tiles')
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   // V2_DUMP=1 keeps each side's DOM next to the shots, to read where two pictures part.

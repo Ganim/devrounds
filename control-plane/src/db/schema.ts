@@ -930,6 +930,13 @@ export interface PullRequestsTable {
   // As the code host reported the merge (0050); null when it did not.
   merged_at: NullableTimestamp
   merge_commit_sha: string | null
+  // Delivery facts of the Métricas screen (0062_delivery.ts): the host's creation time, the first time it was ready to
+  // merge, the last approval, and its conflict episodes.
+  opened_at: NullableTimestamp
+  ready_at: NullableTimestamp
+  approved_at: NullableTimestamp
+  conflict_episodes: Generated<number>
+  conflicted_at: NullableTimestamp
 }
 
 export type MeasurementVerdict = 'improved' | 'not_improved' | 'insufficient'
@@ -1217,6 +1224,16 @@ export interface SessionDefaultsTable {
   updated_at: Timestamp
 }
 
+// A project's own target of a delivery goal (0062_delivery.ts, stats/goals.ts); no row means the default.
+export interface DeliveryGoalsTable {
+  tenant_id: string
+  project_id: string
+  key: string
+  target: number
+  updated_by: string
+  updated_at: Timestamp
+}
+
 export interface SessionAttachmentContentsTable {
   tenant_id: string
   attachment_id: string
@@ -1294,6 +1311,7 @@ export interface Database {
   session_attachments: SessionAttachmentsTable
   session_attachment_contents: SessionAttachmentContentsTable
   session_defaults: SessionDefaultsTable
+  delivery_goals: DeliveryGoalsTable
   measurements: MeasurementsTable
   patrol_versions: PatrolVersionsTable
   patrols: PatrolsTable

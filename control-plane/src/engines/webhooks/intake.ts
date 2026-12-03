@@ -153,6 +153,42 @@ export function ciOf(suites: Record<string, PullRequestCi>): PullRequestCi | nul
 }
 
 /**
+ * The delivery facts the Métricas screen reads (0062_delivery.ts, stats/delivery.ts), written as the pull request
+ * changes since nothing keeps its history: the host's creation time, the first moment it became ready to merge (not a
+ * draft, CI green, approved, not conflicting), the moment its review last turned approved, and a conflict episode each
+ * time the host reports a conflict on a head it had not reported one on.
+ */
+function deliveryFacts(
+  before: PullRow | undefined,
+  update: PullUpdate,
+  state: { draft?: boolean | null; mergeable?: boolean | null },
+  head: string | null,
+  suites: Record<string, PullRequestCi>,
+) {
+  const now = sql<Date>`now()`
+  const facts: {
+    opened_at?: string
+    approved_at?: typeof now
+    ready_at?: typeof now
+    conflict_episodes?: number
+    conflicted_at?: typeof now
+  } = {}
+  if (update.openedAt !== undefined && !before?.opened_at) facts.opened_at = update.openedAt
+  const review = update.review === undefined ? (before?.review ?? null) : update.review
+  if (review === 'approved' && before?.review !== 'approved') facts.approved_at = now
+  const draft = state.draft === undefined ? (before?.draft ?? null) : state.draft
+  const mergeable = state.mergeable === undefined ? (before?.mergeable ?? null) : state.mergeable
+  if (!before?.ready_at && draft !== true && review === 'approved' && mergeable !== false && ciOf(suites) === 'success')
+    facts.ready_at = now
+  const freshConflict = before === undefined || before.mergeable !== false || head !== before.head_sha
+  if (state.mergeable === false && freshConflict) {
+    facts.conflict_episodes = (before?.conflict_episodes ?? 0) + 1
+    facts.conflicted_at = now
+  }
+  return facts
+}
+
+/**
  * Applies what `update` tells of a pull request to its row, creating it. Out-of-order deliveries are expected: the
  * state fields change only when the update is not older than what is stored (source_updated_at), and suite results
  * count only for the current head, so a late result of a commit the branch already left is ignored. A new head starts
@@ -210,6 +246,7 @@ async function applyPull(
   const values = {
     ...state,
     ...(moved ? { behind: null } : {}),
+    ...deliveryFacts(before, update, state, head, suites),
     ...(update.review === undefined ? {} : { review: update.review }),
     ci_suites: JSON.stringify(suites),
     ci: ciOf(suites),

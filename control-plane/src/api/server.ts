@@ -42,6 +42,7 @@ import { runRoutes } from './run-routes.ts'
 import { secretRoutes } from './secret-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { speechRoutes } from './speech-routes.ts'
+import { statsRoutes } from './stats-routes.ts'
 import { systemRoutes } from './system-routes.ts'
 import { triageRoutes } from './triage-routes.ts'
 import { viewRoutes } from './view-routes.ts'
@@ -167,6 +168,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(triageRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(conventionRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(viewRoutes, { prefix: '/api/projects/:key', db: opts.db })
+  app.register(statsRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(reportRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(prefRoutes, { prefix: '/api/projects/:key', db: opts.db })
   const live = opts.live ?? new LiveHub(app.log)

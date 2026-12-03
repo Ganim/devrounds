@@ -6,6 +6,7 @@ import { useProjects, useSystem } from '../data/resources.ts'
 import { V2Integrations, V2IntegrationsTitle } from '../features/integrations/V2Integrations.tsx'
 import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
+import { V2Metrics, V2MetricsTitle } from '../features/metrics/V2Metrics.tsx'
 import { V2Settings, V2SettingsTitle } from '../features/notifications/V2Settings.tsx'
 import { LaunchSettings } from '../features/projects/LaunchSettings.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
@@ -51,6 +52,7 @@ const V2_MORE: { id: V2Screen; v1: boolean }[] = [
   { id: 'slots', v1: true },
   { id: 'system', v1: true },
 ]
+const METRICS_TABS = ['fluxo', 'qualidade', 'volume', 'custo'] as const
 /** Tabs that do not fit a phone's bar: there they move into the menu. */
 const V2_PHONE_MORE: V2Screen[] = ['architect', 'trace']
 
@@ -174,6 +176,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
               <V2Settings launchDialog={LaunchSettings} />
             ) : shown.screen === 'integrations' ? (
               <V2Integrations />
+            ) : shown.screen === 'metrics' ? (
+              <V2Metrics tab={METRICS_TABS.find((t) => t === shown.params.tab) ?? 'geral'} />
             ) : shown.screen === 'tarefas' ? (
               <V2Tarefas panelId={shown.params.id ?? null} />
             ) : (
@@ -338,6 +342,7 @@ function V2Title({ route }: { route: Route }) {
   if (route.screen === 'tarefas') return <V2TarefasTitle />
   if (route.screen === 'slack') return <V2SlackTitle />
   if (route.screen === 'integrations') return <V2IntegrationsTitle />
+  if (route.screen === 'metrics') return <V2MetricsTitle />
   if (route.screen === 'settings') return <V2SettingsTitle />
   if (route.screen === 'google') return <V2GoogleTitle tab={route.params.tab === 'agenda' ? 'agenda' : 'mail'} />
   if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>

@@ -11,6 +11,8 @@ const ATTR: Record<string, string> = {
   colspan: 'colSpan',
   rowspan: 'rowSpan',
   readonly: 'readOnly',
+  inputmode: 'inputMode',
+  formnovalidate: 'formNoValidate',
   'stroke-width': 'strokeWidth',
   'stroke-linecap': 'strokeLinecap',
   'stroke-linejoin': 'strokeLinejoin',
@@ -20,6 +22,8 @@ const ATTR: Record<string, string> = {
 }
 
 const propOf = (name: string) => ATTR[name] ?? name
+// Present-or-absent attributes: React drops `required=""`, so a present one becomes true.
+const BOOLEAN = new Set(['required', 'disabled', 'readonly', 'formnovalidate', 'checked', 'hidden'])
 
 function styleOf(css: string): Record<string, string> {
   return Object.fromEntries(
@@ -27,7 +31,11 @@ function styleOf(css: string): Record<string, string> {
       .split(';')
       .map((decl) => decl.split(':').map((part) => part.trim()))
       .filter(([prop, value]) => prop && value)
-      .map(([prop, value]) => [prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), value]),
+      // A custom property (`--dk-cols`) keeps its name: React sets it with setProperty.
+      .map(([prop, value]) => [
+        prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()),
+        value,
+      ]),
   )
 }
 
@@ -39,7 +47,13 @@ function toNode(node: Node, key: number): ReactNode {
   for (const attr of el.attributes) {
     if (attr.name.startsWith('on')) continue
     // An attribute with no value (`data-cp`, `data-expand`) stays present, as in the panel's DOM.
-    props[propOf(attr.name)] = attr.name === 'style' ? styleOf(attr.value) : attr.value
+    props[propOf(attr.name)] = attr.name === 'style' ? styleOf(attr.value) : BOOLEAN.has(attr.name) ? true : attr.value
+  }
+  // A field's markup value is where it starts: React would make `value` controlled and the field read-only.
+  const tag = el.tagName.toLowerCase()
+  if ((tag === 'input' || tag === 'textarea') && 'value' in props) {
+    props.defaultValue = props.value
+    delete props.value
   }
   const children = [...el.childNodes].map(toNode)
   return createElement(el.tagName.toLowerCase(), props, ...(children.length > 0 ? children : []))

@@ -121,7 +121,9 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   trigger: ({ params }) => <TriggerPanel triggerKey={params.id} />,
   monitors: ({ query }) => <MonitorsPage filters={query} selected={selectedId('monitor')} />,
   monitor: ({ params }) => <MonitorPanel patrol={params.id} />,
+  // The V2 screen draws `metrics` (V2Shell); its old page stays as Run metrics.
   metrics: () => <MetricsPage />,
+  runMetrics: () => <MetricsPage />,
   messages: ({ query }) => <MessagesPage query={query} />,
   mail: ({ query }) => <MailPage query={query} />,
   calendar: ({ query }) => <CalendarPage query={query} />,

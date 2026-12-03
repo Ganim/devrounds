@@ -88,6 +88,8 @@ import type { SessionFileView } from '../../../control-plane/src/sessions/attach
 import type { LaunchSource, SessionDefaultsInput } from '../../../control-plane/src/sessions/defaults.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
 import type { TurnsPage } from '../../../control-plane/src/sessions/turns.ts'
+import type { DeliveryReport } from '../../../control-plane/src/stats/delivery.ts'
+import type { Goal } from '../../../control-plane/src/stats/goals.ts'
 import type { BaselineView, TargetView } from '../../../control-plane/src/visual/service.ts'
 
 export type {
@@ -138,6 +140,9 @@ export type ImprovementReportJson = ImprovementReport
 export type MeasurementJson = Wire<MeasurementView>
 // GET /indicators/pull-requests (engines/webhooks/delivery.ts): merged, lead time, rework and spend per period.
 export type DeliveryIndicatorsJson = DeliveryIndicators
+// GET /stats/delivery (stats/delivery.ts): the Métricas screen's report of a period, its goals evaluated (P5-T64).
+export type DeliveryReportJson = DeliveryReport
+export type GoalJson = Goal
 // GET/PUT /prefs/:name (prefs/service.ts): an unset pref reads as value null.
 export type PrefJson = Wire<Pref>
 // What a planning write answers (planning/service.ts Mutation, plus `delivered` on moves that can deliver a phase).
@@ -348,6 +353,8 @@ export const endpoints = {
   improvementReport: get<ImprovementReportJson>('/reports/improvement'),
   measurements: get<{ measurements: MeasurementJson[] }>('/measurements'),
   deliveryIndicators: get<DeliveryIndicatorsJson>('/indicators/pull-requests'),
+  deliveryReport: get<DeliveryReportJson>('/stats/delivery'),
+  setGoals: put<GoalJson[]>('/stats/goals'),
   queues: get<QueueJson[]>('/queues'),
   jobs: get<JobListJson>('/jobs'),
   runs: get<RunListJson>('/runs'),
