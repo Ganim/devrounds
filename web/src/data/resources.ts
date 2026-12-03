@@ -1251,6 +1251,24 @@ export function useMailCalendarActions() {
   }
 }
 
+/** Conta e acesso (P5-T68): who is signed in, and for a human the tenant's members with their live tokens. */
+export const useAccount = () => useEndpoint('account')
+/** The web login's name and e-mail (Better Auth); null when this browser signs in with no session. */
+export const useSignedIn = () => useEndpoint('session')
+
+export function useAccountActions() {
+  const refresh = [queryKeyOf('account').slice(0, 2)]
+  const create = useWrite<{ member: string }, { id: string; token: string }, never>({
+    send: (body) => write(urlOf(endpoints.createToken), { method: 'POST', action: 'token.create', body }),
+    refresh,
+  })
+  const revoke = useWrite<{ id: string }, { id: string }, never>({
+    send: ({ id }) => write(urlOf(endpoints.revokeToken, { id }), { method: 'DELETE', action: 'token.revoke' }),
+    refresh,
+  })
+  return { create: create.write, revoke: revoke.write, pending: create.pending || revoke.pending }
+}
+
 /** Web push for the signed-in member: the tenant's public key and this member's devices. */
 export const usePushStatus = () => useEndpoint('pushStatus')
 

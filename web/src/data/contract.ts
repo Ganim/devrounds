@@ -3,6 +3,7 @@
 // file off control-plane/src, and contract.test.ts fails an endpoint below that has no route on the server.
 
 import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
+import type { AccountMember, AccountView } from '../../../control-plane/src/auth/account.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
 import type { BudgetView } from '../../../control-plane/src/engines/agent-runtime/budgets.ts'
@@ -287,6 +288,9 @@ export type CalendarEventJson = CalendarEvent
 export type DockJson = Dock
 export type DockSourceJson = Dock['sources'][number]
 export type DockItemJson = DockSourceJson['items'][number]
+// Configurações › Conta e acesso (P5-T68, auth/account.ts).
+export type AccountJson = Wire<AccountView>
+export type AccountMemberJson = Wire<AccountMember>
 export type PushStatusJson = Wire<PushStatus>
 export type PushDeviceJson = Wire<PushDevice>
 export type PushDeliveryJson = TestResult
@@ -450,6 +454,10 @@ export const endpoints = {
   trigger: get<TriggerDetailJson>('/triggers/:trigger'),
   setTriggerEnabled: act<TriggerJson>('/triggers/:trigger/enabled'),
   system: get<SystemJson>('/api/system', false),
+  // Conta e acesso (P5-T68): members and tokens are a human's to see and change; a new token's plaintext comes once.
+  account: tenant<AccountJson>('GET', '/api/account'),
+  createToken: tenant<{ id: string; token: string }>('POST', '/api/account/tokens'),
+  revokeToken: tenant<{ id: string }>('DELETE', '/api/account/tokens/:id'),
   projects: get<ProjectListJson>('/api/projects', false),
   // The work board (P5-T18).
   flow: get<FlowJson>('/flows/:flow'),
