@@ -2362,15 +2362,15 @@ async function shoot(page: Page, url: string): Promise<PNG> {
         ? values.hash === 'gatilhos'
           ? '.rcard'
           : '.dk-head'
-      : isTrace
-        ? values.hash === 'trace'
-          ? '.rs-rows .rrow'
-          : '[data-key="tr-tiles"]'
-        : isLinear
-          ? values.hash === 'linear/mine'
-            ? '.lin-row'
-            : '.lpc .lstages'
-          : '.bitem'
+        : isTrace
+          ? values.hash === 'trace'
+            ? '.rs-rows .rrow'
+            : '[data-key="tr-tiles"]'
+          : isLinear
+            ? values.hash === 'linear/mine'
+              ? '.lin-row'
+              : '.lpc .lstages'
+            : '.bitem'
     await page.waitForSelector(ready)
     // A run's stats and its TAG's runs come by their own reads.
     if (isTrace)
