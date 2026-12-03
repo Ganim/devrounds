@@ -386,75 +386,75 @@ executors, Linux PTY sessions, tenant export or deletion.
 ### Decisions (03/12, Claude)
 
 R1. **The control plane is one Dokploy app on the services VPS.** Compose `apps/devrounds/compose.yml` in holt-infra
-    (its rule 1), project "DevRounds" in Dokploy: one service `control-plane` from the image of §R7, `serve` under
-    `restart: unless-stopped`, `mem_limit: 768m`, network `dokploy-network`, a bind volume `/srv/devrounds` for
-    `logsRoot` and `storage/local-fs` artifacts. The image, `docker/control-plane.Dockerfile` and `deploy/` notes stay
-    in the devrounds repo; holt-infra holds only the compose and `.env.example`. Still exactly one `serve` (§2.A 1).
-    Cost if wrong: moving to its own VM later is the same compose on another host plus a DNS change.
+(its rule 1), project "DevRounds" in Dokploy: one service `control-plane` from the image of §R7, `serve` under
+`restart: unless-stopped`, `mem_limit: 768m`, network `dokploy-network`, a bind volume `/srv/devrounds` for
+`logsRoot` and `storage/local-fs` artifacts. The image, `docker/control-plane.Dockerfile` and `deploy/` notes stay
+in the devrounds repo; holt-infra holds only the compose and `.env.example`. Still exactly one `serve` (§2.A 1).
+Cost if wrong: moving to its own VM later is the same compose on another host plus a DNS change.
 R2. **[security] Edge is the existing Traefik behind Cloudflare; no Caddy.** Host `devrounds.holven.cloud` (CNAME to
-    `holven.cloud`, proxied, like every host of the zone), router on Traefik's `websecure` with the zone's Origin CA.
-    `serve` listens on `0.0.0.0:4992` inside `dokploy-network`, port never published. Client address: the chain is
-    client → Cloudflare → Traefik → `serve`, and only Cloudflare can reach Traefik (AOP and `docker-user-fw`), so
-    `serve` takes the client address from `CF-Connecting-IP`, and only when the socket is Traefik's (new config
-    `clientIpHeader`, beside `trustProxy` = Traefik's address on `dokploy-network`, never a range); any other socket
-    ignores the header. The P6-T07 pairing limiter and Better Auth's limiter key on that. `X-Forwarded-Proto: https`
-    from Traefik marks sessions `secure` (§2.A 7 unchanged). Cloudflare closes idle proxied connections after 100 s:
-    SSE streams send a comment every 30 s and the executor WebSocket pings every 30 s (both exist; T11 checks the
-    numbers). No Cloudflare Access on this host: executors, CLI tokens and GitHub webhooks cannot pass an Access login,
-    and DevRounds' own auth is the gate; a Cloudflare rate-limit rule on `/api/executor/pair` and
-    `/api/auth/sign-in/*` is the outer limit. Cost if wrong: Access can still front `/` (the web) alone later with an
-    Access bypass on `/api/*`.
+`holven.cloud`, proxied, like every host of the zone), router on Traefik's `websecure` with the zone's Origin CA.
+`serve` listens on `0.0.0.0:4992` inside `dokploy-network`, port never published. Client address: the chain is
+client → Cloudflare → Traefik → `serve`, and only Cloudflare can reach Traefik (AOP and `docker-user-fw`), so
+`serve` takes the client address from `CF-Connecting-IP`, and only when the socket is Traefik's (new config
+`clientIpHeader`, beside `trustProxy` = Traefik's address on `dokploy-network`, never a range); any other socket
+ignores the header. The P6-T07 pairing limiter and Better Auth's limiter key on that. `X-Forwarded-Proto: https`
+from Traefik marks sessions `secure` (§2.A 7 unchanged). Cloudflare closes idle proxied connections after 100 s:
+SSE streams send a comment every 30 s and the executor WebSocket pings every 30 s (both exist; T11 checks the
+numbers). No Cloudflare Access on this host: executors, CLI tokens and GitHub webhooks cannot pass an Access login,
+and DevRounds' own auth is the gate; a Cloudflare rate-limit rule on `/api/executor/pair` and
+`/api/auth/sign-in/*` is the outer limit. Cost if wrong: Access can still front `/` (the web) alone later with an
+Access bypass on `/api/*`.
 R3. **[security] Postgres is a database on `postgres-central`, not a container of ours (holt-infra rule).** `admin`
-    runs once, through the SSH tunnel to the bridge: `CREATE ROLE devrounds_owner LOGIN BYPASSRLS CREATEROLE
+runs once, through the SSH tunnel to the bridge: `CREATE ROLE devrounds_owner LOGIN BYPASSRLS CREATEROLE
     NOSUPERUSER`, `CREATE DATABASE devrounds OWNER devrounds_owner`, `REVOKE CONNECT, TEMPORARY ... FROM PUBLIC`;
-    `devrounds-admin owner init` (T10) then works with the owner URL only, and creates the app role. BYPASSRLS is
-    cluster-wide but the owner can connect only to `devrounds`; in Postgres 17 CREATEROLE manages only roles the owner
-    created. Other apps' roles get no CONNECT on `devrounds`. Shared `shared_buffers` and connection slots: the app pool
-    is capped at 10 connections. Cost if wrong: a noisy neighbour shows as DevRounds latency; the fallback is a
-    dedicated `postgres:17` service in the DevRounds compose, which holt-infra's rule would need to except.
+`devrounds-admin owner init` (T10) then works with the owner URL only, and creates the app role. BYPASSRLS is
+cluster-wide but the owner can connect only to `devrounds`; in Postgres 17 CREATEROLE manages only roles the owner
+created. Other apps' roles get no CONNECT on `devrounds`. Shared `shared_buffers` and connection slots: the app pool
+is capped at 10 connections. Cost if wrong: a noisy neighbour shows as DevRounds latency; the fallback is a
+dedicated `postgres:17` service in the DevRounds compose, which holt-infra's rule would need to except.
 R4. **[security] KEK without a KMS: `kek/file`.** A 32-byte KEK in a Docker secret mounted read-only at
-    `/run/secrets/devrounds-kek` (Dokploy secret; master copy in Infisical `prod:/devrounds/kek`, holt-infra rule 4),
-    never in the image, an env var, the database or a backup. Data keys stay per tenant and wrapped (P4 §2.A 2); the
-    P4 recovery passphrase still wraps an offline copy that Guilherme holds. Risk, accepted for the test deployment:
-    root on the VPS, or any account in the `docker` group (Guilherme's and the agents' keys), can read the KEK and the
-    database together and so every tenant's secrets; on AWS the KMS key policy would have stopped that. Therefore,
-    until the KEK moves to a KMS or HSM outside the host, the second tenant stores no production credential in the
-    vault (T04 runbook says so), and `GET /api/health` reports `kek: file`. Cost if wrong: a later `kek rewrap --to
+`/run/secrets/devrounds-kek` (Dokploy secret; master copy in Infisical `prod:/devrounds/kek`, holt-infra rule 4),
+never in the image, an env var, the database or a backup. Data keys stay per tenant and wrapped (P4 §2.A 2); the
+P4 recovery passphrase still wraps an offline copy that Guilherme holds. Risk, accepted for the test deployment:
+root on the VPS, or any account in the `docker` group (Guilherme's and the agents' keys), can read the KEK and the
+database together and so every tenant's secrets; on AWS the KMS key policy would have stopped that. Therefore,
+until the KEK moves to a KMS or HSM outside the host, the second tenant stores no production credential in the
+vault (T04 runbook says so), and `GET /api/health` reports `kek: file`. Cost if wrong: a later `kek rewrap --to
     <kms>` re-wraps data keys only.
 R5. **[security] Administration over SSH with key, replacing SSM and the "no SSH key" criterion.** The host already
-    admits only keys on 22 (fail2ban), 80/443 only from Cloudflare. Owner commands run as `ssh vps docker exec
+admits only keys on 22 (fail2ban), 80/443 only from Cloudflare. Owner commands run as `ssh vps docker exec
     <control-plane> devrounds-admin ...`; Dokploy's panel stays behind its SSH tunnel. The P6-T01 criterion "only 80 and
-    443 answer; administration through SSM, no SSH key exists" is replaced by "from outside only 22 (key only), 80 and
-    443 answer, 80/443 only through Cloudflare, and the control plane port is not published" (T11's external probe
-    checks it). Cost if wrong: none beyond the host's existing exposure.
+443 answer; administration through SSM, no SSH key exists" is replaced by "from outside only 22 (key only), 80 and
+443 answer, 80/443 only through Cloudflare, and the control plane port is not published" (T11's external probe
+checks it). Cost if wrong: none beyond the host's existing exposure.
 R6. **Backups follow the host: Dokploy's Postgres backup of the `devrounds` database to B2 (daily, 14 kept), and a
     weekly `tar` of `/srv/devrounds` to B2 by a systemd timer in holt-infra `vps/files/` (like `stalwart-backup`).**
-    The KEK is not in either backup (R4). Acceptance keeps the restore drill: latest dump into a scratch database on
-    `postgres-central`, `devrounds plan export` byte-equal. Cost if wrong: up to 24 h of data.
+The KEK is not in either backup (R4). Acceptance keeps the restore drill: latest dump into a scratch database on
+`postgres-central`, `devrounds plan export` byte-equal. Cost if wrong: up to 24 h of data.
 R7. **Deploy = image by commit on GHCR, Dokploy redeploy.** The image is built off the VPS (his machine now, a Linux
-    machine later), tagged with the commit sha and pushed to a private GHCR package (`ghcr.io/ganim/devrounds-cp`);
-    `scripts/deploy.ts` runs over SSH: set the tag in the Dokploy app, one-shot `devrounds-admin migrate` in a
-    container of the new image, redeploy, then `GET /api/health` must report the new version within 60 s or the
-    previous tag is redeployed. Cost if wrong: a few seconds of downtime per deploy.
+machine later), tagged with the commit sha and pushed to a private GHCR package (`ghcr.io/ganim/devrounds-cp`);
+`scripts/deploy.ts` runs over SSH: set the tag in the Dokploy app, one-shot `devrounds-admin migrate` in a
+container of the new image, redeploy, then `GET /api/health` must report the new version within 60 s or the
+previous tag is redeployed. Cost if wrong: a few seconds of downtime per deploy.
 R8. **Linux executor and pools live on the same VPS, fenced, and only for Guilherme's tenant.** There is no separate
-    `linux-1`: T12's executor runs on this host as the systemd unit `devrounds-executor.service` (`User=devrounds`,
-    `Delegate=yes`) inside a slice `devrounds.slice` with `MemoryMax=4G`, `MemoryHigh=3500M`, `CPUQuota=200%` (2 of
-    the 4 vCPU), so the existing services keep at least 6 GB and 2 vCPU whatever DevRounds runs; the executor's AIMD
-    admission sees the slice as its machine limit. T02's ephemeral pool provider is `compute/vps-container`: a pool
-    machine is a rootless Podman container running a Linux executor inside `devrounds.slice` (max 2, per-job), paired
-    with a pool-bound single-use code (§2.C 14 unchanged); the reaper lists containers by label instead of cloud tags.
-    [security] This breaks §2.B 12 "jobs never run on the control plane VM": runs share a kernel with the control
-    plane, `postgres-central` and OpenHolt's services. Accepted for the test because only Guilherme's tenant may place
-    runs on these machines (the pool's queues belong to his tenant; T04's second tenant runs only on its own machine,
-    §2.F 23 without the pool fallback). Cost if wrong: a dedicated small VPS for runs is one more `compute/vps`
-    machine and a pool `spec.host` change.
+`linux-1`: T12's executor runs on this host as the systemd unit `devrounds-executor.service` (`User=devrounds`,
+`Delegate=yes`) inside a slice `devrounds.slice` with `MemoryMax=4G`, `MemoryHigh=3500M`, `CPUQuota=200%` (2 of
+the 4 vCPU), so the existing services keep at least 6 GB and 2 vCPU whatever DevRounds runs; the executor's AIMD
+admission sees the slice as its machine limit. T02's ephemeral pool provider is `compute/vps-container`: a pool
+machine is a rootless Podman container running a Linux executor inside `devrounds.slice` (max 2, per-job), paired
+with a pool-bound single-use code (§2.C 14 unchanged); the reaper lists containers by label instead of cloud tags.
+[security] This breaks §2.B 12 "jobs never run on the control plane VM": runs share a kernel with the control
+plane, `postgres-central` and OpenHolt's services. Accepted for the test because only Guilherme's tenant may place
+runs on these machines (the pool's queues belong to his tenant; T04's second tenant runs only on its own machine,
+§2.F 23 without the pool fallback). Cost if wrong: a dedicated small VPS for runs is one more `compute/vps`
+machine and a pool `spec.host` change.
 R9. **Cutover (§2.A 10) without KMS.** `devrounds-admin kek rewrap --to file --out <path>` on his machine (needs only
-    DPAPI there), the new KEK goes to the Dokploy secret and Infisical by hand over SSH, `pg_dump` local →
-    `pg_restore --no-owner --role devrounds_owner` into `devrounds` through the tunnel, logs and artifacts by `rsync` to
-    `/srv/devrounds`, then `devrounds-executor repoint --url https://devrounds.holven.cloud`, CLI login and the GitHub
-    App webhook URL. Rollback in 48 h unchanged.
+DPAPI there), the new KEK goes to the Dokploy secret and Infisical by hand over SSH, `pg_dump` local →
+`pg_restore --no-owner --role devrounds_owner` into `devrounds` through the tunnel, logs and artifacts by `rsync` to
+`/srv/devrounds`, then `devrounds-executor repoint --url https://devrounds.holven.cloud`, CLI login and the GitHub
+App webhook URL. Rollback in 48 h unchanged.
 R10. **Judgment jobs (P4-T21) on the VPS** run inside the control plane container under its `mem_limit`, concurrency 2
-    per tenant as in §2.A; egress through the host. Unchanged otherwise.
+per tenant as in §2.A; egress through the host. Unchanged otherwise.
 
 ### §7R. Needs the owner (replaces §7 items 1, 2 and 4)
 

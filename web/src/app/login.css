@@ -1,12 +1,21 @@
-/* The sign-in form, alone on the page before the shell exists. */
-.app-login {
-  max-width: 460px;
-  margin: 80px auto;
-  padding: 0 var(--space-6);
+/* The sign-in card, alone on the V2 background before the shell exists: the V2 dialog (ui/v2/v2.css `.dlg`) shown in
+   place, centred, instead of opened over a page. */
+.v2-login {
+  min-height: 100dvh;
 }
-.app-login__title {
-  margin: 0;
-  font-size: var(--text-xl);
+.v2-login .dlg {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+}
+.v2-login .dlg-actions {
+  padding: 8px 24px 22px;
+}
+.v2-login-error {
+  margin: 0 24px 12px;
+  font-size: 13px;
+  color: var(--state-danger);
 }
 /* Before get-session answers: a spinner where the form or the shell will be. */
 .app-boot {

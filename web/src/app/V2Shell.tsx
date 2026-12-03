@@ -1,0 +1,549 @@
+import { type ReactNode, useEffect, useState } from 'react'
+import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
+import { useLiveConnected } from '../data/live.ts'
+import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
+import { useProjects, useSystem } from '../data/resources.ts'
+import { Dock } from '../features/notifications/Dock.tsx'
+import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
+import { formatBytes, shortId } from '../lib/format.ts'
+import { Icon, useToast } from '../ui/index.ts'
+import type { V2IconName } from '../ui/v2/icons.ts'
+import { V2Defs, V2Icon } from '../ui/v2/svg.tsx'
+import { ASIDE_DEFAULT, clampAside, saveAside, savedAside } from './aside.ts'
+import { useEscapeLayer } from './layers.ts'
+import { hrefOf, NAV, ROUTES, type Route, type RouteName, V2_SCREENS, type V2Screen, v2Redirect } from './routes.ts'
+import { useTheme } from './theme.ts'
+import './legacy.css'
+
+// The cx-env V2 shell (page-v2.html @7d69dd2: `.app`, `v2Header`, `v2Title`, `v2NavHtml`, `v2ProjectsHtml`), drawn as
+// the same DOM and classes so ui/v2/v2.css styles it exactly as in the panel; only the data comes from DevRounds. A
+// screen not ported yet (P5-T45..T58) draws its DevRounds page in `#screen`, with its detail beside it (legacy.css).
+
+/** The bar's tabs in cx-env order. `v1` marks the ones cx-env still opened in its old panel (an `<a>`, not a button). */
+const V2_TABS: { id: V2Screen; v1: boolean }[] = [
+  { id: 'terminals', v1: false },
+  { id: 'tarefas', v1: false },
+  { id: 'architect', v1: true },
+  { id: 'linear', v1: true },
+  { id: 'trace', v1: true },
+]
+/** Apps with a pill of their own after a divider on a wide screen; in the "…" menu on a phone. */
+const V2_PINNED: V2Screen[] = ['slack', 'google']
+/** The "…" menu, cx-env order. */
+const V2_MORE: { id: V2Screen; v1: boolean }[] = [
+  { id: 'metrics', v1: false },
+  { id: 'settings', v1: false },
+  { id: 'integrations', v1: false },
+  { id: 'slack', v1: false },
+  { id: 'google', v1: false },
+  { id: 'prs', v1: true },
+  { id: 'flow', v1: true },
+  { id: 'triggers', v1: true },
+  { id: 'slots', v1: true },
+  { id: 'system', v1: true },
+]
+/** Tabs that do not fit a phone's bar: there they move into the menu. */
+const V2_PHONE_MORE: V2Screen[] = ['architect', 'trace']
+
+const ICON_OF: Partial<Record<V2Screen, V2IconName>> = {
+  metrics: 'metrics',
+  settings: 'settings',
+  integrations: 'integrations',
+  slack: 'slack',
+  google: 'google',
+  prs: 'prs',
+  flow: 'flow',
+  triggers: 'triggers',
+  slots: 'slots',
+  system: 'system',
+  architect: 'architect',
+  trace: 'trace',
+}
+
+// DevRounds pages with no V2 screen yet: the menu's "DevRounds" group, so none becomes unreachable (spec decision 6).
+const SHOWN_BY_V2 = new Set<RouteName>(Object.values(V2_SCREENS).map((s) => s.page))
+const DEVROUNDS_ONLY = NAV.filter((e) => !SHOWN_BY_V2.has(e.name))
+
+// The last hash seen under each tab, so coming back through its pill reopens what was open (cx-env `tabMemory`). Per
+// browser tab, like the panel.
+const TAB_MEMORY_KEY = 'devrounds.tab-memory'
+const tabMemory: Partial<Record<V2Screen, string>> = (() => {
+  try {
+    return JSON.parse(sessionStorage.getItem(TAB_MEMORY_KEY) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+})()
+function rememberTab(screen: V2Screen | undefined) {
+  if (!screen) return
+  if (!V2_TABS.some((t) => t.id === screen && !t.v1) && !V2_PINNED.includes(screen)) return
+  tabMemory[screen] = location.hash || V2_SCREENS[screen].hash
+  try {
+    sessionStorage.setItem(TAB_MEMORY_KEY, JSON.stringify(tabMemory))
+  } catch {
+    // Private mode: the memory lasts this page only.
+  }
+}
+const go = (hash: string) => {
+  location.hash = hash
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// A project's avatar look (cx-env AVATAR_LOOKS): the wallpaper gradient turned per position.
+const AVATAR_LOOKS = [
+  ['160deg', '78%', '58%'],
+  ['205deg', '22%', '62%'],
+  ['125deg', '70%', '20%'],
+  ['245deg', '30%', '28%'],
+  ['185deg', '50%', '78%'],
+]
+
+export type V2ShellProps = {
+  route: Route
+  render: (route: Route) => ReactNode
+  project: string
+  onSignOut: () => void
+}
+
+export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
+  // An unknown hash lands on Terminais, as in cx-env.
+  const shown: Route =
+    route.name === null ? { name: 'sessions', params: {}, query: route.query, screen: 'terminals' } : route
+  const name = shown.name ?? 'sessions'
+  const master = shown.screen ? undefined : ROUTES[name].master
+  const [aside, setAside] = useState(savedAside)
+  const toast = useToast()
+  useEffect(() => rememberTab(shown.screen), [shown.screen])
+  // An old DevRounds list hash (a bookmark, a page's own link) moves to its V2 screen, without a history entry.
+  const redirect = v2Redirect(route)
+  useEffect(() => {
+    if (redirect) location.replace(redirect)
+  }, [redirect])
+  useEffect(() => {
+    document.documentElement.dataset.ui = 'v2'
+  }, [])
+
+  const main: Route = master ? { name: master, params: {}, query: shown.query } : shown
+  const switchProject = (to: ProjectSummaryJson) => {
+    setProject(to.key)
+    if (master) go(hrefOf(master, {}, main.query))
+    else if (Object.keys(shown.params).length > 0) go(V2_SCREENS.terminals.hash)
+    toast({ text: `Projeto: ${to.name}.`, tone: 'ok' })
+  }
+
+  return (
+    <>
+      <V2Defs />
+      <div className="app">
+        <header className="v2-top" id="v2-top">
+          <V2Header project={project} onSwitch={switchProject} />
+        </header>
+        <div className="v2-title" id="v2-title">
+          <V2Title route={shown} />
+        </div>
+        <main id="main" className="scroll">
+          <div id="banner" />
+          <div id="screen">
+            <div className={`v2-legacy${master ? ' has-detail' : ''}`} style={{ ['--aside' as string]: `${aside}px` }}>
+              <div className="v2-legacy-main">{render(main)}</div>
+              {master ? (
+                <Detail
+                  title={detailTitle(name, shown.params)}
+                  closeHref={hrefOf(master, {}, main.query)}
+                  onWidth={setAside}
+                >
+                  {render(shown)}
+                </Detail>
+              ) : null}
+            </div>
+          </div>
+        </main>
+      </div>
+      <div className="tabfade" />
+      <div className="v2scrim" aria-hidden="true" />
+      <V2Nav route={shown} onSignOut={onSignOut} />
+      <V2Projects onSwitch={switchProject} />
+      <Dock />
+    </>
+  )
+}
+
+/** CPU and RAM of the first connected machine, as cx-env's two rings (`meterRing`). */
+function Meters() {
+  const system = useSystem()
+  const machine: SystemMachineJson | undefined = (system.data?.machines ?? []).find((m) => m.connected && m.figures)
+  const f = machine?.figures
+  if (!machine || !f || f.totalBytes <= 0) return null
+  const used = f.totalBytes - f.availableBytes
+  const mem = (used / f.totalBytes) * 100
+  return (
+    <a className="meters" href={V2_SCREENS.system.hash} title="Recursos da máquina (abre a tela Computador)">
+      <MeterRing pct={f.cpuPercent} label="CPU" tip={`CPU ${Math.round(f.cpuPercent)}% · ${machine.name}`} />
+      <MeterRing
+        pct={mem}
+        label="RAM"
+        tip={`Memória ${Math.round(mem)}% · ${formatBytes(used)} de ${formatBytes(f.totalBytes)}`}
+      />
+    </a>
+  )
+}
+
+function MeterRing({ pct, label, tip }: { pct: number; label: string; tip: string }) {
+  const p = Math.max(0, Math.min(100, pct))
+  const c = 2 * Math.PI * 16
+  const tone = p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok'
+  return (
+    <span className={`meter ${tone}`} title={tip} role="img" aria-label={tip}>
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <circle className="trk" cx="20" cy="20" r="16" />
+        <circle
+          className="arc"
+          cx="20"
+          cy="20"
+          r="16"
+          style={{ strokeDasharray: c.toFixed(2), strokeDashoffset: (c * (1 - p / 100)).toFixed(2) }}
+        />
+      </svg>
+      <span className="mv">
+        <b>{Math.round(p)}%</b>
+        <i>{label}</i>
+      </span>
+    </span>
+  )
+}
+
+function useActiveProject(): ProjectSummaryJson | undefined {
+  const current = useDevicePref('project')
+  return useProjects().data?.projects.find((p) => p.key === current)
+}
+
+function V2Header({ project, onSwitch }: { project: string; onSwitch: (to: ProjectSummaryJson) => void }) {
+  const connected = useLiveConnected()
+  const active = useActiveProject()
+  const theme = useTheme()
+  const dark = theme === 'dark'
+  // Sessions whose agent is working (online and not waiting for a person); runs with no session count apart.
+  const running = Math.max(0, (active?.online ?? 0) - (active?.waiting ?? 0))
+  const headless = active?.running ?? 0
+  const runTip = `${plural(running, 'terminal trabalhando', 'terminais trabalhando')}${headless ? ` · ${plural(headless, 'execução', 'execuções')} sem aba` : ''}`
+  const themeLabel = dark ? 'Usar tema claro' : 'Usar tema escuro'
+  return (
+    <>
+      <span className="ws">workspace</span>
+      <span className="sep">/</span>
+      <ProjectSwitcher
+        name={project}
+        onSwitch={onSwitch}
+        trigger={(open, toggle) => (
+          <button type="button" className="proj" title="Trocar de projeto" aria-expanded={open} onClick={toggle}>
+            {project}
+            <V2Icon name="chevronDown" />
+          </button>
+        )}
+      />
+      <span className="spacer" />
+      <span className="run" title={connected ? `Painel ao vivo · ${runTip}` : 'Reconectando…'}>
+        <span className={`dot ${connected ? 'live' : 'down'}`} />
+        <span className="lbl">
+          {running} trabalhando
+          {headless ? <span className="dim"> + {headless} em segundo plano</span> : null}
+        </span>
+      </span>
+      <Meters />
+      <span className="vsep" />
+      <button
+        type="button"
+        className="tbtn"
+        aria-label={themeLabel}
+        title={themeLabel}
+        onClick={() => setDevicePref('theme', dark ? 'light' : 'dark')}
+      >
+        <V2Icon name={dark ? 'sun' : 'moon'} />
+      </button>
+    </>
+  )
+}
+
+/** The title row: cx-env's for Terminais and Tarefas; the page's name over a screen not ported yet. */
+function V2Title({ route }: { route: Route }) {
+  const active = useActiveProject()
+  if (route.screen === 'terminals') {
+    const online = active?.online ?? 0
+    return (
+      <>
+        <h1>Terminais</h1>
+        <span className="count">{plural(online, 'sessão conectada', 'sessões conectadas')}</span>
+        <button
+          type="button"
+          className="act"
+          aria-label="Nova seção"
+          title="Nova seção: um título para agrupar terminais (e salvar uma rotina)"
+          onClick={() => go('#terminals?new=section')}
+        >
+          <V2Icon name="grid" />
+          <span className="lbl">Nova seção</span>
+        </button>
+        <button
+          type="button"
+          className="act launch-btn"
+          aria-label="Novo terminal"
+          title="Novo terminal: abre uma sessão com o agente"
+          onClick={() => go('#terminals?new=terminal')}
+        >
+          <V2Icon name="plus" />
+          <span className="lbl">Novo terminal</span>
+        </button>
+      </>
+    )
+  }
+  if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>
+  const name = route.name ?? 'sessions'
+  return <h1>{ROUTES[ROUTES[name].master ?? name].title}</h1>
+}
+
+/** The floating pill bar and its "…" menu (cx-env `v2NavHtml`). */
+function V2Nav({ route, onSignOut }: { route: Route; onSignOut: () => void }) {
+  // The menu is open at the hash it was opened on: any route change closes it, as cx-env's hashchange does.
+  const [openAt, setOpenAt] = useState<string | null>(null)
+  const open = openAt === location.hash
+  const setOpen = (next: boolean) => setOpenAt(next ? location.hash : null)
+  const current = route.screen ?? null
+  const legacy = current === null
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('.tabs')) setOpenAt(null)
+    }
+    addEventListener('pointerdown', close)
+    return () => removeEventListener('pointerdown', close)
+  }, [open])
+
+  const target = (id: V2Screen) => (current === id ? V2_SCREENS[id].hash : (tabMemory[id] ?? V2_SCREENS[id].hash))
+  const extra = V2_MORE.find((t) => t.id === current && !t.v1 && !V2_PINNED.includes(t.id))
+  const v2Items = V2_MORE.filter((t) => !t.v1).map((t) => ({ ...t, cls: V2_PINNED.includes(t.id) ? 'phone-only' : '' }))
+  const v1Items = [
+    ...V2_TABS.filter((t) => V2_PHONE_MORE.includes(t.id)).map((t) => ({ ...t, cls: 'phone-only' })),
+    ...V2_MORE.filter((t) => t.v1).map((t) => ({ ...t, cls: '' })),
+  ]
+  const row = (t: { id: V2Screen; v1: boolean; cls: string }) => {
+    const icon = ICON_OF[t.id]
+    const body = (
+      <>
+        {icon ? <V2Icon name={icon} /> : null}
+        {V2_SCREENS[t.id].label}
+      </>
+    )
+    return t.v1 ? (
+      <a key={t.id} role="menuitem" href={V2_SCREENS[t.id].hash} className={`${current === t.id ? 'on ' : ''}${t.cls}`}>
+        {body}
+      </a>
+    ) : (
+      <button
+        key={t.id}
+        type="button"
+        role="menuitem"
+        className={`${current === t.id ? 'on' : ''} ${t.cls}`}
+        onClick={() => go(V2_SCREENS[t.id].hash)}
+      >
+        {body}
+      </button>
+    )
+  }
+  return (
+    <nav className="tabs" id="tabs">
+      {V2_TABS.map((t) => {
+        const cls = `${current === t.id ? 'on' : ''}${V2_PHONE_MORE.includes(t.id) ? ' wide-only' : ''}`
+        return t.v1 ? (
+          <a key={t.id} href={V2_SCREENS[t.id].hash} className={cls}>
+            {V2_SCREENS[t.id].label}
+          </a>
+        ) : (
+          <button key={t.id} type="button" className={cls} onClick={() => go(target(t.id))}>
+            {V2_SCREENS[t.id].label}
+          </button>
+        )
+      })}
+      <span className="tsep wide-only" aria-hidden="true" />
+      {V2_PINNED.map((id) => (
+        <button
+          key={id}
+          type="button"
+          className={`${current === id ? 'on ' : ''}wide-only pin-app`}
+          onClick={() => go(target(id))}
+        >
+          <span className="tico" aria-hidden="true">
+            <V2Icon name={ICON_OF[id] ?? 'dots'} />
+          </span>
+          {V2_SCREENS[id].label}
+        </button>
+      ))}
+      {extra ? (
+        <button type="button" className="xtra on" onClick={() => go(V2_SCREENS[extra.id].hash)}>
+          {V2_SCREENS[extra.id].label}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className={`more${extra || (current && V2_PINNED.includes(current)) || legacy ? ' lit' : ''}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Mais telas"
+        title="Mais telas"
+        onClick={() => setOpen(!open)}
+      >
+        <V2Icon name="dots" />
+      </button>
+      {open ? (
+        <NavMenu
+          v2Items={v2Items.map(row)}
+          v1Items={v1Items.map(row)}
+          route={route}
+          onSignOut={onSignOut}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </nav>
+  )
+}
+
+function NavMenu(props: {
+  v2Items: ReactNode[]
+  v1Items: ReactNode[]
+  route: Route
+  onSignOut: () => void
+  onClose: () => void
+}) {
+  useEscapeLayer(props.onClose)
+  const lit = props.route.screen ? null : (ROUTES[props.route.name ?? 'sessions'].master ?? props.route.name)
+  return (
+    <div className="v2menu glass navmore" role="menu">
+      {props.v2Items}
+      <hr />
+      <div className="nm-k">Ainda no painel atual</div>
+      {props.v1Items}
+      <hr />
+      {/* DevRounds pages with no cx-env screen: kept reachable here until their own port (P5-T58). */}
+      <div className="nm-k">DevRounds</div>
+      {DEVROUNDS_ONLY.map((entry) => (
+        <a key={entry.name} role="menuitem" href={hrefOf(entry.name)} className={entry.name === lit ? 'on' : ''}>
+          {entry.label}
+        </a>
+      ))}
+      <button type="button" role="menuitem" onClick={props.onSignOut}>
+        Sair
+      </button>
+    </div>
+  )
+}
+
+/** The bottom-left avatar group, one per project, the selected one ringed; nothing with a single project. */
+function V2Projects({ onSwitch }: { onSwitch: (to: ProjectSummaryJson) => void }) {
+  const current = useDevicePref('project')
+  const projects = useProjects().data?.projects ?? []
+  if (projects.length < 2) return <nav className="v2-projects" aria-label="Projetos" />
+  const first = (name: string) => name.trim().charAt(0).toUpperCase()
+  return (
+    <nav className="v2-projects" aria-label="Projetos">
+      {projects.map((p, i) => {
+        const on = p.key === current
+        const [a, gx, gy] = AVATAR_LOOKS[i % AVATAR_LOOKS.length]
+        const clash = projects.some((o) => o.key !== p.key && first(o.name) === first(p.name))
+        const initial =
+          (clash
+            ? p.name
+                .trim()
+                .slice(0, 2)
+                .replace(/^./, (c) => c.toUpperCase())
+            : first(p.name)) || '?'
+        const tip = `${p.name}${p.online ? ` · ${plural(p.online, 'terminal online', 'terminais online')}` : ''}${p.waiting ? ` · ${plural(p.waiting, 'esperando você', 'esperando você')}` : ''}${on ? ' · selecionado' : ''}`
+        return (
+          <button
+            key={p.key}
+            type="button"
+            className={`pav${on ? ' on' : ''}`}
+            style={{
+              ['--a' as string]: a,
+              ['--gx' as string]: gx,
+              ['--gy' as string]: gy,
+              zIndex: on ? projects.length + 1 : projects.length - i,
+            }}
+            aria-current={on ? 'true' : undefined}
+            title={tip}
+            aria-label={tip}
+            onClick={() => {
+              if (!on) onSwitch(p)
+            }}
+          >
+            {initial}
+            {p.online ? <span className={`cnt${p.waiting ? ' wait' : ''}`}>{p.online}</span> : null}
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
+function detailTitle(name: RouteName, params: Record<string, string>): string {
+  if (name === 'run') return `Run ${shortId(params.id ?? '')}`
+  if (name === 'gate' || name === 'batch' || name === 'session' || name === 'terminal')
+    return `${ROUTES[name].title} ${shortId(params.id ?? '')}`
+  return [ROUTES[name].title, ...Object.values(params)].join(' ')
+}
+
+/** The open item of a DevRounds list: beside it from 900 px (drag its edge, double-click resets), a sheet below. */
+function Detail(props: { title: string; closeHref: string; onWidth: (width: number) => void; children: ReactNode }) {
+  const close = () => go(props.closeHref)
+  useEscapeLayer(close)
+  return (
+    <>
+      <button type="button" className="app-backdrop" aria-label="Fechar" tabIndex={-1} onClick={close} />
+      <aside className="app-aside" aria-label={props.title}>
+        <Resizer onWidth={props.onWidth} />
+        <div className="app-handle" />
+        <header className="app-aside-head">
+          <h2>{props.title}</h2>
+          <a className="app-iconbtn" href={props.closeHref} aria-label="Fechar" title="Fechar (Esc)">
+            <Icon name="x" />
+          </a>
+        </header>
+        <div className="app-aside-body">{props.children}</div>
+      </aside>
+    </>
+  )
+}
+
+function Resizer({ onWidth }: { onWidth: (width: number) => void }) {
+  return (
+    <button
+      type="button"
+      className="app-resizer"
+      aria-label="Ajustar a largura"
+      title="Arraste para ajustar a largura · duplo clique restaura"
+      tabIndex={-1}
+      onPointerDown={(e) => {
+        e.preventDefault()
+        const handle = e.currentTarget
+        handle.setPointerCapture(e.pointerId)
+        handle.classList.add('on')
+        let width = 0
+        const move = (ev: PointerEvent) => {
+          width = clampAside(innerWidth - ev.clientX, innerWidth)
+          onWidth(width)
+        }
+        const stop = () => {
+          handle.removeEventListener('pointermove', move)
+          handle.classList.remove('on')
+          if (width > 0) saveAside(width)
+        }
+        handle.addEventListener('pointermove', move)
+        handle.addEventListener('pointerup', stop, { once: true })
+        handle.addEventListener('pointercancel', stop, { once: true })
+      }}
+      onDoubleClick={() => {
+        saveAside(null)
+        onWidth(ASIDE_DEFAULT)
+      }}
+    />
+  )
+}

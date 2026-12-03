@@ -16,11 +16,6 @@
     bottom: 20px;
     right: 20px;
   }
-  /* An open detail is the shell's right column (`--aside` wide, app/Shell.tsx): the dock moves to the main column's
-     corner, so its bubbles never cover the panel's content. */
-  .app-shell.has-detail .dock {
-    right: calc(var(--aside) + 20px);
-  }
 }
 
 .dock-bubble {

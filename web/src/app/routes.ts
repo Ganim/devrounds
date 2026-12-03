@@ -179,9 +179,54 @@ export const NAV: NavEntry[] = (Object.entries(ROUTES) as [RouteName, RouteSpec]
   spec.nav ? [{ name, href: spec.pattern, ...spec.nav }] : [],
 )
 
+/**
+ * The cx-env V2 screens (page-v2.html @7d69dd2 `V2_TABS`, `V2_MORE`), under the panel's own hashes (`#terminals`, no
+ * slash), so a link or a habit from cx-env lands on the same screen. Until each screen is ported (P5-T45..T57) it
+ * draws the DevRounds page in `page`; the old `#/x` routes keep working beside them (P5 V2 shell spec, decision 4).
+ */
+export type V2Screen =
+  | 'terminals'
+  | 'tarefas'
+  | 'architect'
+  | 'linear'
+  | 'trace'
+  | 'metrics'
+  | 'settings'
+  | 'integrations'
+  | 'slack'
+  | 'google'
+  | 'prs'
+  | 'flow'
+  | 'triggers'
+  | 'slots'
+  | 'system'
+
+export const V2_SCREENS: Record<V2Screen, { label: string; hash: string; page: RouteName; aliases?: string[] }> = {
+  terminals: { label: 'Terminais', hash: '#terminals', page: 'sessions' },
+  tarefas: { label: 'Tarefas', hash: '#tarefas', page: 'work' },
+  architect: { label: 'Agentes', hash: '#architect', page: 'issues' },
+  linear: { label: 'Projetos', hash: '#linear', page: 'issues' },
+  trace: { label: 'Atividade', hash: '#trace', page: 'runs' },
+  metrics: { label: 'Métricas', hash: '#metricas', page: 'metrics', aliases: ['#metrics'] },
+  settings: { label: 'Configurações', hash: '#configuracoes', page: 'notifications', aliases: ['#settings'] },
+  integrations: { label: 'Integrações', hash: '#integrations', page: 'integrations' },
+  slack: { label: 'Slack', hash: '#slack', page: 'messages' },
+  google: { label: 'Google', hash: '#google', page: 'mail' },
+  prs: { label: 'PRs', hash: '#prs', page: 'pulls' },
+  flow: { label: 'Fluxo', hash: '#flow', page: 'flows', aliases: ['#fluxo'] },
+  triggers: { label: 'Gatilhos', hash: '#triggers', page: 'triggers', aliases: ['#gatilhos'] },
+  slots: { label: 'Slots', hash: '#slots', page: 'environments' },
+  system: { label: 'Computador', hash: '#system', page: 'system' },
+}
+
 // `name` null: no route matches, or a hand-typed param is not valid percent-encoding (#/phase/%); the app shows the
-// roadmap with no nav entry active instead of throwing.
-export type Route = { name: RouteName | null; params: Record<string, string>; query: URLSearchParams }
+// V2 home with no nav entry active instead of throwing. On a V2 hash `screen` is set and `name` is its page.
+export type Route = {
+  name: RouteName | null
+  params: Record<string, string>
+  query: URLSearchParams
+  screen?: V2Screen
+}
 
 const TABLE: [pattern: string, name: RouteName][] = [
   ...(Object.entries(ROUTES) as [RouteName, RouteSpec][]).map(([name, spec]): [string, RouteName] => [
@@ -191,10 +236,17 @@ const TABLE: [pattern: string, name: RouteName][] = [
   ...ALIASES,
 ]
 
-/** The route of a location hash (`#/runs?state=failed`): the query part carries list filters. */
+/** The route of a location hash (`#/runs?state=failed`): the query part carries list filters. No hash is V2's home. */
 export function matchRoute(hash: string): Route {
-  const [path, search = ''] = (hash.replace(/^#/, '') || '/').split('?', 2)
+  const [path, search = ''] = (hash.replace(/^#/, '') || 'terminals').split('?', 2)
   const query = new URLSearchParams(search)
+  if (!path.startsWith('/')) {
+    const wanted = `#${path}`
+    const screen = (Object.keys(V2_SCREENS) as V2Screen[]).find(
+      (id) => V2_SCREENS[id].hash === wanted || V2_SCREENS[id].aliases?.includes(wanted),
+    )
+    return screen ? { name: V2_SCREENS[screen].page, params: {}, query, screen } : { name: null, params: {}, query }
+  }
   for (const [pattern, name] of TABLE) {
     const names: string[] = []
     const source = pattern.replace(/:(\w+)/g, (_, param: string) => {
@@ -224,4 +276,30 @@ export function navOf(name: RouteName | null): RouteName | null {
 export function hrefOf(name: RouteName, params: Record<string, string> = {}, query?: URLSearchParams): string {
   const path = ROUTES[name].pattern.replace(/:(\w+)/g, (_, param: string) => encodeURIComponent(params[param] ?? ''))
   return `#${path}${query && query.size > 0 ? `?${query}` : ''}`
+}
+
+// The old DevRounds list hashes a V2 screen now draws (spec decision 4). Details (`#/runs/<id>`) keep their path: they
+// open beside the list until their screen's port gives them a V2 home.
+const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
+  sessions: 'terminals',
+  work: 'tarefas',
+  issues: 'linear',
+  runs: 'trace',
+  metrics: 'metrics',
+  notifications: 'settings',
+  integrations: 'integrations',
+  messages: 'slack',
+  mail: 'google',
+  pulls: 'prs',
+  flows: 'flow',
+  triggers: 'triggers',
+  environments: 'slots',
+  system: 'system',
+}
+
+/** The V2 hash an old DevRounds list hash moves to, filters kept (`#/runs?state=failed` → `#trace?state=failed`). */
+export function v2Redirect(route: Route): string | null {
+  const screen = route.screen || route.name === null ? undefined : OLD_TO_V2[route.name]
+  if (!screen) return null
+  return `${V2_SCREENS[screen].hash}${route.query.size > 0 ? `?${route.query}` : ''}`
 }

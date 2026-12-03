@@ -23,17 +23,17 @@ working day on DevRounds") cannot pass until the web is that panel.
 - The V2 is itself unfinished: only some screens were redesigned. `V2_TABS` (line 4365) and `V2_MORE` (line 4397) send
   the others to `/v1/#…`:
 
-  | Dock/menu entry | V2 target | Redesigned in V2? |
-  |-|-|-|
-  | Terminais | `#terminals` (`terminalsScreen`, `terminalPanel`) | yes |
-  | Tarefas | `#tarefas` (`kb*`, `bt*`) | yes |
-  | Agentes | `/v1/#architect` | no (V1) |
-  | Projetos | `/v1/#linear` | no (V1) |
-  | Atividade | `/v1/#trace` | no (V1) |
-  | Slack (pinned) | `#slack` (`slackScreen`) | yes |
-  | Google (pinned) | `#google` (`googleScreen`) | yes |
-  | ⋯ Métricas, Configurações, Integrações | `#metricas`, `#configuracoes`, `#integrations` | yes |
-  | ⋯ PRs, Fluxo, Gatilhos, Slots, Computador | `/v1/#prs`, `#flow`, `#triggers`, `#slots`, `#system` | no (V1) |
+  | Dock/menu entry                           | V2 target                                             | Redesigned in V2? |
+  | ----------------------------------------- | ----------------------------------------------------- | ----------------- |
+  | Terminais                                 | `#terminals` (`terminalsScreen`, `terminalPanel`)     | yes               |
+  | Tarefas                                   | `#tarefas` (`kb*`, `bt*`)                             | yes               |
+  | Agentes                                   | `/v1/#architect`                                      | no (V1)           |
+  | Projetos                                  | `/v1/#linear`                                         | no (V1)           |
+  | Atividade                                 | `/v1/#trace`                                          | no (V1)           |
+  | Slack (pinned)                            | `#slack` (`slackScreen`)                              | yes               |
+  | Google (pinned)                           | `#google` (`googleScreen`)                            | yes               |
+  | ⋯ Métricas, Configurações, Integrações    | `#metricas`, `#configuracoes`, `#integrations`        | yes               |
+  | ⋯ PRs, Fluxo, Gatilhos, Slots, Computador | `/v1/#prs`, `#flow`, `#triggers`, `#slots`, `#system` | no (V1)           |
 
   On a phone the bar keeps Terminais, Tarefas, Slack/Google move into ⋯, and Agentes/Atividade too (`V2_PHONE_MORE`).
 - Screenshots taken 03/12 (hub browser, 1280×800, light; dark from Guilherme's prints, 3440 wide):
@@ -118,20 +118,20 @@ working day on DevRounds") cannot pass until the web is that panel.
 
 ## 5. Screen map (current DevRounds → V2 home)
 
-| DevRounds today | V2 home | Task |
-|-|-|-|
-| Sessions, Session panel, Terminal | Terminais + session modal | T45, T46, T47 |
-| Work board, Board-task modal | Tarefas (+ drawer) | T48 |
-| Messages (Slack) | Slack | T49 |
-| Mail, Calendar | Google | T50 |
-| dock bubbles (Mail/Calendar/Messages) | corner bubbles (Linear/Slack/Reuniões) + avatars | T51 |
-| Metrics, Integrations, (settings spread) | ⋯ Métricas, Integrações, Configurações | T52 |
-| Issues (Linear), task triage | Agentes (Architect, V1) and Projetos (Linear, V1) | T53, T54 |
-| Runs, History | Atividade (Rastro, V1) | T55 |
-| Pull requests, Flows, Triggers, Monitors | ⋯ PRs, Fluxo/Esteira, Gatilhos (V1) | T56 |
-| System, Machines, Environments, Queues, Jobs | ⋯ Computador, Slots, Worktrees, Fila (V1) | T57 |
-| Roadmap, Balance, Conventions, Findings, Overview, Artifacts, Visual, Browser, Gates, Batches, Schedules, Vault, Hub calls, Notifications | ⋯ DevRounds group, V1 kit | T58 |
-| Login | V2 login card (same glass card) | T44 |
+| DevRounds today                                                                                                                           | V2 home                                           | Task          |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------- |
+| Sessions, Session panel, Terminal                                                                                                         | Terminais + session modal                         | T45, T46, T47 |
+| Work board, Board-task modal                                                                                                              | Tarefas (+ drawer)                                | T48           |
+| Messages (Slack)                                                                                                                          | Slack                                             | T49           |
+| Mail, Calendar                                                                                                                            | Google                                            | T50           |
+| dock bubbles (Mail/Calendar/Messages)                                                                                                     | corner bubbles (Linear/Slack/Reuniões) + avatars  | T51           |
+| Metrics, Integrations, (settings spread)                                                                                                  | ⋯ Métricas, Integrações, Configurações            | T52           |
+| Issues (Linear), task triage                                                                                                              | Agentes (Architect, V1) and Projetos (Linear, V1) | T53, T54      |
+| Runs, History                                                                                                                             | Atividade (Rastro, V1)                            | T55           |
+| Pull requests, Flows, Triggers, Monitors                                                                                                  | ⋯ PRs, Fluxo/Esteira, Gatilhos (V1)               | T56           |
+| System, Machines, Environments, Queues, Jobs                                                                                              | ⋯ Computador, Slots, Worktrees, Fila (V1)         | T57           |
+| Roadmap, Balance, Conventions, Findings, Overview, Artifacts, Visual, Browser, Gates, Batches, Schedules, Vault, Hub calls, Notifications | ⋯ DevRounds group, V1 kit                         | T58           |
+| Login                                                                                                                                     | V2 login card (same glass card)                   | T44           |
 
 ## 6. Out of scope
 

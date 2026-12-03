@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { clampAside } from './aside.ts'
-import { hrefOf, matchRoute, NAV, navOf, ROUTES, type RouteName } from './routes.ts'
+import { hrefOf, matchRoute, NAV, navOf, ROUTES, type RouteName, v2Redirect } from './routes.ts'
 
 test('a hash resolves to its route, params and filters', () => {
   const run = matchRoute('#/runs/abc?state=failed')
@@ -9,7 +9,10 @@ test('a hash resolves to its route, params and filters', () => {
   assert.deepEqual(run.params, { id: 'abc' })
   assert.equal(run.query.get('state'), 'failed')
   assert.equal(matchRoute('#/runs?state=failed').name, 'runs')
-  assert.equal(matchRoute('').name, 'roadmap')
+  // cx-env's V2 hashes (no slash) open the same screens; no hash is Terminais, the panel's home.
+  assert.deepEqual(matchRoute('').screen, 'terminals')
+  assert.equal(matchRoute('#metricas').name, 'metrics')
+  assert.equal(matchRoute('#/').name, 'roadmap')
   assert.deepEqual(matchRoute('#/phase/P%205').params, { key: 'P 5' })
   // Older links keep working until the pages are ported.
   assert.deepEqual(matchRoute('#/run/abc').params, { id: 'abc' })
@@ -41,4 +44,12 @@ test('the aside stays between 320 and 720 px and leaves the list its room', () =
   assert.equal(clampAside(2000, 1600), 720)
   assert.equal(clampAside(700, 1000), 520)
   assert.equal(clampAside(450.4, 1600), 450)
+})
+
+test('an old list hash moves to its V2 screen with its filters; a detail stays', () => {
+  assert.equal(v2Redirect(matchRoute('#/runs?state=failed')), '#trace?state=failed')
+  assert.equal(v2Redirect(matchRoute('#/sessions')), '#terminals')
+  assert.equal(v2Redirect(matchRoute('#/runs/abc')), null)
+  assert.equal(v2Redirect(matchRoute('#/')), null)
+  assert.equal(v2Redirect(matchRoute('#trace')), null)
 })

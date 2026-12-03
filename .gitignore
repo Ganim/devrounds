@@ -5,3 +5,4 @@ dist/
 .superpowers/
 executor/target/
 executor/.devlanes-cache/
+.shots/

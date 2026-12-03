@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react'
 
 type DevicePrefs = {
   project: string
-  // null follows prefers-color-scheme.
+  // null is light, the V2 default.
   theme: 'dark' | 'light' | null
   asideWidth: number
   // This browser's push device id (P5-T23), so the settings page marks it and can remove it; null when not subscribed.
@@ -41,10 +41,10 @@ const DEVICE: { [K in keyof DevicePrefs]: Spec<DevicePrefs[K]> } = {
 }
 
 /**
- * Inlined in index.html by web/build.ts so the theme lands on <html> before the first paint: the saved choice, else
- * the OS preference, else dark (P5 design §3 call 10). app/theme.ts keeps it in step afterwards.
+ * Inlined in index.html by web/build.ts so the theme lands on <html> before the first paint: dark when saved so, else
+ * light, as the cx-env V2 panel boots (page-v2.html @7d69dd2). app/theme.ts keeps it in step afterwards.
  */
-export const THEME_BOOT_SCRIPT = `try{var t=localStorage.getItem('${DEVICE.theme.storageKey}');if(t!=='dark'&&t!=='light')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}`
+export const THEME_BOOT_SCRIPT = `try{document.documentElement.dataset.theme=localStorage.getItem('${DEVICE.theme.storageKey}')==='dark'?'dark':'light'}catch(e){document.documentElement.dataset.theme='light'}`
 
 const listeners = new Set<() => void>()
 const notify = () => {

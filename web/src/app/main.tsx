@@ -55,10 +55,12 @@ import { WorkBoardPage } from '../features/work/WorkBoardPage.tsx'
 import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
 import { hrefOf, matchRoute, type Route, type RouteName } from './routes.ts'
-import { Shell } from './Shell.tsx'
 import { useTheme } from './theme.ts'
+import { V2Shell } from './V2Shell.tsx'
 import { publishViewport } from './viewport.ts'
 import '../ui/style.css'
+// After the DevRounds base: the cx-env V2 rules win where both style an element.
+import '../ui/v2/v2.css'
 
 const useHash = (): string => {
   const [hash, setHash] = useState(location.hash)
@@ -95,7 +97,11 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   runs: ({ query }) => <RunsPage filters={query} />,
   run: ({ params }) => <RunPage runId={params.id} />,
   sessions: ({ query }) => (
-    <SessionsPage selected={selectedId('session') ?? selectedId('terminal')} askTask={query.get('ask') ?? undefined} />
+    <SessionsPage
+      selected={selectedId('session') ?? selectedId('terminal')}
+      askTask={query.get('ask') ?? undefined}
+      intent={query.get('new') ?? undefined}
+    />
   ),
   session: ({ params }) => <SessionPanel sessionId={params.id} />,
   terminal: ({ params }) => (
@@ -148,16 +154,11 @@ function App({ onSignedOut }: { onSignedOut: () => void }) {
     if (plan.error?.code === 'DR401') onSignedOut()
   }, [plan.error, onSignedOut])
 
-  const totals = (plan.data?.phases ?? []).reduce(
-    (sum, p) => ({ done: sum.done + p.progress.done, total: sum.total + p.progress.total - p.progress.cancelled }),
-    { done: 0, total: 0 },
-  )
   return (
-    <Shell
+    <V2Shell
       route={route}
-      render={(shown) => PAGES[shown.name ?? 'roadmap'](shown, plan)}
+      render={(shown) => PAGES[shown.name ?? 'sessions'](shown, plan)}
       project={plan.data?.project.name ?? 'DevRounds'}
-      summary={plan.data ? `${totals.done}/${totals.total} tasks done in ${plan.data.phases.length} phases` : ''}
       onSignOut={() => signOut().finally(onSignedOut)}
     />
   )

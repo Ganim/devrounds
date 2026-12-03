@@ -19,11 +19,13 @@ const accent = token('violet-4')
 
 // The theme lands on <html> before the first paint, so a reload never flashes the other theme. The app page links the
 // manifest, so a phone can install it and receive web push (iOS only delivers push to an installed web app).
+// The app page is the cx-env V2 panel's (page-v2.html @7d69dd2): `data-ui="v2"` turns on its CSS, and the viewport
+// blocks zoom as the panel does (an accidental pinch on the phone left the layout cropped; the owner's trade-off).
 const page = (title: string, name: string, app = false) => `<!doctype html>
-<html lang="en">
+<html ${app ? 'lang="pt-BR" data-ui="v2"' : 'lang="en"'}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="${app ? 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content' : 'width=device-width, initial-scale=1, viewport-fit=cover'}" />
     <meta name="color-scheme" content="dark light" />
     <title>${title}</title>
     <script>${THEME_BOOT_SCRIPT}</script>${
@@ -47,7 +49,7 @@ const page = (title: string, name: string, app = false) => `<!doctype html>
 const manifest = {
   name: 'DevRounds',
   short_name: 'DevRounds',
-  start_url: './#/',
+  start_url: './',
   scope: './',
   display: 'standalone',
   background_color: background,

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import type { SessionJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import { useMemberPref, useSessionAction, useSessions } from '../../data/resources.ts'
@@ -63,8 +63,8 @@ type Naming = { kind: 'session'; id: string; current: string } | { kind: 'sectio
 // into order, groups them into sections (a routine section opens its sessions again together) and dismisses ended
 // ones; that arrangement is the member's (prefs `sessions.names`, `sessions.layout`). The rows notify as `run`, so
 // the list follows the agents live. `askTask` (the query's `ask`, the task panel's "Ask an agent", P5-T33) opens the
-// dialog on that task.
-export function SessionsPage({ selected, askTask }: { selected?: string; askTask?: string }) {
+// dialog on that task. `intent` (`?new=section|terminal`) is the V2 title row's "Nova seção" / "Novo terminal".
+export function SessionsPage({ selected, askTask, intent }: { selected?: string; askTask?: string; intent?: string }) {
   const sessions = useSessions()
   const names = useMemberPref<SessionNames>('sessions.names', {})
   const layout = useMemberPref<SessionLayout>('sessions.layout', EMPTY_LAYOUT)
@@ -75,6 +75,13 @@ export function SessionsPage({ selected, askTask }: { selected?: string; askTask
   const [naming, setNaming] = useState<Naming | null>(null)
   // The session a new section from its card's menu takes with it.
   const [carrying, setCarrying] = useState<string | null>(null)
+  // The button opens its dialog once; dropping the query lets the same button open it again later.
+  useEffect(() => {
+    if (intent !== 'section' && intent !== 'terminal') return
+    if (intent === 'terminal') setOpening(true)
+    else setNaming({ kind: 'section', section: null })
+    location.hash = '#terminals'
+  }, [intent])
   const all = sessions.data?.sessions ?? []
   const groups = groupSessions(sessionRows(all, filter), layout.value)
   const shown = groups.reduce((n, g) => n + g.rows.length, 0)

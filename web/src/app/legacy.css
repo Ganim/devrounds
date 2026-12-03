@@ -1,0 +1,140 @@
+/* A DevRounds page not ported to V2 yet, inside the V2 shell's #screen (P5 V2 shell spec, decision 5): its list, and
+   the open item beside it from 900 px or in a bottom sheet below. Goes away with the last port (P5-T58). Colors read
+   the semantic tokens in ui/tokens.css. */
+.v2-legacy {
+  min-width: 0;
+}
+.v2-legacy-main {
+  min-width: 0;
+}
+
+.v2-legacy .app-resizer {
+  display: none;
+}
+.v2-legacy .app-backdrop {
+  position: fixed;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: var(--overlay);
+  z-index: 40;
+}
+.v2-legacy .app-aside {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--kb, 0px);
+  height: min(92dvh, var(--vvh, 100dvh));
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  border-radius: 20px 20px 0 0;
+  box-shadow: var(--shadow-2);
+  z-index: 41;
+}
+.v2-legacy .app-handle {
+  flex: none;
+  width: 40px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border);
+  margin: 8px auto 4px;
+}
+.v2-legacy .app-aside-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.v2-legacy .app-aside-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-legacy .app-iconbtn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--text-muted);
+}
+.v2-legacy .app-iconbtn:hover {
+  background: var(--surface-2);
+}
+.v2-legacy .app-iconbtn svg {
+  width: 18px;
+  height: 18px;
+}
+.v2-legacy .app-aside-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px 20px;
+  overscroll-behavior: contain;
+}
+
+/* Wide: list | detail, the detail a column that stays in view while the main column scrolls. */
+@media (min-width: 900px) {
+  .v2-legacy.has-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--aside);
+    gap: 18px;
+    align-items: start;
+  }
+  .v2-legacy .app-backdrop,
+  .v2-legacy .app-handle {
+    display: none;
+  }
+  .v2-legacy .app-aside {
+    position: sticky;
+    top: 0;
+    height: calc(100dvh / var(--uiz, 1) - 220px);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    box-shadow: none;
+    z-index: auto;
+  }
+  .v2-legacy .app-aside-head {
+    padding: 12px 14px 10px;
+  }
+  .v2-legacy .app-resizer {
+    display: block;
+    position: absolute;
+    left: -5px;
+    top: 0;
+    bottom: 0;
+    width: 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: col-resize;
+    z-index: 5;
+  }
+  .v2-legacy .app-resizer::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+  }
+  .v2-legacy .app-resizer:hover::after,
+  .v2-legacy .app-resizer.on::after {
+    background: var(--accent);
+  }
+}
+
+/* The "…" menu also lists the DevRounds pages (V2Shell `NavMenu`), more than a short window holds: it scrolls. */
+html[data-ui="v2"] .navmore {
+  max-height: calc(100dvh / var(--uiz, 1) - 120px);
+  overflow-y: auto;
+}

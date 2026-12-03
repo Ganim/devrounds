@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url'
 
 const SRC = fileURLToPath(new URL('..', import.meta.url))
 const TOKENS = 'ui/tokens.css'
+// The cx-env panel's CSS and glyphs, vendored verbatim so the V2 shell stays its pixel copy (P5 V2 shell spec,
+// decision 3): their colors are cx-env's, changed only together with cx-env.
+const VENDORED = ['ui/v1/', 'ui/v2/']
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/
 const FUNCTION = /\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/
@@ -24,7 +27,7 @@ type Source = { path: string; text: string }
 function colorsOutsideTokens(sources: Source[]): string[] {
   const found: string[] = []
   for (const { path, text } of sources) {
-    if (path === TOKENS || path.endsWith('.test.ts')) continue
+    if (path === TOKENS || path.endsWith('.test.ts') || VENDORED.some((dir) => path.startsWith(dir))) continue
     if (path.endsWith('.css')) {
       const css = text.replace(/\/\*[\s\S]*?\*\//g, '')
       for (const [, prop, value] of css.matchAll(/([\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)) {
