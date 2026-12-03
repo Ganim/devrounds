@@ -10,7 +10,7 @@ import {
   useSessionAction,
   useSessions,
 } from '../../data/resources.ts'
-import { useToast } from '../../ui/index.ts'
+import { EmptyState, useToast } from '../../ui/index.ts'
 import { V2Dialog } from '../../ui/v2/Dialog.tsx'
 import { ago, plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
@@ -497,10 +497,16 @@ export function V2Terminals({ panelId, intent }: { panelId: string | null; inten
         <div className="list grid">
           {members.length > 0 || waiting.length > 0 ? (
             [...waiting, ...members.map(card)]
+          ) : s ? (
+            // The P5-T60 catalog's drop zone (docs/superpowers/specs/2026-12-03-p5-empty-states.md).
+            <EmptyState
+              size="section"
+              art="terminal"
+              title="Arraste terminais para cá ou abra um novo."
+              action={{ label: 'Novo terminal', icon: 'plus', onClick: () => void launch(s.id) }}
+            />
           ) : (
-            <div className="tsect-empty">
-              {s ? 'Arraste terminais para cá ou abra um novo.' : 'Solte aqui para tirar o terminal da seção.'}
-            </div>
+            <div className="tsect-empty">Solte aqui para tirar o terminal da seção.</div>
           )}
         </div>
       </section>
@@ -615,15 +621,18 @@ export function V2Terminals({ panelId, intent }: { panelId: string | null; inten
         {online.length > 0 ? (
           online.map(card)
         ) : visiblePending.length > 0 ? null : (
-          <div className="empty v2empty glass">
-            <div>
-              {all.length === 0 ? 'Nenhuma sessão do agente aberta neste projeto.' : 'Nenhum terminal aberto agora.'}
-            </div>
-            <button type="button" className="btn sm launch-btn" onClick={() => void launch(null)}>
-              <V2Icon name="plus" />
-              <span className="lbl">Novo terminal</span>
-            </button>
-          </div>
+          // The P5-T60 catalog's Terminais rows: none ever opened, or only ended ones left.
+          <EmptyState
+            kind={all.length === 0 ? 'first' : 'offline'}
+            art={all.length === 0 ? 'terminal' : 'offline'}
+            title={all.length === 0 ? 'Nenhum terminal aberto' : 'Nenhum terminal online agora'}
+            text={
+              all.length === 0
+                ? 'Um terminal é um agente do Claude Code trabalhando numa máquina sua. Abra um e acompanhe tudo daqui.'
+                : 'Os terminais aparecem aqui assim que a máquina volta a responder.'
+            }
+            action={{ label: 'Novo terminal', icon: 'plus', onClick: () => void launch(null) }}
+          />
         )}
       </div>
     )
