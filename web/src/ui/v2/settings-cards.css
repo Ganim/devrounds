@@ -1,0 +1,132 @@
+/* Settings section cards (P5-T71: Agendamentos, Filas e capacidade, Orçamentos; open to the other Configurações
+   sections): V2 slot cards (.slcard) in the modal's section column. The column is narrower than the V2 Configurações
+   screen, so the grid keeps one card per row until the column itself is wide. The pause switch is cx-env's .sw, which
+   only draws its dark-theme track; the light theme gets the hairline, as the panel's other light controls do. */
+
+html[data-ui="v2"] .slg.cfgc-g {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+@media (min-width: 1240px) {
+  html[data-ui="v2"] .slg.cfgc-g {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+html[data-ui="v2"] .cfgc-g .slcard {
+  padding: 18px 18px 12px;
+}
+html[data-ui="v2"] .cfgc-g .slcard .sl-name {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .cfgc-g .sw {
+  margin-top: 2px;
+  cursor: pointer;
+}
+html[data-theme="light"][data-ui="v2"] .cfgc-g .sw[aria-checked="false"] {
+  background: var(--v2-hair);
+}
+html[data-ui="v2"] .cfgc-g .sl-kv .cfgc-dim {
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cfgc-g .sl-foot .btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* An inline number that saves when it loses focus: the V2 dialog input, sized to a cap. */
+html[data-ui="v2"] .cfgc-g .cfgc-num {
+  width: 92px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-fg);
+  background: var(--v2-glass-strong);
+  border: 1px solid var(--v2-hair);
+}
+html[data-ui="v2"] .cfgc-g .cfgc-num:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--v2-primary) 55%, transparent);
+  outline-offset: 1px;
+}
+html[data-ui="v2"] .cfgc-g .cfgc-num[aria-invalid="true"] {
+  border-color: var(--v2-danger);
+}
+html[data-ui="v2"] .cfgc-g .sl-kv dd.cfgc-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--v2-dim);
+}
+
+/* Spent against the cap: a thin track with the spent share, amber near the cap and red when spent. */
+html[data-ui="v2"] .cfgc-g .cfgc-bar {
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--v2-fg) 9%, transparent);
+}
+html[data-ui="v2"] .cfgc-g .cfgc-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--v2-primary);
+  transition: width 0.3s;
+}
+html[data-ui="v2"] .cfgc-g .cfgc-bar.warn > span {
+  background: var(--warn);
+}
+html[data-ui="v2"] .cfgc-g .cfgc-bar.bad > span {
+  background: var(--v2-danger);
+}
+html[data-ui="v2"] .cfgc-g .cfgc-spent {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cfgc-g .cfgc-spent b {
+  color: var(--v2-fg);
+  font-weight: 600;
+}
+
+/* "Novo orçamento": the add card, a dashed outline like the V2 section drop zones. */
+html[data-ui="v2"] .cfgc-g .cfgc-add {
+  border: 1px dashed var(--v2-hair);
+  background: transparent;
+}
+html[data-ui="v2"] .cfgc-g .cfgc-add .sl-kv select {
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--v2-fg);
+  background: var(--v2-glass-strong);
+  border: 1px solid var(--v2-hair);
+  border-radius: 10px;
+  padding: 5px 8px;
+  color-scheme: light dark;
+}
+html[data-ui="v2"] .cfgc-g .cfgc-add .cfgc-key {
+  width: 100%;
+}
+html[data-ui="v2"] .cfgc-g .cfgc-addbtn {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 96px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-dim);
+  cursor: pointer;
+}
+html[data-ui="v2"] .cfgc-g .cfgc-addbtn:hover {
+  color: var(--v2-fg);
+  border-color: color-mix(in srgb, var(--v2-primary) 45%, transparent);
+}
+html[data-ui="v2"] .cfgc-g .cfgc-addbtn svg {
+  width: 16px;
+  height: 16px;
+}
