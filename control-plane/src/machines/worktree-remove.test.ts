@@ -13,7 +13,11 @@ import { removeWorktree } from './worktree-remove.ts'
 const root = await mkdtemp(join(tmpdir(), 'dr-wt-'))
 after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim()
 
 const origin = join(root, 'origin.git')
 const main = join(root, 'main')

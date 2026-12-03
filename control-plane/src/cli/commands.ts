@@ -38,13 +38,13 @@ import type {
 import { parseTriggerFile, type TriggerView } from '../engines/webhooks/triggers.ts'
 import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
-import { removeWorktree, SKIPPED_EXIT } from '../machines/worktree-remove.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { parseFlowFile } from '../flows/document.ts'
 import { parseGateFile } from '../gates/file.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../gates/indicators.ts'
 import { parseJobTypeFile } from '../job-types/file.ts'
 import { parseBatchFile } from '../jobs/batch-file.ts'
+import { removeWorktree, SKIPPED_EXIT } from '../machines/worktree-remove.ts'
 import { restrictToOwner } from '../owner-only.ts'
 import {
   DEFAULT_MAX_DISPATCHES,
@@ -2725,8 +2725,7 @@ export const COMMANDS: Spec[] = [
     run: async (inv) => {
       const path = arg(inv, 0, '<path>')
       const result = await removeWorktree(path, { prHead: text(inv, 'pr-head') })
-      if (!result.removed)
-        return { failures: [], body: [`pulada: ${result.reason}`], next: '', exitCode: SKIPPED_EXIT }
+      if (!result.removed) return { failures: [], body: [`pulada: ${result.reason}`], next: '', exitCode: SKIPPED_EXIT }
       return {
         failures: [],
         body: [`apagada: ${path}${result.branch ? ` e a branch ${result.branch}` : ''}`],

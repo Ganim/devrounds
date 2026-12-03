@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -41,7 +40,7 @@ export async function removeWorktree(path: string, o: RemoveOptions = {}): Promi
   const gitdir = (await readFile(dotGit, 'utf8')).match(/^gitdir:\s*(.+)$/m)?.[1]?.trim()
   if (!gitdir) return skip('o .git da pasta não aponta para um repositório')
   // Órfã: git no longer knows the folder (its gitdir is gone), so there is no status to protect; the folder goes.
-  if (!existsSync(resolve(dir, gitdir))) {
+  if (!(await stat(resolve(dir, gitdir)).catch(() => null))) {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })
     return { removed: true, branch: null }
   }

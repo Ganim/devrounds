@@ -1589,10 +1589,12 @@ const MACHINE = (() => {
     killable: s.processes > 0,
     ...s,
   }))
-  // Worktrees on disk: the running lane, one with an open pull request, one closed without merge.
+  // Worktrees on disk: the running lane, one with an open pull request, one merged (its "Excluir 1", P5-T91), one closed
+  // without merge (its own trash button).
   const disk = [
     { path: wt('a-lane'), branch: 'lane-p5-t57', bytes: 2.1 * GIB, last: 12, group: 'in-use', pr: null },
     { path: wt('pr-open'), branch: 'p5-t63-slots', bytes: 1.4 * GIB, last: 90, group: 'open', pr: 412 },
+    { path: wt('pr-merged'), branch: 'p5-t57-system', bytes: 1.2 * GIB, last: 600, group: 'merged', pr: 401 },
     { path: wt('pr-closed'), branch: 'p5-t38-machines', bytes: 1.1 * GIB, last: 3000, group: 'closed', pr: 377 },
   ]
   const scanned = at(4)
@@ -2486,6 +2488,8 @@ const devroundsApi: Record<string, unknown> = {
   [`/api/projects/${FIXTURE.key}/stats/delivery`]: metricsReport,
   [`/api/projects/${FIXTURE.key}/architect`]: ARCHITECT.dr,
   [`/api/projects/${FIXTURE.key}/prefs/linear.projects`]: { name: 'linear.projects', value: null, updatedAt: null },
+  // No worktree cleanup yet: no bar over the V1 screens (P5-T91).
+  [`/api/projects/${FIXTURE.key}/prefs/worktree-cleanup`]: { name: 'worktree-cleanup', value: null, updatedAt: null },
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
   '/api/providers': drProviders,
   '/api/secrets': drSecrets,

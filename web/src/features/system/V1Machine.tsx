@@ -272,9 +272,7 @@ export function V1SlotsScreen({ selected }: { selected: number | null }) {
       try {
         await ram.set({ machine: machineName, bypass })
         toast(
-          bypass
-            ? 'Trava de memória desligada: os jobs na fila tentam de novo sem ela.'
-            : 'Trava de memória religada.',
+          bypass ? 'Trava de memória desligada: os jobs na fila tentam de novo sem ela.' : 'Trava de memória religada.',
           'ok',
         )
       } catch (err) {
@@ -643,7 +641,11 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
   return (
     <>
       {screen}
-      <HtmlDialog markup={ask?.markup ?? null} onClose={() => setAsk(null)} onSubmit={(v) => v === 'delete' && confirm()} />
+      <HtmlDialog
+        markup={ask?.markup ?? null}
+        onClose={() => setAsk(null)}
+        onSubmit={(v) => v === 'delete' && confirm()}
+      />
     </>
   )
 }

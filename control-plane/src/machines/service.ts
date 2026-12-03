@@ -89,7 +89,11 @@ export function listMachines(ctx: TenantCtx): Promise<MachineView[]> {
  * Turns the Trava de RAM of the live machine `name` off (`bypassed`) or back on. Human members only (DR453): with it
  * off the machine can run out of memory and freeze, as cx-env's own bypass warns.
  */
-export async function setRamGate(ctx: Ctx, name: string, bypassed: boolean): Promise<{ name: string; bypassed: boolean }> {
+export async function setRamGate(
+  ctx: Ctx,
+  name: string,
+  bypassed: boolean,
+): Promise<{ name: string; bypassed: boolean }> {
   requireHuman(ctx, 'switch the RAM lock')
   return run(ctx, async (trx) => {
     const row = await trx
