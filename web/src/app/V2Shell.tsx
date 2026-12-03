@@ -3,7 +3,7 @@ import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
 import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
-import { Dock } from '../features/notifications/Dock.tsx'
+import { V2Inbox } from '../features/notifications/V2Inbox.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
 import { formatBytes, shortId } from '../lib/format.ts'
@@ -172,7 +172,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
       <div className="v2scrim" aria-hidden="true" />
       <V2Nav route={shown} onSignOut={onSignOut} />
       <V2Projects onSwitch={switchProject} />
-      <Dock />
+      <V2Inbox />
     </>
   )
 }

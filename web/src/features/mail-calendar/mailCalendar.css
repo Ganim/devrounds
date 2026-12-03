@@ -288,8 +288,8 @@
   padding: var(--space-3) var(--space-5) var(--space-4);
   border-top: var(--hair) solid var(--border);
 }
-/* The reply buttons sit in the page's bottom-right corner, where the notification dock's 48px bubbles float
-   (features/notifications/notifications.css): they keep a bubble's width clear so Reply is never under one. */
+/* The reply buttons sit in the page's bottom-right corner, where the notification dock (`.v2-inbox`, ui/v2/v2.css)
+   floats: they keep a bubble's width clear so Reply is never under one. */
 .mail-reply__actions {
   display: flex;
   justify-content: flex-end;
