@@ -5,7 +5,21 @@ key: work-slot-tick
 command:
   program: devrounds
   args: [slot, tick]
-env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, DEVROUNDS_URL, DEVROUNDS_TOKEN, DEVROUNDS_PROJECT]
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+  ]
 timeout_s: 120
 classify:
   - class: infra
