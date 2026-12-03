@@ -34,6 +34,20 @@ export const PUSH_PROVIDER = 'web-push'
 export const PUSH_SOURCES = ['messages', 'flow-runs', 'questions'] as const
 export type PushSource = (typeof PUSH_SOURCES)[number]
 export const PUSH_PREF = 'push.sources'
+/**
+ * The Fluxo Alertas "Pausar alertas" (P5-T86): a member's pause of their pushes in one project, `{ reason, by, at }`;
+ * null or unset is not paused. The push loop sends them nothing from that project while it is set; toasts go too.
+ */
+export const PUSH_PAUSE_PREF = 'push.paused'
+export type PushPause = { reason: string; by: string; at: number }
+
+export function pushPauseOf(value: unknown): PushPause | null {
+  if (value === null || typeof value !== 'object') return null
+  const v = value as Partial<PushPause>
+  return typeof v.reason === 'string' && typeof v.by === 'string' && typeof v.at === 'number'
+    ? { reason: v.reason, by: v.by, at: v.at }
+    : null
+}
 
 // Sends that fail in a row (not a 404/410) before the device is dropped: a browser uninstalled without telling.
 const MAX_FAILURES = 5

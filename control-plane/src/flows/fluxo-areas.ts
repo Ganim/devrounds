@@ -4,6 +4,8 @@ import type { ConventionSetState } from '../db/schema.ts'
 import { setBudget } from '../engines/agent-runtime/budgets.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { PUSH_PAUSE_PREF, pushPauseOf } from '../notifications/push.ts'
+import { getPref, setPref } from '../prefs/service.ts'
 
 // The Fluxo areas of the V1 page (P5-T110 Filas, P5-T84 Agentes): cx-env's `GET /api/flow/queues[/<q>]` and
 // `/api/flow/agents[/<a>]` (src/ui/flow-routes.ts @7d69dd2) read off DevRounds' queues, runs and agent job types, in
@@ -415,4 +417,103 @@ export async function fluxoProposal(ctx: TenantCtx, projectKey: string, id: stri
     decision: v.reason,
     body: v.document,
   }
+}
+
+// Alertas (P5-T86): cx-env's `GET /api/flow/alerts` and `/api/flow/activity`. DevRounds has no alert rules (the push
+// loop sends the dock's sources, notifications/loop.ts), so `alerts` is empty. The devices are the calling member's
+// web push subscriptions, "Envio" their own pause in the project (push.paused), and the activity what agent members
+// did to the plan.
+export type FluxoDevice = {
+  id: string
+  label: string
+  service: string
+  lastError: string | null
+  lastOkAt: number | null
+  prefs: null
+}
+
+export type FluxoAlerts = { paused: { by: string; reason: string } | null; alerts: never[]; devices: FluxoDevice[] }
+
+const serviceOf = (endpoint: string) => {
+  try {
+    return new URL(endpoint).host
+  } catch {
+    return ''
+  }
+}
+
+export async function fluxoAlerts(ctx: Ctx, projectKey: string): Promise<FluxoAlerts> {
+  const pause = pushPauseOf((await getPref(ctx, projectKey, PUSH_PAUSE_PREF)).value)
+  const rows = await run(ctx, (trx) =>
+    trx
+      .selectFrom('push_subscriptions')
+      .select(['id', 'label', 'endpoint', 'last_ok_at', 'failures'])
+      .where('member_id', '=', ctx.actor.id)
+      .orderBy('created_at')
+      .execute(),
+  )
+  return {
+    paused: pause ? { by: pause.by, reason: pause.reason } : null,
+    alerts: [],
+    devices: rows.map((d) => ({
+      id: d.id,
+      label: d.label,
+      service: serviceOf(d.endpoint),
+      lastError: d.failures > 0 ? `${d.failures} falha(s) seguidas` : null,
+      lastOkAt: ms(d.last_ok_at),
+      prefs: null,
+    })),
+  }
+}
+
+/** Pausar / Retomar alertas: the calling member's pause in the project; pausing needs a reason (DR104). */
+export async function setAlertsPaused(
+  ctx: Ctx,
+  projectKey: string,
+  on: boolean,
+  reason: string | undefined,
+): Promise<{ paused: boolean }> {
+  if (!on) {
+    await setPref(ctx, projectKey, PUSH_PAUSE_PREF, null)
+    return { paused: false }
+  }
+  const why = reason?.trim()
+  if (!why) fail('DR104')
+  const me = await run(ctx, (trx) =>
+    trx.selectFrom('members').select('name').where('id', '=', ctx.actor.id).executeTakeFirstOrThrow(),
+  )
+  await setPref(ctx, projectKey, PUSH_PAUSE_PREF, { reason: why, by: me.name, at: Date.now() })
+  return { paused: true }
+}
+
+const ACTIVITY = 50
+
+export type FluxoActivityRow = { id: string; at: number; actor: string; action: string; kind: string; name: string }
+
+/** What agent members did to the plan, newest first (cx-env `audit_recent` with actors=agents). */
+export function fluxoActivity(ctx: TenantCtx, projectKey: string): Promise<{ audit: FluxoActivityRow[] }> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const rows = await trx
+      .selectFrom('plan_events as e')
+      .innerJoin('members as m', 'm.id', 'e.actor_id')
+      .leftJoin('tasks as t', 't.id', 'e.task_id')
+      .leftJoin('phases as p', 'p.id', 'e.phase_id')
+      .select(['e.id', 'e.at', 'e.kind', 'm.name as actor', 't.key as task', 'p.key as phase'])
+      .where('e.project_id', '=', project.id)
+      .where('m.kind', '=', 'agent')
+      .orderBy('e.at', 'desc')
+      .limit(ACTIVITY)
+      .execute()
+    return {
+      audit: rows.map((r) => ({
+        id: r.id,
+        at: ms(r.at) as number,
+        actor: `agent:${r.actor}`,
+        action: r.kind,
+        kind: r.task ? 'task' : r.phase ? 'phase' : 'project',
+        name: r.task ?? r.phase ?? projectKey,
+      })),
+    }
+  })
 }

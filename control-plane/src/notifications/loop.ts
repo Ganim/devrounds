@@ -6,13 +6,13 @@ import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { localSources } from './dock.ts'
-import { deliver, PUSH_PREF, type PushSource, wantedSources } from './push.ts'
+import { deliver, PUSH_PAUSE_PREF, PUSH_PREF, type PushSource, pushPauseOf, wantedSources } from './push.ts'
 import { sendToasts, toastMachines, toastTenants } from './toast.ts'
 import { type PushFetch, type PushMessage, platformPushFetch } from './web-push.ts'
 
 // The push loop of `serve` (P5-T23): every PUSH_EVERY_MS, for each tenant with a subscribed device (push_tenants,
 // 0047), what is new in the dock's sources goes to the devices of the members who want that source pushed (pref
-// push.sources, per project; every source when unset).
+// push.sources, per project; every source when unset; none while push.paused is set).
 //
 // "New" is an item this process has not pushed yet: the first tick only learns what is there (a restart pushes nothing
 // old), later ticks push what appeared since. An item dismissed in the dock by a member is not pushed to them. The
@@ -113,12 +113,17 @@ export class PushLoop {
           ? []
           : await trx
               .selectFrom('member_prefs')
-              .select(['member_id', 'project_id', 'value'])
-              .where('name', '=', PUSH_PREF)
+              .select(['member_id', 'project_id', 'name', 'value'])
+              .where('name', 'in', [PUSH_PREF, PUSH_PAUSE_PREF])
               .where('member_id', 'in', ids)
               .execute()
+      const prefOf = (memberId: string, projectId: string, name: string) =>
+        prefs.find((p) => p.member_id === memberId && p.project_id === projectId && p.name === name)?.value ?? null
+      // A member who paused their alerts in a project wants nothing from it (Fluxo Alertas, P5-T86).
       const wants = (memberId: string, projectId: string) =>
-        wantedSources(prefs.find((p) => p.member_id === memberId && p.project_id === projectId)?.value ?? null)
+        pushPauseOf(prefOf(memberId, projectId, PUSH_PAUSE_PREF))
+          ? new Set<PushSource>()
+          : wantedSources(prefOf(memberId, projectId, PUSH_PREF))
       // Per project and member: the local items they have not dismissed, for the sources they want.
       const local: { projectId: string; memberId: string; source: PushSource; id: string; message: PushMessage }[] = []
       for (const project of projects) {
