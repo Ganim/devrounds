@@ -81,12 +81,17 @@ test('a long-lived writer prunes expired files when the day changes, without a r
   const dir = await tempDir()
   try {
     let now = new Date('2026-11-01T10:00:00Z')
+    // The writer fires the prune without waiting on it; the test keeps the promise so a loaded machine cannot read the
+    // directory before the unlink lands.
+    let pruned: Promise<void> = Promise.resolve()
     const writer = new LogWriter(
       dir,
       'serve',
       1024,
       () => now,
-      () => void pruneLogs(dir, now, 14),
+      () => {
+        pruned = pruneLogs(dir, now, 14)
+      },
     )
     await writer.write(Buffer.from('first day\n'))
     const old = new Date('2026-11-01T10:00:00Z')
@@ -94,6 +99,7 @@ test('a long-lived writer prunes expired files when the day changes, without a r
 
     now = new Date('2026-11-20T10:00:00Z')
     await writer.write(Buffer.from('much later\n'))
+    await pruned
     assert.deepEqual(await readdir(dir), ['serve-2026-11-20.log'])
   } finally {
     await rm(dir, { recursive: true, force: true })
