@@ -136,9 +136,7 @@ export function dkWindow(attr: string, current: number, windows: readonly number
   return `<span class="dk-win" role="group" aria-label="Período">${windows.map((d) => `<button type="button" ${attr}="${d}" class="${d === current ? 'on' : ''}" aria-pressed="${d === current}">${d}d</button>`).join('')}</span>`
 }
 
-// The V1 detail screens' pieces (P5-T56: PRs and Gatilhos), cx-env detail-kit.ts @7d69dd2 the same way.
-
-export type DkSeries = [key: string, label: string, tone: string]
+// The Atividade run screen's parts (P5-T55), vendored the same way.
 
 export interface DkHeadOpts {
   key: string
@@ -210,6 +208,61 @@ export function dkFeed(key: string, items: DkFeedItem[], empty = 'Nada ainda.'):
     })
     .join('')}</ol>`
 }
+
+export interface DkSpan {
+  label: string
+  /** A dim second line or right-hand text (HTML). */
+  sub?: string
+  start: number
+  /** null = still open (drawn to `t1`, striped). */
+  end: number | null
+  tone: string
+  tip: string
+  href?: string
+}
+
+/**
+ * A gantt of spans on one time axis (Temporal's timeline, Inngest's step bars): a label column and a track per row,
+ * each bar placed by its start and length (>= 2 px), an open span drawn to the axis end with stripes. `ticks` labels the
+ * axis at 0/25/50/75/100% with `fmt(ms since t0)`.
+ */
+export function dkGantt(key: string, spans: DkSpan[], t0: number, t1: number, fmt: (ms: number) => string): string {
+  const total = Math.max(1, t1 - t0)
+  const pos = (t: number) => Math.min(100, Math.max(0, ((t - t0) / total) * 100))
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+    .map((f) => `<span style="left:${f * 100}%">${dkEsc(fmt(total * f))}</span>`)
+    .join('')
+  const rows = spans
+    .map((s, i) => {
+      const left = pos(s.start)
+      const right = pos(s.end ?? t1)
+      // g-nm / g-sb, not nm / sb: `.rs .sb` is Rastro's old step button.
+      const label = `<span class="g-l"><span class="g-nm">${dkEsc(s.label)}</span>${s.sub ? `<span class="g-sb">${s.sub}</span>` : ''}</span>`
+      const bar = `<span class="g-t"><i class="${dkTone(s.tone)}${s.end === null ? ' open' : ''}" style="left:${left.toFixed(2)}%;width:max(3px, ${(right - left).toFixed(2)}%)"></i></span>`
+      const attrs = `class="g-r" data-key="${dkEsc(key)}-${i}" data-dk-tip="${dkEsc(s.tip)}" aria-label="${dkEsc(s.tip)}"`
+      return s.href
+        ? `<a ${attrs} href="${dkEsc(s.href)}">${label}${bar}</a>`
+        : `<div ${attrs} tabindex="0">${label}${bar}</div>`
+    })
+    .join('')
+  return `<div class="dk-gantt" data-key="${dkEsc(key)}"><div class="g-r g-axis" aria-hidden="true"><span class="g-l"></span><span class="g-t">${ticks}</span></div>${rows}</div>`
+}
+
+/**
+ * A bullet: this value against the usual p50 and p90 (Rastro: a step's time vs the last 7 days). The track spans
+ * max(value, p90) * 1.15; the bar turns `warn` above p90; the two ticks are labelled in the tip.
+ */
+export function dkBullet(value: number, p50: number | null, p90: number | null, fmt: (v: number) => string): string {
+  const top = Math.max(1, value, p90 ?? 0) * 1.15
+  const at = (v: number) => `${((v / top) * 100).toFixed(1)}%`
+  const over = p90 !== null && value > p90
+  const tip = `agora ${fmt(value)}${p50 !== null ? ` · p50 ${fmt(p50)}` : ''}${p90 !== null ? ` · p90 ${fmt(p90)}` : ''}`
+  return `<span class="dk-bullet" data-dk-tip="${dkEsc(tip)}" aria-label="${dkEsc(tip)}"><i class="v ${over ? 't-warn' : 't-s1'}" style="width:${at(value)}"></i>${p50 !== null ? `<i class="m p50" style="left:${at(p50)}"></i>` : ''}${p90 !== null ? `<i class="m p90" style="left:${at(p90)}"></i>` : ''}</span>`
+}
+
+// The V1 detail screens' pieces (P5-T56: PRs and Gatilhos), cx-env detail-kit.ts @7d69dd2 the same way.
+
+export type DkSeries = [key: string, label: string, tone: string]
 
 export interface DkColumn {
   /** The axis label (short: "04/11"). */

@@ -29,6 +29,7 @@ import {
   resumeFlowRun,
   startFlowRun,
 } from '../flows/service.ts'
+import { traceRun, traceRuns, traceStats } from '../flows/trace.ts'
 import { type PreparedStop, prepareStop, runEvents } from '../runs/dispatch.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -134,6 +135,35 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       },
     },
     (r) => flowBoard(memberCtx(db, r), r.params.key, r.params.flow, r.query),
+  )
+
+  // Atividade (P5-T55): cx-env's Rastro reads (`/api/trace/*`) off the flow runs, flows/trace.ts.
+  app.get(
+    '/trace/runs',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({
+          pipeline: Type.Optional(Key),
+          tag: Type.Optional(Key),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+        }),
+      },
+    },
+    (r) => traceRuns(memberCtx(db, r), r.params.key, r.query),
+  )
+  app.get('/trace/runs/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>
+    traceRun(memberCtx(db, r), r.params.key, r.params.id),
+  )
+  app.get(
+    '/trace/stats',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({ days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })) }),
+      },
+    },
+    (r) => traceStats(memberCtx(db, r), r.params.key, r.query.days),
   )
 
   app.get('/flow-runs/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>

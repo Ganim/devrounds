@@ -36,7 +36,7 @@ import {
 } from './routes.ts'
 import { SettingsModal } from './SettingsModal.tsx'
 import { useTheme } from './theme.ts'
-import { V1ArchitectPage, V1LinearPage, V1PrsPage, V1TriggersPage } from './V1Page.tsx'
+import { V1ArchitectPage, V1LinearPage, V1PrsPage, V1TracePage, V1TriggersPage } from './V1Page.tsx'
 import { V2Inbox } from './V2Inbox.tsx'
 import './legacy.css'
 
@@ -166,6 +166,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   if (shown.screen === 'linear') return <V1LinearPage project={project} params={shown.params} />
   if (shown.screen === 'prs') return <V1PrsPage project={project} params={shown.params} />
   if (shown.screen === 'triggers') return <V1TriggersPage project={project} params={shown.params} />
+  if (shown.screen === 'trace') return <V1TracePage project={project} run={shown.params.trace || null} />
 
   const main: Route = master ? { name: master, params: {}, query: shown.query } : shown
   const closeHref = master

@@ -12,6 +12,7 @@ import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
 import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
 import { usePrsPanel, V1Prs } from '../features/pulls/V1Prs.tsx'
+import { useTraceRunPage, V1TraceList } from '../features/runs/V1Trace.tsx'
 import { V1BoardComposer } from '../features/sessions/V1BoardComposer.tsx'
 import { useTriggerPanel, V1Triggers } from '../features/triggers/V1Triggers.tsx'
 import { architectPanel, V1Architect } from '../features/work/V1Architect.tsx'
@@ -334,6 +335,28 @@ export function V1PrsPage({ project, params }: { project: string; params: Record
   )
 }
 
+/** `#trace/<id>`: one run, its context column in the side panel when wide (cx-env `dkPage`). */
+function V1TraceRunPage({ project, id }: { project: string; id: string }) {
+  const wide = useWide()
+  const { body, side, title } = useTraceRunPage(id, wide)
+  const panel: V1Panel | null = side
+    ? {
+        head: (
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="k">Detalhes</div>
+            <h2>{title}</h2>
+          </div>
+        ),
+        body: side,
+      }
+    : null
+  return (
+    <V1Page screen="trace" project={project} panel={panel}>
+      {body}
+    </V1Page>
+  )
+}
+
 function TriggerPage({ project, name, wide }: { project: string; name: string; wide: boolean }) {
   const panel = useTriggerPanel(name)
   return (
@@ -351,6 +374,16 @@ export function V1TriggersPage({ project, params }: { project: string; params: R
   return (
     <V1Page screen="triggers" project={project} panel={null}>
       <V1Triggers name={null} wide={wide} />
+    </V1Page>
+  )
+}
+
+/** The whole V1 page for `#trace…` (cx-env `traceScreen`): the list, or one run. */
+export function V1TracePage({ project, run }: { project: string; run: string | null }) {
+  if (run) return <V1TraceRunPage key={run} project={project} id={run} />
+  return (
+    <V1Page screen="trace" project={project} panel={null}>
+      <V1TraceList />
     </V1Page>
   )
 }
