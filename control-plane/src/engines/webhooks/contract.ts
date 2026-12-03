@@ -47,7 +47,8 @@ export type WebhookRelay = {
 /**
  * What a webhook does not carry and the reconciliation reads from the host's review graph (P5-T78, the cx-env pull
  * request row): kody's verdict, unresolved threads by who opened them, the people behind the human review, the checks
- * failing on the head and when its last commit was made.
+ * failing on the head and when its last commit was made. `firstAt` (P5-T75) is when its first commit was written: the
+ * card's start on the Métricas screen for a pull request no DevRounds task ran (details stored before it lack it).
  */
 export type ReviewDetail = {
   kody: 'approved' | 'changes' | 'commented' | 'pending'
@@ -55,6 +56,7 @@ export type ReviewDetail = {
   reviewers: { approved: string[]; changes: string[] }
   failing: string[]
   headAt: string | null
+  firstAt?: string | null
 }
 
 /** What an event tells of one pull request; a field left out is not told by this event and stays as it was. */

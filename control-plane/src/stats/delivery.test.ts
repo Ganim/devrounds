@@ -100,7 +100,52 @@ async function setup() {
         .execute()
     }
   }
-  return { ctx, pr }
+  /** A pull request no task links, as the code host opened it (P5-T75). */
+  const hostPr = async (o: { title: string; headRef: string; opened: string; merged: string; firstAt?: string }) => {
+    number++
+    await t.admin
+      .insertInto('pull_requests')
+      .values({
+        tenant_id: tenant.tenantId,
+        project_id: project.id,
+        provider: 'host',
+        repo: 'o/r',
+        number,
+        title: o.title,
+        head_ref: o.headRef,
+        state: 'merged',
+        last_event_at: at(o.opened),
+        opened_at: at(o.opened),
+        merged_at: at(o.merged),
+        ...(o.firstAt ? { review_detail: JSON.stringify({ firstAt: o.firstAt }) } : {}),
+      })
+      .execute()
+  }
+  /** A task brought from Linear (its title opens with the TAG) and its flow runs. */
+  const linearTask = async (key: string, title: string, runs: string[]) => {
+    const task = await t.admin
+      .insertInto('tasks')
+      .values({ tenant_id: tenant.tenantId, project_id: project.id, key, title, state: 'done' })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    for (const start of runs) {
+      await t.admin
+        .insertInto('flow_runs')
+        .values({
+          tenant_id: tenant.tenantId,
+          project_id: project.id,
+          flow_id: flow.id,
+          flow_key: 'task-to-pr',
+          task_id: task.id,
+          state: 'done',
+          created_by: tenant.human.id,
+          started_at: at(start),
+          ended_at: at(start),
+        })
+        .execute()
+    }
+  }
+  return { ctx, pr, hostPr, linearTask }
 }
 
 test('a period reads card → merge from the first flow run, rounds after it, spend and the goals', async () => {
@@ -145,4 +190,43 @@ test('a period reads card → merge from the first flow run, rounds after it, sp
     { target: goal?.target, isDefault: goal?.isDefault, value: goal?.value, status: goal?.status },
     { target: 5 * HOUR, isDefault: false, value: 4 * HOUR, status: 'met' },
   )
+})
+
+test('a pull request no task links takes its TAG from the title or branch, its card from that TAG or its first commit', async () => {
+  const { ctx, hostPr, linearTask } = await setup()
+  // A Linear card run here as T-0001: its runs at 10:00Z (start) and 12:30Z (a round); the PR names it in its branch.
+  await linearTask('T-0001', 'COPS-7 Área de membros sem leadId', ['2026-11-10T10:00:00Z', '2026-11-10T12:30:00Z'])
+  await hostPr({
+    title: 'Fix the members area',
+    headRef: 'someone/cops-7-members',
+    opened: '2026-11-10T12:00:00Z',
+    merged: '2026-11-10T14:00:00Z',
+  })
+  // No task carries FLOWS-9: its card starts at the first commit, 6 h before the merge.
+  await hostPr({
+    title: 'Fluxo novo FLOWS-9',
+    headRef: 'someone/fluxo-novo',
+    opened: '2026-11-11T12:00:00Z',
+    merged: '2026-11-11T16:00:00Z',
+    firstAt: '2026-11-11T10:00:00Z',
+  })
+  // Neither a TAG nor a first commit: merged under `sem TAG`, with no card time.
+  await hostPr({
+    title: 'Ajuste',
+    headRef: 'someone/ajuste',
+    opened: '2026-11-11T12:00:00Z',
+    merged: '2026-11-11T13:00:00Z',
+  })
+
+  const r = await deliveryReport(ctx, projectKey, { since: SINCE, until: UNTIL })
+  assert.deepEqual(r.leadTime.cardToMerge, { n: 2, avg: 5 * HOUR, p50: 4 * HOUR, p90: 6 * HOUR })
+  assert.deepEqual(
+    r.prs.byTeam.map((t) => [t.team, t.merged, t.rounds]),
+    [
+      ['COPS', 1, 1],
+      ['FLOWS', 1, 0],
+      ['sem TAG', 1, 0],
+    ],
+  )
+  assert.deepEqual(r.bottlenecks.roundsPerPr.top, [{ pr: 1, tag: 'COPS-7', rounds: 1 }])
 })

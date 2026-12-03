@@ -241,7 +241,7 @@ async function suitesOf(io: HubIo, repo: string, sha: string): Promise<Record<st
 
 // The review graph no webhook carries whole (contract.ts ReviewDetail), as cx-env's pull request panel reads it
 // (src/ui/pr-panel.ts QUERY): one GraphQL request per repository and pass, for the open pull requests of one page.
-const DETAIL_QUERY = `query($owner:String!,$name:String!,$first:Int!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$first,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}} reviews(last:50){nodes{author{login ... on User{name}} state}} reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}}`
+const DETAIL_QUERY = `query($owner:String!,$name:String!,$first:Int!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$first,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number first:commits(first:1){nodes{commit{authoredDate}}} commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}} reviews(last:50){nodes{author{login ... on User{name}} state}} reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}}`
 const DETAIL_PAGE = 50
 const FAILED = /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|STARTUP_FAILURE|ACTION_REQUIRED)$/
 const isKody = (login: unknown) => typeof login === 'string' && /kody/i.test(login)
@@ -285,6 +285,7 @@ export function reviewDetailOf(node: Json): ReviewDetail {
     else threads.human++
   }
   const headAt = str(commit.committedDate)
+  const firstAt = str(obj(nodes(node.first)[0]?.commit).authoredDate)
   return {
     kody:
       verdict === 'APPROVED'
@@ -298,6 +299,7 @@ export function reviewDetailOf(node: Json): ReviewDetail {
     reviewers: { approved: named('APPROVED'), changes: named('CHANGES_REQUESTED') },
     failing: failing.sort(),
     headAt: headAt !== undefined && !Number.isNaN(Date.parse(headAt)) ? headAt : null,
+    firstAt: firstAt !== undefined && !Number.isNaN(Date.parse(firstAt)) ? firstAt : null,
   }
 }
 
@@ -313,6 +315,7 @@ const detailKey = (d: ReviewDetail | null) =>
         d.reviewers.changes,
         d.failing,
         d.headAt,
+        d.firstAt ?? null,
       ])
 
 /**

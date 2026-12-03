@@ -559,6 +559,7 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
   s.host.graph = [
     {
       number: 8,
+      first: { nodes: [{ commit: { authoredDate: '2026-11-27T15:00:00Z' } }] },
       commits: {
         nodes: [
           {
@@ -627,6 +628,7 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
     reviewers: { approved: ['Ana Lima'], changes: [] },
     failing: ['lint'],
     headAt: '2026-11-28T09:00:00Z',
+    firstAt: '2026-11-27T15:00:00Z',
   })
 
   // A second pass over the same state stores nothing new.

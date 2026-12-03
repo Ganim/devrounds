@@ -1,4 +1,5 @@
 import { sql } from 'kysely'
+import type { ReviewDetail } from '../engines/webhooks/contract.ts'
 import { fail } from '../errors/error.ts'
 import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { evaluateGoals, type GoalView, readGoals } from './goals.ts'
@@ -7,7 +8,9 @@ import { evaluateGoals, type GoalView, readGoals } from './goals.ts'
  * Delivery metrics of a period (the Métricas screen, `GET /stats/delivery`, P5-T64): cx-env's stats/delivery.ts report,
  * same shape, so the screen is the V2's own, read from DevRounds' facts instead of the cx-env daemon's tables:
  * - a card is a task; its start is its first flow run (or its `started_at`, whichever is earlier); its team is the
- *   key's prefix (`P5-T64` → `P5`, `F-0043` → `F`), as cx-env's TAG prefix;
+ *   key's prefix (`P5-T64` → `P5`, `F-0043` → `F`), as cx-env's TAG prefix. A task brought from Linear goes by the
+ *   TAG its title opens with. A pull request no task links (most of a repo's, P5-T75) goes by the Linear TAG of its
+ *   title or branch, is that TAG's task when one exists, and else starts at its first commit (the code host's);
  * - a pull request's times are the code host's (opened, merged) and the ones intake writes as it changes (first
  *   ready, last approval, conflict episodes; 0062_delivery.ts). They start with that migration: older pull requests
  *   have an opened time (backfilled from the stored webhook bodies) and a merge time only;
@@ -129,7 +132,30 @@ export function parkReason(reason: string | null, state: string): string {
   return normalizeError(e).slice(0, 60)
 }
 
-/** A card's team: its key's prefix, `sem TAG` for a pull request with no task. */
+const LINEAR_TAG = /\b[A-Z][A-Z0-9]*-\d+\b/g
+
+/**
+ * A task's TAG: the Linear TAG its title opens with (a card brought from Linear, "COPS-2796 Área de membros…"), else
+ * its own key.
+ */
+export function taskTagOf(key: string, title: string): string {
+  const opening = /^([A-Z][A-Z0-9]*-\d+)\b/.exec(title.trim())
+  return opening ? opening[1] : key
+}
+
+/**
+ * The Linear TAG of a pull request no task links (P5-T75): the last one in its title (cx-env's titles end with it,
+ * "… FLOWS-3644"), else the one its branch names after the owner ("hikinine/FLOWS-3644-…", "x/flows-3596-…").
+ */
+export function pullTagOf(title: string | null, headRef: string | null): string | null {
+  const inTitle = title?.match(LINEAR_TAG)
+  if (inTitle) return inTitle[inTitle.length - 1]
+  const branch = headRef?.split('/').pop() ?? ''
+  const inBranch = /^([a-z][a-z0-9]*-\d+)(?:-|$)/i.exec(branch)
+  return inBranch ? inBranch[1].toUpperCase() : null
+}
+
+/** A card's team: its TAG's prefix, `sem TAG` for a pull request with none. */
 export const teamOf = (taskKey: string | null): string => (taskKey ? taskKey.split('-')[0] : 'sem TAG')
 
 /** Upper bounds (ms) of the duration bins: < 1 h, 1–2 h, 2–4 h, 4–8 h, 8–24 h, 1–3 d, then 3 d or more. */
@@ -295,15 +321,36 @@ const ms = (d: Date | string | null): number | null => (d === null ? null : new 
 async function loadFacts(trx: Trx, projectId: string, from: number, until: number): Promise<Facts> {
   const fromAt = new Date(from)
   const untilAt = new Date(until)
+  const taskRows = await trx
+    .selectFrom('tasks as t')
+    .select(['t.id', 't.key', 't.title', 't.started_at'])
+    .select((eb) =>
+      eb
+        .selectFrom('flow_runs as f')
+        .select((f) => f.fn.min('f.started_at').as('at'))
+        .whereRef('f.task_id', '=', 't.id')
+        .as('first_run'),
+    )
+    .where('t.project_id', '=', projectId)
+    .orderBy('t.key')
+    .execute()
+  const tasks = new Map(
+    taskRows.map((t) => {
+      const starts = [ms(t.started_at), ms(t.first_run as Date | null)].filter((at): at is number => at !== null)
+      return [t.id, { tag: taskTagOf(t.key, t.title), startAt: starts.length > 0 ? Math.min(...starts) : null }]
+    }),
+  )
+  // A Linear TAG names one card: of two tasks carrying it, the later key (the newer task) wins.
+  const taskByTag = new Map([...tasks].map(([id, t]) => [t.tag, id]))
   const prRows = await trx
     .selectFrom('pull_requests as p')
-    .leftJoin('tasks as t', 't.id', 'p.task_id')
     .select([
       'p.number',
       'p.state',
       'p.task_id',
-      't.key as task_key',
-      't.started_at',
+      'p.title',
+      'p.head_ref',
+      'p.review_detail',
       'p.opened_at',
       'p.ready_at',
       'p.approved_at',
@@ -311,22 +358,19 @@ async function loadFacts(trx: Trx, projectId: string, from: number, until: numbe
       'p.conflict_episodes',
       'p.conflicted_at',
     ])
-    .select((eb) =>
-      eb
-        .selectFrom('flow_runs as f')
-        .select((f) => f.fn.min('f.started_at').as('at'))
-        .whereRef('f.task_id', '=', 'p.task_id')
-        .as('first_run'),
-    )
     .where('p.project_id', '=', projectId)
     .execute()
   const prs = prRows.map((r): Pr => {
-    const starts = [ms(r.started_at), ms(r.first_run as Date | null)].filter((t): t is number => t !== null)
+    const tag = r.task_id === null ? pullTagOf(r.title, r.head_ref) : null
+    const taskId = r.task_id ?? (tag === null ? null : (taskByTag.get(tag) ?? null))
+    const task = taskId === null ? undefined : tasks.get(taskId)
+    const firstAt = ms((r.review_detail as ReviewDetail | null)?.firstAt ?? null)
+    const starts = [task?.startAt ?? null, firstAt].filter((t): t is number => t !== null)
     return {
       number: r.number,
       state: r.state,
-      taskId: r.task_id,
-      taskKey: r.task_key,
+      taskId,
+      taskKey: task?.tag ?? tag,
       cardStartAt: starts.length > 0 ? Math.min(...starts) : null,
       openedAt: ms(r.opened_at),
       readyAt: ms(r.ready_at),
@@ -346,7 +390,7 @@ async function loadFacts(trx: Trx, projectId: string, from: number, until: numbe
   const flows = flowRows.map(
     (r): FlowRun => ({
       taskId: r.task_id,
-      taskKey: r.key,
+      taskKey: tasks.get(r.task_id)?.tag ?? r.key,
       flow: r.flow_key,
       state: r.state,
       reason: r.reason,
