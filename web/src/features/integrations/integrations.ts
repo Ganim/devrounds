@@ -1,14 +1,55 @@
 import type { ProviderJson, SecretJson } from '../../data/contract.ts'
 import type { Tone } from '../../lib/tones.ts'
 
+/**
+ * Whether a provider reads as failing now: its last call failed within the last 24 h. An older failure with no call
+ * since says nothing about the service today (F-0055: one failed call on 01/12 kept Sentry in "Erro" for days).
+ */
+export function failingNow(p: Pick<ProviderJson, 'lastCall'>, now: number = Date.now()): boolean {
+  return p.lastCall?.outcome === 'error' && now - Date.parse(p.lastCall.at) < 86_400_000
+}
+
 /** One word and tone for what a provider still lacks before its tools can run, in the order a call would fail. */
 export function providerState(p: ProviderJson): { tone: Tone; label: string } {
-  if (!p.enabled) return { tone: 'idle', label: 'disabled' }
-  if (p.missingSecrets.length > 0) return { tone: 'warn', label: 'needs secret' }
-  if (p.notReady !== null) return { tone: 'warn', label: 'not ready' }
-  if (p.lastCall && p.lastCall.outcome === 'error') return { tone: 'danger', label: 'last call failed' }
-  return { tone: 'ok', label: 'ready' }
+  if (!p.enabled) return { tone: 'idle', label: 'Desligado' }
+  if (p.missingSecrets.length > 0) return { tone: 'warn', label: 'Falta segredo' }
+  if (p.notReady !== null) return { tone: 'warn', label: 'Incompleto' }
+  if (failingNow(p)) return { tone: 'danger', label: 'Com erro' }
+  return { tone: 'ok', label: 'Pronto' }
 }
+
+/** The engines a person reads in Provedores do hub, by what they do; an engine added later reads as its id. */
+const ENGINE_LABEL: Record<string, string> = {
+  'issue-tracking': 'Tarefas',
+  vcs: 'Código',
+  monitoring: 'Monitoramento',
+  messaging: 'Mensagens',
+  'mail-calendar': 'E-mail e agenda',
+  storage: 'Arquivos',
+  browser: 'Navegador',
+  speech: 'Voz',
+  webhooks: 'Webhooks',
+  'agent-runtime': 'Agentes',
+}
+export const engineLabel = (engine: string): string => ENGINE_LABEL[engine] ?? engine
+
+const RISK_LABEL: Record<string, string> = {
+  read: 'leitura',
+  'write-internal': 'escrita interna',
+  'publish-external': 'publicação externa',
+}
+export const riskLabel = (risk: string | null): string => (risk === null ? 'sem risco' : (RISK_LABEL[risk] ?? risk))
+
+const OUTCOME_LABEL: Record<string, string> = { ok: 'ok', error: 'falhou', refused: 'recusada' }
+export const outcomeLabel = (outcome: string): string => OUTCOME_LABEL[outcome] ?? outcome
+
+/** The V2 dot class of a tone (`.dot.live` green, `.dot.down` red, `.dot.warn` amber, plain gray). */
+export const dotOf = (tone: Tone): string =>
+  tone === 'ok' ? 'live' : tone === 'danger' ? 'down' : tone === 'warn' ? 'warn' : ''
+
+/** Where a secret applies, as the cards read it. */
+export const scopeLabel = (s: Pick<SecretJson, 'project' | 'environment'>): string =>
+  `${s.project === null ? 'Todo o workspace' : `Projeto ${s.project}`}${s.environment === 'default' ? '' : ` · ${s.environment}`}`
 
 const OUTCOME: Record<string, Tone> = { ok: 'ok', error: 'danger', refused: 'warn' }
 export const outcomeTone = (outcome: string): Tone => OUTCOME[outcome] ?? 'neutral'

@@ -247,8 +247,11 @@ export type AuditRow = {
 
 // Refused: nothing left the control plane (no request was sent) and the cause is the caller's or the settings', not
 // an internal one. Error: the provider was asked and failed, or something broke here.
+// A read whose service answered 404 last is refused too: the service is up and the caller asked for an id it does not
+// have (F-0055: a sentry.io issue id asked of the self-hosted Sentry), so it must not mark the provider as failing.
 function outcomeOf(row: AuditRow): HubCallOutcome {
   if (row.error === null) return 'ok'
+  if (row.risk === 'read' && row.error.code === 'DR506' && row.requests.at(-1)?.status === 404) return 'refused'
   return row.requests.length === 0 && !row.error.code.startsWith('DR5') ? 'refused' : 'error'
 }
 

@@ -3,310 +3,285 @@ import type { ProviderJson, SecretJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import { getProject } from '../../data/prefs.ts'
 import { useProviderSettings, useProviders, useSecrets, useVaultAction } from '../../data/resources.ts'
-import {
-  Badge,
-  Banner,
-  Button,
-  EmptyState,
-  Field,
-  Input,
-  KeyValues,
-  Loading,
-  Mono,
-  Section,
-  Stack,
-  Table,
-  Text,
-  Time,
-  Toggle,
-  useToast,
-} from '../../ui/index.ts'
+import { useToast } from '../../ui/index.ts'
+import { EmptyState } from '../../ui/v2/EmptyState.tsx'
+import { ago, plural } from '../../ui/v2/format.ts'
+import { settingsHref } from '../../ui/v2/settings.tsx'
 import {
   configChanges,
+  dotOf,
+  engineLabel,
+  failingNow,
   grantedTo,
-  outcomeTone,
+  outcomeLabel,
   providerSecretOf,
   providerState,
-  riskTone,
+  riskLabel,
   secretIdOf,
 } from './integrations.ts'
-import { type SecretTarget, SecretValueDialog } from './SecretValueDialog.tsx'
-import './integrations.css'
+import { type SecretTarget, SecretValueForm } from './SecretValueDialog.tsx'
+import './v2-integrations.css'
 
-// One provider beside the list: on or off, its settings, the vault secrets it reads (set, rotated and granted from
-// here), and its tools with their risk. Every change is a human member's (DR453 otherwise), as with the CLI.
+// One hub provider, opened in place inside Configurações › Provedores do hub: on or off, what it still lacks, its
+// settings (each saved when the field is left), the vault secrets it reads (set, rotated and released from here) and
+// the tools the agents get from it. Every change is a human member's (DR453 otherwise).
 export function ProviderPanel({ providerId }: { providerId: string }) {
   const providers = useProviders()
   const p = providers.data?.providers.find((candidate) => candidate.provider === providerId)
-  return (
-    <Loading data={providers.data} error={providers.error}>
-      {p ? (
-        <Stack gap="lg">
-          <Section title={<Mono>{p.provider}</Mono>} meta={`${p.engine} · v${p.version}`} />
-          <Readiness provider={p} />
-          <KeyValues
-            label="Provider"
-            items={[
-              { key: 'engine', label: 'Engine', value: p.engine },
-              { key: 'runs', label: 'Runs in', value: p.where },
-              { key: 'capabilities', label: 'Capabilities', value: p.capabilities.join(', ') },
-              {
-                key: 'calls',
-                label: 'Calls in 24 h',
-                value: `${p.calls24h}${p.errors24h > 0 ? ` (${p.errors24h} not ok)` : ''}`,
-              },
-              {
-                key: 'last',
-                label: 'Last call',
-                value: p.lastCall ? (
-                  <>
-                    <Mono>{p.lastCall.tool}</Mono>{' '}
-                    <Badge tone={outcomeTone(p.lastCall.outcome)}>
-                      {p.lastCall.outcome}
-                      {p.lastCall.errorCode ? ` ${p.lastCall.errorCode}` : ''}
-                    </Badge>{' '}
-                    <Time at={p.lastCall.at} />
-                  </>
-                ) : (
-                  ''
-                ),
-              },
-            ]}
-          />
-          <Settings key={`${p.provider}:${JSON.stringify(p.config)}:${p.enabled}`} provider={p} />
-          <Secrets provider={p} />
-          <Tools provider={p} />
-        </Stack>
-      ) : (
-        <EmptyState
-          size="section"
-          art="plug"
-          title="Integração não encontrada"
-          text={`Esta instalação não tem a integração ${providerId}.`}
-          action={{ label: 'Ver integrações', href: '#/integrations' }}
-        />
-      )}
-    </Loading>
-  )
+  if (!providers.data) return <div className="cxn-loading">Lendo o provedor…</div>
+  if (!p)
+    return (
+      <EmptyState
+        size="section"
+        art="plug"
+        title="Provedor não encontrado"
+        text={`Esta instalação não tem o provedor ${providerId}.`}
+        action={{ label: 'Ver provedores', href: settingsHref('provedores') }}
+      />
+    )
+  return <Body key={p.provider} provider={p} />
 }
 
-function Readiness({ provider }: { provider: ProviderJson }) {
-  const state = providerState(provider)
-  if (state.tone === 'ok') return null
-  return (
-    <Banner tone={state.tone === 'idle' ? 'neutral' : state.tone}>
-      {!provider.enabled
-        ? 'Disabled: every call to its tools is refused (DR315).'
-        : provider.missingSecrets.length > 0
-          ? `Its tools cannot run until ${provider.missingSecrets.join(', ')} is set and granted to ${provider.provider}.`
-          : provider.notReady !== null
-            ? `Not ready: ${provider.notReady}.`
-            : 'Its last call failed; the hub calls page shows the error.'}
-    </Banner>
-  )
-}
-
-const failText = (err: ApiError) => `${err.code} ${err.message}${err.hint ? ` ${err.hint}` : ''}`
-
-// The settings a tenant may give the provider: names and addresses only (no secret ever goes here). A field left
-// empty or equal to its default is not stored, so the provider's default applies.
-function Settings({ provider }: { provider: ProviderJson }) {
+function Body({ provider: p }: { provider: ProviderJson }) {
   const settings = useProviderSettings()
   const toast = useToast()
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      provider.configFields.map((field) => {
-        const stored = provider.config[field]
-        return [field, stored === undefined || stored === provider.defaults[field] ? '' : String(stored)]
-      }),
-    ),
-  )
-  const save = (input: { enabled?: boolean; config?: Record<string, unknown> }, done: string) =>
-    settings.save({ engine: provider.engine, provider: provider.provider, ...input }).then(
-      () => toast({ text: done, tone: 'ok' }),
-      (err: ApiError) => toast({ text: failText(err), tone: 'danger' }),
+  const state = providerState(p)
+  const toggle = () =>
+    settings.save({ engine: p.engine, provider: p.provider, enabled: !p.enabled }).then(
+      () => toast({ text: `${p.provider} ${p.enabled ? 'desligado' : 'ligado'}.`, tone: 'ok' }),
+      (err: ApiError) => toast({ text: err.message, tone: 'danger' }),
     )
   return (
-    <Section title="Settings" level={3}>
-      <div className="int-form">
-        <Toggle
-          label="Enabled"
-          checked={provider.enabled}
+    <div className="cxn">
+      <div className="cxn-head">
+        <div className="cxn-main">
+          <h2 className="cxn-title">{p.provider}</h2>
+          <span className="cxn-meta">
+            {engineLabel(p.engine)} · v{p.version} · roda {p.where === 'machine' ? 'na máquina' : 'no control plane'}
+          </span>
+        </div>
+        <span className="int-st">
+          <span className={`dot ${dotOf(state.tone)}`} />
+          {state.label}
+        </span>
+        <button
+          type="button"
+          className={`sw${settings.pending ? ' busy' : ''}`}
+          role="switch"
+          aria-checked={p.enabled}
+          aria-label={p.enabled ? `Desligar ${p.provider}` : `Ligar ${p.provider}`}
+          title={p.enabled ? 'Ligado' : 'Desligado'}
           disabled={settings.pending}
-          onChange={(enabled) => save({ enabled }, `${provider.provider} ${enabled ? 'enabled' : 'disabled'}.`)}
+          onClick={() => void toggle()}
         />
-        {provider.configFields.length === 0 ? (
-          <Text muted>No settings.</Text>
-        ) : (
-          <form
-            className="int-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void save(
-                { config: configChanges(provider.configFields, provider.defaults, values) },
-                `Saved the settings of ${provider.provider}.`,
-              )
-            }}
-          >
-            {provider.configFields.map((field) => (
-              <Field
-                key={field}
-                label={field}
-                hint={
-                  provider.defaults[field] === undefined ? undefined : `Default ${String(provider.defaults[field])}`
-                }
-              >
-                {({ id, describedBy }) => (
-                  <Input
-                    id={id}
-                    aria-describedby={describedBy}
-                    spellCheck={false}
-                    placeholder={provider.defaults[field] === undefined ? '' : String(provider.defaults[field])}
-                    value={values[field] ?? ''}
-                    onChange={(event) => setValues({ ...values, [field]: event.target.value })}
-                  />
-                )}
-              </Field>
-            ))}
-            <div className="int-row">
-              <Button type="submit" size="sm" variant="primary" disabled={settings.pending}>
-                Save settings
-              </Button>
-            </div>
-          </form>
-        )}
       </div>
-    </Section>
+      <Readiness provider={p} />
+      <div className="cxn-kv glass">
+        <div>
+          <span>Chamadas em 24 h</span>
+          <b>
+            {p.calls24h}
+            {p.errors24h > 0 ? ` · ${p.errors24h} sem sucesso` : ''}
+          </b>
+          <a
+            className="cxn-link"
+            href={settingsHref('chamadas', undefined, new URLSearchParams({ provider: p.provider }))}
+          >
+            Ver chamadas
+          </a>
+        </div>
+        <div>
+          <span>Última chamada</span>
+          <b>
+            {p.lastCall ? (
+              <>
+                <span className="cxn-mono">{p.lastCall.tool}</span> · {outcomeLabel(p.lastCall.outcome)}
+                {p.lastCall.errorCode ? ` (${p.lastCall.errorCode})` : ''} · há {ago(p.lastCall.at)}
+              </>
+            ) : (
+              'nenhuma ainda'
+            )}
+          </b>
+        </div>
+      </div>
+      {p.configFields.length > 0 ? <Settings key={`${JSON.stringify(p.config)}`} provider={p} /> : null}
+      <Secrets provider={p} />
+      <Tools provider={p} />
+    </div>
+  )
+}
+
+function Readiness({ provider: p }: { provider: ProviderJson }) {
+  if (!p.enabled)
+    return (
+      <div className="cxn-note">
+        Desligado: os agentes não conseguem usar as ferramentas dele. Ligue no botão acima.
+      </div>
+    )
+  if (p.missingSecrets.length > 0)
+    return (
+      <div className="cxn-note warn">
+        Falta no cofre, ou sem liberação para {p.provider}: <b>{p.missingSecrets.join(', ')}</b>. Resolva em Segredos,
+        logo abaixo.
+      </div>
+    )
+  if (p.notReady !== null)
+    return (
+      <div className="cxn-note warn" title={p.notReady}>
+        Incompleto: falta preencher um dos ajustes abaixo.
+      </div>
+    )
+  if (failingNow(p) && p.lastCall)
+    return (
+      <div className="cxn-note bad">
+        A última chamada falhou há {ago(p.lastCall.at)}
+        {p.lastCall.errorCode ? ` (${p.lastCall.errorCode})` : ''}. Se a próxima der certo, o aviso some.
+      </div>
+    )
+  return null
+}
+
+// The settings a workspace may give the provider: names and addresses, never a secret. A field left empty or equal to
+// its default is not stored, so the default applies. Each field saves when the person leaves it, with a toast.
+function Settings({ provider: p }: { provider: ProviderJson }) {
+  const settings = useProviderSettings()
+  const toast = useToast()
+  const initial = () =>
+    Object.fromEntries(
+      p.configFields.map((field) => {
+        const stored = p.config[field]
+        return [field, stored === undefined || stored === p.defaults[field] ? '' : String(stored)]
+      }),
+    )
+  const [values, setValues] = useState<Record<string, string>>(initial)
+  const [saved, setSaved] = useState<Record<string, string>>(initial)
+  const save = (field: string) => {
+    if ((values[field] ?? '') === (saved[field] ?? '')) return
+    void settings
+      .save({ engine: p.engine, provider: p.provider, config: configChanges(p.configFields, p.defaults, values) })
+      .then(
+        () => {
+          setSaved(values)
+          toast({ text: `${field} salvo.`, tone: 'ok' })
+        },
+        (err: ApiError) => toast({ text: err.message, tone: 'danger' }),
+      )
+  }
+  return (
+    <section className="cxn-sec">
+      <div className="cxn-k">Ajustes</div>
+      <div className="cxn-kv glass">
+        {p.configFields.map((field) => (
+          <label key={field} className="cxn-field">
+            <span>{field}</span>
+            <input
+              className="dlg-input"
+              spellCheck={false}
+              placeholder={p.defaults[field] === undefined ? '' : `padrão: ${String(p.defaults[field])}`}
+              value={values[field] ?? ''}
+              onChange={(event) => setValues({ ...values, [field]: event.target.value })}
+              onBlur={() => save(field)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') save(field)
+              }}
+            />
+          </label>
+        ))}
+      </div>
+    </section>
   )
 }
 
 // The vault secrets the manifest names, as a call from this project would resolve them: the project's own, else the
-// tenant-wide one. The value is never read back; a row shows only whether it is set, its version and its grant.
-function Secrets({ provider }: { provider: ProviderJson }) {
+// workspace's. The value is never read back; a row shows whether it is set, its version and whether it is released.
+function Secrets({ provider: p }: { provider: ProviderJson }) {
   const secrets = useSecrets()
   const vault = useVaultAction()
   const toast = useToast()
   const [target, setTarget] = useState<SecretTarget>(null)
   const project = getProject()
-  if (provider.secrets.length === 0) return null
+  if (p.secrets.length === 0) return null
   const grant = (secret: SecretJson) =>
     vault
       .run({
         verb: 'grant',
         name: secret.name,
         scope: { project: secret.project, environment: secret.environment },
-        subject: { provider: provider.provider },
+        subject: { provider: p.provider },
       })
       .then(
-        () => toast({ text: `Granted ${secret.name} to ${provider.provider}.`, tone: 'ok' }),
-        (err: ApiError) => toast({ text: failText(err), tone: 'danger' }),
+        () => toast({ text: `${p.provider} agora pode ler ${secret.name}.`, tone: 'ok' }),
+        (err: ApiError) => toast({ text: err.message, tone: 'danger' }),
       )
   return (
-    <Section title="Secrets" level={3}>
-      <Loading data={secrets.data} error={secrets.error}>
-        <Table dense>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>State</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {provider.secrets.map((name) => {
-              const secret = providerSecretOf(secrets.data ?? [], name, project)
-              const granted = secret !== null && grantedTo(secret, provider.provider)
-              return (
-                <tr key={name}>
-                  <td>
-                    {secret ? (
-                      <a href={`#/vault/${encodeURIComponent(secretIdOf(secret))}`}>
-                        <Mono>{name}</Mono>
-                      </a>
-                    ) : (
-                      <Mono>{name}</Mono>
-                    )}
-                  </td>
-                  <td>
-                    {secret === null ? (
-                      <Badge tone="warn">not set</Badge>
-                    ) : (
-                      <span className="int-badges">
-                        <Badge tone={granted ? 'ok' : 'warn'} dot>
-                          {granted ? 'granted' : 'not granted'}
-                        </Badge>
-                        <Badge>
-                          v{secret.version} {secret.project === null ? 'tenant-wide' : secret.project}
-                        </Badge>
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <span className="int-badges">
-                      <Button
-                        size="sm"
-                        icon="key-round"
-                        onClick={() =>
-                          setTarget({
-                            name,
-                            scope: { project: secret?.project ?? null, environment: 'default' },
-                            exists: secret !== null,
-                          })
-                        }
-                      >
-                        {secret ? 'Rotate' : 'Set'}
-                      </Button>
-                      {secret && !granted ? (
-                        <Button size="sm" variant="primary" disabled={vault.pending} onClick={() => grant(secret)}>
-                          Grant to {provider.provider}
-                        </Button>
-                      ) : null}
-                    </span>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </Table>
-      </Loading>
-      <SecretValueDialog open={target !== null} target={target} project={project} onClose={() => setTarget(null)} />
-    </Section>
+    <section className="cxn-sec">
+      <div className="cxn-k">Segredos que ele usa</div>
+      <ul className="cxn-kv glass">
+        {p.secrets.map((name) => {
+          const secret = providerSecretOf(secrets.data ?? [], name, project)
+          const granted = secret !== null && grantedTo(secret, p.provider)
+          return (
+            <li key={name}>
+              <span className="cxn-mono cxn-grow">
+                {secret ? <a href={settingsHref('segredos', secretIdOf(secret))}>{name}</a> : name}
+              </span>
+              <span className="int-st">
+                <span className={`dot ${secret === null ? 'warn' : granted ? 'live' : 'warn'}`} />
+                {secret === null ? 'Não guardado' : granted ? `Liberado · v${secret.version}` : 'Sem liberação'}
+              </span>
+              {secret && !granted ? (
+                <button
+                  type="button"
+                  className="btn ink sm"
+                  disabled={vault.pending}
+                  onClick={() => void grant(secret)}
+                >
+                  Liberar
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={secret ? 'btn sm' : 'btn ink sm'}
+                onClick={() =>
+                  setTarget({
+                    name,
+                    scope: { project: secret?.project ?? null, environment: 'default' },
+                    exists: secret !== null,
+                  })
+                }
+              >
+                {secret ? 'Trocar valor' : 'Guardar valor'}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      {target ? (
+        <SecretValueForm key={target.name} target={target} project={project} onDone={() => setTarget(null)} />
+      ) : null}
+    </section>
   )
 }
 
-function Tools({ provider }: { provider: ProviderJson }) {
+function Tools({ provider: p }: { provider: ProviderJson }) {
+  if (p.tools.length === 0) return null
   return (
-    <Section
-      title="Tools"
-      level={3}
-      meta="A job type's hub block names the families and the highest risk its runs use."
-    >
-      <Table dense>
-        <thead>
-          <tr>
-            <th>Tool</th>
-            <th>Risk</th>
-            <th>What it does</th>
-          </tr>
-        </thead>
-        <tbody>
-          {provider.tools.map((t) => (
-            <tr key={t.name}>
-              <td>
-                <a href={`#/hub-calls?tool=${encodeURIComponent(t.name)}`}>
-                  <Mono>{t.name}</Mono>
-                </a>
-              </td>
-              <td>
-                <Badge tone={riskTone(t.risk)}>{t.risk}</Badge>
-              </td>
-              <td>
-                <Text small>{t.description}</Text>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
-    </Section>
+    <section className="cxn-sec">
+      <div className="cxn-k">{plural(p.tools.length, 'ferramenta', 'ferramentas')} para os agentes</div>
+      <ul className="cxn-kv glass">
+        {p.tools.map((t) => (
+          <li key={t.name} className="cxn-tool">
+            <a
+              className="cxn-mono"
+              href={settingsHref('chamadas', undefined, new URLSearchParams({ tool: t.name }))}
+              title={t.description}
+            >
+              {t.name}
+            </a>
+            <span className={`v2pill cxn-risk ${t.risk ?? ''}`}>{riskLabel(t.risk)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

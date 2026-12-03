@@ -54,10 +54,12 @@ before(async () => {
     req.on('end', () => {
       seen.push({ authorization: req.headers.authorization, body })
       const { variables } = JSON.parse(body) as { variables: { id?: string } }
-      res.writeHead(variables.id === 'ENG-401' ? 401 : 200, { 'content-type': 'application/json' })
+      const status = variables.id === 'ENG-401' ? 401 : variables.id === 'ENG-404' ? 404 : 200
+      res.writeHead(status, { 'content-type': 'application/json' })
       // A refused key echoed back, as some services do: the audit must not keep it.
       if (variables.id === 'ENG-401')
         res.end(JSON.stringify({ errors: [{ message: `bad key ${req.headers.authorization}` }] }))
+      else if (status === 404) res.end(JSON.stringify({ errors: [{ message: 'not found' }] }))
       else {
         const issue = { id: 'i-1', identifier: variables.id, title: 'Fix it', labels: { nodes: [{ name: 'bug' }] } }
         res.end(JSON.stringify({ data: { issue } }))
@@ -148,6 +150,8 @@ test('a run reads an issue through the hub; the key stays in the control plane a
   assert.equal(refused.isError, true)
   assert.equal(refused.structuredContent.code, 'DR506')
   assert.ok(!JSON.stringify(refused).includes(CANARY), JSON.stringify(refused))
+  // An id the service does not have (404) is the caller's mistake: refused, so the provider does not read as failing.
+  assert.equal((await call('linear_get_issue', { id: 'ENG-404' })).structuredContent.code, 'DR506')
 
   const rows = await calls()
   assert.deepEqual(
@@ -155,10 +159,11 @@ test('a run reads an issue through the hub; the key stays in the control plane a
     [
       ['linear_get_issue', 'ok', null, work.runId],
       ['linear_get_issue', 'error', 'DR506', work.runId],
+      ['linear_get_issue', 'refused', 'DR506', work.runId],
     ],
   )
   const audit = JSON.stringify(rows)
-  for (const value of [CANARY, 'ENG-7', 'ENG-401', work.token]) assert.ok(!audit.includes(value), value)
+  for (const value of [CANARY, 'ENG-7', 'ENG-401', 'ENG-404', work.token]) assert.ok(!audit.includes(value), value)
   // The use of the key is attributed to the run and the tool.
   const uses = await t.admin
     .selectFrom('secret_uses')

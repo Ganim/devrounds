@@ -1,34 +1,32 @@
 import { useState } from 'react'
 import type { ApiError } from '../../data/http.ts'
 import { type SecretScope, useSecretValue } from '../../data/resources.ts'
-import { Button, Dialog, Field, Input, Select, Text, useToast } from '../../ui/index.ts'
-import './integrations.css'
+import { useToast } from '../../ui/index.ts'
+import { V2Icon } from '../../ui/v2/svg.tsx'
 
-/** What the dialog stores: a fixed secret to rotate or set again, or a new one the member names. */
+/** What the form stores: a fixed secret to set or rotate, or a new one the person names (null). */
 export type SecretTarget = { name: string; scope: SecretScope; exists: boolean } | null
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/
+const MIN_LENGTH = 12
 
 /**
- * Types a secret's value and stores it (`devrounds secret set|rotate`). The value is write-only: the field is a
- * password input the browser is told not to save, it is never filled from the server (no route returns a value), and
- * it is cleared when the dialog closes or the value is stored. A new secret is named here; an existing one gets its
- * next version. `project` is the selected project, offered as the scope of a new secret.
+ * A secret's value typed in place (P5 IA spec §4, decision 6: never a second modal over Configurações). The value is
+ * write-only: a password field the browser is told not to save, never filled from the server (no route returns a
+ * value), and dropped from state when the form closes or stores it. A new secret is named here, for the whole workspace
+ * or for `project`; an existing one gets its next version.
  */
-export function SecretValueDialog({
-  open,
+export function SecretValueForm({
   target,
   project,
-  onClose,
+  onDone,
 }: {
-  open: boolean
   target: SecretTarget
   project: string
-  onClose: () => void
+  onDone: () => void
 }) {
   const [name, setName] = useState('')
   const [scope, setScope] = useState<'tenant' | 'project'>('tenant')
-  const [environment, setEnvironment] = useState('default')
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const secret = useSecretValue()
@@ -38,123 +36,109 @@ export function SecretValueDialog({
   const chosenName = fixed ? target.name : name.trim()
   const chosenScope: SecretScope = fixed
     ? target.scope
-    : { project: scope === 'project' ? project : null, environment: environment.trim() || 'default' }
-  const nameError = !fixed && name !== '' && !NAME.test(chosenName) ? 'lowercase letters, digits and -' : null
+    : { project: scope === 'project' ? project : null, environment: 'default' }
+  const nameError = !fixed && name !== '' && !NAME.test(chosenName) ? 'Use letras minúsculas, números e hífen.' : null
+  const short = value !== '' && value.length < MIN_LENGTH
+  const ready = value.length >= MIN_LENGTH && chosenName !== '' && nameError === null && !secret.pending
 
   const close = () => {
     setValue('')
     setName('')
     setError(null)
-    onClose()
+    onDone()
   }
   const store = () =>
     secret.send({ name: chosenName, scope: chosenScope, value, rotate: fixed && target.exists }).then(
       (stored) => {
-        toast({ text: `Stored ${stored.name} version ${stored.version}.`, tone: 'ok' })
+        toast({
+          text:
+            fixed && target.exists
+              ? `Valor de ${stored.name} trocado (versão ${stored.version}).`
+              : `${stored.name} guardado no cofre.`,
+          tone: 'ok',
+        })
         close()
       },
-      (err: ApiError) => setError(`${err.code} ${err.message}${err.hint ? ` ${err.hint}` : ''}`),
+      (err: ApiError) => setError(err.message),
     )
 
   return (
-    <Dialog
-      open={open}
-      onClose={close}
-      title={fixed ? (target.exists ? `Rotate ${target.name}` : `Set ${target.name}`) : 'Add a secret'}
-      subtitle={
-        fixed
-          ? `${target.scope.project === null ? 'tenant-wide' : `project ${target.scope.project}`} · ${target.scope.environment}`
-          : undefined
-      }
-      actions={
-        <>
-          <Button variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            icon="key-round"
-            disabled={secret.pending || value === '' || chosenName === '' || nameError !== null}
-            onClick={store}
-          >
-            {fixed && target.exists ? 'Store new version' : 'Store'}
-          </Button>
-        </>
-      }
+    <form
+      className="cxn-form glass"
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (ready) void store()
+      }}
     >
-      <form
-        className="int-form"
-        autoComplete="off"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (value !== '' && chosenName !== '' && nameError === null && !secret.pending) void store()
-        }}
-      >
-        {fixed ? null : (
-          <>
-            <Field label="Name" hint="As job types and providers name it, e.g. tracker-api-key." error={nameError}>
-              {({ id, describedBy }) => (
-                <Input
-                  id={id}
-                  aria-describedby={describedBy}
-                  value={name}
-                  invalid={nameError !== null}
-                  spellCheck={false}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              )}
-            </Field>
-            <div className="int-row">
-              <Field label="Scope">
-                {({ id }) => (
-                  <Select
-                    id={id}
-                    value={scope}
-                    onChange={(event) => setScope(event.target.value as 'tenant' | 'project')}
-                    options={[
-                      { value: 'tenant', label: 'Tenant-wide' },
-                      { value: 'project', label: `Project ${project}` },
-                    ]}
+      {fixed ? null : (
+        <>
+          <label className="cxn-label" htmlFor="cxn-secret-name">
+            Nome
+          </label>
+          <input
+            id="cxn-secret-name"
+            className="dlg-input"
+            placeholder="ex.: github-token"
+            spellCheck={false}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {nameError ? <div className="cxn-hint bad">{nameError}</div> : null}
+          <fieldset className="cxn-scope">
+            <legend className="cxn-label">Vale para</legend>
+            <div className="cxn-seg">
+              {(
+                [
+                  ['tenant', 'Todo o workspace'],
+                  ['project', `Projeto ${project}`],
+                ] as const
+              ).map(([id, label]) => (
+                <label key={id} className={scope === id ? 'on' : ''}>
+                  <input
+                    type="radio"
+                    name="cxn-secret-scope"
+                    value={id}
+                    checked={scope === id}
+                    onChange={() => setScope(id)}
                   />
-                )}
-              </Field>
-              <Field label="Environment">
-                {({ id }) => (
-                  <Input
-                    id={id}
-                    value={environment}
-                    spellCheck={false}
-                    onChange={(event) => setEnvironment(event.target.value)}
-                  />
-                )}
-              </Field>
+                  {label}
+                </label>
+              ))}
             </div>
-          </>
-        )}
-        <Field
-          label="Value"
-          hint="At least 12 characters. It is encrypted on the server and never shown again, here or anywhere."
-          error={error}
-        >
-          {({ id, describedBy }) => (
-            <Input
-              id={id}
-              type="password"
-              aria-describedby={describedBy}
-              autoComplete="new-password"
-              spellCheck={false}
-              value={value}
-              invalid={error !== null}
-              onChange={(event) => setValue(event.target.value)}
-            />
-          )}
-        </Field>
-        {fixed && target.exists ? (
-          <Text muted small>
-            Runs started from now on get the new version; a running run keeps the one it started with.
-          </Text>
-        ) : null}
-      </form>
-    </Dialog>
+          </fieldset>
+        </>
+      )}
+      <label className="cxn-label" htmlFor="cxn-secret-value">
+        {fixed && target.exists ? 'Novo valor' : 'Valor'}
+      </label>
+      <input
+        id="cxn-secret-value"
+        className="dlg-input"
+        type="password"
+        autoComplete="new-password"
+        spellCheck={false}
+        placeholder="Cole o token ou a senha"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <div className={`cxn-hint${error || short ? ' bad' : ''}`}>
+        {error ??
+          (short
+            ? `Pelo menos ${MIN_LENGTH} caracteres.`
+            : fixed && target.exists
+              ? 'As próximas execuções usam o valor novo; as que já estão rodando seguem com o atual.'
+              : 'Fica criptografado no servidor e ninguém vê de novo, nem aqui.')}
+      </div>
+      <div className="cxn-actions">
+        <button type="button" className="btn sm" onClick={close}>
+          Cancelar
+        </button>
+        <button type="submit" className="btn ink sm" disabled={!ready}>
+          <V2Icon name="tick" />
+          {fixed && target.exists ? 'Trocar valor' : 'Guardar'}
+        </button>
+      </div>
+    </form>
   )
 }

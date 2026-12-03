@@ -23,6 +23,7 @@ import {
   Toolbar,
   useToast,
 } from '../../ui/index.ts'
+import { settingsHref } from '../../ui/v2/settings.tsx'
 import {
   byProject,
   issueIdOf,
@@ -178,8 +179,8 @@ export function IssuesPage({ filters, selected }: { filters: URLSearchParams; se
           </Toolbar>
           {!ready ? (
             <Banner tone="warn">
-              <Mono>{tracker.provider.provider}</Mono> is {providerState(tracker.provider).label}.{' '}
-              <a href={`#/integrations/${encodeURIComponent(tracker.provider.provider)}`}>Set it up</a> to read its
+              <Mono>{tracker.provider.provider}</Mono>: {providerState(tracker.provider).label}.{' '}
+              <a href={settingsHref('provedores', tracker.provider.provider)}>Configure o provedor</a> para ler as
               issues.
             </Banner>
           ) : issues.error ? (

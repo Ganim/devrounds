@@ -14,7 +14,7 @@ import { plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { GOOGLE_MARK, LINEAR_MARK, SLACK_MARK } from '../../ui/v2/logos.ts'
 import { svgOf, V2Icon } from '../../ui/v2/svg.tsx'
-import { grantedTo, providerSecretOf } from './integrations.ts'
+import { failingNow, grantedTo, providerSecretOf } from './integrations.ts'
 import './v2-integrations.css'
 
 // cx-env V2's Integrações (page-v2.html @7d69dd2 `integrationsScreen`, `intCard`, `intTitle`, `intDialogHtml`) over
@@ -216,7 +216,7 @@ function itemOf(p: ProviderJson, secrets: SecretJson[], mail: { account: string 
   let state: State = 'connected'
   if (!p.enabled || p.missingSecrets.length > 0 || p.notReady !== null) state = 'disconnected'
   else if (google && mail && mail.state !== 'connected') state = mail.state === 'rejected' ? 'error' : 'disconnected'
-  else if (p.lastCall?.outcome === 'error') state = 'error'
+  else if (failingNow(p)) state = 'error'
   const keyed = p.secrets.filter((name) => INT_KEY[name])
   const canConnect = google || keyed.length > 0
   const own = p.secrets
