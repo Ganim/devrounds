@@ -1104,6 +1104,12 @@ const PRS = (() => {
 // done, a run parked) and was throttled once in the last two days.
 const TRIGGERS = (() => {
   const hour = 3_600_000
+  const two = (n: number) => String(n).padStart(2, '0')
+  // traceWhen of a moment more than a day old: `27/10 07:05`.
+  const dayHm = (ms: number) => {
+    const d = new Date(ms)
+    return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`
+  }
   const fires = [
     { ago: 2 * hour, cx: 'emitted', dr: 'started', run: 'done' },
     { ago: 5 * hour, cx: 'skipped', dr: 'throttled', run: null },
@@ -1149,23 +1155,51 @@ const TRIGGERS = (() => {
     nextDueAt: null,
     paused: null,
     lastError: null,
+    // DevRounds puts what its trigger is set with in this slot ("Regras"; P5-T79): the same rows on both sides.
+    counters: {
+      Evento: legend(on),
+      Task: 'linked',
+      'Limite por hora': '2',
+      'Espera (debounce)': 'nenhuma',
+      'Alterado por': `Fixture · ${dayHm(NOW - 72 * hour)}`,
+    },
+    // 4-digit run ids: a DevRounds run's uuid starts with them and prints the same `#1207` (runRef).
     fires: fires.map((f, i) => ({
       createdAt: NOW - f.ago,
       status: f.cx,
-      runId: f.run ? 7 - i : null,
+      runId: f.run ? 1207 - i : null,
       jobId: null,
       occurrences: 1,
       error: null,
     })),
   }
+  const LATENCY = { p50: 41_000, p90: 185_000 }
   const cxStats = {
     total: 3,
     perDay,
     byStatus: { emitted: 2, skipped: 1 },
-    latencyP50Ms: null,
-    latencyP90Ms: null,
+    latencyP50Ms: LATENCY.p50,
+    latencyP90Ms: LATENCY.p90,
     occurrences: 3,
     runOutcomes: { done: 1, parked: 1 },
+  }
+  const drStats = {
+    days,
+    total: 3,
+    occurrences: 3,
+    byOutcome: { started: 2, throttled: 1 },
+    perDay: Array.from({ length: days }, (_, i) => {
+      const start = NOW - (days - i) * 24 * hour
+      const counts: Record<string, number> = {}
+      for (const f of fires)
+        if (NOW - f.ago > start && NOW - f.ago <= start + 24 * hour) counts[f.dr] = (counts[f.dr] ?? 0) + 1
+      return { start, counts }
+    }),
+    latencyP50Ms: LATENCY.p50,
+    latencyP90Ms: LATENCY.p90,
+    runOutcomes: { done: 1, parked: 1 },
+    lastEventAt: null,
+    nextDueAt: null,
   }
   const view = (key: string, flow: string, o: typeof on, enabled: boolean, last: number | null) => ({
     key,
@@ -1203,8 +1237,9 @@ const TRIGGERS = (() => {
       dueAt: null,
       delivery: { event: 'check_suite', action: 'completed', repo: REPO },
       task: null,
-      flowRun: f.run ? { id: `run-${i}`, version: 3, state: f.run } : null,
+      flowRun: f.run ? { id: `${1207 - i}0000-0000-4000-8000-000000000000`, version: 3, state: f.run } : null,
     })),
+    stats: drStats,
   }
   return { cxList, cxDetail, cxStats, drList, drDetail, name: 'ci-vermelho' }
 })()

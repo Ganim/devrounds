@@ -462,6 +462,8 @@ export const endpoints = {
   triggers: get<{ triggers: TriggerJson[] }>('/triggers'),
   trigger: get<TriggerDetailJson>('/triggers/:trigger'),
   setTriggerEnabled: act<TriggerJson>('/triggers/:trigger/enabled'),
+  // "Disparar agora" (P5-T79): a human's, while the trigger is on and has seen an event (DR338, DR339).
+  fireTrigger: act<{ fire: string; subject: string }>('/triggers/:trigger/fire'),
   system: get<SystemJson>('/api/system', false),
   // Conta e acesso (P5-T68): members and tokens are a human's to see and change; a new token's plaintext comes once.
   account: tenant<AccountJson>('GET', '/api/account'),

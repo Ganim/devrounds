@@ -306,10 +306,99 @@ export type TriggerFireView = {
   flowRun: { id: string; version: number; state: string } | null
 }
 
-export type TriggerDetail = { trigger: TriggerView; fires: TriggerFireView[] }
+// The detail screen's numbers over the last `days` days (cx-env's trigger stats route). Every fire row is one event the
+// trigger matched (`occurrences`, superseded ones included); `total` leaves out the superseded ones, which a later fire
+// of the same burst stands for. Latency runs from the code host's delivery reaching DevRounds to the run it started.
+export type TriggerStats = {
+  days: number
+  total: number
+  occurrences: number
+  byOutcome: Partial<Record<TriggerFireOutcome, number>>
+  // One bucket per day, oldest first, the last one ending now.
+  perDay: { start: number; counts: Partial<Record<TriggerFireOutcome, number>> }[]
+  latencyP50Ms: number | null
+  latencyP90Ms: number | null
+  runOutcomes: Record<string, number>
+  // The newest delivery of the trigger's event in the project, and when the next pending fire is due.
+  lastEventAt: string | null
+  nextDueAt: string | null
+}
 
-/** One trigger with its newest `limit` fires; DR201 for a key the project does not have. */
-export function getTrigger(ctx: TenantCtx, projectKey: string, key: string, limit: number): Promise<TriggerDetail> {
+export type TriggerDetail = { trigger: TriggerView; fires: TriggerFireView[]; stats: TriggerStats }
+
+const DAY_MS = 86_400_000
+
+/** The `q` quantile of ascending `sorted` (nearest rank), null when empty. */
+function quantile(sorted: number[], q: number): number | null {
+  if (sorted.length === 0) return null
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))] ?? null
+}
+
+async function triggerStats(trx: Trx, projectId: string, trigger: TriggerView, days: number): Promise<TriggerStats> {
+  const now = Date.now()
+  const from = now - days * DAY_MS
+  const rows = await trx
+    .selectFrom('trigger_fires as f')
+    .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+    .innerJoin('webhook_deliveries as d', 'd.id', 'f.delivery_id')
+    .leftJoin('flow_runs as r', 'r.id', 'f.flow_run_id')
+    .select(['f.outcome', 'f.at', 'd.received_at', 'r.started_at', 'r.state as run_state'])
+    .where('t.project_id', '=', projectId)
+    .where('t.key', '=', trigger.key)
+    .where('f.at', '>', new Date(from))
+    .execute()
+  const byOutcome: TriggerStats['byOutcome'] = {}
+  const runOutcomes: Record<string, number> = {}
+  const perDay: TriggerStats['perDay'] = Array.from({ length: days }, (_, i) => ({
+    start: from + i * DAY_MS,
+    counts: {},
+  }))
+  const latencies: number[] = []
+  for (const r of rows) {
+    byOutcome[r.outcome] = (byOutcome[r.outcome] ?? 0) + 1
+    const bucket = perDay[Math.min(days - 1, Math.floor((new Date(r.at).getTime() - from) / DAY_MS))]
+    if (bucket) bucket.counts[r.outcome] = (bucket.counts[r.outcome] ?? 0) + 1
+    if (r.run_state) runOutcomes[r.run_state] = (runOutcomes[r.run_state] ?? 0) + 1
+    if (r.started_at) latencies.push(Math.max(0, new Date(r.started_at).getTime() - new Date(r.received_at).getTime()))
+  }
+  latencies.sort((a, b) => a - b)
+  const last = await trx
+    .selectFrom('webhook_deliveries')
+    .select((eb) => eb.fn.max('received_at').as('at'))
+    .where('project_id', '=', projectId)
+    .where('provider', '=', trigger.on.provider)
+    .where('event', '=', trigger.on.event)
+    .executeTakeFirst()
+  const due = await trx
+    .selectFrom('trigger_fires as f')
+    .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+    .select((eb) => eb.fn.min('f.due_at').as('at'))
+    .where('t.project_id', '=', projectId)
+    .where('t.key', '=', trigger.key)
+    .where('f.outcome', '=', 'pending')
+    .executeTakeFirst()
+  return {
+    days,
+    total: rows.length - (byOutcome.superseded ?? 0),
+    occurrences: rows.length,
+    byOutcome,
+    perDay,
+    latencyP50Ms: quantile(latencies, 0.5),
+    latencyP90Ms: quantile(latencies, 0.9),
+    runOutcomes,
+    lastEventAt: last?.at ? new Date(last.at).toISOString() : null,
+    nextDueAt: due?.at ? new Date(due.at).toISOString() : null,
+  }
+}
+
+/** One trigger with its newest `limit` fires and its numbers over `days` days; DR201 for a key the project lacks. */
+export function getTrigger(
+  ctx: TenantCtx,
+  projectKey: string,
+  key: string,
+  limit: number,
+  days = 14,
+): Promise<TriggerDetail> {
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const trigger = (await triggerViews(trx, project.id)).find((view) => view.key === key)
@@ -360,7 +449,80 @@ export function getTrigger(ctx: TenantCtx, projectKey: string, key: string, limi
             : null,
       }),
     )
-    return { trigger, fires }
+    return { trigger, fires, stats: await triggerStats(trx, project.id, trigger, days) }
+  })
+}
+
+/**
+ * "Disparar agora" of the trigger's screen: fires the trigger once more for the subject of its newest event, as a
+ * pending fire due now that the scheduler's next tick starts (fireDueTriggers) with the pull request's fields as they
+ * are then. A DevRounds trigger listens to code host events, so there is no empty input to fire with as in cx-env:
+ * replaying the newest event is what a person means. Human only (DR453); DR338 while the trigger is paused, DR339 when
+ * it never matched an event.
+ */
+export function fireTriggerNow(ctx: Ctx, projectKey: string, key: string): Promise<{ fire: string; subject: string }> {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: 'fire a trigger' })
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const trigger = await trx
+      .selectFrom('triggers')
+      .select(['id', 'enabled'])
+      .where('project_id', '=', project.id)
+      .where('key', '=', key)
+      .executeTakeFirst()
+    if (!trigger) fail('DR201', { kind: 'trigger', key })
+    if (!trigger.enabled) fail('DR338', { trigger: key })
+    await ensureMemberActive(trx, ctx.actor.id)
+    const last = await trx
+      .selectFrom('trigger_fires')
+      .select(['delivery_id', 'subject', 'input', 'pull_request_id'])
+      .where('trigger_id', '=', trigger.id)
+      .orderBy('at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirst()
+    if (!last) fail('DR339', { trigger: key })
+    // A fire that started at once kept neither its input nor its pull request: the subject names the pull request
+    // (`github:owner/repo#12`, pullSubject) and the flow gets the subject and delivery, as routeEvent gives them.
+    const number = /^[^:]+:(.+)#(\d+)$/.exec(last.subject)
+    const pr =
+      last.pull_request_id ??
+      (number
+        ? ((
+            await trx
+              .selectFrom('pull_requests')
+              .select('id')
+              .where('project_id', '=', project.id)
+              .where('repo', '=', number[1])
+              .where('number', '=', Number(number[2]))
+              .executeTakeFirst()
+          )?.id ?? null)
+        : null)
+    const input = (last.input as Record<string, string> | null) ?? { subject: last.subject, delivery: last.delivery_id }
+    const fired = await trx
+      .insertInto('trigger_fires')
+      .values({
+        tenant_id: ctx.tenantId,
+        trigger_id: trigger.id,
+        delivery_id: last.delivery_id,
+        subject: last.subject,
+        outcome: 'pending',
+        due_at: sql<Date>`now()`,
+        input: JSON.stringify(input),
+        pull_request_id: pr,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await trx
+      .insertInto('plan_events')
+      .values({
+        tenant_id: ctx.tenantId,
+        project_id: project.id,
+        actor_id: ctx.actor.id,
+        kind: 'trigger_fired',
+        data: JSON.stringify({ trigger: key, subject: last.subject }),
+      })
+      .execute()
+    return { fire: fired.id, subject: last.subject }
   })
 }
 

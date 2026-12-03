@@ -20,7 +20,13 @@ import {
   repoViews,
   webhookStatus,
 } from '../engines/webhooks/service.ts'
-import { getTrigger, listTriggers, putTrigger, setTriggerEnabled } from '../engines/webhooks/triggers.ts'
+import {
+  fireTriggerNow,
+  getTrigger,
+  listTriggers,
+  putTrigger,
+  setTriggerEnabled,
+} from '../engines/webhooks/triggers.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
@@ -154,10 +160,20 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
     {
       schema: {
         params: Type.Object({ key: Key, trigger: Key }),
-        querystring: Type.Object({ limit: Limit }, { additionalProperties: false }),
+        querystring: Type.Object(
+          { limit: Limit, days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })) },
+          { additionalProperties: false },
+        ),
       },
     },
-    async (r) => getTrigger(memberCtx(db, r), r.params.key, r.params.trigger, r.query.limit ?? 50),
+    async (r) => getTrigger(memberCtx(db, r), r.params.key, r.params.trigger, r.query.limit ?? 50, r.query.days ?? 14),
+  )
+
+  // "Disparar agora": the trigger once more for its newest event's subject (fireTriggerNow), a human's click.
+  app.post(
+    '/triggers/:trigger/fire',
+    { schema: { params: Type.Object({ key: Key, trigger: Key }), headers: Headers } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => fireTriggerNow(ctx, r.params.key, r.params.trigger)),
   )
 
   app.get(

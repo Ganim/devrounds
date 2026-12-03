@@ -402,6 +402,22 @@ Set what "Novo terminal" opens with `devrounds session defaults --job-type <key>
 
 One terminal per Linear card or project: open session {session} (`devrounds session show {session}`) instead, or close it with `devrounds session close {session}` and press ▶ again.
 
+## DR338
+
+Trigger {trigger} is paused.
+
+### Fix
+
+Resume trigger {trigger} first with Retomar on its screen in the web view, then fire it again.
+
+## DR339
+
+Trigger {trigger} never matched an event, so there is nothing to fire again.
+
+### Fix
+
+A trigger fires for code host events: wait for the first event it matches (see its screen), then fire it again.
+
 ## DR350
 
 Machine {machine} is not connected.

@@ -1,4 +1,4 @@
-import type { TriggerDetailJson, TriggerFireJson, TriggerJson } from '../../data/contract.ts'
+import type { TriggerDetailJson, TriggerJson } from '../../data/contract.ts'
 import { V1_ICONS } from '../../ui/v1/icons.ts'
 import {
   type DkSeries,
@@ -43,25 +43,48 @@ const TRIGGER_TYPE: Record<string, string> = {
   watch: 'arquivos',
   webhook: 'webhook',
 }
-// A DevRounds fire's outcome (TriggerFireOutcome) in cx-env's FIRE_STATUS words and chips.
+// cx-env's FIRE_STATUS words and chips. A DevRounds fire's outcome (TriggerFireOutcome) falls into one of them
+// (FIRE_OF); the chip's title keeps why a skipped one was skipped.
 const FIRE_STATUS: Record<string, [string, string]> = {
   pending: ['pendente', 's-run'],
-  started: ['disparou', 's-pr'],
-  running: ['já rodando', 's-abort'],
-  throttled: ['limitado', 's-abort'],
-  no_task: ['sem task', 's-abort'],
-  superseded: ['repetido', 's-sup'],
+  emitted: ['disparou', 's-pr'],
+  skipped: ['pulado', 's-abort'],
   failed: ['falhou', 's-fail'],
+  duplicate: ['repetido', 's-sup'],
+  cancelled: ['cancelado', 's-aband'],
+}
+const FIRE_OF: Record<string, string> = {
+  started: 'emitted',
+  pending: 'pending',
+  // Waiting for the live run of the flow to end: it starts then.
+  running: 'pending',
+  superseded: 'duplicate',
+  throttled: 'skipped',
+  no_task: 'skipped',
+  failed: 'failed',
+}
+const FIRE_WHY: Record<string, string> = {
+  running: 'espera a execução do fluxo que já está rodando',
+  throttled: 'acima do limite por hora',
+  no_task: 'nenhuma task ligada à PR',
 }
 const FIRE_SERIES: DkSeries[] = [
-  ['started', 'disparou', 'ok'],
+  ['emitted', 'disparou', 'ok'],
   ['pending', 'pendente', 'run'],
-  ['superseded', 'repetido', 's1'],
-  ['throttled', 'limitado', 'idle'],
-  ['running', 'já rodando', 's4'],
-  ['no_task', 'sem task', 'idle'],
+  ['duplicate', 'repetido', 's1'],
+  ['skipped', 'pulado', 'idle'],
+  ['cancelled', 'cancelado', 's4'],
   ['failed', 'falhou', 'bad'],
 ]
+/** A DevRounds outcome count in cx-env's statuses. */
+function fireCounts(counts: Partial<Record<string, number>>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const [k, n] of Object.entries(counts)) {
+    const to = FIRE_OF[k] ?? k
+    out[to] = (out[to] ?? 0) + (n ?? 0)
+  }
+  return out
+}
 const FLOW_RUN_STATUS: Record<string, [string, string]> = {
   running: ['rodando', 's-run'],
   done: ['concluída', 's-pr'],
@@ -166,22 +189,23 @@ export function triggersListHtml(
   return `<div class="rs rs-list rs-trace rs-tg" data-key="tg-list">${head}<div class="mono rs-count" data-key="tg-count">${count}</div>${body}</div>`
 }
 
-/** The fires of the last `days` days as cx-env's day buckets (each ending at `now`), oldest first. */
-function perDay(fires: TriggerFireJson[], days: number, now: number) {
-  return Array.from({ length: days }, (_, i) => {
-    const start = now - (days - i) * 86_400_000
-    const counts: Record<string, number> = {}
-    for (const f of fires) {
-      const at = Date.parse(f.at)
-      if (at > start && at <= start + 86_400_000) counts[f.outcome] = (counts[f.outcome] ?? 0) + 1
-    }
-    return { start, counts }
-  })
+const tracePad = (n: number) => String(n).padStart(2, '0')
+/** cx-env trace-format.ts `traceDur`: 41s, 3m05s, 2h10m, 1d04h. */
+function traceDur(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1_000))
+  if (s < 60) return `${s}s`
+  if (s < 3_600) return `${Math.floor(s / 60)}m${tracePad(s % 60)}s`
+  const m = Math.floor(s / 60)
+  if (m < 1_440) return `${Math.floor(m / 60)}h${tracePad(m % 60)}m`
+  return `${Math.floor(m / 1_440)}d${tracePad(Math.floor(m / 60) % 24)}h`
 }
+const dkDur = (ms: number | null | undefined) => (ms === null || ms === undefined ? '–' : traceDur(ms))
+/** A flow run's id as the screens print it: `#` and the uuid's first 4 characters (P5-T53, P5-T55). */
+const runRef = (id: string) => `#${id.slice(0, 4)}`
 
 export type TriggerDetailHtml = { main: string; side: string; title: string }
 
-/** cx-env `triggerScreen`. */
+/** cx-env `triggerScreen`; the numbers are the detail route's `stats` over `s.days` days. */
 export function triggerDetailHtml(
   name: string,
   d: TriggerDetailJson | null,
@@ -198,62 +222,76 @@ export function triggerDetailHtml(
     }
   }
   const t = d.trigger
+  const st = d.stats
   const status = statusOf(t)
   const when = (at: string | null | undefined) => (at ? traceWhen(Date.parse(at), now) : '–')
   const lastAt = t.lastFire?.at ?? null
   const lastError = t.lastFire?.outcome === 'failed' ? (t.lastFire.errorCode ?? 'falhou') : null
   const rows: [string, string][] = [
     ['Tipo', TRIGGER_TYPE.event],
-    ['Evento', eventOf(t)],
     ['Destino', emitOf(t)],
     ['Versão', t.flowVersion === null ? '–' : String(t.flowVersion)],
-    ['Task', t.task],
+    ['Embutido', 'não'],
     ['Último disparo', when(lastAt)],
+    ['Última leitura', when(st.lastEventAt)],
+    ['Próximo horário', when(st.nextDueAt)],
     ['Pendentes', String(t.pending)],
-    ['Limite por hora', String(t.throttlePerH)],
-    ['Espera (debounce)', t.debounceS > 0 ? `${t.debounceS}s` : 'nenhuma'],
-    ['Alterado por', `${t.updatedBy} · ${when(t.updatedAt)}`],
     ...(lastError ? ([['Último erro', lastError]] as [string, string][]) : []),
   ]
-  const actions = `${dkWindow('data-dk-days', s.days)}<div class="flow-acts" data-key="tg-act"><button type="button" class="btn sm " data-trigger-toggle="${t.enabled ? 'off' : 'on'}">${t.enabled ? 'Pausar' : 'Retomar'}</button></div><button type="button" class="iconbtn" data-triggers-refresh title="Ler de novo" aria-label="Ler de novo">${ICONS.refresh}</button>`
+  // cx-env's buttons (flowButtons) without its confirmation modal: one click each, the toast says what happened.
+  const buttons = [
+    `<button type="button" class="btn sm " data-trigger-toggle="${t.enabled ? 'off' : 'on'}">${t.enabled ? 'Pausar' : 'Retomar'}</button>`,
+    t.enabled
+      ? `<button type="button" class="btn sm cta" data-trigger-fire title="Dispara de novo para ${esc(emitOf(t))}, com o último evento.">Disparar agora</button>`
+      : '',
+  ].join('')
+  const actions = `${dkWindow('data-dk-days', s.days)}<div class="flow-acts" data-key="tg-act">${buttons}</div><button type="button" class="iconbtn" data-triggers-refresh title="Ler de novo" aria-label="Ler de novo">${ICONS.refresh}</button>`
   const target = `<a class="mono" href="#/flows?flow=${encodeURIComponent(t.flow)}">${esc(emitOf(t))}</a>`
   const head = dkHead({
     key: 'tg-head',
     eyebrow: `Gatilho · ${TRIGGER_TYPE.event}`,
     title: `<span class="mono">${esc(t.key)}</span>`,
     chips: triggerChip(TRIGGER_STATUS, status),
-    sub: `<span>→ ${target}</span><span>último disparo <b>${lastAt ? when(lastAt) : 'nunca'}</b></span>`,
+    sub: `<span>→ ${target}</span><span>último disparo <b>${lastAt ? when(lastAt) : 'nunca'}</b></span>${st.nextDueAt ? `<span>próximo <b>${when(st.nextDueAt)}</b></span>` : ''}`,
     actions,
   })
   const banner = lastError
     ? `<div class="dk-banner bad" data-key="tg-err">${TRACE_SVG.warn}<div><b>Último erro</b>${esc(lastError)}</div></div>`
     : ''
-  const since = now - s.days * 86_400_000
-  const fires = d.fires.filter((f) => Date.parse(f.at) > since)
-  const buckets = perDay(fires, s.days, now)
+  const byStatus = fireCounts(st.byOutcome)
+  const buckets = st.perDay.map((b) => ({ start: b.start, counts: fireCounts(b.counts) }))
   const totals = buckets.map((b) => Object.values(b.counts).reduce((a, n) => a + n, 0))
-  const emitted = fires.filter((f) => f.outcome === 'started').length
-  const failedFires = fires.filter((f) => f.outcome === 'failed').length
+  const columns = dkColumnsOf(buckets)
+  const emitted = byStatus.emitted ?? 0
+  const failedFires = byStatus.failed ?? 0
   const tiles = dkStats('tg-tiles', [
     {
       label: 'Disparos',
-      value: String(fires.length),
+      value: String(st.total),
       sub: `em ${s.days} dias`,
       spark: dkSpark(totals, {
         label: 'Disparos por dia',
-        tips: buckets.map(
-          (b, i) => `até ${dkColumnsOf([b])[0]?.label}: ${plural(totals[i] ?? 0, 'disparo', 'disparos')}`,
-        ),
+        tips: buckets.map((_, i) => `até ${columns[i]?.label}: ${plural(totals[i] ?? 0, 'disparo', 'disparos')}`),
         tone: 's1',
       }),
     },
     {
       label: 'Emitidos',
-      value: fires.length > 0 ? dkPct(emitted / fires.length) : '–',
-      sub: `<b>${emitted}</b> viraram execução`,
-      tone: fires.length > 0 ? (failedFires > 0 ? 'warn' : 'ok') : undefined,
+      value: st.total > 0 ? dkPct(emitted / st.total) : '–',
+      sub: `<b>${emitted}</b> viraram execução ou item`,
+      tone: st.total > 0 ? (failedFires > 0 ? 'warn' : 'ok') : undefined,
     },
-    { label: 'Nas últimas 24h', value: String(t.fires24h), sub: 'disparos do gatilho' },
+    {
+      label: 'Latência p50',
+      value: dkDur(st.latencyP50Ms),
+      sub: `p90 <b>${dkDur(st.latencyP90Ms)}</b> · do evento ao disparo`,
+    },
+    {
+      label: 'Ocorrências',
+      value: String(st.occurrences),
+      sub: 'eventos vistos (com repetidos)',
+      title: 'Eventos que o gatilho recebeu, inclusive os juntados por debounce ou repetidos',
+    },
     {
       label: 'Pendentes',
       value: String(t.pending),
@@ -265,18 +303,23 @@ export function triggerDetailHtml(
     key: 'tg-days',
     title: 'Disparos por dia',
     meta: `<span>${s.days} dias</span>`,
-    body: dkColumns('tg-cols', dkColumnsOf(buckets), FIRE_SERIES, {
+    body: dkColumns('tg-cols', columns, FIRE_SERIES, {
       label: 'Disparos por dia, por situação',
       empty: `Nenhum disparo nos últimos ${s.days} dias.`,
       unit: ['disparo', 'disparos'],
     }),
   })
+  const fireChip = (outcome: string) => {
+    const chip = triggerChip(FIRE_STATUS, FIRE_OF[outcome] ?? outcome)
+    const why = FIRE_WHY[outcome]
+    return why ? `<span title="${esc(why)}">${chip}</span>` : chip
+  }
   const fireRows = d.fires.map((f) => [
     when(f.at),
-    triggerChip(FIRE_STATUS, f.outcome),
-    f.flowRun ? `v${f.flowRun.version}` : '–',
-    f.task ? esc(f.task) : '–',
-    esc(f.subject),
+    fireChip(f.outcome),
+    f.flowRun ? runRef(f.flowRun.id) : '–',
+    f.task ? `<span title="${esc(f.subject)}">${esc(f.task)}</span>` : '–',
+    '1',
     f.errorCode ? `<span class="t-bad" title="${esc(f.errorCode)}">${esc(f.errorCode)}</span>` : '',
   ])
   const firesCard = dkCard({
@@ -288,25 +331,23 @@ export function triggerDetailHtml(
         ? '<div class="dk-empty">Nenhum disparo ainda.</div>'
         : dkTable(
             'tgf',
-            [['Quando'], ['Situação'], ['Execução', 'mono'], ['Task', 'mono'], ['Assunto'], ['Erro']],
+            [['Quando'], ['Situação'], ['Execução', 'mono'], ['Item', 'mono'], ['Ocorrências', 'num'], ['Erro']],
             fireRows,
             { hrefs: d.fires.map((f) => (f.flowRun ? runHref(t.flow, f.flowRun.id) : null)) },
           ),
   })
   const props = dkCard({ key: 'tg-props', title: 'Propriedades', body: dkKv(rows.map(([k, v]) => [k, esc(v)])) })
-  const outcomes: Record<string, number> = {}
-  for (const f of fires) if (f.flowRun) outcomes[f.flowRun.state] = (outcomes[f.flowRun.state] ?? 0) + 1
-  const entries = Object.entries(outcomes)
+  const outcomes = Object.entries(st.runOutcomes)
   const runsCard = dkCard({
     key: 'tg-runs',
     title: 'O que as execuções fizeram',
     meta: `<a href="#/flows?flow=${encodeURIComponent(t.flow)}">fluxo</a>`,
     body:
-      entries.length === 0
+      outcomes.length === 0
         ? '<div class="dk-empty">Nenhuma execução no período.</div>'
         : dkSeg(
             'tg-out',
-            entries.map(([k, n]) => ({
+            outcomes.map(([k, n]) => ({
               label: (FLOW_RUN_STATUS[k] ?? [k])[0],
               value: n,
               tone: DK_RUN_TONE[k] ?? 'idle',
@@ -314,9 +355,23 @@ export function triggerDetailHtml(
             { label: 'Situação das execuções iniciadas' },
           ),
   })
+  // cx-env's "Contadores" slot holds what a DevRounds trigger is set with: the event, the task, the limits, who set it.
+  const rules = dkCard({
+    key: 'tg-counters',
+    title: 'Regras',
+    body: dkKv(
+      [
+        ['Evento', eventOf(t)],
+        ['Task', t.task],
+        ['Limite por hora', String(t.throttlePerH)],
+        ['Espera (debounce)', t.debounceS > 0 ? `${t.debounceS}s` : 'nenhuma'],
+        ['Alterado por', `${t.updatedBy} · ${when(t.updatedAt)}`],
+      ].map(([k, v]) => [k, `<span class="mono">${esc(v)}</span>`]),
+    ),
+  })
   return {
     main: `${back}${head}${banner}${tiles}${perDayCard}${firesCard}`,
-    side: `${props}${runsCard}`,
+    side: `${props}${runsCard}${rules}`,
     title: t.key,
   }
 }

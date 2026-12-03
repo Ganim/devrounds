@@ -367,6 +367,66 @@ test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting 
   )
 })
 
+// Why: "Disparar agora" starts runs from the web in one click. It must replay the newest event for its pull request
+// (a fire that started at once kept none), stay a human's, and refuse a paused trigger or one with nothing to replay.
+test('"Disparar agora" replays the newest event as a due fire for its pull request; a human\'s, on a live trigger', async () => {
+  const s = await setup()
+  const app = buildServer({ db: t.db, logger: false, vault })
+  try {
+    const human = await createToken(t.admin, s.tenant.tenantId, 'human', 'human')
+    const agent = await createToken(t.admin, s.tenant.tenantId, 'agent', 'agent')
+    const fire = (token: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/projects/alpha/triggers/red-ci/fire',
+        headers: { authorization: `Bearer ${token}`, 'x-devrounds-action': 'trigger.fire' },
+      })
+    assert.equal((await fire(human)).json().code, 'DR339')
+    await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(9, 'bbb1') })
+    await s.deliver('check_suite', suiteEvent(9, 'bbb1', 21, 'failure'))
+    await loop().pullOnce()
+    assert.equal((await fire(agent)).json().code, 'DR453')
+    const fired = await fire(human)
+    assert.equal(fired.statusCode, 200)
+    const pending = await s.inTenant((trx) =>
+      trx
+        .selectFrom('trigger_fires')
+        .select(['outcome', 'subject', 'pull_request_id', 'due_at'])
+        .where('id', '=', fired.json().fire)
+        .executeTakeFirstOrThrow(),
+    )
+    assert.equal(pending.outcome, 'pending')
+    assert.equal(pending.subject, fired.json().subject)
+    assert.notEqual(pending.pull_request_id, null)
+    assert.notEqual(pending.due_at, null)
+    // The detail screen's numbers count it: two fires, one started, latency from the delivery to the run.
+    const detail = await app.inject({
+      method: 'GET',
+      url: '/api/projects/alpha/triggers/red-ci?days=7',
+      headers: { authorization: `Bearer ${human}` },
+    })
+    const { stats } = detail.json()
+    assert.deepEqual(
+      [stats.days, stats.total, stats.occurrences, stats.byOutcome],
+      [7, 2, 2, { started: 1, pending: 1 }],
+    )
+    assert.equal(stats.perDay.length, 7)
+    assert.notEqual(stats.latencyP50Ms, null)
+    assert.notEqual(stats.lastEventAt, null)
+    assert.notEqual(stats.nextDueAt, null)
+    const pause = await app.inject({
+      method: 'POST',
+      url: '/api/projects/alpha/triggers/red-ci/enabled',
+      headers: { authorization: `Bearer ${human}`, 'x-devrounds-action': 'trigger.set' },
+      payload: { enabled: false },
+    })
+    assert.equal(pause.statusCode, 200)
+    assert.equal((await fire(human)).json().code, 'DR338')
+  } finally {
+    await app.close()
+  }
+})
+
 // Why: a trigger's flow runs act as `updated_by`. Pausing must not move them to whoever clicked; resuming starts runs,
 // so it is a human's and they then act as that human, never as a member who may have paused it on purpose.
 test("pausing keeps the member a trigger's runs act as; resuming is a human's and makes them act as that human", async () => {

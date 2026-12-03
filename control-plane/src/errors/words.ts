@@ -304,6 +304,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['what', 'session'],
   },
+  DR338: {
+    text: 'Trigger {trigger} is paused.',
+    hint: 'Resume trigger {trigger} first with Retomar on its screen in the web view, then fire it again.',
+    httpStatus: 409,
+    keys: ['trigger'],
+  },
+  DR339: {
+    text: 'Trigger {trigger} never matched an event, so there is nothing to fire again.',
+    hint: 'A trigger fires for code host events: wait for the first event it matches (see its screen), then fire it again.',
+    httpStatus: 409,
+    keys: ['trigger'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

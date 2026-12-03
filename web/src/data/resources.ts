@@ -152,7 +152,9 @@ export const useRepos = () => useEndpoint('repos')
 // TRIGGERS_POLL_MS; a fire's flow run changing state notifies `flow` (topics.ts).
 const TRIGGERS_POLL_MS = 15_000
 export const useTriggers = () => usePolled('triggers', TRIGGERS_POLL_MS)
-export const useTrigger = (trigger: string) => usePolled('trigger', TRIGGERS_POLL_MS, { trigger })
+// The detail's numbers are over the period the screen shows (7, 14 or 30 days).
+export const useTrigger = (trigger: string, days = 14) =>
+  usePolled('trigger', TRIGGERS_POLL_MS, { trigger }, true, new URLSearchParams({ days: String(days) }))
 // The work board (P5-T18, P5-T28): a flow's latest version (or `version`), each task's newest run of it or its pull
 // request flow (one server query, its first page: the board's cap), one task's runs, one run with its node runs.
 const FLOW_BOARD_LIMIT = 500
@@ -299,6 +301,19 @@ export function useTriggerToggle() {
     pending: action.pending,
     error: action.error,
   }
+}
+
+/** "Disparar agora" (P5-T79): the trigger once more for its newest event; the scheduler starts it on its next tick. */
+export function useTriggerFire() {
+  const action = useWrite<string, { fire: string; subject: string }, never>({
+    send: (trigger) =>
+      write<{ fire: string; subject: string }>(urlOf(endpoints.fireTrigger, { trigger }), {
+        method: 'POST',
+        action: 'trigger.fire',
+      }),
+    refresh: [queryKeyOf('triggers'), projectKeyOf('trigger')],
+  })
+  return { fire: action.write, pending: action.pending }
 }
 
 /**

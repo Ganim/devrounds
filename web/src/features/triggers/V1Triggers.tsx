@@ -1,6 +1,6 @@
 import { type ReactElement, type RefObject, useEffect, useRef, useState } from 'react'
 import type { TriggerJson } from '../../data/contract.ts'
-import { useTrigger, useTriggers, useTriggerToggle } from '../../data/resources.ts'
+import { useTrigger, useTriggerFire, useTriggers, useTriggerToggle } from '../../data/resources.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import { dkPage, dkSide } from '../../ui/v2/detail-kit.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
@@ -13,9 +13,14 @@ import { triggerDetailHtml, triggersListHtml } from './triggers-html.ts'
 let groupSel = 'all'
 let days = 14
 
-function useTriggerEvents(root: RefObject<HTMLDivElement | null>, redraw: () => void, onToggle: () => void) {
-  const live = useRef({ redraw, onToggle })
-  live.current = { redraw, onToggle }
+function useTriggerEvents(
+  root: RefObject<HTMLDivElement | null>,
+  redraw: () => void,
+  onToggle: () => void,
+  onFire: () => void = () => undefined,
+) {
+  const live = useRef({ redraw, onToggle, onFire })
+  live.current = { redraw, onToggle, onFire }
   const refresh = useTriggers().refresh
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
@@ -35,6 +40,7 @@ function useTriggerEvents(root: RefObject<HTMLDivElement | null>, redraw: () => 
         return live.current.redraw()
       }
       if (t.closest('[data-trigger-toggle]')) return live.current.onToggle()
+      if (t.closest('[data-trigger-fire]')) return live.current.onFire()
       if (t.closest('[data-triggers-refresh]')) refreshRef.current()
     }
     el.addEventListener('click', onClick)
@@ -66,8 +72,9 @@ function List(): ReactElement {
 }
 
 function Detail({ name, wide }: { name: string; wide: boolean }): ReactElement {
-  const one = useTrigger(name)
+  const one = useTrigger(name, days)
   const toggle = useTriggerToggle()
+  const fire = useTriggerFire()
   const toast = useV1Toast()
   const [, setTick] = useState(0)
   const now = useNow()
@@ -84,6 +91,16 @@ function Detail({ name, wide }: { name: string; wide: boolean }): ReactElement {
           one.refresh()
         },
         (err: Error) => toast(`${trigger.enabled ? 'Pausar' : 'Retomar'}: ${err.message}`),
+      )
+    },
+    () => {
+      if (!trigger || fire.pending) return
+      fire.fire(trigger.key).then(
+        (r) => {
+          toast(`Gatilho disparado para ${r.subject}.`, 'ok')
+          one.refresh()
+        },
+        (err: Error) => toast(`Disparar agora: ${err.message}`),
       )
     },
   )
@@ -103,7 +120,7 @@ export function V1Triggers({ name, wide }: { name: string | null; wide: boolean 
 
 /** The right panel of an open trigger (cx-env `detailAside`): its properties and what its runs did. */
 export function useTriggerPanel(name: string): V1Panel | null {
-  const one = useTrigger(name)
+  const one = useTrigger(name, days)
   if (!one.data) return null
   const d = triggerDetailHtml(name, one.data, { missing: false, error: null, days }, Date.now())
   return { head: <V1PanelTitle kicker="Detalhes" title={d.title} />, body: htmlOf(dkSide('tg-one', d.side)) }
