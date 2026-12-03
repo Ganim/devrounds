@@ -940,6 +940,17 @@ const LINEAR = (() => {
     } as Record<string, unknown>,
   }
 })()
+// The PRs settings (`--hash prs/ajustes`; P5-T111), the same on both sides: two prefixes routed, Ana's id known on
+// save and Bia's not yet, one channel with its own mentions.
+const SETTINGS = {
+  channels: { FLOWS: 'dev-ops', PLAT: 'dev-review' } as Record<string, string>,
+  mentions: [
+    { name: 'Ana Lima', id: 'U02' },
+    { name: 'Bia Reis', id: null },
+  ],
+  channelMentions: { 'dev-ops': [{ name: 'Ana Lima', id: 'U02' }] },
+}
+
 // PRs (`--hash prs`, `prs/104`; P5-T56): five pull requests, one per section and state the list draws: a stalled red CI,
 // one being fixed by a live run, an approved one with its RFR and a finished round, a conflicting one pushed 10 minutes
 // ago (the detail's), one merged yesterday. cx-env's rows (pr-panel.ts PrRow) and DevRounds' PullRequestView from one list.
@@ -1075,8 +1086,8 @@ const PRS = (() => {
             },
           ],
     posted: p.post !== null,
-    channel: null,
-    channelBy: null,
+    channel: p.tag === null ? null : (SETTINGS.channels[p.tag.split('-')[0] as string] ?? null),
+    channelBy: p.tag !== null && SETTINGS.channels[p.tag.split('-')[0] as string] ? 'tag' : null,
   }))
   const iso = (ago: number) => new Date(NOW - ago).toISOString()
   const dr = list.map((p) => ({
@@ -1122,7 +1133,18 @@ const PRS = (() => {
     lastReviewPost:
       p.post === null
         ? null
-        : { conversation: 'dev-review', url: 'https://slack.com/archives/C1/p1', postedAt: iso(p.post) },
+        : { conversation: 'C1', label: '#dev-review', url: 'https://slack.com/archives/C1/p1', postedAt: iso(p.post) },
+    reviewPosts:
+      p.post === null
+        ? []
+        : [
+            {
+              conversation: 'C1',
+              label: '#dev-review',
+              url: 'https://slack.com/archives/C1/p1',
+              postedAt: iso(p.post),
+            },
+          ],
     detail: { ...REVIEW[p.n], headAt: iso(p.head) },
   }))
   // #101 and #104 change the same file and #104 conflicts with its base. cx-env names the base conflict's files; the
@@ -1154,7 +1176,19 @@ const PRS = (() => {
     order: [prId(101), prId(104)],
     skipped: [],
   }
-  return { cx, dr, detail: 104, cxConflicts, drConflicts }
+  // The Slack lists of the composer (P5-T112): cx-env's /api/prs/channels and /people, DevRounds' messaging directory.
+  const directory = {
+    channels: [
+      { id: 'C1', name: 'dev-review', private: false },
+      { id: 'C2', name: 'dev-ops', private: true },
+    ],
+    people: [
+      { id: 'U02', name: 'Ana Lima', realName: 'Ana Lima', handle: 'ana' },
+      { id: 'U03', name: 'Bia Reis', realName: 'Bia Reis', handle: 'bia' },
+    ],
+  }
+  const cxChannels = directory.channels.map((c) => ({ id: c.id, name: c.name, isPrivate: c.private, isMember: true }))
+  return { cx, dr, detail: 104, cxConflicts, drConflicts, directory, cxChannels }
 })()
 
 // Gatilhos (`--hash gatilhos`, `gatilhos/ci-vermelho`; P5-T56): one trigger on, one off. The on one fired twice (a run
@@ -2002,6 +2036,7 @@ const V1_HASHES = [
   `linear/issue/${LINEAR.detail.tag}`,
   'prs',
   `prs/${PRS.detail}`,
+  'prs/ajustes',
   'gatilhos',
   `gatilhos/${TRIGGERS.name}`,
   'fluxo',
@@ -2967,7 +3002,10 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/prs/conflicts' && isPrs) json(res, 200, PRS.cxConflicts)
     else if (path === '/api/prs/conflicts' && isTriggers)
       json(res, 200, { conflicts: [], trunkConflicts: [], prs: [], order: [], at: NOW })
-    else if (path === '/api/prs' && isPrs) json(res, 200, { rows: PRS.cx, viewer: null, readAt: NOW })
+    else if (path === '/api/prs' && isPrs)
+      json(res, 200, { rows: PRS.cx, viewer: null, readAt: NOW, settings: SETTINGS })
+    else if (path === '/api/prs/channels' && isPrs) json(res, 200, { channels: PRS.cxChannels })
+    else if (path === '/api/prs/people' && isPrs) json(res, 200, { people: PRS.directory.people })
     else if (path.startsWith('/api/stats/pr/')) json(res, 200, { rounds: [], posts: [] })
     else if (path === '/api/triggers') json(res, 200, { triggers: TRIGGERS.cxList })
     else if (path === `/api/triggers/${TRIGGERS.name}`) json(res, 200, TRIGGERS.cxDetail)
@@ -3041,6 +3079,8 @@ function devroundsServer(): Server {
     }
     if (isPrs && path === `${P}/pull-requests`) return json(res, 200, { pullRequests: PRS.dr })
     if (isPrs && path === `${P}/pull-request-conflicts`) return json(res, 200, PRS.drConflicts)
+    if (isPrs && path === `${P}/review-settings`) return json(res, 200, { settings: SETTINGS })
+    if (isPrs && path === '/api/messaging/directory') return json(res, 200, PRS.directory)
     if (path === `${P}/triggers`) return json(res, 200, { triggers: TRIGGERS.drList })
     if (path === `${P}/triggers/${TRIGGERS.name}`) return json(res, 200, TRIGGERS.drDetail)
     if (path === `${P}/fluxo/overview`) return json(res, 200, FLUXO.dr.overview)
@@ -3088,7 +3128,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     await page.waitForSelector('#rail button', { state: 'attached' })
     // A card's panel opens over the projects grid.
     const ready = isPrs
-      ? values.hash === 'prs'
+      ? values.hash === 'prs' || values.hash === 'prs/ajustes'
         ? '.prr'
         : '.dk-stats'
       : isTriggers || isFluxo
@@ -3115,6 +3155,21 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     await page.waitForSelector(ready)
     // The conflict map comes by its own read, after the list.
     if (values.hash === 'prs') await page.waitForSelector('[data-key="pr-sec-conflicts"] ol')
+    if (values.hash === 'prs/ajustes') await page.waitForSelector('.prs-set .cols')
+    // "Publicar no Slack" (P5-T112) on `prs`: `slack` the modal for #101 and #103 (selected), `pick` #103's with its
+    // destination picker open; both once the people arrived (the mentions highlighted).
+    if (values.hash === 'prs' && (values.act === 'slack' || values.act === 'pick')) {
+      if (values.act === 'slack') {
+        await page.click('[data-prs-sel="101"]')
+        await page.click('[data-prs-sel="103"]')
+        await page.click('[data-prs-slack-sel]')
+      } else await page.click('[data-prs-slack="103"]')
+      await page.waitForSelector('.dlg .prs-hl .m')
+      if (values.act === 'pick') {
+        await page.click('.dlg [data-prs-pick="103"][data-i="0"]')
+        await page.waitForSelector('.dlg .prs-pick-list .opt')
+      }
+    }
     // A run's stats and its TAG's runs come by their own reads.
     if (isTrace)
       await page.waitForFunction(

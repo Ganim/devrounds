@@ -1,28 +1,36 @@
-import { type ReactElement, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactElement, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PullRequestJson } from '../../data/contract.ts'
 import {
   mergePullRequestOf,
   refreshPullRequests,
-  requestReviewOf,
+  saveReviewSettingsOf,
   startPullRequestRoundOf,
   useMemberPref,
   usePullRequestConflicts,
   usePullRequests,
+  useReviewSettings,
   useTraceTagRuns,
 } from '../../data/resources.ts'
 import { MERGE_METHOD_PREF, methodOf } from '../../lib/merge.ts'
 import { showTagOnTrace } from '../../lib/trace-view.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import { htmlOf } from '../../ui/v2/html.tsx'
+import { PrsSlackDialog } from './PrsSlackDialog.tsx'
 import {
   dkPage,
   dkSide,
   type PrRow,
+  type PrSettings,
+  type PrSettingsDraft,
+  prChannelForTag,
   prConflictsOf,
   prFilter,
   prGroup,
   prsDetailHtml,
+  prsDraftFrom,
   prsListHtml,
+  prsSettingsBody,
+  prsSettingsHtml,
   rowOf,
 } from './prs-html.ts'
 import { REVIEW_PREF, type ReviewTarget } from './pulls.ts'
@@ -41,6 +49,23 @@ const ALL = new URLSearchParams({ state: 'all', limit: String(LIMIT) })
 let query = ''
 let filter = 'all'
 const selected = new Set<number>()
+/** The `#prs/ajustes` form while edited (cx-env `prsSetDraft`); null = as saved. */
+let draft: PrSettingsDraft | null = null
+
+/** Why a name did not become a chat id on save, in the panel's words. */
+const unresolvedWhy = (reason: string) =>
+  reason.startsWith('more than one') ? 'mais de uma pessoa com esse nome' : 'ninguém com esse nome'
+
+/** Where a PR's RFR goes: the project's channel for its TAG, else the member's review conversation. */
+function suggestedChannel(
+  x: PrRow,
+  settings: PrSettings | null,
+  target: ReviewTarget | null,
+): { name: string; by: 'tag' | 'pref' } | null {
+  const byTag = prChannelForTag(settings, x.tag)
+  if (byTag !== null) return { name: byTag, by: 'tag' }
+  return target ? { name: target.conversation, by: 'pref' } : null
+}
 
 function usePrRows(): { rows: PrRow[] | null; error: string | null; byNumber: Map<number, PullRequestJson> } {
   const open = usePullRequests(OPEN)
@@ -80,11 +105,12 @@ function usePrsEvents(
   byNumber: Map<number, PullRequestJson>,
   rows: PrRow[] | null,
   redraw: () => void,
+  openSlack: (numbers: number[]) => void,
 ) {
   const toast = useV1Toast()
   const method = methodOf(useMemberPref<string>(MERGE_METHOD_PREF, 'squash').value)
-  const live = useRef({ byNumber, rows, method, toast, redraw })
-  live.current = { byNumber, rows, method, toast, redraw }
+  const live = useRef({ byNumber, rows, method, toast, redraw, openSlack })
+  live.current = { byNumber, rows, method, toast, redraw, openSlack }
   useEffect(() => {
     const el = root.current
     if (!el) return
@@ -99,27 +125,25 @@ function usePrsEvents(
         cur().toast(`Copiar: ${(err as Error).message ?? err}`)
       }
     }
-    // One click posts: the conversation is the member's (Configurações › PRs, or the old page's dialog).
-    const publish = async (numbers: number[]) => {
-      let posted = 0
-      for (const n of numbers) {
-        const p = cur().byNumber.get(n)
-        if (!p) continue
-        try {
-          if ((await requestReviewOf(p.id)).posted) posted += 1
-        } catch (err) {
-          return cur().toast(`Publicar #${n}: ${(err as Error).message ?? err}`)
-        }
+    // `#prs/ajustes` "Salvar" (cx-env prsSaveSettings): the names become chat ids on save when the chat answers.
+    const save = async (button: HTMLButtonElement) => {
+      if (draft === null) return
+      button.disabled = true
+      try {
+        const out = await saveReviewSettingsOf(prsSettingsBody(draft))
+        draft = null
+        if (out.unresolved.length > 0)
+          cur().toast(
+            `Salvo, mas não achei no Slack: ${out.unresolved.map((u) => `${u.name} (${unresolvedWhy(u.reason)})`).join('; ')}`,
+          )
+        else if (out.lookupError)
+          cur().toast(`Salvo. ${out.lookupError} Os nomes viram ids do Slack na primeira publicação.`, 'ok')
+        else cur().toast('Canais e menções salvos.', 'ok')
+        location.hash = '#prs'
+      } catch (err) {
+        button.disabled = false
+        cur().toast((err as Error).message ?? String(err))
       }
-      cur().toast(
-        posted === 0
-          ? 'Já publicado para o último commit.'
-          : posted === 1
-            ? 'RFR publicado.'
-            : `${posted} RFRs publicados.`,
-        'ok',
-      )
-      void refreshPullRequests()
     }
     const merge = async (n: number) => {
       const p = cur().byNumber.get(n)
@@ -181,15 +205,32 @@ function usePrsEvents(
       }
       if (at('[data-prs-refresh]')) return void refreshPullRequests()
       const slack = at('[data-prs-slack]')
-      if (slack) return void publish([Number(slack.dataset.prsSlack)])
+      if (slack) return cur().openSlack([Number(slack.dataset.prsSlack)])
       const one = at('[data-prs-copy]')
       if (one) return void copy([Number(one.dataset.prsCopy)])
       if (at('[data-prs-copy-sel]')) return void copy([...selected])
-      if (at('[data-prs-slack-sel]')) return void publish([...selected])
+      if (at('[data-prs-slack-sel]')) return cur().openSlack([...selected])
       if (at('[data-prs-clear]')) {
         selected.clear()
         return cur().redraw()
       }
+      const add = at('[data-prs-set-add]')
+      if (add && draft !== null) {
+        draft[add.dataset.prsSetAdd as 'channels' | 'overrides'].push(['', ''])
+        return cur().redraw()
+      }
+      const del = at('[data-prs-set-del]')
+      if (del && draft !== null) {
+        draft[del.dataset.prsSetDel as 'channels' | 'overrides'].splice(Number(del.dataset.i), 1)
+        return cur().redraw()
+      }
+      if (at('[data-prs-set-reset]')) {
+        draft = null
+        location.hash = '#prs'
+        return
+      }
+      const saveButton = at('[data-prs-set-save]')
+      if (saveButton) return void save(saveButton as HTMLButtonElement)
       const m = at('[data-prs-merge]')
       if (m) return void merge(Number(m.dataset.prsMerge))
       const row = at('[data-prs-open]')
@@ -200,6 +241,17 @@ function usePrsEvents(
       if (t.matches('[data-prs-q]')) {
         query = t.value
         cur().redraw()
+        return
+      }
+      // A settings field writes the draft without a redraw: the field already shows what was typed.
+      const field = t.closest<HTMLInputElement>('[data-prs-set]')
+      if (field && draft !== null) {
+        const list = field.dataset.prsSet
+        if (list === 'mentions') draft.mentions = field.value
+        else if (list === 'channels' || list === 'overrides') {
+          const row = draft[list][Number(field.dataset.i)]
+          if (row) row[Number(field.dataset.j) as 0 | 1] = field.value
+        }
       }
     }
     const onChange = (e: Event) => {
@@ -259,12 +311,21 @@ function useMinute(): number {
 }
 
 /** The PRs screen: the list, or one PR (`#prs/<n>`) with its side cards in the right panel when wide. */
-export function V1Prs({ prNumber, wide }: { prNumber: number | null; wide: boolean }): ReactElement {
+export function V1Prs({
+  prNumber,
+  settingsOpen,
+  wide,
+}: {
+  prNumber: number | null
+  settingsOpen: boolean
+  wide: boolean
+}): ReactElement {
   const { rows, error, byNumber } = usePrRows()
   const [, setTick] = useState(0)
   const now = useMinute()
   const root = useRef<HTMLDivElement>(null)
-  usePrsEvents(root, byNumber, rows, () => setTick((t) => t + 1))
+  const [slackFor, setSlackFor] = useState<number[] | null>(null)
+  usePrsEvents(root, byNumber, rows, () => setTick((t) => t + 1), setSlackFor)
   const readAt = rows === null ? null : now
   const map = usePullRequestConflicts(null)
   const conflicts = useMemo(() => (map.data ? prConflictsOf(map.data) : null), [map.data])
@@ -272,10 +333,42 @@ export function V1Prs({ prNumber, wide }: { prNumber: number | null; wide: boole
   const tag = p ? rowOf(p).tag : null
   const traces = useTraceTagRuns(tag ?? '')
   const target = useMemberPref<ReviewTarget | null>(REVIEW_PREF, null).value
+  const saved = useReviewSettings()
+  const settings = saved.data?.settings ?? null
+  // Leaving `#prs/ajustes` any way but "Salvar" keeps the draft only while the screen stays on it.
+  if (!settingsOpen) draft = null
+  else if (draft === null && settings !== null) draft = prsDraftFrom(settings)
+  // A field's markup value only starts it (ui/v2/html.tsx): after a row is added or removed, the fields show the draft.
+  useLayoutEffect(() => {
+    const d = draft
+    if (!d) return
+    for (const el of root.current?.querySelectorAll<HTMLInputElement>('[data-prs-set]') ?? []) {
+      const list = el.dataset.prsSet
+      const value =
+        list === 'mentions'
+          ? d.mentions
+          : list === 'channels' || list === 'overrides'
+            ? d[list][Number(el.dataset.i)]?.[Number(el.dataset.j)]
+            : undefined
+      if (value !== undefined && el.value !== value) el.value = value
+    }
+  })
+  const rowsByNumber = useMemo(() => new Map((rows ?? []).map((r) => [r.pr, r])), [rows])
   let markup: string
   if (prNumber === null) {
+    const section = settingsOpen ? prsSettingsHtml(settings, draft, saved.error?.message ?? null) : null
     markup = prsListHtml(
-      { rows, error, query, filter, selected, readAt, conflicts, conflictError: map.error?.message ?? null },
+      {
+        rows,
+        error,
+        query,
+        filter,
+        selected,
+        readAt,
+        conflicts,
+        conflictError: map.error?.message ?? null,
+        settings: section,
+      },
       now,
     )
   } else {
@@ -288,20 +381,38 @@ export function V1Prs({ prNumber, wide }: { prNumber: number | null; wide: boole
         merge: { ready: why === null, why },
         traces: tag ? (traces.data?.runs ?? null) : [],
         merged: mergedTags(rows),
-        channel: target?.conversation ?? null,
+        channel: p ? suggestedChannel(rowOf(p), settings, target) : null,
         repos: new Set((rows ?? []).map((r) => r.repo)).size,
       },
       now,
     )
     markup = d.side === '' ? d.main : dkPage('pr-one', d.main, d.side, wide)
   }
-  return <div ref={root}>{htmlOf(markup)}</div>
+  // The modal sits outside the screen's root so the screen's delegated clicks never see its buttons.
+  return (
+    <>
+      <div ref={root}>{htmlOf(markup)}</div>
+      <PrsSlackDialog
+        numbers={slackFor}
+        rows={rowsByNumber}
+        settings={settings}
+        suggested={(x) => prChannelForTag(settings, x.tag)}
+        fallback={target?.conversation ?? null}
+        onClose={() => setSlackFor(null)}
+        onPosted={(prs) => {
+          for (const n of prs) selected.delete(n)
+          setTick((t) => t + 1)
+        }}
+      />
+    </>
+  )
 }
 
 /** The right panel of an open PR (cx-env `detailAside`): its properties, links and Slack posts. */
 export function usePrsPanel(prNumber: number | null): V1Panel | null {
   const { rows, byNumber } = usePrRows()
   const target = useMemberPref<ReviewTarget | null>(REVIEW_PREF, null).value
+  const settings = useReviewSettings().data?.settings ?? null
   const p = prNumber === null ? null : (byNumber.get(prNumber) ?? null)
   if (p === null) return null
   // The side cards read neither the merge box nor the TAG's runs.
@@ -313,7 +424,7 @@ export function usePrsPanel(prNumber: number | null): V1Panel | null {
       merge: { ready: false, why: null },
       traces: [],
       merged: new Set(),
-      channel: target?.conversation ?? null,
+      channel: suggestedChannel(rowOf(p), settings, target),
       repos: new Set((rows ?? []).map((r) => r.repo)).size,
     },
     Date.now(),

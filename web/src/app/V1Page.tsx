@@ -359,7 +359,7 @@ export function V1PrsPage({ project, params }: { project: string; params: Record
   const panel = usePrsPanel(wide ? n : null)
   return (
     <V1Page screen="prs" project={project} panel={panel}>
-      <V1Prs prNumber={n} wide={wide} />
+      <V1Prs prNumber={n} settingsOpen={params.settings === '1'} wide={wide} />
     </V1Page>
   )
 }

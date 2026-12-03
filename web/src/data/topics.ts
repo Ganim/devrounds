@@ -110,6 +110,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'pullRequest',
     'pullRequestConflicts',
     'reviewRequest',
+    // The PRs settings (0067_review_settings.ts) notify as a pull request.
+    'reviewSettings',
     'patrolMonitor',
     'patrolReview',
     'deliveryIndicators',

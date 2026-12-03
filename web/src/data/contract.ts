@@ -25,6 +25,7 @@ import type {
 import type {
   ConversationList,
   ConversationPage,
+  MessagingDirectory,
   MessagingFeed,
   MessagingStatus,
   ThreadPage,
@@ -69,7 +70,12 @@ import type { MachineView } from '../../../control-plane/src/machines/service.ts
 import type { SystemMachine, SystemView } from '../../../control-plane/src/machines/system.ts'
 import type { Dock } from '../../../control-plane/src/notifications/dock.ts'
 import type { PushDevice, PushStatus, TestResult } from '../../../control-plane/src/notifications/push.ts'
-import type { ReviewRequestResult, ReviewRequestView } from '../../../control-plane/src/notifications/review-request.ts'
+import type {
+  PublishResult,
+  ReviewRequestResult,
+  ReviewRequestView,
+} from '../../../control-plane/src/notifications/review-request.ts'
+import type { ReviewSettings, SavedReviewSettings } from '../../../control-plane/src/notifications/review-settings.ts'
 import type { PatrolMonitorRow, PatrolReview } from '../../../control-plane/src/patrols/monitor.ts'
 import type { PatrolVersionView, PatrolView } from '../../../control-plane/src/patrols/service.ts'
 import type { ArchitectBoard } from '../../../control-plane/src/planning/architect.ts'
@@ -281,6 +287,7 @@ export type CatalogJobTypeJson = FlowCatalog['jobTypes'][number]
 // Messages (P5-T05, api/messaging-routes.ts): the chat workspace of the credential in the vault, read and written from
 // the web. The service answers plain JSON (no dates), so these are its own types.
 export type MessagingStatusJson = MessagingStatus
+export type MessagingDirectoryJson = MessagingDirectory
 export type ConversationListJson = ConversationList
 export type ConversationRowJson = ConversationList['conversations'][number]
 export type ConversationPageJson = ConversationPage
@@ -327,6 +334,10 @@ export type FluxoAgentsJson = { agents: FluxoAgentCard[]; globalKill: null }
 export type FluxoAgentJson = FluxoAgent
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
+// The PRs screen's Slack settings (#prs/ajustes, P5-T111) and its composer's answer (P5-T112).
+export type ReviewSettingsJson = { settings: ReviewSettings }
+export type SavedReviewSettingsJson = SavedReviewSettings
+export type PublishReviewsJson = { results: PublishResult[] }
 
 // The monitors screen (P5-T27, api/patrol-routes.ts): patrols with their totals, one version with its defaults
 // resolved, and the routes of `devrounds patrol set|arm|disarm|run`.
@@ -562,6 +573,7 @@ export const endpoints = {
   // Messages (P5-T05): reads are any member's, writes a human's; the feed is the notification dock's source (P5-T23).
   messagingStatus: tenant<MessagingStatusJson>('GET', '/api/messaging'),
   conversations: tenant<ConversationListJson>('GET', '/api/messaging/conversations'),
+  messagingDirectory: tenant<MessagingDirectoryJson>('GET', '/api/messaging/directory'),
   conversation: tenant<ConversationPageJson>('GET', '/api/messaging/conversations/:id'),
   chatThread: tenant<ThreadPageJson>('GET', '/api/messaging/conversations/:id/threads/:thread'),
   messagingFeed: tenant<MessagingFeedJson>('GET', '/api/messaging/feed'),
@@ -591,6 +603,9 @@ export const endpoints = {
   markNotificationsRead: act<{ ok: true }>('/notifications/:source/read-all'),
   reviewRequest: get<ReviewRequestJson>('/pull-requests/:id/review-request'),
   requestReview: act<ReviewRequestResultJson>('/pull-requests/:id/review-request'),
+  reviewSettings: get<ReviewSettingsJson>('/review-settings'),
+  saveReviewSettings: put<SavedReviewSettingsJson>('/review-settings'),
+  publishReviews: act<PublishReviewsJson>('/review-posts'),
   pushStatus: tenant<PushStatusJson>('GET', '/api/push'),
   subscribePush: tenant<PushDeviceJson>('PUT', '/api/push/subscriptions'),
   unsubscribePush: tenant<{ id: string }>('DELETE', '/api/push/subscriptions/:id'),

@@ -347,8 +347,12 @@ export function matchRoute(hash: string): Route {
       return { name: 'issues', params, query, screen: 'linear' }
     }
     // cx-env's `#prs/<number>` and `#gatilhos/<name>` (P5-T56): one pull request or trigger on the V1 page.
-    const pr = /^prs\/(\d{1,7})$/.exec(path)
-    if (pr) return { name: 'pulls', params: { number: pr[1] }, query, screen: 'prs' }
+    // `#prs/ajustes` (P5-T111): the list with the Slack settings open above it.
+    const pr = /^prs\/(\d{1,7}|ajustes)$/.exec(path)
+    if (pr) {
+      const params: Record<string, string> = pr[1] === 'ajustes' ? { settings: '1' } : { number: pr[1] }
+      return { name: 'pulls', params, query, screen: 'prs' }
+    }
     const trigger = /^(?:gatilhos|triggers)\/([A-Za-z0-9._-]{1,80})$/.exec(path)
     if (trigger) return { name: 'triggers', params: { trigger: trigger[1] }, query, screen: 'triggers' }
     // cx-env's Fluxo sub-screens (P5-T80, P5-T81): the Esteira (the flow editor) and Execuções, one run by its uuid.

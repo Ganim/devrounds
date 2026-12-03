@@ -58,7 +58,14 @@ export type PrRow = {
   lastRound: Round | null
   rounds: Round[]
   posted: boolean
-  posts: { channelName: string; permalink: string | null; postedAt: number }[]
+  // Newest first. `channelId` is the destination the server keys posts by: a channel's id, or `@<person id>` for a DM.
+  posts: {
+    channelName: string
+    channelId: string
+    kind: 'user' | 'channel'
+    permalink: string | null
+    postedAt: number
+  }[]
   repo: string
 }
 
@@ -146,7 +153,7 @@ export function prAgo(at: number, now: number): string {
   const days = Math.floor(ms / 86_400_000)
   return `há ${days} ${days === 1 ? 'dia' : 'dias'}`
 }
-function prTitleWithoutTag(title: string, tag: string | null): string {
+export function prTitleWithoutTag(title: string, tag: string | null): string {
   if (tag === null || tag === '') return title.trim()
   const quoted = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const out = title
@@ -158,7 +165,7 @@ function prTitleWithoutTag(title: string, tag: string | null): string {
     .trim()
   return out === '' ? title.trim() : out
 }
-const prPostWhere = (p: { channelName: string }) =>
+export const prPostWhere = (p: { channelName: string }) =>
   p.channelName.startsWith('@') ? p.channelName : `#${p.channelName}`
 const PR_CI: Record<string, [string, string]> = {
   green: ['verde', 'ok'],
@@ -220,7 +227,6 @@ export function rowOf(pr: PullRequestJson): PrRow {
     endedAt: ms(f.endedAt),
   }))
   const round = rounds.find((r) => LIVE_RUN.has(r.status)) ?? null
-  const post = pr.lastReviewPost
   const ci: Ci = pr.ci === 'success' ? 'green' : pr.ci === 'failure' ? 'red' : pr.ci === 'pending' ? 'pending' : 'none'
   return {
     id: pr.id,
@@ -246,8 +252,15 @@ export function rowOf(pr: PullRequestJson): PrRow {
     round,
     lastRound: rounds.find((r) => !LIVE_RUN.has(r.status)) ?? null,
     rounds,
-    posted: post !== null,
-    posts: post ? [{ channelName: post.conversation, permalink: post.url, postedAt: Date.parse(post.postedAt) }] : [],
+    posted: pr.reviewPosts.length > 0,
+    // The label stored at post time (`#canal`, `@Fulano`); a one-click RFR to the member's own conversation has none.
+    posts: pr.reviewPosts.map((p) => ({
+      channelName: (p.label ?? p.conversation).replace(/^#/, ''),
+      channelId: p.conversation,
+      kind: p.conversation.startsWith('@') ? 'user' : 'channel',
+      permalink: p.url,
+      postedAt: Date.parse(p.postedAt),
+    })),
     repo: pr.repo,
   }
 }
@@ -428,6 +441,8 @@ export type PrsListState = {
   readAt: number | null
   conflicts: PrConflicts | null
   conflictError: string | null
+  // The `#prs/ajustes` section (prsSettingsHtml), null when closed.
+  settings: string | null
 }
 
 /** cx-env `prsScreen` (the list). */
@@ -438,7 +453,8 @@ export function prsListHtml(s: PrsListState, now: number): string {
   const n = (v: number) => (rows === null ? '–' : v)
   const kpi = (cls: string, value: number | string, label: string, f: string) =>
     `<button type="button" class="${cls}${s.filter === f ? ' on' : ''}" data-prs-filter="${s.filter === f ? 'all' : f}" aria-pressed="${s.filter === f}" title="Filtrar: ${esc(PR_FILTERS.find(([id]) => id === f)?.[2] ?? f)}"><b class="mono">${value}</b>${label}</button>`
-  const head = `<header class="rs-bar" data-key="pr-hd"><h1>PRs</h1><span class="mono rs-period">todas</span><div class="rs-kpis" data-key="pr-sum" aria-label="Resumo">${kpi('k-bad', n(totals.stalled), 'Paradas', 'stalled')}${kpi('k-run', n(totals.fixing), 'Em correção', 'fixing')}${kpi('k-warn', n(totals.norfr), 'Sem RFR', 'norfr')}</div><div class="prs-hbtns"><button type="button" class="iconbtn" data-go="#configuracoes/integracoes" title="Canais e menções do Slack" aria-label="Canais e menções do Slack" aria-pressed="false">${ICONS.gear}</button><button type="button" class="iconbtn" data-prs-refresh title="Ler de novo do GitHub" aria-label="Ler de novo do GitHub">${ICONS.refresh}</button></div></header>`
+  const settingsOpen = s.settings !== null
+  const head = `<header class="rs-bar" data-key="pr-hd"><h1>PRs</h1><span class="mono rs-period">todas</span><div class="rs-kpis" data-key="pr-sum" aria-label="Resumo">${kpi('k-bad', n(totals.stalled), 'Paradas', 'stalled')}${kpi('k-run', n(totals.fixing), 'Em correção', 'fixing')}${kpi('k-warn', n(totals.norfr), 'Sem RFR', 'norfr')}</div><div class="prs-hbtns"><button type="button" class="iconbtn${settingsOpen ? ' on' : ''}" data-go="${settingsOpen ? '#prs' : '#prs/ajustes'}" title="Canais e menções do Slack" aria-label="Canais e menções do Slack" aria-pressed="${settingsOpen}">${ICONS.gear}</button><button type="button" class="iconbtn" data-prs-refresh title="Ler de novo do GitHub" aria-label="Ler de novo do GitHub">${ICONS.refresh}</button></div></header>`
   const search = `<div class="rs-q" data-key="pr-q">${TRACE_SVG.search}<input type="search" placeholder="TAG, número ou título" aria-label="Buscar PR por TAG, número ou título" value="${esc(s.query)}" data-prs-q autocomplete="off" spellcheck="false"></div>`
   const chips = PR_FILTERS.map(
     ([id, label, legend]) =>
@@ -481,7 +497,93 @@ export function prsListHtml(s: PrsListState, now: number): string {
     rows !== null && shown.rows.length > 0
       ? `${count}${colhead}${sections}${rows !== null ? prConflictSection(s.conflicts, rows, s.conflictError) : ''}${bulk}`
       : `<div class="rs-empty" data-key="pr-empty">${empty}</div>`
-  return `<div class="rs rs-list rs-trace rs-prs" data-key="rs-prs">${head}${filters}${body}</div>`
+  return `<div class="rs rs-list rs-trace rs-prs" data-key="rs-prs">${head}${s.settings ?? ''}${filters}${body}</div>`
+}
+
+/* ---------- #prs/ajustes (P5-T111): cx-env page.html `prsSettingsHtml` ---------- */
+
+export type MentionRef = { name: string; id: string | null }
+export type PrSettings = {
+  channels: Record<string, string>
+  mentions: MentionRef[]
+  channelMentions: Record<string, MentionRef[]>
+}
+/** The form while edited: rows of [prefix, channel], the mentions as typed, rows of [channel, names]. */
+export type PrSettingsDraft = { channels: [string, string][]; mentions: string; overrides: [string, string][] }
+
+/** The TAG's prefix as the settings route it ("FLOWS" of FLOWS-123, "P5" of P5-T23; server review-settings.ts keyPrefix). */
+export const prTagPrefix = (tag: string | null) => /^([A-Z][A-Z0-9]*)-[A-Z0-9-]*\d$/.exec(tag ?? '')?.[1] ?? null
+/** The project's channel for the TAG's prefix, else null. */
+export const prChannelForTag = (s: PrSettings | null, tag: string | null) => {
+  const prefix = prTagPrefix(tag)
+  return (prefix === null ? undefined : s?.channels[prefix]) ?? null
+}
+
+export function prsDraftFrom(s: PrSettings): PrSettingsDraft {
+  const names = (l: MentionRef[]) => l.map((m) => m.name).join(', ')
+  return {
+    channels: Object.entries(s.channels),
+    mentions: names(s.mentions),
+    overrides: Object.entries(s.channelMentions).map(([c, l]) => [c, names(l)]),
+  }
+}
+
+/** The names of a comma-separated list, trimmed, empties dropped. */
+export const prsNames = (text: string): string[] =>
+  String(text ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+/** The draft as the route takes it (cx-env `prsSaveSettings`): blank rows dropped, prefixes upper case. */
+export function prsSettingsBody(d: PrSettingsDraft) {
+  return {
+    channels: Object.fromEntries(
+      d.channels
+        .filter(([p, c]) => p.trim() !== '' || c.trim() !== '')
+        .map(([p, c]) => [p.trim().toUpperCase(), c.trim()]),
+    ),
+    mentions: prsNames(d.mentions),
+    channelMentions: Object.fromEntries(
+      d.overrides.filter(([c]) => c.trim() !== '').map(([c, names]) => [c.trim(), prsNames(names)]),
+    ),
+  }
+}
+
+/** The settings section above the list (`#prs/ajustes`): channel per TAG prefix, who is mentioned, per-channel overrides. */
+export function prsSettingsHtml(
+  settings: PrSettings | null,
+  draft: PrSettingsDraft | null,
+  error: string | null,
+): string {
+  if (settings === null || draft === null)
+    return `<section class="rs-box prs-set" data-key="pr-set"><div class="dim">${error ? `sem leitura agora: ${esc(error)}` : 'lendo…'}</div></section>`
+  const d = draft
+  const del = (list: string, i: number) =>
+    `<button type="button" class="iconbtn" data-prs-set-del="${list}" data-i="${i}" title="Remover" aria-label="Remover">${ICONS.trash}</button>`
+  const channels = d.channels
+    .map(
+      ([p, c], i) =>
+        `<div class="prs-kv" data-key="pr-set-ch-${i}"><input value="${esc(p)}" data-prs-set="channels" data-i="${i}" data-j="0" placeholder="FLOWS" aria-label="Prefixo da TAG" autocomplete="off" spellcheck="false"><input value="${esc(c)}" data-prs-set="channels" data-i="${i}" data-j="1" placeholder="cx-squad-flows" aria-label="Canal" autocomplete="off" spellcheck="false">${del('channels', i)}</div>`,
+    )
+    .join('')
+  const people = settings.mentions
+    .map(
+      (m) =>
+        `<span class="chip ${m.id ? 'ok' : ''}" title="${m.id ? 'id do Slack já conhecido' : 'o id é procurado no Slack ao salvar ou na primeira publicação'}">${esc(m.name)}${m.id ? '' : ' · sem id ainda'}</span>`,
+    )
+    .join('')
+  const overrides = d.overrides
+    .map(
+      ([c, names], i) =>
+        `<div class="prs-kv wide" data-key="pr-set-ov-${i}"><input value="${esc(c)}" data-prs-set="overrides" data-i="${i}" data-j="0" placeholder="cx-dev-ops" aria-label="Canal" autocomplete="off" spellcheck="false"><input value="${esc(names)}" data-prs-set="overrides" data-i="${i}" data-j="1" placeholder="Nome, Outro Nome" aria-label="Quem mencionar nesse canal" autocomplete="off">${del('overrides', i)}</div>`,
+    )
+    .join('')
+  return `<section class="rs-box prs-set" data-key="pr-set" aria-label="Slack: canais e menções"><h2>Slack: canais e menções</h2><div class="cols">
+      <div class="col"><b>Canal por prefixo da TAG</b><small>Sem prefixo no mapa, o canal sai das suas preferências; sem canal, você escolhe ao publicar.</small>${channels}<button type="button" class="btn sm add" data-prs-set-add="channels">${ICONS.plus} prefixo</button></div>
+      <div class="col"><b>Quem é mencionado</b><small>Nomes como estão no Slack (ou e-mails), separados por vírgula.</small><input value="${esc(d.mentions)}" data-prs-set="mentions" aria-label="Quem é mencionado" autocomplete="off"><div class="who">${people}</div></div>
+      <div class="col"><b>Menções por canal (opcional)</b><small>Troca a lista padrão só nesse canal.</small>${overrides}<button type="button" class="btn sm add" data-prs-set-add="overrides">${ICONS.plus} canal</button></div>
+    </div><div class="foot"><span class="dim">Fica guardado no banco do DevRounds.</span><button type="button" class="btn sm" data-prs-set-reset>Descartar</button><button type="button" class="btn sm cta" data-prs-set-save>Salvar</button></div></section>`
 }
 
 export type PrsDetail = { main: string; side: string; title: string }
@@ -496,8 +598,9 @@ export function prsDetailHtml(
     // The TAG's runs on Atividade (null while read) and the TAGs whose pull request merged.
     traces: (TraceRunRow & { id: string; startedAt: number; durationMs: number; total: { output: number } })[] | null
     merged: ReadonlySet<string>
-    // The member's review channel (REVIEW_PREF's conversation), null when unset.
-    channel: string | null
+    // Where the next RFR goes: the project's channel for the TAG's prefix (#prs/ajustes), else the member's review
+    // conversation (REVIEW_PREF); null when neither.
+    channel: { name: string; by: 'tag' | 'pref' } | null
     // How many repositories the list spans.
     repos: number
   },
@@ -605,9 +708,9 @@ export function prsDetailHtml(
     ),
   })
   const [who] = prsWho(x, now)
-  // cx-env suggests a channel by the TAG's prefix or the touched files; DevRounds posts to the member's review channel
-  // (notifications/review-request.ts REVIEW_PREF). The repository shows only when the project has more than one, and
-  // "Atrás da base" only when the branch must take its base.
+  // cx-env suggests a channel by the TAG's prefix or the touched files; DevRounds by the prefix, else the member's
+  // review channel (notifications/review-request.ts). The repository shows only when the project has more than one,
+  // and "Atrás da base" only when the branch must take its base.
   const props = dkCard({
     key: 'pr-props',
     title: 'Propriedades',
@@ -624,7 +727,7 @@ export function prsDetailHtml(
         ? [
             'Canal sugerido',
             s.channel
-              ? `${esc(s.channel.startsWith('@') || s.channel.startsWith('#') ? s.channel : `#${s.channel}`)} <span class="dim">(das suas preferências)</span>`
+              ? `${esc(s.channel.name.startsWith('@') || s.channel.name.startsWith('#') ? s.channel.name : `#${s.channel.name}`)} <span class="dim">(${s.channel.by === 'tag' ? 'pelo prefixo da TAG' : 'das suas preferências'})</span>`
               : '<span class="dim">nenhum: escolha ao publicar</span>',
           ]
         : null,

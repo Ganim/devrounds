@@ -29,6 +29,7 @@ import {
   type PostedJson,
   type PrefJson,
   type ProviderJson,
+  type PublishReviewsJson,
   type PushDeliveryJson,
   type PushDeviceJson,
   type QueueJson,
@@ -36,6 +37,7 @@ import {
   type RunFeedbackJson,
   type RunJson,
   type RunListJson,
+  type SavedReviewSettingsJson,
   type ScheduleJson,
   type ScheduleSettings,
   type SecretJson,
@@ -140,6 +142,22 @@ export const requestReviewOf = (id: string) =>
     action: 'pulls.request-review',
     body: {},
   })
+/** Saves the project's PR Slack settings (#prs/ajustes): names in, the stored settings and the names not found out. */
+export const saveReviewSettingsOf = (body: {
+  channels: Record<string, string>
+  mentions: string[]
+  channelMentions: Record<string, string[]>
+}) =>
+  write<SavedReviewSettingsJson>(urlOf(endpoints.saveReviewSettings, {}), {
+    method: 'PUT',
+    action: 'pulls.review-settings',
+    body,
+  })
+/** The PRs composer's publish (P5-T112): one message per item; per item posted or the error. */
+export const publishReviewsOf = (body: {
+  items: { pullRequest: string; to: string; text?: string; mentions?: { name: string; id: string }[] }[]
+  again?: boolean
+}) => write<PublishReviewsJson>(urlOf(endpoints.publishReviews, {}), { method: 'POST', action: 'pulls.publish', body })
 /** Merges pull request `id` at `sha` with the member's last method (the V1 PRs screen's "Mergear"). */
 export const mergePullRequestOf = (id: string, body: { method: MergeMethodJson; sha: string }) =>
   write<MergeResultJson>(urlOf(endpoints.mergePullRequest, { id }), { method: 'POST', action: 'pulls.merge', body })
@@ -1211,6 +1229,9 @@ function usePolled<N extends keyof Endpoints>(
 
 /** Whether messages are ready for the tenant, and what they lack (refreshed by the vault topic). */
 export const useMessagingStatus = () => useEndpoint('messagingStatus')
+export const useReviewSettings = () => useEndpoint('reviewSettings')
+// People and channels for the PRs composer: the same cached lists as the sidebar, read while the composer is open.
+export const useMessagingDirectory = (enabled: boolean) => usePolled('messagingDirectory', SIDEBAR_POLL_MS, {}, enabled)
 export const useConversations = (enabled: boolean) => usePolled('conversations', SIDEBAR_POLL_MS, {}, enabled)
 export const useMessagingFeed = (enabled: boolean) => usePolled('messagingFeed', SIDEBAR_POLL_MS, {}, enabled)
 export const useChatThread = (id: string, thread: string) =>
