@@ -362,6 +362,14 @@ Project {project} already has {count} open visual baseline proposals, the most i
 
 Each target keeps one open proposal, and a project at most {count}. A human member approves or rejects them with `devrounds visual approve <baseline>` or `devrounds visual reject <baseline> --reason <text>` (`devrounds visual show` lists them); then run the check again.
 
+## DR333
+
+Instruction {instruction} cannot change: {reason}.
+
+### Fix
+
+Only an instruction the agent has not got yet can be cancelled, merged or sent now. Read the session again with `devrounds session show <id>`; send a new instruction instead.
+
 ## DR334
 
 Pull request {pullRequest} cannot be merged from here: {reason}.

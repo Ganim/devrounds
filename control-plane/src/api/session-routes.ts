@@ -15,17 +15,25 @@ import { type Ctx, run } from '../planning/resolve.ts'
 import { TERMINAL } from '../runs/states.ts'
 import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
+import { addSessionFile, MAX_SESSION_FILE_BYTES, readSessionFile, SessionFileInput } from '../sessions/attachments.ts'
 import {
+  cancelInstruction,
   canSteer,
   closeSession,
   getSession,
   instruct,
+  interruptSession,
   listSessions,
+  mergeInstruction,
   openSession,
+  openSessionAgain,
+  parkSessionNow,
+  reopenSession,
   report,
   resumeSession,
   runCtx,
   type SessionCaller,
+  sendInstructionNow,
   sessionJobTypes,
 } from '../sessions/service.ts'
 import { mutateIdempotent } from './idempotency.ts'
@@ -36,6 +44,8 @@ const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
 const SessionParams = Type.Object({ key: Key, id: Key })
 // The largest input frame a viewer sends: a paste, never a file.
 const MAX_INPUT_BYTES = 64 * 1024
+// The base64 of the largest session file, plus room for the JSON around it.
+const FILE_BODY_LIMIT = Math.ceil(MAX_SESSION_FILE_BYTES / 3) * 4 + 64 * 1024
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -191,6 +201,96 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
     mutateIdempotent(db, request, reply, (ctx) =>
       resumeSession(callerOf(request, ctx), request.params.key, request.params.id),
     ),
+  )
+
+  // Steering from the sessions page (P5-T30): the waiting queue, unsticking, park and reopen.
+  const InstructionParams = Type.Object({ key: Key, id: Key, instruction: Key })
+
+  app.delete(
+    '/sessions/:id/instructions/:instruction',
+    { schema: { params: InstructionParams, headers: Headers } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        cancelInstruction(callerOf(request, ctx), request.params.key, request.params.id, request.params.instruction),
+      ),
+  )
+
+  app.post(
+    '/sessions/:id/instructions/:instruction/merge',
+    { schema: { params: InstructionParams, headers: Headers } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        mergeInstruction(callerOf(request, ctx), request.params.key, request.params.id, request.params.instruction),
+      ),
+  )
+
+  app.post(
+    '/sessions/:id/instructions/:instruction/send-now',
+    { schema: { params: InstructionParams, headers: Headers } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        sendInstructionNow(
+          callerOf(request, ctx),
+          gateway,
+          vault,
+          request.params.key,
+          request.params.id,
+          request.params.instruction,
+        ),
+      ),
+  )
+
+  app.post('/sessions/:id/interrupt', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      interruptSession(callerOf(request, ctx), gateway, vault, request.params.key, request.params.id),
+    ),
+  )
+
+  app.post('/sessions/:id/park', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      parkSessionNow(callerOf(request, ctx), gateway, request.params.key, request.params.id),
+    ),
+  )
+
+  app.post('/sessions/:id/reopen', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      reopenSession(callerOf(request, ctx), request.params.key, request.params.id),
+    ),
+  )
+
+  // A fresh session with the inputs session :id was opened with (a routine section of the sessions page opens its
+  // sessions this way); reopen continues the old conversation instead.
+  app.post('/sessions/:id/again', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      openSessionAgain(callerOf(request, ctx), request.params.key, request.params.id),
+    ),
+  )
+
+  app.post(
+    '/sessions/:id/attachments',
+    { bodyLimit: FILE_BODY_LIMIT, schema: { params: SessionParams, headers: Headers, body: SessionFileInput } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        addSessionFile(callerOf(request, ctx), request.params.key, request.params.id, request.body),
+      ),
+  )
+
+  // Always a download: a dropped HTML or SVG file never runs as a page of the control plane's origin.
+  app.get(
+    '/sessions/:id/attachments/:attachment',
+    { schema: { params: Type.Object({ key: Key, id: Key, attachment: Key }) } },
+    async (request, reply) => {
+      const ctx = memberCtx(db, request)
+      const { key, id, attachment } = request.params
+      const file = await readSessionFile(callerOf(request, ctx), key, id, attachment)
+      return reply
+        .header('content-type', 'application/octet-stream')
+        .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`)
+        .header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('cache-control', 'private, max-age=3600')
+        .send(file.content)
+    },
   )
 
   app.get(

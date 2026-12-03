@@ -31,6 +31,7 @@ import {
   type ScheduleSettings,
   type SecretJson,
   type SessionDetailJson,
+  type SessionFileJson,
   type SessionInstructionJson,
   type SessionJson,
   type SignedIn,
@@ -433,17 +434,100 @@ function withPendingInstruction(
   return { ...current, pending: current.pending + 1, instructions: [row, ...current.instructions] }
 }
 
-/** Close a session (its run stops) or resume a parked one, as `devrounds session close|resume`. */
+const SESSION_VERBS = {
+  close: endpoints.closeSession,
+  resume: endpoints.resumeSession,
+  // P5-T30: Esc in its terminal, park now (keeps the conversation), reopen an ended one.
+  interrupt: endpoints.interruptSession,
+  park: endpoints.parkSession,
+  reopen: endpoints.reopenSession,
+  // A fresh session with the same inputs (a routine section, "Open again").
+  again: endpoints.openSessionAgain,
+}
+export type SessionVerb = keyof typeof SESSION_VERBS
+
+/** Close, resume, interrupt, park or reopen a session (`devrounds session close|resume` and the P5-T30 routes). */
 export function useSessionAction() {
-  const action = useWrite<{ id: string; verb: 'close' | 'resume' }, unknown, never>({
-    send: ({ id, verb }) =>
-      write(urlOf(verb === 'close' ? endpoints.closeSession : endpoints.resumeSession, { id }), {
-        method: 'POST',
-        action: `session.${verb}`,
-      }),
+  const action = useWrite<{ id: string; verb: SessionVerb }, unknown, never>({
+    send: ({ id, verb }) => write(urlOf(SESSION_VERBS[verb], { id }), { method: 'POST', action: `session.${verb}` }),
     refresh: [...sessionKeys(), projectKeyOf('runs')],
   })
   return { run: action.write, pending: action.pending, error: action.error }
+}
+
+const QUEUE_VERBS = {
+  cancel: { endpoint: endpoints.cancelInstruction, method: 'DELETE' },
+  merge: { endpoint: endpoints.mergeInstruction, method: 'POST' },
+  now: { endpoint: endpoints.sendInstructionNow, method: 'POST' },
+} as const
+export type QueueVerb = keyof typeof QUEUE_VERBS
+
+/**
+ * The composer's queue on a waiting instruction (cx-env X / Juntar / Enviar agora): cancel it, merge it into the one
+ * queued before it, or type it into the agent now. The instruction leaves or changes in the thread at once and comes
+ * back when the server refuses (it was delivered meanwhile: DR333).
+ */
+export function useQueueAction(id: string) {
+  const key = queryKeyOf('sessionDetail', { id })
+  const action = useWrite<{ instruction: string; verb: QueueVerb }, unknown, SessionDetailJson | undefined>({
+    send: ({ instruction, verb }) =>
+      write(urlOf(QUEUE_VERBS[verb].endpoint, { id, instruction }), {
+        method: QUEUE_VERBS[verb].method,
+        action: `session.queue.${verb}`,
+      }),
+    optimistic: { key, apply: (current, sent) => withQueueAction(current, sent.instruction, sent.verb) },
+    refresh: sessionKeys(),
+  })
+  return { run: action.write, pending: action.pending, error: action.error }
+}
+
+// What the server will do to the waiting rows (sessions/service.ts), shown before it answers.
+function withQueueAction(
+  current: SessionDetailJson | undefined,
+  instruction: string,
+  verb: QueueVerb,
+): SessionDetailJson | undefined {
+  if (!current) return undefined
+  const rows = current.instructions
+  const at = rows.findIndex((i) => i.id === instruction)
+  if (at < 0) return current
+  if (verb === 'now') {
+    const sent = { ...rows[at], delivered_at: new Date().toISOString(), delivered_via: 'typed' as const }
+    return { ...current, pending: current.pending - 1, instructions: rows.with(at, sent) }
+  }
+  const without = rows.filter((i) => i.id !== instruction)
+  if (verb === 'cancel') return { ...current, pending: current.pending - 1, instructions: without }
+  // Newest first: the one queued before it is the next waiting row down the list.
+  const earlier = rows.findIndex((i, n) => n > at && i.delivered_at === null)
+  if (earlier < 0) return current
+  const joined = { ...rows[earlier], body: `${rows[earlier].body}\n\n${rows[at].body}` }
+  return {
+    ...current,
+    pending: current.pending - 1,
+    instructions: without.map((i) => (i.id === joined.id ? joined : i)),
+  }
+}
+
+/**
+ * Stores a file for session `id` (cx-env uploads: paste, picker, drop) and answers what the instruction should say so
+ * the agent fetches it on its machine (`devrounds session file`, sessions/attachments.ts).
+ */
+export async function uploadSessionFile(id: string, file: File): Promise<SessionFileJson> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  // In slices: String.fromCharCode over a whole multi-megabyte array overflows the call stack.
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return write<SessionFileJson>(urlOf(endpoints.addSessionFile, { id }), {
+    method: 'POST',
+    action: 'session.attach',
+    body: {
+      name: file.name || 'pasted.png',
+      mediaType: /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(file.type)
+        ? file.type
+        : 'application/octet-stream',
+      content: btoa(binary),
+    },
+  })
 }
 
 export const useRunFeedback = (id: string) => useEndpoint('runFeedback', { id })

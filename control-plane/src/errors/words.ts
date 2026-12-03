@@ -274,6 +274,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['project', 'count'],
   },
+  DR333: {
+    text: 'Instruction {instruction} cannot change: {reason}.',
+    hint: 'Only an instruction the agent has not got yet can be cancelled, merged or sent now. Read the session again with `devrounds session show <id>`; send a new instruction instead.',
+    httpStatus: 409,
+    keys: ['instruction', 'reason'],
+  },
   DR334: {
     text: 'Pull request {pullRequest} cannot be merged from here: {reason}.',
     hint: 'The merge box merges an open, non-draft pull request without a base conflict, at the head you saw. Reload it to see the new head, or resolve the conflict on the branch and push.',

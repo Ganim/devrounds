@@ -82,6 +82,7 @@ import type { RunSummary, RunView } from '../../../control-plane/src/runs/view.t
 import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts'
 import type { ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
+import type { SessionFileView } from '../../../control-plane/src/sessions/attachments.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
 import type { BaselineView, TargetView } from '../../../control-plane/src/visual/service.ts'
 
@@ -188,6 +189,7 @@ export type SessionDetailJson = Wire<SessionDetail>
 export type SessionInstructionJson = SessionDetailJson['instructions'][number]
 export type SessionJobTypeJson = SessionJobType
 export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
+export type SessionFileJson = Wire<SessionFileView>
 // Voice input in the composer (P5-T24, api/speech-routes.ts): which provider serves each step, and the two calls.
 export type SpeechStatusJson = SpeechStatus
 export type SpeechTextJson = { text: string; provider: string }
@@ -361,6 +363,15 @@ export const endpoints = {
   instructSession: act<SessionJson>('/sessions/:id/instructions'),
   closeSession: act<SessionDetailJson>('/sessions/:id/close'),
   resumeSession: act<SessionJson>('/sessions/:id/resume'),
+  // Sessions depth (P5-T30): the composer's queue, unstick, park, reopen and attached files.
+  cancelInstruction: del<SessionJson>('/sessions/:id/instructions/:instruction'),
+  mergeInstruction: act<SessionJson>('/sessions/:id/instructions/:instruction/merge'),
+  sendInstructionNow: act<SessionDetailJson>('/sessions/:id/instructions/:instruction/send-now'),
+  interruptSession: act<SessionDetailJson>('/sessions/:id/interrupt'),
+  parkSession: act<SessionDetailJson>('/sessions/:id/park'),
+  reopenSession: act<SessionJson>('/sessions/:id/reopen'),
+  openSessionAgain: act<SessionJson>('/sessions/:id/again'),
+  addSessionFile: act<SessionFileJson>('/sessions/:id/attachments'),
   machines: get<MachineJson[]>('/api/machines', false),
   // Voice input (P5-T24): the recording goes up as audio/wav, its text comes back for the composer.
   speechStatus: tenant<SpeechStatusJson>('GET', '/api/speech'),

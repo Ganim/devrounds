@@ -1174,6 +1174,25 @@ export interface TaskAttachmentContentsTable {
   content: Buffer
 }
 
+// Files attached in a session's composer (0056_session_attachments.ts).
+export interface SessionAttachmentsTable {
+  id: Generated<string>
+  tenant_id: string
+  session_id: string
+  name: string
+  media_type: string
+  size: number
+  sha256: Buffer
+  created_by: string
+  created_at: Timestamp
+}
+
+export interface SessionAttachmentContentsTable {
+  tenant_id: string
+  attachment_id: string
+  content: Buffer
+}
+
 export interface Database {
   tenants: TenantsTable
   members: MembersTable
@@ -1241,6 +1260,8 @@ export interface Database {
   task_plans: TaskPlansTable
   task_attachments: TaskAttachmentsTable
   task_attachment_contents: TaskAttachmentContentsTable
+  session_attachments: SessionAttachmentsTable
+  session_attachment_contents: SessionAttachmentContentsTable
   measurements: MeasurementsTable
   patrol_versions: PatrolVersionsTable
   patrols: PatrolsTable

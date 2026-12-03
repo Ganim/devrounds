@@ -54,7 +54,7 @@ async function setup() {
   )
   const humanToken = await createToken(t.admin, tenant.tenantId, 'human', 'human')
   const agentToken = await createToken(t.admin, tenant.tenantId, 'robot', 'agent')
-  const call = async (token: string, method: 'GET' | 'POST', url: string, payload?: object) => {
+  const call = async (token: string, method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
     const res = await app.inject({
       method,
       url: `/api/projects/alpha${url}`,
@@ -363,4 +363,169 @@ test('a terminal attach relays to members of the tenant, takes input from a huma
   } finally {
     await ptyApp.close()
   }
+})
+
+// The composer's queue (P5-T30, cx-env X / Juntar / Enviar agora): only an instruction the agent has not got changes,
+// a merge keeps the earlier one's place, and "send now" types a prompt into a working agent's terminal at once. A
+// cancelled instruction reaching the agent anyway would go unnoticed, so the Stop hook is the check.
+test('waiting instructions cancel, merge and go out now; delivered ones do not change', async () => {
+  const typed: string[] = []
+  const gateway = new (class extends Sessions {
+    override get() {
+      return {} as NonNullable<ReturnType<Sessions['get']>>
+    }
+    override send(_machine: string, message: ControlPlaneMessage) {
+      if (message.type === 'PtyInput') typed.push(Buffer.from(message.data, 'base64').toString('utf8'))
+      return true
+    }
+  })()
+  const own = buildServer({ db: t.db, logger: false, sessions: gateway })
+  try {
+    const { open, running, humanToken, agentToken } = await setup()
+    const call = async (token: string, method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
+      const res = await own.inject({
+        method,
+        url: `/api/projects/alpha${url}`,
+        headers: { authorization: `Bearer ${token}` },
+        ...(payload ? { payload } : {}),
+      })
+      return { status: res.statusCode, body: res.json() }
+    }
+    const opened = await open(humanToken)
+    const id = opened.body.id
+    const runToken = await running(opened.body.run.id)
+    const report = (event: string) => call(runToken, 'POST', '/sessions/report', { event })
+    assert.equal((await report('prompt')).body.state, 'working')
+    const send = async (body: string) =>
+      (await call(humanToken, 'POST', `/sessions/${id}/instructions`, { body })).status
+    for (const body of ['one', 'two', 'three', 'four', '/compact']) assert.equal(await send(body), 200)
+    const waiting = async () => {
+      const shown = await call(humanToken, 'GET', `/sessions/${id}`)
+      const rows = shown.body.instructions as { id: string; body: string; delivered_at: string | null }[]
+      return rows.filter((i) => i.delivered_at === null).reverse()
+    }
+    const idOf = async (body: string) => (await waiting()).find((i) => i.body === body)?.id ?? ''
+
+    // Steering rules hold: an agent member changes nothing.
+    assert.equal(
+      (await call(agentToken, 'DELETE', `/sessions/${id}/instructions/${await idOf('two')}`)).body.code,
+      'DR456',
+    )
+    assert.equal((await call(humanToken, 'DELETE', `/sessions/${id}/instructions/${await idOf('two')}`)).status, 200)
+    assert.equal(
+      (await call(humanToken, 'POST', `/sessions/${id}/instructions/${await idOf('four')}/merge`)).status,
+      200,
+    )
+    const merge = (body: string) => call(humanToken, 'POST', `/sessions/${id}/instructions/${body}/merge`)
+    assert.equal((await merge(await idOf('one'))).body.code, 'DR333')
+    assert.equal((await merge(await idOf('/compact'))).body.code, 'DR333')
+    assert.deepEqual(
+      (await waiting()).map((i) => i.body),
+      ['one', 'three\n\nfour', '/compact'],
+    )
+
+    // "Send now" types the prompt into the working agent; a command waits for idle.
+    const now = (body: string) => call(humanToken, 'POST', `/sessions/${id}/instructions/${body}/send-now`)
+    assert.equal((await now(await idOf('/compact'))).body.code, 'DR333')
+    const merged = await idOf('three\n\nfour')
+    assert.equal((await now(merged)).status, 200)
+    assert.deepEqual(typed, ['\x1b[200~three\n\nfour\x1b[201~\r'])
+    assert.equal((await now(merged)).body.code, 'DR333')
+    assert.equal((await call(humanToken, 'DELETE', `/sessions/${id}/instructions/${merged}`)).body.code, 'DR333')
+
+    // The Stop hook hands out what is left, in order; the cancelled one never.
+    assert.deepEqual((await report('stop')).body, { state: 'working', instruction: 'one' })
+    assert.deepEqual((await report('stop')).body, { state: 'waiting_input', instruction: null })
+
+    // Interrupt is an Esc in the terminal.
+    assert.equal((await call(humanToken, 'POST', `/sessions/${id}/interrupt`)).status, 200)
+    assert.equal(typed.at(-1), '\x1b')
+    // Not left waiting for input: this file's database outlives the run, and the park test's sweep on a later run
+    // would park this session too.
+    assert.equal((await call(humanToken, 'POST', `/sessions/${id}/close`)).status, 200)
+  } finally {
+    await own.close()
+  }
+})
+
+// Park now (the end mode that keeps the conversation) and reopen of an ended session (cx-env "Reabrir"): neither
+// starts a new run while the old one is still live, which would put two agents on one conversation.
+test('a session parks now, resumes and reopens only once its run has stopped', async () => {
+  const { call, open, running, humanToken } = await setup()
+  const opened = await open(humanToken)
+  const id = opened.body.id
+  const firstRun = opened.body.run.id
+  await running(firstRun)
+  const stopped = (runId: string) =>
+    t.admin.updateTable('runs').set({ state: 'stopped', finished_at: new Date() }).where('id', '=', runId).execute()
+
+  // No executor is connected to `app`: the stop cannot go out, so the session stays as it was.
+  assert.equal((await call(humanToken, 'POST', `/sessions/${id}/park`)).body.code, 'DR350')
+  assert.equal((await call(humanToken, 'GET', `/sessions/${id}`)).body.state, 'working')
+  const gateway = new (class extends Sessions {
+    override get() {
+      return {} as NonNullable<ReturnType<Sessions['get']>>
+    }
+    override send() {
+      return true
+    }
+  })()
+  const own = buildServer({ db: t.db, logger: false, sessions: gateway })
+  try {
+    const parked = await own.inject({
+      method: 'POST',
+      url: `/api/projects/alpha/sessions/${id}/park`,
+      headers: { authorization: `Bearer ${humanToken}` },
+    })
+    assert.equal(parked.json().state, 'parked')
+  } finally {
+    await own.close()
+  }
+  // The Stop is on its way: resuming now would start a second agent on the same conversation.
+  assert.equal((await call(humanToken, 'POST', `/sessions/${id}/resume`)).body.code, 'DR351')
+  await stopped(firstRun)
+  const resumed = await call(humanToken, 'POST', `/sessions/${id}/resume`)
+  assert.equal(resumed.body.state, 'working')
+
+  assert.equal((await call(humanToken, 'POST', `/sessions/${id}/reopen`)).body.code, 'DR316')
+  await stopped(resumed.body.run.id)
+  const ended = await call(humanToken, 'GET', `/sessions/${id}`)
+  assert.equal(ended.body.state, 'ended')
+  const reopened = await call(humanToken, 'POST', `/sessions/${id}/reopen`)
+  assert.equal(reopened.body.state, 'working')
+  assert.equal(reopened.body.endedAt, null)
+  assert.notEqual(reopened.body.run.id, resumed.body.run.id)
+
+  // Open again (a routine): a new session with the same inputs, the old one untouched.
+  const again = await call(humanToken, 'POST', `/sessions/${id}/again`)
+  assert.equal(again.status, 200)
+  assert.notEqual(again.body.id, id)
+  assert.deepEqual([again.body.jobType, again.body.cwd], [opened.body.jobType, opened.body.cwd])
+})
+
+// A file attached in the composer is read back by members and by the agent it was sent to, never by another session's
+// run: its hub token reaches every session route, so the check is the service's.
+test('a session file is read by members and its own run only', async () => {
+  const { call, open, running, humanToken } = await setup()
+  const opened = await open(humanToken)
+  const ownRun = await running(opened.body.run.id)
+  const other = await open(humanToken)
+  const otherRun = await running(other.body.run.id)
+  const content = Buffer.from('trace line\n')
+  const file = { name: 'trace.log', mediaType: 'text/plain', content: content.toString('base64') }
+  const added = await call(humanToken, 'POST', `/sessions/${opened.body.id}/attachments`, file)
+  assert.equal(added.status, 200)
+  // Attaching is instructing: the session's own run cannot.
+  assert.equal((await call(ownRun, 'POST', `/sessions/${opened.body.id}/attachments`, file)).body.code, 'DR456')
+  const read = async (token: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/projects/alpha/sessions/${opened.body.id}/attachments/${added.body.id}`,
+      headers: { authorization: `Bearer ${token}` },
+    })
+    return res.statusCode === 200 ? res.rawPayload.toString('utf8') : res.json().code
+  }
+  assert.equal(await read(humanToken), 'trace line\n')
+  assert.equal(await read(ownRun), 'trace line\n')
+  assert.equal(await read(otherRun), 'DR201')
 })

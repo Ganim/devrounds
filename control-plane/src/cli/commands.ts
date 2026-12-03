@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { type ParseArgsOptionsConfig, parseArgs } from 'node:util'
 import type { TSchema } from '@sinclair/typebox'
@@ -172,6 +172,8 @@ type Api = {
   getText(path: string): Promise<string>
   // A binary answer as it came (an attachment).
   getBytes(path: string): Promise<Buffer>
+  // The same with the file name the answer's content-disposition gives (null without one).
+  getFile(path: string): Promise<{ bytes: Buffer; name: string | null }>
   // Every mutation sends a random Idempotency-Key, one per invocation: running the command again is a new request.
   // A timeout or dropped connection is retried once with the same key, so the server replays instead of applying twice;
   // `retry: false` is for routes exempt from Idempotency-Key, where a second send could apply twice.
@@ -256,6 +258,11 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
     },
     async getBytes(path) {
       return Buffer.from(await (await call(path, { method: 'GET' })).arrayBuffer())
+    },
+    async getFile(path) {
+      const res = await call(path, { method: 'GET' })
+      const named = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('content-disposition') ?? '')
+      return { bytes: Buffer.from(await res.arrayBuffer()), name: named ? decodeURIComponent(named[1]) : null }
     },
     async send(method, path, body, contentType = 'application/json', options = {}) {
       const headers: Record<string, string> = { 'idempotency-key': randomUUID() }
@@ -1429,6 +1436,36 @@ const sessionCommands: Spec[] = [
       const id = arg(inv, 0, '<id>')
       const s = await api.send<SessionJson>('POST', path('sessions', id, 'resume'))
       return { failures: [], body: [sessionLine(s)], next: `devrounds session show ${shellArg(id)}` }
+    },
+  },
+  {
+    // The agent runs it when an instruction names an attached file (sessions/attachments.ts): the file is stored on
+    // the control plane, the agent's machine gets it here.
+    path: ['session', 'file'],
+    usage:
+      'session file <id> <attachment> [--out <path>]   writes a file attached to the session and prints its path ' +
+      '(default: a folder of its own under the temp directory)',
+    args: 2,
+    options: { out: str },
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const id = arg(inv, 0, '<id>')
+      const attachment = arg(inv, 1, '<attachment>')
+      const file = await api.getFile(path('sessions', id, 'attachments', attachment))
+      // Only the base name of what the server sent, so a crafted name cannot write outside the folder.
+      const name = basename((file.name ?? attachment).replace(/[\\/]/g, '_')) || attachment
+      let out = text(inv, 'out')
+      if (out === undefined) {
+        const dir = join(tmpdir(), 'devrounds-session-files', attachment.replace(/[^0-9a-f-]/gi, ''))
+        await mkdir(dir, { recursive: true })
+        out = join(dir, name)
+      }
+      await writeFile(out, file.bytes)
+      return {
+        failures: [],
+        body: [fmt`wrote ${file.bytes.length} bytes to ${out}`],
+        next: `open ${out}`,
+      }
     },
   },
   {

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Time } from '../primitives/Time.tsx'
 import { Bubble, Thread } from './Thread.tsx'
 
@@ -23,11 +24,14 @@ export function SessionThread({
   instructions,
   report,
   label = 'Instructions',
+  waitingActions,
 }: {
   instructions: SessionInstruction[]
   /** The agent's last report in words, with its state (`waiting for input: turn ended`); null when none yet. */
   report: string | null
   label?: string
+  /** Controls under an instruction still waiting (the sessions page's queue: cancel, merge, send now). */
+  waitingActions?: (instruction: SessionInstruction) => ReactNode
 }) {
   const sent = [...instructions].reverse()
   return (
@@ -46,6 +50,9 @@ export function SessionThread({
           }
         >
           {i.body}
+          {waitingActions && i.delivered_at === null ? (
+            <div className="dr-bubble__actions">{waitingActions(i)}</div>
+          ) : null}
         </Bubble>
       ))}
       {report ? <Bubble from="system">{report}</Bubble> : null}

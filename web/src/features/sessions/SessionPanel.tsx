@@ -1,15 +1,19 @@
-import { type KeyboardEvent, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import type { SessionDetailJson, SessionJobTypeJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import {
+  type SessionVerb,
+  uploadSessionFile,
   useInstructSession,
+  useMemberPref,
+  useQueueAction,
   useSession,
   useSessionAction,
   useSessionJobTypes,
   useSessions,
   useSpeech,
 } from '../../data/resources.ts'
-import { shortId } from '../../lib/format.ts'
+import { formatTokens, formatUsd, shortId } from '../../lib/format.ts'
 import { runTone } from '../../lib/tones.ts'
 import {
   Badge,
@@ -32,10 +36,12 @@ import {
 } from '../../ui/index.ts'
 import { ModelDialog } from './ModelDialog.tsx'
 import {
+  attachmentLine,
   currentModel,
   cwdTail,
   lastReportText,
   modelInstruction,
+  type SessionNames,
   sessionTitle,
   slashMatches,
   slashQuery,
@@ -47,6 +53,15 @@ import './sessions.css'
 
 // Drafts per session for this page load (cx-env keeps a draft per session): switching sessions keeps what was typed.
 const drafts = new Map<string, string>()
+
+const DONE: Record<SessionVerb, string> = {
+  close: 'Session closed.',
+  resume: 'Session resumes on its machine.',
+  interrupt: 'Esc pressed in its terminal: the agent stops its turn.',
+  park: 'Session parked; its conversation stays on the machine.',
+  reopen: 'Session reopens on its machine.',
+  again: 'A fresh session opens with the same inputs.',
+}
 
 const errorText = (err: unknown) => {
   const e = err as ApiError
@@ -84,14 +99,43 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
   const instruct = useInstructSession(s.id)
   const model = currentModel(s, jobType)
 
-  const act = async (verb: 'close' | 'resume') => {
+  const names = useMemberPref<SessionNames>('sessions.names', {}).value
+  const [restarting, setRestarting] = useState(false)
+
+  const act = async (verb: SessionVerb) => {
     try {
-      await action.run({ id: s.id, verb })
-      toast({ text: verb === 'close' ? 'Session closed.' : 'Session resumes on its machine.', tone: 'ok' })
+      const opened = (await action.run({ id: s.id, verb })) as { id?: string } | undefined
+      toast({ text: DONE[verb], tone: 'ok' })
+      // A fresh session is a new card: show it.
+      if (verb === 'again' && opened?.id) location.hash = `#/sessions/${opened.id}`
     } catch (err) {
       toast({ text: errorText(err), tone: 'danger' })
     }
   }
+  // Restart (cx-env "Reiniciar"): park, which stops the run and keeps the conversation, then resume once that stop has
+  // landed; the server refuses the resume (DR351) while the parked run is still stopping.
+  const restart = async () => {
+    setRestarting(true)
+    try {
+      await action.run({ id: s.id, verb: 'park' })
+      for (let attempt = 0; ; attempt++) {
+        await new Promise((done) => setTimeout(done, 1000))
+        try {
+          await action.run({ id: s.id, verb: 'resume' })
+          toast({ text: 'Session restarted on its machine.', tone: 'ok' })
+          return
+        } catch (err) {
+          if ((err as ApiError).code !== 'DR351' || attempt >= 20) throw err
+        }
+      }
+    } catch (err) {
+      toast({ text: `Not restarted: ${errorText(err)}`, tone: 'danger' })
+    } finally {
+      setRestarting(false)
+    }
+  }
+  const live = s.state !== 'ended' && s.state !== 'parked' && s.run.state === 'running'
+  const busy = action.pending || restarting
   const pickModel = async (id: string) => {
     const body = modelInstruction(jobType, id)
     if (!body) return
@@ -108,11 +152,34 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
       <Section
         title={
           <>
-            {sessionTitle(s)} <Badge tone={state.tone}>{state.label}</Badge>
+            {sessionTitle(s, names)} <Badge tone={state.tone}>{state.label}</Badge>
           </>
         }
-        meta={<Mono>{s.cwd}</Mono>}
+        meta={
+          <>
+            {s.taskTitle ? <Text as="span">{s.taskTitle} · </Text> : null}
+            <Mono>{s.cwd}</Mono>
+          </>
+        }
       />
+      <div className="session-chips">
+        {s.taskState ? <Badge>{`task ${s.taskState.replace('_', ' ')}`}</Badge> : null}
+        {s.progress ? (
+          <Badge tone={s.progress.done === s.progress.total ? 'ok' : 'info'}>
+            {`${s.progress.done}/${s.progress.total} criteria`}
+          </Badge>
+        ) : null}
+        {s.costUsd !== null ? (
+          <Badge title="What this session's runs reported spending">{`${formatUsd(s.costUsd)} · ${formatTokens(s.tokens)} tokens`}</Badge>
+        ) : null}
+        {s.pullRequest ? (
+          <a href={`#/pulls/${encodeURIComponent(s.pullRequest.id)}`}>
+            <Badge tone={s.pullRequest.state === 'merged' ? 'ok' : s.pullRequest.draft ? 'neutral' : 'info'}>
+              {`#${s.pullRequest.number} ${s.pullRequest.state}${s.pullRequest.ci ? ` · CI ${s.pullRequest.ci}` : ''}`}
+            </Badge>
+          </a>
+        ) : null}
+      </div>
       <Toolbar label="Session actions">
         {s.state !== 'ended' && s.state !== 'parked' ? (
           <Button
@@ -135,18 +202,66 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
         >
           {model ?? 'Model'}
         </Button>
+        {live ? (
+          <Button
+            size="sm"
+            icon="square"
+            title="Press Esc in its terminal: the agent stops its turn and waits"
+            disabled={busy}
+            onClick={() => act('interrupt')}
+          >
+            Interrupt
+          </Button>
+        ) : null}
+        {live ? (
+          <Button
+            size="sm"
+            icon="rotate-cw"
+            title="Park and resume: a new run that continues the conversation"
+            confirm="Restart: stops its run, then resumes"
+            disabled={busy}
+            onClick={restart}
+          >
+            Restart
+          </Button>
+        ) : null}
+        {s.state !== 'ended' && s.state !== 'parked' ? (
+          <Button
+            size="sm"
+            icon="pause"
+            title="Stop its run and keep the conversation; an instruction resumes it"
+            disabled={busy}
+            onClick={() => act('park')}
+          >
+            Park
+          </Button>
+        ) : null}
         {s.state === 'parked' ? (
-          <Button size="sm" icon="play" disabled={action.pending} onClick={() => act('resume')}>
+          <Button size="sm" icon="play" disabled={busy} onClick={() => act('resume')}>
             Resume
           </Button>
         ) : null}
+        {s.state === 'ended' ? (
+          <Button size="sm" icon="play" disabled={busy} onClick={() => act('reopen')}>
+            Reopen
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          icon="plus"
+          title="Open a fresh session with the same job type, directory, task and inputs"
+          disabled={busy}
+          onClick={() => act('again')}
+        >
+          Open again
+        </Button>
         {s.state !== 'ended' ? (
           <Button
             size="sm"
             variant="danger"
             icon="square"
             confirm="Close: stops its run"
-            disabled={action.pending}
+            disabled={busy}
             onClick={() => act('close')}
           >
             Close
@@ -236,11 +351,52 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
 }
 
 // What was sent to the session and what the agent last reported (ui/patterns/SessionThread, shared with the work board).
+// A waiting instruction carries the composer's queue (cx-env X / Juntar / Enviar agora): cancel it, merge it into the
+// one queued before it, or type it now instead of at the end of the agent's turn.
 function Conversation({ session: s }: { session: SessionDetailJson }) {
   const report = lastReportText(s)
+  const queue = useQueueAction(s.id)
+  const toast = useToast()
+  const waiting = s.instructions.filter((i) => i.delivered_at === null)
+  // Newest first: the oldest waiting one has nothing queued before it to merge into.
+  const oldest = waiting.at(-1)?.id
+  const live = s.state !== 'ended' && s.state !== 'parked' && s.run.state === 'running'
+  const run = async (i: { id: string }, verb: 'cancel' | 'merge' | 'now') => {
+    try {
+      await queue.run({ instruction: i.id, verb })
+    } catch (err) {
+      toast({ text: errorText(err), tone: 'danger' })
+    }
+  }
   return (
     <div className="session-thread">
-      <SessionThread instructions={s.instructions} report={report ? `${stateOf(s.state).label}: ${report}` : null} />
+      <SessionThread
+        instructions={s.instructions}
+        report={report ? `${stateOf(s.state).label}: ${report}` : null}
+        waitingActions={(i) => (
+          <>
+            {live && !i.body.startsWith('/') ? (
+              <Button size="sm" icon="arrow-up" disabled={queue.pending} onClick={() => run(i, 'now')}>
+                Send now
+              </Button>
+            ) : null}
+            {i.id !== oldest ? (
+              <Button
+                size="sm"
+                icon="layers"
+                title="Join it to the instruction queued before it"
+                disabled={queue.pending}
+                onClick={() => run(i, 'merge')}
+              >
+                Merge
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" icon="x" disabled={queue.pending} onClick={() => run(i, 'cancel')}>
+              Cancel
+            </Button>
+          </>
+        )}
+      />
     </div>
   )
 }
@@ -324,6 +480,55 @@ function Composer({
       el.setSelectionRange(el.value.length, el.value.length)
     })
   }
+  // Attached files (cx-env uploads: picker, paste, drop) are stored on the control plane first; the draft then names
+  // each one with the command the agent runs to fetch it on its machine, so the person sees and sends it with the text.
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(0)
+  const attach = async (files: File[]) => {
+    if (files.length === 0) return
+    setUploading((n) => n + files.length)
+    const lines: string[] = []
+    for (const file of files) {
+      try {
+        lines.push(attachmentLine(s.id, await uploadSessionFile(s.id, file)))
+      } catch (err) {
+        toast({ text: `${file.name || 'File'} not attached: ${errorText(err)}`, tone: 'danger' })
+      } finally {
+        setUploading((n) => n - 1)
+      }
+    }
+    if (lines.length === 0) return
+    const draft = drafts.get(s.id) ?? ''
+    setText(draft.trim() === '' ? lines.join('\n') : `${draft.replace(/\s+$/, '')}\n${lines.join('\n')}`)
+  }
+  // Paste and drop land on the composer as a whole (the picker button is the keyboard path). Native listeners on the
+  // box, so the box stays a plain container for assistive tech; `attachNow` keeps them on the current draft.
+  const zoneRef = useRef<HTMLDivElement>(null)
+  const attachNow = useRef(attach)
+  attachNow.current = attach
+  useEffect(() => {
+    const zone = zoneRef.current
+    if (!zone || ended) return
+    const take = (event: Event, files: FileList | undefined) => {
+      if (!files || files.length === 0) return
+      event.preventDefault()
+      void attachNow.current([...files])
+    }
+    const onPaste = (event: ClipboardEvent) => take(event, event.clipboardData?.files)
+    const onDragOver = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+    }
+    const onDrop = (event: DragEvent) => take(event, event.dataTransfer?.files)
+    zone.addEventListener('paste', onPaste)
+    zone.addEventListener('dragover', onDragOver)
+    zone.addEventListener('drop', onDrop)
+    return () => {
+      zone.removeEventListener('paste', onPaste)
+      zone.removeEventListener('dragover', onDragOver)
+      zone.removeEventListener('drop', onDrop)
+    }
+  }, [ended])
+
   const voice = useVoice({ target: s.id, polishReady: speech.status?.polish.ready ?? false, onText: insertDictation })
   const recording = voice.state.phase === 'recording'
   const busy = voice.state.phase === 'transcribing' || voice.state.phase === 'polishing'
@@ -337,12 +542,32 @@ function Composer({
     void voice.start()
   }
 
-  if (ended) return <Text muted>This session has ended; open a new one to go on.</Text>
+  if (ended) return <Text muted>This session has ended; reopen it or open it again to go on.</Text>
   return (
-    <div className="session-composer">
+    <div ref={zoneRef} className="session-composer">
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          void attach([...(event.target.files ?? [])])
+          event.target.value = ''
+        }}
+      />
       <ComposerShell
         inputRef={inputRef}
-        status={<VoiceBar voice={voice} />}
+        onAttach={() => fileRef.current?.click()}
+        status={
+          <>
+            {uploading > 0 ? (
+              <Text small muted>
+                {`Attaching ${uploading} ${uploading === 1 ? 'file' : 'files'}…`}
+              </Text>
+            ) : null}
+            <VoiceBar voice={voice} />
+          </>
+        }
         tools={
           <IconButton
             icon={recording ? 'square' : 'mic'}

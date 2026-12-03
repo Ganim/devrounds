@@ -1,5 +1,5 @@
 import { sql } from 'kysely'
-import type { RunState, SessionMode, SessionState } from '../db/schema.ts'
+import type { RunState, SessionMode, SessionState, TaskState } from '../db/schema.ts'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { promptInputs } from '../engines/agent-runtime/prompt.ts'
 import type { RunCaller } from '../engines/hub/tokens.ts'
@@ -45,6 +45,15 @@ export type SessionView = {
   // The job's working directory on its machine, and the task it was opened for.
   cwd: string
   task: string | null
+  // The task's title and state, and how many of its criteria are checked: the card's description, stage and progress
+  // (cx-env `cardOf`). Null without a task; progress is null for a task without criteria too.
+  taskTitle: string | null
+  taskState: TaskState | null
+  progress: { done: number; total: number } | null
+  // What the session's runs spent, summed over its runs; null while none reported usage. An interactive runtime
+  // reports usage only when its run ends, so a live session usually shows none yet.
+  costUsd: number | null
+  tokens: number | null
   run: { id: string; state: RunState; machine: string | null }
   parent: string | null
   // Instructions not delivered yet.
@@ -90,7 +99,31 @@ function sessionRows(trx: Trx) {
       't.key as job_type',
       't.terminal',
       'j.cwd',
+      'j.task_id',
       'k.key as task',
+      'k.title as task_title',
+      'k.state as task_state',
+      eb
+        .selectFrom('criteria as c')
+        .select(eb.fn.countAll<string>().as('n'))
+        .whereRef('c.task_id', '=', 'j.task_id')
+        .as('criteria_total'),
+      eb
+        .selectFrom('criteria as c')
+        .select(eb.fn.countAll<string>().as('n'))
+        .whereRef('c.task_id', '=', 'j.task_id')
+        .where('c.checked_at', 'is not', null)
+        .as('criteria_done'),
+      eb
+        .selectFrom('runs as u')
+        .select((u) => u.fn.sum<string | null>('u.cost_usd').as('n'))
+        .whereRef('u.job_id', '=', 's.job_id')
+        .as('cost_usd'),
+      eb
+        .selectFrom('runs as u')
+        .select(sql<string | null>`sum(u.tokens_in + u.tokens_out)`.as('n'))
+        .whereRef('u.job_id', '=', 's.job_id')
+        .as('tokens'),
       eb
         .selectFrom('session_instructions as i')
         .select(eb.fn.countAll<string>().as('n'))
@@ -100,7 +133,7 @@ function sessionRows(trx: Trx) {
     ])
 }
 
-type SessionRow = Awaited<ReturnType<ReturnType<typeof sessionRows>['executeTakeFirstOrThrow']>>
+export type SessionRow = Awaited<ReturnType<ReturnType<typeof sessionRows>['executeTakeFirstOrThrow']>>
 
 // A session whose run ended without a park or a close (the agent exited, the run failed or was stopped) has ended.
 function effectiveState(row: SessionRow): SessionState {
@@ -128,6 +161,9 @@ function viewState(row: SessionRow): SessionView['state'] {
   return reported >= started ? state : 'stalled'
 }
 
+const numberOrNull = (value: string | null | undefined): number | null =>
+  value === null || value === undefined ? null : Number(value)
+
 function viewOf(row: SessionRow): SessionView {
   return {
     id: row.id,
@@ -138,6 +174,14 @@ function viewOf(row: SessionRow): SessionView {
     jobType: row.job_type,
     cwd: row.cwd,
     task: row.task,
+    taskTitle: row.task_title,
+    taskState: row.task_state,
+    progress:
+      row.task === null || Number(row.criteria_total ?? 0) === 0
+        ? null
+        : { done: Number(row.criteria_done ?? 0), total: Number(row.criteria_total) },
+    costUsd: numberOrNull(row.cost_usd),
+    tokens: numberOrNull(row.tokens),
     run: { id: row.run_id, state: row.run_state, machine: row.machine },
     parent: row.parent_session_id,
     pending: Number(row.pending ?? 0),
@@ -146,7 +190,7 @@ function viewOf(row: SessionRow): SessionView {
   }
 }
 
-async function findSession(trx: Trx, projectId: string, id: string, lock = false): Promise<SessionRow> {
+export async function findSession(trx: Trx, projectId: string, id: string, lock = false): Promise<SessionRow> {
   if (!isUuid(id)) fail('DR201', { kind: 'session', key: id })
   if (lock) await trx.selectFrom('sessions').select('id').where('id', '=', id).forNoKeyUpdate().execute()
   const row = await sessionRows(trx).where('s.id', '=', id).where('s.project_id', '=', projectId).executeTakeFirst()
@@ -163,7 +207,7 @@ async function sessionOfRun(trx: Trx, runId: string): Promise<SessionRow> {
  * DR456 unless `caller` may steer session `row`: a human member, or the live current run of its parent session.
  * `action` names what was refused.
  */
-async function requireSteer(trx: Trx, caller: SessionCaller, row: SessionRow, action: string): Promise<void> {
+export async function requireSteer(trx: Trx, caller: SessionCaller, row: SessionRow, action: string): Promise<void> {
   if (caller.run === null) {
     if (caller.ctx.actor.kind !== 'human') fail('DR456', { action })
     return
@@ -287,7 +331,19 @@ export function getSession(ctx: TenantCtx, projectKey: string, id: string) {
       .orderBy('started_at', 'desc')
       .limit(50)
       .execute()
-    return { ...viewOf(row), instructions, attaches }
+    // The PR of the session's task (cx-env's panel shows the PR of the terminal's branch): the one with the newest
+    // event, as the webhook intake linked it to the task (engines/webhooks).
+    const pullRequest =
+      row.task_id === null
+        ? null
+        : ((await trx
+            .selectFrom('pull_requests')
+            .select(['id', 'repo', 'number', 'title', 'state', 'draft', 'ci', 'review'])
+            .where('task_id', '=', row.task_id)
+            .orderBy('last_event_at', 'desc')
+            .limit(1)
+            .executeTakeFirst()) ?? null)
+    return { ...viewOf(row), instructions, attaches, pullRequest }
   })
 }
 
@@ -386,12 +442,18 @@ export async function instruct(
 
 // Typed after the instruction committed, claimed first so the Stop hook cannot hand it out too; released again when
 // the machine is not connected, for the Stop hook or a later instruction to deliver.
-async function typeInstruction(ctx: Ctx, gateway: Sessions, vault: Vault, d: Delivery): Promise<void> {
+// `taken` when the Stop hook or another typing claimed it first; `offline` when the machine was not connected.
+async function typeInstruction(
+  ctx: Ctx,
+  gateway: Sessions,
+  vault: Vault,
+  d: Delivery,
+): Promise<'typed' | 'taken' | 'offline'> {
   const claimed = await run(ctx, (trx) => claim(trx, d.instruction, 'typed'))
-  if (!claimed) return
+  if (!claimed) return 'taken'
   const redact = await runRedactor(ctx, vault, d.runId)
   const size = { cols: d.size.cols, rows: d.size.rows }
-  if (gateway.terminals.type(d.machineId, d.runId, size, redact, Buffer.from(d.text, 'utf8'))) return
+  if (gateway.terminals.type(d.machineId, d.runId, size, redact, Buffer.from(d.text, 'utf8'))) return 'typed'
   await run(ctx, (trx) =>
     trx
       .updateTable('session_instructions')
@@ -399,6 +461,7 @@ async function typeInstruction(ctx: Ctx, gateway: Sessions, vault: Vault, d: Del
       .where('id', '=', d.instruction)
       .execute(),
   )
+  return 'offline'
 }
 
 async function claim(trx: Trx, instruction: string, via: 'hook' | 'typed'): Promise<string | null> {
@@ -546,6 +609,9 @@ export async function resumeSession(caller: SessionCaller, projectKey: string, i
     const row = await findSession(trx, project.id, id, true)
     await requireSteer(trx, caller, row, 'resume')
     if (row.state !== 'parked') fail('DR316', { session: id, state: effectiveState(row) })
+    // A park stops its run asynchronously: resuming before the stop lands would run two agents on one conversation,
+    // and the stopped run's settle would end the job the resume just reopened.
+    if (!TERMINAL.includes(row.run_state)) fail('DR351', { run: row.run_id, state: row.run_state })
     const runId = await resumeRow(trx, ctx.tenantId, row)
     runEvents.emit('changed', runId)
     return viewOf(await findSession(trx, project.id, id))
@@ -584,4 +650,235 @@ export async function parkSession(db: Ctx['db'], gateway: Sessions, tenantId: st
     throw err
   }
   return parked
+}
+
+// --- Steering from the sessions page (P5-T30): the queue of waiting instructions, unsticking, park and reopen. ---
+
+/** The longest instruction body (0042_sessions.ts check); a merge cannot go past it. */
+export const MAX_INSTRUCTION_CHARS = 20000
+
+type PendingRow = { id: string; kind: 'prompt' | 'answer'; body: string; created_at: Date }
+
+// Instruction `instruction` of session `id`, still waiting; DR201 for none of this session, DR333 once delivered.
+async function pendingInstruction(trx: Trx, id: string, instruction: string): Promise<PendingRow> {
+  if (!isUuid(instruction)) fail('DR201', { kind: 'instruction', key: instruction })
+  const row = await trx
+    .selectFrom('session_instructions')
+    .select(['id', 'kind', 'body', 'created_at', 'delivered_at'])
+    .where('id', '=', instruction)
+    .where('session_id', '=', id)
+    .executeTakeFirst()
+  if (!row) fail('DR201', { kind: 'instruction', key: instruction })
+  if (row.delivered_at !== null) fail('DR333', { instruction, reason: 'the agent already got it' })
+  return row
+}
+
+/**
+ * Withdraws waiting instruction `instruction` of session `id` (cx-env's X on a held message). Only one the agent has
+ * not got: the session row lock orders this against the Stop hook and the typing claim, which both take it first.
+ */
+export function cancelInstruction(caller: SessionCaller, projectKey: string, id: string, instruction: string) {
+  const { ctx } = caller
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'instruct')
+    await pendingInstruction(trx, id, instruction)
+    await trx.deleteFrom('session_instructions').where('id', '=', instruction).execute()
+    return viewOf(await findSession(trx, project.id, id))
+  })
+}
+
+/**
+ * Merges waiting instruction `instruction` into the waiting one queued just before it (cx-env "Juntar"): the earlier
+ * one keeps its place in the queue and gets both texts, a blank line apart, so the agent reads them as one request.
+ * A slash command runs alone (isCommand), so it never merges.
+ */
+export function mergeInstruction(caller: SessionCaller, projectKey: string, id: string, instruction: string) {
+  const { ctx } = caller
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'instruct')
+    const later = await pendingInstruction(trx, id, instruction)
+    const earlier = await trx
+      .selectFrom('session_instructions')
+      .select(['id', 'kind', 'body'])
+      .where('session_id', '=', id)
+      .where('delivered_at', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb('created_at', '<', later.created_at),
+          eb.and([eb('created_at', '=', later.created_at), eb('id', '<', later.id)]),
+        ]),
+      )
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .limit(1)
+      .executeTakeFirst()
+    if (!earlier) fail('DR333', { instruction, reason: 'no waiting instruction comes before it' })
+    if (earlier.kind !== later.kind) fail('DR333', { instruction, reason: 'an answer and a prompt do not merge' })
+    if (isCommand(earlier.body) || isCommand(later.body)) {
+      fail('DR333', { instruction, reason: 'a slash command runs alone' })
+    }
+    const body = `${earlier.body}\n\n${later.body}`
+    if (body.length > MAX_INSTRUCTION_CHARS) {
+      fail('DR333', { instruction, reason: `together they are over ${MAX_INSTRUCTION_CHARS} characters` })
+    }
+    await trx.updateTable('session_instructions').set({ body }).where('id', '=', earlier.id).execute()
+    await trx.deleteFrom('session_instructions').where('id', '=', later.id).execute()
+    return viewOf(await findSession(trx, project.id, id))
+  })
+}
+
+// The live terminal of session `row`: its run running on a machine (DR355 otherwise).
+function liveTerminal(row: SessionRow): { machineId: string } {
+  const state = effectiveState(row)
+  if (state === 'ended' || state === 'parked' || row.run_state !== 'running' || row.machine_id === null) {
+    fail('DR355', { run: row.run_id })
+  }
+  return { machineId: row.machine_id }
+}
+
+/**
+ * Types waiting prompt `instruction` into session `id`'s terminal now, without waiting for the agent's turn to end
+ * (cx-env "Enviar agora"). The runtime queues text submitted mid-turn and reads it at its next step, so a working
+ * agent gets it sooner than from the Stop hook. A slash command still waits: typed mid-turn it would reach the model as
+ * text (isCommand). DR350 when the machine is not connected; the instruction then stays waiting.
+ */
+export async function sendInstructionNow(
+  caller: SessionCaller,
+  gateway: Sessions,
+  vault: Vault,
+  projectKey: string,
+  id: string,
+  instruction: string,
+) {
+  const { ctx } = caller
+  const { delivery, machine } = await run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'instruct')
+    const next = await pendingInstruction(trx, id, instruction)
+    if (isCommand(next.body)) fail('DR333', { instruction, reason: 'a slash command waits until the agent is idle' })
+    const { machineId } = liveTerminal(row)
+    return { delivery: deliveryOf(row, machineId, next), machine: row.machine ?? machineId }
+  })
+  if ((await typeInstruction(ctx, gateway, vault, delivery)) === 'offline') fail('DR350', { machine })
+  return getSession(ctx, projectKey, id)
+}
+
+/**
+ * Presses Esc in session `id`'s terminal (cx-env "Interromper"): the runtime cuts its turn and waits for input, as if
+ * someone pressed it in the console. DR350 when the machine is not connected.
+ */
+export async function interruptSession(
+  caller: SessionCaller,
+  gateway: Sessions,
+  vault: Vault,
+  projectKey: string,
+  id: string,
+) {
+  const { ctx } = caller
+  const target = await run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id)
+    await requireSteer(trx, caller, row, 'interrupt')
+    const { machineId } = liveTerminal(row)
+    return { machineId, runId: row.run_id, size: row.terminal as JobTypeTerminal, machine: row.machine ?? machineId }
+  })
+  const redact = await runRedactor(ctx, vault, target.runId)
+  const size = { cols: target.size.cols, rows: target.size.rows }
+  if (!gateway.terminals.type(target.machineId, target.runId, size, redact, Buffer.from('\x1b', 'utf8'))) {
+    fail('DR350', { machine: target.machine })
+  }
+  return getSession(ctx, projectKey, id)
+}
+
+/**
+ * Parks session `id` now, whatever its agent is doing (the end-session mode that keeps the conversation): its run is
+ * stopped and the agent's session stays on the machine, so an instruction or a resume brings it back where it was.
+ * The page's restart is this park followed by a resume once the run has stopped.
+ */
+export async function parkSessionNow(caller: SessionCaller, gateway: Sessions, projectKey: string, id: string) {
+  const { ctx } = caller
+  const parked = await run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'park')
+    const state = effectiveState(row)
+    if (state === 'ended' || state === 'parked') fail('DR316', { session: id, state })
+    await trx
+      .updateTable('sessions')
+      .set({ state: 'parked', state_at: sql<Date>`now()` })
+      .where('id', '=', id)
+      .execute()
+    return { runId: row.run_id, before: row.state }
+  })
+  try {
+    await stopRun(ctx, gateway, parked.runId, projectKey)
+  } catch (err) {
+    // The machine went away (DR350): the run may still be alive, so the session goes back to what it was.
+    await run(ctx, (trx) =>
+      trx
+        .updateTable('sessions')
+        .set({ state: parked.before })
+        .where('id', '=', id)
+        .where('state', '=', 'parked')
+        .execute(),
+    )
+    throw err
+  }
+  return getSession(ctx, projectKey, id)
+}
+
+/**
+ * Opens a new session with the inputs session `id` was opened with: job type, directory, machine pin, queue, task,
+ * args, inputs and mode (a saved routine of the sessions page opens its sessions this way each day). The agent starts
+ * a fresh conversation; reopenSession continues the old one.
+ */
+export async function openSessionAgain(caller: SessionCaller, projectKey: string, id: string) {
+  const job = await run(caller.ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id)
+    return trx
+      .selectFrom('jobs as j')
+      .innerJoin('queues as q', 'q.id', 'j.queue_id')
+      .leftJoin('machines as m', 'm.id', 'j.machine_id')
+      .select(['j.cwd', 'j.args', 'j.input', 'q.key as queue', 'm.name as machine'])
+      .where('j.id', '=', row.job_id)
+      .executeTakeFirstOrThrow()
+      .then((j) => ({ ...j, jobType: row.job_type, task: row.task, mode: row.mode }))
+  })
+  return openSession(caller, projectKey, {
+    jobTypeKey: job.jobType,
+    cwd: job.cwd,
+    mode: job.mode,
+    queueKey: job.queue,
+    ...(job.machine ? { machineName: job.machine } : {}),
+    ...(job.task ? { taskKey: job.task } : {}),
+    ...(Array.isArray(job.args) && job.args.length > 0 ? { args: job.args as string[] } : {}),
+    ...(job.input && typeof job.input === 'object' ? { input: job.input as Record<string, string> } : {}),
+  })
+}
+
+/**
+ * Reopens ended session `id` in a new run of its job, with the same job type, directory, machine, task and inputs
+ * (cx-env "Reabrir" on a closed tab). A runtime that resumes continues the agent's conversation on the machine that
+ * holds it (resumeOf); otherwise the agent starts again from the job's prompt.
+ */
+export async function reopenSession(caller: SessionCaller, projectKey: string, id: string) {
+  const { ctx } = caller
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'reopen')
+    const state = effectiveState(row)
+    if (state !== 'ended') fail('DR316', { session: id, state })
+    if (!TERMINAL.includes(row.run_state)) fail('DR351', { run: row.run_id, state: row.run_state })
+    const runId = await resumeRow(trx, ctx.tenantId, row)
+    await trx.updateTable('sessions').set({ ended_at: null }).where('id', '=', id).execute()
+    runEvents.emit('changed', runId)
+    return viewOf(await findSession(trx, project.id, id))
+  })
 }

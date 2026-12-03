@@ -39,8 +39,103 @@ export const cwdTail = (cwd: string) =>
     .split(/[\\/]/)
     .at(-1) || cwd
 
-/** A session's name on its card: the task it was opened for, else its job type and directory. */
-export const sessionTitle = (s: SessionJson) => s.task ?? `${s.jobType} · ${cwdTail(s.cwd)}`
+/**
+ * A session's name on its card: the member's own name for it (`names`, pref `sessions.names`), else the task it was
+ * opened for, else its job type and directory.
+ */
+export const sessionTitle = (s: SessionJson, names: SessionNames = {}) =>
+  names[s.id] ?? s.task ?? `${s.jobType} · ${cwdTail(s.cwd)}`
+
+// --- The member's arrangement of the list (P5-T30, cx-env Terminais): names, order, sections and dismissed tabs. ---
+// Kept as member prefs (P5-T11), so they follow the member to every device; the server's sessions stay as they are.
+
+/** Pref `sessions.names`: session id -> the name the member gave it. */
+export type SessionNames = Record<string, string>
+
+/**
+ * A member's section of the list. A routine section is a saved set of sessions the member opens again together each
+ * day ("Open routine" starts a fresh session with each one's inputs, POST /sessions/:id/again).
+ */
+export type SessionSection = { id: string; name: string; sessions: string[]; routine?: boolean }
+
+/** Pref `sessions.layout`: card order (top-level ids), sections, and ended sessions dismissed from the list. */
+export type SessionLayout = { order: string[]; sections: SessionSection[]; dismissed: string[] }
+
+export const EMPTY_LAYOUT: SessionLayout = { order: [], sections: [], dismissed: [] }
+
+type Row = { session: SessionJson; child: boolean }
+
+/** The rows of one group: a parent with its children right under it, as sessionRows nests them. */
+export type SessionGroup = { section: SessionSection | null; rows: Row[] }
+
+/**
+ * `rows` (sessionRows' output) split into the member's sections, then the unsectioned rest. A parent carries its
+ * children; dismissed parents leave the list with them. In each group, sessions the member has placed keep that order
+ * and new ones come first, newest first as the server lists them, so a fresh session is never buried at the bottom.
+ * A routine section stays listed when its sessions are filtered out, so it can still be opened.
+ */
+export function groupSessions(rows: Row[], layout: SessionLayout): SessionGroup[] {
+  const dismissed = new Set(layout.dismissed)
+  const blocks: Row[][] = []
+  for (const row of rows) {
+    if (!row.child) blocks.push([row])
+    else blocks.at(-1)?.push(row)
+  }
+  const kept = blocks.filter((b) => !dismissed.has(b[0].session.id))
+  const rank = new Map(layout.order.map((id, i) => [id, i]))
+  const ordered = (list: Row[][]) =>
+    [...list].sort((a, b) => (rank.get(a[0].session.id) ?? -1) - (rank.get(b[0].session.id) ?? -1))
+  const sectionOf = new Map<string, string>()
+  for (const section of layout.sections) for (const id of section.sessions) sectionOf.set(id, section.id)
+  const groups: SessionGroup[] = layout.sections.map((section) => ({
+    section,
+    rows: ordered(kept.filter((b) => sectionOf.get(b[0].session.id) === section.id)).flat(),
+  }))
+  const rest = ordered(kept.filter((b) => !sectionOf.has(b[0].session.id))).flat()
+  return [
+    ...groups.filter((g) => g.rows.length > 0 || g.section?.routine),
+    ...(rest.length > 0 ? [{ section: null, rows: rest }] : []),
+  ]
+}
+
+/**
+ * The layout after the member dragged group `sectionId`'s top-level sessions into order `ids`: those ids take the
+ * places they held in the full order, so the other groups' order is left as it was.
+ */
+export function reorderLayout(layout: SessionLayout, ids: string[]): SessionLayout {
+  const moved = new Set(ids)
+  const order = layout.order.filter((id) => !moved.has(id))
+  const first = layout.order.findIndex((id) => moved.has(id))
+  order.splice(first < 0 ? 0 : Math.min(first, order.length), 0, ...ids)
+  return { ...layout, order }
+}
+
+/** Session `id` moved into section `to` (null: out of every section). */
+export function moveToSection(layout: SessionLayout, id: string, to: string | null): SessionLayout {
+  return {
+    ...layout,
+    sections: layout.sections.map((s) => ({
+      ...s,
+      sessions: s.id === to ? [...s.sessions.filter((x) => x !== id), id] : s.sessions.filter((x) => x !== id),
+    })),
+  }
+}
+
+/** The names with session `id` renamed to `name`; a blank name goes back to the default title. */
+export function renamed(names: SessionNames, id: string, name: string): SessionNames {
+  const next = { ...names }
+  const trimmed = name.trim()
+  if (trimmed === '') delete next[id]
+  else next[id] = trimmed.slice(0, 120)
+  return next
+}
+
+/**
+ * The text the composer adds for an attached file: its name and the command the agent runs on its machine to get it
+ * (`devrounds session file`, sessions/attachments.ts), because the file is stored on the control plane.
+ */
+export const attachmentLine = (sessionId: string, file: { id: string; name: string }) =>
+  `[attached file "${file.name}": run \`devrounds session file ${sessionId} ${file.id}\` to get it]`
 
 /**
  * The slash list's filter for the composer's `text`: what follows a leading `/` while it is still one word, else null
