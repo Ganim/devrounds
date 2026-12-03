@@ -99,7 +99,15 @@ export function subtasksFold(
       const [label, cls] = SUBAGENT_STATUS[a.status] ?? [a.status, '']
       const on = open.has(key)
       return `<div data-key="${key}"><div class="row${on ? ' on' : ''}" data-subtask="${key}"><span class="name" title="${esc(a.description)}">${esc(a.description)}</span>${chip(label, cls)}</div>
-        ${on ? detail([['tipo', a.type], ['começou', a.startedAt ? `há ${ago(a.startedAt)}` : null], ['terminou', a.endedAt ? `há ${ago(a.endedAt)}` : null]]) : ''}</div>`
+        ${
+          on
+            ? detail([
+                ['tipo', a.type],
+                ['começou', a.startedAt ? `há ${ago(a.startedAt)}` : null],
+                ['terminou', a.endedAt ? `há ${ago(a.endedAt)}` : null],
+              ])
+            : ''
+        }</div>`
     })
     .join('')
   const childRows = children
@@ -108,7 +116,14 @@ export function subtasksFold(
       const [label, cls] = c.state === 'ended' ? ['encerrado', ''] : working(c) ? ['rodando', 'info'] : ['parado', '']
       const on = open.has(key)
       return `<div data-key="${key}"><div class="row${on ? ' on' : ''}" data-subtask="${key}"><span class="name">claude -p · ${esc(c.task ?? c.id.slice(0, 8))}</span>${chip(label, cls)}</div>
-        ${on ? detail([['sessão', c.id], ['começou', `há ${ago(c.createdAt)}`]]) : ''}</div>`
+        ${
+          on
+            ? detail([
+                ['sessão', c.id],
+                ['começou', `há ${ago(c.createdAt)}`],
+              ])
+            : ''
+        }</div>`
     })
     .join('')
   return `<details class="fold" data-key="fold-subtasks"><summary>Subtarefas <span class="dim">· ${running} rodando de ${agents.length + children.length}</span><span class="chev">${ICONS.chevron}</span></summary><div class="rows">${childRows}${agentRows}</div></details>`
@@ -132,9 +147,7 @@ export function pairTurns(rows: SessionTurnJson[]): Turn[] {
     if (row.role === 'assistant' && last && last.answer === null) last.answer = row
     else
       turns.push(
-        row.role === 'user'
-          ? { id: row.seq, prompt: row, answer: null }
-          : { id: row.seq, prompt: null, answer: row },
+        row.role === 'user' ? { id: row.seq, prompt: row, answer: null } : { id: row.seq, prompt: null, answer: row },
       )
   }
   return turns

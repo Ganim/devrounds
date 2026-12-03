@@ -27,14 +27,7 @@ import { V2Dialog } from '../../ui/v2/Dialog.tsx'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { V2_ICONS } from '../../ui/v2/icons.ts'
 import { svgOf } from '../../ui/v2/svg.tsx'
-import {
-  attachmentLine,
-  modelInstruction,
-  renamed,
-  type SessionNames,
-  slashMatches,
-  slashQuery,
-} from './sessions.ts'
+import { attachmentLine, modelInstruction, renamed, type SessionNames, slashMatches, slashQuery } from './sessions.ts'
 import { useVoice } from './useVoice.ts'
 import { type SeenAnswers, v2State, v2Title } from './v2.ts'
 import {
@@ -270,14 +263,14 @@ function Session({
   )
   const bar = `${modelPick(s, wantedModel)}${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${queueChip(s)}${contextMini(s)}`
 
-  // A conversation opens at its last message and follows new ones until the person scrolls up to read.
+  // A conversation opens at its last message and follows new ones until the person scrolls up to read. Every render:
+  // a new turn, the typing dots and a late page all grow the body.
   const bodyRef = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  const turnCount = turns.data?.turns.length ?? 0
   useLayoutEffect(() => {
     const el = bodyRef.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
-  }, [turnCount, s.state])
+  })
 
   const send = async (body: string) => {
     await instruct.send({ kind: s.state === 'question' ? 'answer' : 'prompt', body })
@@ -507,9 +500,10 @@ function Composer({
     if (value === '') drafts.delete(s.id)
     else drafts.set(s.id, value)
   }
+  // Every render, so a draft restored, a pick or a dictation resizes it as typing does.
   useLayoutEffect(() => {
     if (ref.current) autosize(ref.current)
-  }, [text])
+  })
   // Ready to type on open, on a mouse screen only (on a phone it would pop the keyboard over the messages).
   useEffect(() => {
     if (!ended && matchMedia('(pointer: fine)').matches) ref.current?.focus({ preventScroll: true })
@@ -518,8 +512,7 @@ function Composer({
   // The checkout's, the member's and the plugins' commands (read at the agent's start), then the runtime's own.
   const commands = [...(s.slashCommands ?? []), ...builtins.map((c) => ({ ...c, source: 'builtin' }))]
   const query = slashQuery(text)
-  const matches =
-    query === null || text === dismissed ? null : (slashMatches(commands, query) as typeof commands)
+  const matches = query === null || text === dismissed ? null : (slashMatches(commands, query) as typeof commands)
   const pick = (name: string) => setText(`/${name} `)
 
   const submit = async () => {
