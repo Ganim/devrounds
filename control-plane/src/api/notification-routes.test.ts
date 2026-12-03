@@ -34,6 +34,12 @@ let app: ReturnType<typeof buildServer>
 let fake: Server
 let fakeUrl: string
 const posts: { scenario: string; channel: unknown; text: unknown }[] = []
+// The composer's workspace (scenario "pub"): two people and the review channel the user is in.
+const PEOPLE = [
+  { id: 'U02', name: 'ana', profile: { display_name: 'Ana Lima' } },
+  { id: 'U03', name: 'bia', profile: { display_name: '', real_name: 'Bia Reis' } },
+]
+const CHANNELS = [{ id: 'C10', name: 'dev-review', is_channel: true, is_member: true }]
 
 before(async () => {
   t = await testDb()
@@ -56,6 +62,12 @@ before(async () => {
           case 'chat.postMessage':
             posts.push({ scenario, channel: args.channel, text: args.text })
             return { ok: true, ts: `1700000000.00${posts.length}` }
+          case 'users.list':
+            return scenario === 'pub' ? { ok: true, members: PEOPLE } : { ok: true, members: [] }
+          case 'users.conversations':
+            return scenario === 'pub' ? { ok: true, channels: CHANNELS } : { ok: true, channels: [] }
+          case 'conversations.open':
+            return { ok: true, channel: { id: `D${String(args.users).slice(1)}` } }
           case 'chat.getPermalink':
             return { ok: true, permalink: `https://acme.slack.com/archives/${args.channel}/p1` }
           default:
@@ -198,6 +210,79 @@ test('a review request is a human write, posted once per head in the reviewers f
   )
   assert.equal(late.json().code, 'DR324', late.body)
   assert.equal(s.posted().length, 2)
+})
+
+test('the PR settings route the next RFR, and the composer posts once per destination as the person wrote it', async () => {
+  const s = await setup('pub')
+  await s.chat()
+  const id = await pullRequest(s.tenant.tenantId, {})
+  const base = `/api/projects/${PROJECT}`
+  const settings = { channels: { p5: '#dev-review' }, mentions: ['Ana Lima', 'Ninguém'], channelMentions: {} }
+
+  assert.equal((await s.call(s.tokens.agent, 'PUT', `${base}/review-settings`, settings)).json().code, 'DR453')
+  const saved = await s.call(s.tokens.member, 'PUT', `${base}/review-settings`, settings)
+  assert.equal(saved.statusCode, 200, saved.body)
+  assert.deepEqual(saved.json().settings, {
+    channels: { P5: 'dev-review' },
+    mentions: [
+      { name: 'Ana Lima', id: 'U02' },
+      { name: 'Ninguém', id: null },
+    ],
+    channelMentions: {},
+  })
+  assert.deepEqual(saved.json().unresolved, [{ name: 'Ninguém', reason: 'nobody has this name' }])
+
+  // The one-click RFR now goes where the task key's prefix routes it, with the settings' mentions.
+  const first = await s.call(s.tokens.member, 'POST', `${base}/pull-requests/${id}/review-request`, {})
+  assert.equal(first.json().post.label, '#dev-review', first.body)
+  assert.deepEqual(s.posted().at(-1), {
+    scenario: 'pub',
+    channel: 'C10',
+    text: 'RFR - https://code.example/acme/devrounds/pull/42\nNotifications: dock &amp; push\n<@U02>',
+  })
+
+  const publish = (token: string, items: object[], again?: boolean) =>
+    s.call(token, 'POST', `${base}/review-posts`, { items, ...(again === undefined ? {} : { again }) })
+  assert.equal((await publish(s.tokens.agent, [{ pullRequest: id, to: 'dev-review' }])).json().code, 'DR453')
+
+  // Per item: the channel already posted to is refused without "again"; a typed broadcast never goes; the DM goes as
+  // written, the inserted mention and the typed full name both becoming mentions, the rest escaped.
+  const out = await publish(s.tokens.member, [
+    { pullRequest: id, to: 'dev-review' },
+    { pullRequest: id, to: '@U02', text: 'Olha @here' },
+    {
+      pullRequest: id,
+      to: '@U03',
+      text: 'Olha essa, @Bia <3 e @ana lima',
+      mentions: [{ name: 'Bia', id: 'U03' }],
+    },
+  ])
+  assert.equal(out.statusCode, 200, out.body)
+  const results = out.json().results
+  assert.deepEqual(
+    results.map((r: { outcome: string; code?: string; label?: string }) => [r.outcome, r.code ?? r.label]),
+    [
+      ['error', 'DR324'],
+      ['error', 'DR101'],
+      ['posted', '@Bia Reis'],
+    ],
+  )
+  assert.deepEqual(s.posted().at(-1), {
+    scenario: 'pub',
+    channel: 'D03',
+    text: 'Olha essa, <@U03> &lt;3 e <@U02>',
+  })
+  assert.equal(s.posted().length, 2)
+
+  // "Publicar de novo" posts to the same channel again; the list keeps every destination.
+  const again = await publish(s.tokens.member, [{ pullRequest: id, to: 'dev-review' }], true)
+  assert.equal(again.json().results[0].outcome, 'posted', again.body)
+  assert.equal(s.posted().length, 3)
+  const list = (await s.call(s.tokens.member, 'GET', `${base}/pull-requests?state=open`)).json()
+  assert.deepEqual(
+    list.pullRequests[0].reviewPosts.map((p: { label: string }) => p.label),
+    ['#dev-review', '@Bia Reis', '#dev-review'],
+  )
 })
 
 const subscription = (endpoint: string, label = 'Laptop') => ({

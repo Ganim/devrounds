@@ -1108,6 +1108,16 @@ export interface PullRequestReviewPostsTable {
   created_by: string
   claimed_at: Timestamp
   posted_at: NullableTimestamp
+  // The destination's name when posted (`#canal`, `@Nome`; 0067); null for the posts made before.
+  label: string | null
+}
+
+export interface PullRequestReviewSettingsTable {
+  tenant_id: string
+  project_id: string
+  settings: Json
+  updated_by: string
+  updated_at: Generated<Date>
 }
 
 export type ArtifactKind = 'screenshot' | 'video' | 'trace' | 'har' | 'diff' | 'baseline' | 'file'
@@ -1311,6 +1321,7 @@ export interface Database {
   push_subscriptions: PushSubscriptionsTable
   notification_reads: NotificationReadsTable
   pull_request_review_posts: PullRequestReviewPostsTable
+  pull_request_review_settings: PullRequestReviewSettingsTable
   artifacts: ArtifactsTable
   visual_targets: VisualTargetsTable
   visual_baselines: VisualBaselinesTable

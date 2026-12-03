@@ -65,6 +65,7 @@ import { tokenLastUse } from './0063_token_last_use.ts'
 import { pullRequestDetail } from './0064_pull_request_detail.ts'
 import { ramGate } from './0065_ram_gate.ts'
 import { dispatchPause } from './0066_dispatch_pause.ts'
+import { reviewSettings } from './0067_review_settings.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -138,5 +139,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0064_pull_request_detail': pullRequestDetail,
     '0065_ram_gate': ramGate,
     '0066_dispatch_pause': dispatchPause,
+    '0067_review_settings': reviewSettings,
   }
 }

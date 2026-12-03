@@ -188,7 +188,8 @@ function anyPerson(id: string, u: Json): ChatPerson {
   const handle = String(u.name ?? '')
   const name =
     str(String(profile.display_name ?? '').trim()) ?? str(String(profile.real_name ?? u.real_name ?? '').trim())
-  return { id, handle, name: name ?? handle, image: https(profile.image_72) }
+  const real = str(String(profile.real_name ?? u.real_name ?? '').trim())
+  return { id, handle, name: name ?? handle, image: https(profile.image_72), realName: real }
 }
 
 const MENTION = /<@([UW][A-Z0-9]+)(?:\|([^>]+))?>/g
@@ -349,6 +350,10 @@ export const slackMessaging: MessagingProvider = {
     return https(b.permalink) ?? io.failure('chat.getPermalink gave no link')
   },
 
+  async direct(io, person) {
+    const b = await call(io, 'conversations.open', { users: person }, true)
+    return str(((b.channel ?? {}) as Json).id) ?? io.failure('conversations.open gave no channel')
+  },
   async post(io, conversation, text, threadId) {
     const b = await call(
       io,

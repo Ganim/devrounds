@@ -6,7 +6,14 @@ import type { Sessions } from '../executor/gateway.ts'
 import { digestMessage } from '../flows/fluxo.ts'
 import { markItemRead, markSourceRead, readDock } from '../notifications/dock.ts'
 import { pushStatus, sendDigestPush, sendTestPush, subscribe, unsubscribe } from '../notifications/push.ts'
-import { requestReview, reviewRequests } from '../notifications/review-request.ts'
+import {
+  MAX_PUBLISH_ITEMS,
+  publishReviews,
+  REVIEW_TEXT_MAX,
+  requestReview,
+  reviewRequests,
+} from '../notifications/review-request.ts'
+import { reviewSettings, saveReviewSettings } from '../notifications/review-settings.ts'
 import { platformPushFetch } from '../notifications/web-push.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { mutateIdempotent } from './idempotency.ts'
@@ -79,6 +86,68 @@ export const notificationRoutes: FastifyPluginAsyncTypebox<{
       mutateIdempotent(db, r, reply, (ctx) =>
         requestReview(db, vault, ctx, r.params.key, r.params.id, { conversation: r.body.conversation }),
       ),
+  )
+
+  // The PRs screen's Slack settings (#prs/ajustes, P5-T111) and its composer (P5-T112).
+  app.get('/review-settings', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    reviewSettings(memberCtx(db, r), r.params.key),
+  )
+
+  const Name = Type.String({ minLength: 1, maxLength: 120 })
+  app.put(
+    '/review-settings',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        headers: Headers,
+        body: Type.Object(
+          {
+            channels: Type.Record(Type.String({ maxLength: 20 }), Type.String({ maxLength: 81 }), {
+              maxProperties: 50,
+            }),
+            mentions: Type.Array(Name, { maxItems: 50 }),
+            channelMentions: Type.Record(Type.String({ maxLength: 81 }), Type.Array(Name, { maxItems: 50 }), {
+              maxProperties: 50,
+            }),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => saveReviewSettings(db, vault, ctx, r.params.key, r.body)),
+  )
+
+  app.post(
+    '/review-posts',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        headers: Headers,
+        body: Type.Object(
+          {
+            items: Type.Array(
+              Type.Object(
+                {
+                  pullRequest: Key,
+                  to: Type.String({ minLength: 1, maxLength: 100 }),
+                  text: Type.Optional(Type.String({ maxLength: REVIEW_TEXT_MAX })),
+                  mentions: Type.Optional(
+                    Type.Array(Type.Object({ name: Name, id: Type.String({ minLength: 1, maxLength: 30 }) }), {
+                      maxItems: 50,
+                    }),
+                  ),
+                },
+                { additionalProperties: false },
+              ),
+              { minItems: 1, maxItems: MAX_PUBLISH_ITEMS },
+            ),
+            again: Type.Optional(Type.Boolean()),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => publishReviews(db, vault, ctx, r.params.key, r.body)),
   )
 }
 

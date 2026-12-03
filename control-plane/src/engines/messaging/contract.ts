@@ -18,7 +18,7 @@ export const MESSAGING_CONTRACT = 1
 export type ChatIdentity = { workspace: string; workspaceId: string; user: string; userId: string }
 
 /** A person of the workspace; bots and deactivated accounts are left out by the provider. */
-export type ChatPerson = { id: string; handle: string; name: string; image: string | null }
+export type ChatPerson = { id: string; handle: string; name: string; image: string | null; realName?: string | null }
 
 export type ConversationKind = 'channel' | 'private' | 'dm' | 'group'
 
@@ -115,6 +115,8 @@ export type MessagingProvider = {
   mentions(io: HubIo, userId: string, limit: number): Promise<ChatMention[]>
   permalink(io: HubIo, conversation: string, id: string): Promise<string>
 
+  /** The DM conversation with person `id`, opened when there is none yet (a review request sent to a person, P5-T112). */
+  direct?(io: HubIo, person: string): Promise<string>
   post(io: HubIo, conversation: string, text: string, threadId: string | null): Promise<{ id: string }>
   edit(io: HubIo, conversation: string, id: string, text: string): Promise<void>
   /** Deletes message `id`; DR457 when the service refuses (someone else's). */

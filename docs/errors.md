@@ -296,7 +296,7 @@ Pull request {pullRequest} cannot ask for review now: {reason}.
 
 ### Fix
 
-Only an open pull request with a known head asks for review, once per head. Push a new commit to ask again, or wait for the request in flight to finish.
+Only an open pull request with a known head asks for review. One click posts once per head; the PRs composer posts again where it already did only with again (publicar de novo). Otherwise wait for the request in flight to finish.
 
 ## DR325
 

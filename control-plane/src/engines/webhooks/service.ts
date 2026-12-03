@@ -308,14 +308,21 @@ export type PullRequestView = {
   lastEventAt: string
   // The newest review request posted to Slack for any head (notifications/review-request.ts): the PRs list's "Slack"
   // column and its "Sem RFR" filter.
-  lastReviewPost: { conversation: string; url: string | null; postedAt: string } | null
+  lastReviewPost: ReviewPostView | null
+  // Every destination posted to, newest first (at most REVIEW_POSTS_SHOWN): the PR detail's Slack card and the
+  // composer's "já publicado" guard.
+  reviewPosts: ReviewPostView[]
   // Kody, threads, reviewers, failing checks and head time as the last reconciliation read them; null before it.
   detail: ReviewDetail | null
 }
 
+// `label` is `#canal` or `@Nome` as it was when posted (null before 0067); `conversation` the destination ref.
+export type ReviewPostView = { conversation: string; label: string | null; url: string | null; postedAt: string }
+
 export type PullRequestFilter = { state?: PullRequestState | 'all'; repo?: string; limit: number }
 
 const FLOW_RUNS_SHOWN = 5
+const REVIEW_POSTS_SHOWN = 10
 
 /** A pull request's trigger subject (triggers.ts routeEvent): the source key of the flow runs a trigger starts for it. */
 const subjectOf = (pr: { provider: string; repo: string; number: number }) => `${pr.provider}:${pr.repo}#${pr.number}`
@@ -356,7 +363,7 @@ async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRo
       ? []
       : await trx
           .selectFrom('pull_request_review_posts')
-          .select(['pull_request_id', 'conversation', 'url', 'posted_at'])
+          .select(['pull_request_id', 'conversation', 'label', 'url', 'posted_at'])
           .where(
             'pull_request_id',
             'in',
@@ -367,7 +374,13 @@ async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRo
           .execute()
   const iso = (at: Date | string | null) => (at === null ? null : new Date(at).toISOString())
   return rows.map((r) => {
-    const post = posts.find((p) => p.pull_request_id === r.id)
+    const mine = posts.filter((p) => p.pull_request_id === r.id).slice(0, REVIEW_POSTS_SHOWN)
+    const reviewPosts = mine.map((p) => ({
+      conversation: p.conversation,
+      label: p.label,
+      url: p.url,
+      postedAt: new Date(p.posted_at as Date).toISOString(),
+    }))
     const subject = subjectOf(r)
     const suites = Object.values((r.ci_suites ?? {}) as Record<string, string>)
     const count = (result: string) => suites.filter((s) => s === result).length
@@ -408,9 +421,8 @@ async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRo
           : { event: r.last_event, action: r.last_action, origin: r.last_origin },
       sourceUpdatedAt: iso(r.source_updated_at),
       lastEventAt: new Date(r.last_event_at).toISOString(),
-      lastReviewPost: post
-        ? { conversation: post.conversation, url: post.url, postedAt: new Date(post.posted_at as Date).toISOString() }
-        : null,
+      lastReviewPost: reviewPosts[0] ?? null,
+      reviewPosts,
       detail: (r.review_detail ?? null) as ReviewDetail | null,
     }
   })

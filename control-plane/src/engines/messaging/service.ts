@@ -448,6 +448,29 @@ export function listConversations(db: Kysely<Database>, vault: Vault, ctx: Ctx):
   })
 }
 
+export type DirectoryPerson = { id: string; handle: string; name: string; realName: string | null }
+export type DirectoryChannel = { id: string; name: string; private: boolean }
+export type MessagingDirectory = { people: DirectoryPerson[]; channels: DirectoryChannel[] }
+
+/**
+ * The workspace's people and the channels the user is in, by name (P5-T111, P5-T112): the PRs composer's destination
+ * picker and "@" list, and the names the PR settings turn into ids. Same cached lists as the sidebar.
+ */
+export function messagingDirectory(db: Kysely<Database>, vault: Vault, ctx: Ctx): Promise<MessagingDirectory> {
+  return withSession(db, vault, ctx, 'directory', READ_MAX_REQUESTS, async (session) => {
+    const [people, conversations] = await Promise.all([session.people(), session.conversations()])
+    return {
+      people: people
+        .map((p) => ({ id: p.id, handle: p.handle, name: p.name, realName: p.realName ?? null }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      channels: conversations
+        .filter((c) => (c.kind === 'channel' || c.kind === 'private') && c.name !== null)
+        .map((c) => ({ id: c.id, name: c.name as string, private: c.kind === 'private' }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }
+  })
+}
+
 /** A conversation's latest page, or the page before message `before`, oldest first. A pure read: marking is `markRead`. */
 export async function readConversation(
   db: Kysely<Database>,
@@ -734,11 +757,14 @@ export async function publishMessage(
   db: Kysely<Database>,
   vault: Vault,
   ctx: Ctx,
-  input: { conversation: string; lines: MessagePart[][] },
+  input: { conversation: string; lines: MessagePart[][] } | { person: string; lines: MessagePart[][] },
 ): Promise<{ conversation: string; id: string; url: string | null }> {
   requireHuman(ctx, 'send a message')
   const checked = await providerFor(ctx)
-  checkId(checked.conversationId, '/conversation', input.conversation)
+  if ('person' in input) {
+    checkId(checked.personId, '/person', input.person)
+    if (checked.direct === undefined) fail('DR315', { provider: checked.manifest.id, reason: 'it cannot open a DM' })
+  } else checkId(checked.conversationId, '/conversation', input.conversation)
   const text = input.lines
     .map((line) =>
       line
@@ -753,14 +779,19 @@ export async function publishMessage(
     .join('\n')
   checkText(checked, text)
   return audited(db, vault, ctx, 'send', 'publish-external', input, async ({ provider, io }) => {
-    const { id } = await provider.post(io, input.conversation, text, null)
+    // A person: the DM with them, opened when there is none yet (provider checked above).
+    const conversation =
+      'person' in input
+        ? await (provider.direct as NonNullable<typeof provider.direct>)(io, input.person)
+        : input.conversation
+    const { id } = await provider.post(io, conversation, text, null)
     let url: string | null = null
     try {
-      url = await provider.permalink(io, input.conversation, id)
+      url = await provider.permalink(io, conversation, id)
     } catch {
       // The link is only for the screen; a failure here must not read as a failed post.
     }
-    return { conversation: input.conversation, id, url }
+    return { conversation, id, url }
   })
 }
 

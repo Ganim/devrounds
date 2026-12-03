@@ -11,6 +11,7 @@ import {
   MAX_UPLOAD_BYTES,
   markRead,
   messageLink,
+  messagingDirectory,
   messagingStatus,
   reactToMessage,
   readConversation,
@@ -47,6 +48,8 @@ export const messagingRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; 
   app.get('/', (request) => messagingStatus(memberCtx(db, request)))
 
   app.get('/conversations', (request) => listConversations(db, vault, memberCtx(db, request)))
+
+  app.get('/directory', (request) => messagingDirectory(db, vault, memberCtx(db, request)))
 
   app.get(
     '/conversations/:id',
