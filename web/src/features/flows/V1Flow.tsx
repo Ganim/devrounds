@@ -20,12 +20,11 @@ import {
   usePushActions,
   usePushStatus,
 } from '../../data/resources.ts'
+import { subscribeBrowser, unsubscribeBrowser, useBrowserPush } from '../../lib/push.ts'
 import { showTagOnTrace } from '../../lib/trace-view.ts'
 import { useV1Toast, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import { dkPage, dkSide } from '../../ui/v2/detail-kit.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
-import { subscribeBrowser, unsubscribeBrowser } from '../notifications/push.ts'
-import { useBrowserPush } from '../notifications/SettingsNotifications.tsx'
 import { flowPushSupport } from './flow-format.ts'
 import {
   fluxoAgentHtml,
@@ -208,7 +207,7 @@ function pushEnv() {
   }
 }
 
-/** Alertas (P5-T86): the switches of this browser go through notifications/push.ts, as Configurações' do. */
+/** Alertas (P5-T86): the switches of this browser go through lib/push.ts, as Configurações' do. */
 function Alerts(): ReactElement {
   useFlowEvents(() => undefined)
   const alerts = useFluxoAlerts()

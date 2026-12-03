@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
 import { setDevicePref, useDevicePref } from '../../data/prefs.ts'
 import { useMemberPref, usePushActions, usePushStatus } from '../../data/resources.ts'
+import { type BrowserPush, subscribeBrowser, unsubscribeBrowser, useBrowserPush } from '../../lib/push.ts'
 import { useToast } from '../../ui/index.ts'
 import { EmptyState } from '../../ui/v2/EmptyState.tsx'
 import { ago, plural } from '../../ui/v2/format.ts'
@@ -8,7 +8,6 @@ import { SettingsBadge, type SettingsSectionProps } from '../../ui/v2/settings.t
 import { SettingRow, SettingRows, SettingsStack, Switch } from '../../ui/v2/settings-rows.tsx'
 import { V2Icon } from '../../ui/v2/svg.tsx'
 import { PUSH_PREF, pushedSources, SOURCES } from './notifications.ts'
-import { type BrowserPush, browserPush, subscribeBrowser, unsubscribeBrowser } from './push.ts'
 
 // Configurações › Notificações (P5 IA spec §4, P5-T68): this browser on or off, what is worth a notice, and the
 // devices that get them. The machine's own system notification (notifications/toast.ts on the control plane) needs no
@@ -24,15 +23,6 @@ const BROWSER_TEXT: Record<BrowserPush, string> = {
 
 const failText = (err: unknown) =>
   err instanceof Error ? `${(err as { code?: string }).code ?? ''} ${err.message}`.trim() : String(err)
-
-export function useBrowserPush(publicKey: string | null) {
-  const [browser, setBrowser] = useState<BrowserPush | null>(null)
-  const check = useCallback(() => {
-    browserPush(publicKey).then(setBrowser, () => setBrowser('off'))
-  }, [publicKey])
-  useEffect(check, [check])
-  return { browser, check }
-}
 
 export function NotificationsSection(_: SettingsSectionProps) {
   const status = usePushStatus()

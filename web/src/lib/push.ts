@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useState } from 'react'
+
 // This browser's side of web push (P5-T23): the service worker web/build.ts writes to dist/sw.js, the permission, and
 // the browser's subscription for the control plane's public key. The control plane stores the subscription per member
 // and sends through it (control-plane notifications/push.ts).
@@ -95,4 +97,14 @@ export async function unsubscribeBrowser(): Promise<void> {
   if (!pushSupported()) return
   const registration = await navigator.serviceWorker.getRegistration()
   await (await registration?.pushManager.getSubscription())?.unsubscribe()
+}
+
+/** This browser's push state for `publicKey`, read again by `check` (after a switch). */
+export function useBrowserPush(publicKey: string | null) {
+  const [browser, setBrowser] = useState<BrowserPush | null>(null)
+  const check = useCallback(() => {
+    browserPush(publicKey).then(setBrowser, () => setBrowser('off'))
+  }, [publicKey])
+  useEffect(check, [check])
+  return { browser, check }
 }
