@@ -4,6 +4,7 @@ import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
+import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
 import { V2Tarefas, V2TarefasTitle } from '../features/work/V2Tarefas.tsx'
 import { formatBytes, shortId } from '../lib/format.ts'
@@ -170,6 +171,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
             )}
           </div>
         </main>
+        {/* cx-env's `aside.panel`: the session modal over the grid (body.v2-expanded), on a phone too. */}
+        {shown.screen === 'terminals' && shown.params.id ? <V2Panel id={shown.params.id} /> : null}
       </div>
       <div className="tabfade" />
       <div className="v2scrim" aria-hidden="true" />

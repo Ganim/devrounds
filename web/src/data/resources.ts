@@ -397,9 +397,12 @@ export function usePatrolLevel() {
 // `run` (topics.ts), so the list and the open session follow the agent's hooks live.
 export const useSessions = () => useEndpoint('sessions')
 export const useSession = (id: string) => useEndpoint('sessionDetail', { id })
+/** The newest `limit` turns of session `id`'s conversation (P5-T46): "mensagens anteriores" raises the limit. */
+export const useSessionTurns = (id: string, limit: number) =>
+  useEndpoint('sessionTurns', { id }, new URLSearchParams({ limit: String(limit) }))
 export const useSessionJobTypes = () => useEndpoint('sessionJobTypes')
 
-const sessionKeys = () => [projectKeyOf('sessions'), projectKeyOf('sessionDetail')]
+const sessionKeys = () => [projectKeyOf('sessions'), projectKeyOf('sessionDetail'), projectKeyOf('sessionTurns')]
 
 /** "Novo terminal" in one click (`devrounds session launch`): the project's defaults open, no form (P5-T45). */
 export function useLaunchSession() {
@@ -481,6 +484,20 @@ export function useInstructSession(id: string) {
     refresh: sessionKeys(),
   })
   return { send: action.write, pending: action.pending, error: action.error }
+}
+
+/** The session modal's "Encaminhar" (P5-T46): a bubble's text as a prompt in another session. */
+export function useForwardMessage() {
+  const action = useWrite<{ to: string; body: string }, SessionJson, never>({
+    send: ({ to, body }) =>
+      write<SessionJson>(urlOf(endpoints.instructSession, { id: to }), {
+        method: 'POST',
+        action: 'session.send',
+        body: { kind: 'prompt', body },
+      }),
+    refresh: sessionKeys(),
+  })
+  return { send: action.write }
 }
 
 /** The optimistic row of a just-sent instruction: newest first, as GET /sessions/:id lists them. */

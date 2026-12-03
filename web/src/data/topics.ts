@@ -38,6 +38,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
   run: [
     'sessions',
     'sessionDetail',
+    // A turn is written by the hook that updates its session's row (sessions/service.ts report).
+    'sessionTurns',
     'runs',
     'run',
     'runFeedback',

@@ -389,6 +389,8 @@ export const endpoints = {
   sessions: get<SessionListJson>('/sessions'),
   sessionJobTypes: get<SessionJobTypesJson>('/sessions/job-types'),
   sessionDetail: get<SessionDetailJson>('/sessions/:id'),
+  // The session modal's conversation (P5-T46), paged by `limit` from the newest back.
+  sessionTurns: get<SessionTurnsJson>('/sessions/:id/turns'),
   openSession: act<SessionJson>('/sessions'),
   // One-click open (P5-T45): `devrounds session launch|defaults`.
   launchSession: act<SessionJson>('/sessions/launch'),

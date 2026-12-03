@@ -1,0 +1,228 @@
+import type {
+  SessionDetailJson,
+  SessionJson,
+  SessionSubagentJson,
+  SessionTurnJson,
+  SpeechTranscriberJson,
+} from '../../data/contract.ts'
+import { ago, baseName, money, pct, plural } from '../../ui/v2/format.ts'
+import { V2_ICONS } from '../../ui/v2/icons.ts'
+import { esc, md } from '../../ui/v2/md.ts'
+import type { V2Tone } from './v2.ts'
+
+// cx-env V2's session modal markup (page-v2.html @7d69dd2 `terminalPanel`, `subtasksFold`, `turnBubbles`, `bubble`,
+// `modelPick`, `voicePick`, `queueChip`, `contextMini`) over a DevRounds session: the same strings, so v2.css draws the
+// same pixels. Each returns an HTML string whose text is escaped; V2Panel.tsx renders it with ui/v2/html.tsx and handles
+// its `data-*` buttons by delegation, as the panel does.
+
+const ICONS = V2_ICONS
+
+/** cx-env `since`: a relative time the 10 s timer keeps moving. */
+const since = (at: string | number | null | undefined) =>
+  at === null || at === undefined
+    ? ''
+    : `<time data-ts="${typeof at === 'string' ? Date.parse(at) : at}">há ${ago(at)}</time>`
+const chip = (label: string, cls = '') => `<span class="chip ${cls}">${esc(label)}</span>`
+const headStatus = (label: string, cls: V2Tone) =>
+  `<span class="st ${cls}"><span class="dot ${cls === 'ok' ? 'live' : cls}"></span>${esc(label)}</span>`
+const level = (p: number) => (p >= 85 ? 'bad' : p >= 60 ? 'warn' : '')
+function ring(p: number, cls = '') {
+  const r = 15.5
+  const c = 2 * Math.PI * r
+  const v = Math.max(0, Math.min(100, p))
+  return `<svg viewBox="0 0 40 40"><circle class="track" cx="20" cy="20" r="${r}"/><circle class="arc ${cls || level(v)}" cx="20" cy="20" r="${r}" stroke-dasharray="${((v / 100) * c).toFixed(2)} ${c.toFixed(2)}"/></svg>`
+}
+const tokens = (n: number) =>
+  n >= 1e6
+    ? `${(n / 1e6).toFixed(n >= 1e7 || n % 1e6 === 0 ? 0 : 1).replace('.', ',')} mi`
+    : n >= 1e3
+      ? `${Math.round(n / 1e3)} mil`
+      : String(n)
+const moneyShort = (v: number) => money(v).replace(/^US/, '<span class="pfx">US</span>')
+
+/** cx-env `modelInfo(...).name` for a Claude id ("claude-opus-5-5" → "Claude Opus 5.5"); other ids as they are. */
+export function modelName(id: string | null): string {
+  if (!id) return '—'
+  const title = (f: string) => f.charAt(0).toUpperCase() + f.slice(1)
+  let r = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id.toLowerCase())
+  if (r) return `Claude ${title(r[1])} ${r[2]}${r[3] ? `.${r[3]}` : ''}`
+  r = /^claude-(\d+)-(\d+)-(opus|sonnet|haiku)(?:-\d{8})?$/.exec(id.toLowerCase())
+  if (r) return `Claude ${title(r[3])} ${r[1]}.${r[2]}`
+  return id
+}
+
+/** The modal's head: title (renames in place), state · folder, and descartar, destravar, localizar, fechar. */
+export function panelHead(s: SessionJson, title: string, state: [string, V2Tone]): string {
+  const online = s.state !== 'ended'
+  const id = esc(s.id)
+  return `<div class="head-id"><h2><span class="ttl-edit" data-title-edit="${id}" title="Clique para renomear (só no painel)">${esc(title)}</span></h2><div class="head-sub">${headStatus(state[0], state[1])}<span class="rest"> · ${esc(baseName(s.cwd) || 'sessão')}</span></div></div>
+      <button class="iconbtn trash-btn" data-end-session="${id}" data-online="${online ? 1 : 0}" title="${online ? 'Fechar a sessão (envia /exit)' : 'Remover este cartão do painel'}">${ICONS.trash}</button>
+      <span class="head-sep" aria-hidden="true"></span>
+      <button class="iconbtn" data-unstick="${id}" ${online ? '' : 'disabled'} title="Destravar o terminal">${ICONS.refresh}</button>
+      <button class="iconbtn focus-btn" data-focus="${id}" ${online ? '' : 'disabled'} title="Trazer o terminal para frente, maximizado">${ICONS.target}</button>
+      <button class="iconbtn" data-close title="Fechar o painel">${ICONS.close}</button>`
+}
+
+const SUBAGENT_STATUS: Record<string, [string, string]> = {
+  pending: ['na fila', ''],
+  running: ['rodando', 'info'],
+  waiting: ['aguardando', 'warn'],
+  idle: ['parado', ''],
+  completed: ['concluído', 'ok'],
+  failed: ['falhou', 'bad'],
+  killed: ['interrompido', 'bad'],
+}
+/** cx-env SUBTASK_LINGER_MS: a finished subtask stays a few minutes, then leaves (it does not become history). */
+const SUBTASK_LINGER_MS = 5 * 60_000
+
+/** "Subtarefas · N rodando de M": the runtime's subagents and the session's child sessions; '' with none. */
+export function subtasksFold(
+  agentsAll: SessionSubagentJson[],
+  children: SessionJson[],
+  open: Set<string>,
+  now = Date.now(),
+): string {
+  const agents = agentsAll.filter(
+    (a) => a.status === 'running' || a.endedAt === null || now - Date.parse(a.endedAt) < SUBTASK_LINGER_MS,
+  )
+  if (agents.length === 0 && children.length === 0) return ''
+  const working = (c: SessionJson) => c.state === 'working' || c.state === 'stalled'
+  const running = agents.filter((a) => a.status === 'running').length + children.filter(working).length
+  const detail = (pairs: [string, string | null][]) =>
+    `<div class="row-detail">${pairs
+      .filter(([, v]) => v !== null && v !== '')
+      .map(([l, v]) => `<span class="l">${l}</span><span class="mono">${esc(String(v))}</span>`)
+      .join('')}</div>`
+  const agentRows = agents
+    .map((a, idx) => {
+      const key = `a-${a.startedAt ? Date.parse(a.startedAt) : idx}`
+      const [label, cls] = SUBAGENT_STATUS[a.status] ?? [a.status, '']
+      const on = open.has(key)
+      return `<div data-key="${key}"><div class="row${on ? ' on' : ''}" data-subtask="${key}"><span class="name" title="${esc(a.description)}">${esc(a.description)}</span>${chip(label, cls)}</div>
+        ${on ? detail([['tipo', a.type], ['começou', a.startedAt ? `há ${ago(a.startedAt)}` : null], ['terminou', a.endedAt ? `há ${ago(a.endedAt)}` : null]]) : ''}</div>`
+    })
+    .join('')
+  const childRows = children
+    .map((c) => {
+      const key = `c-${c.id}`
+      const [label, cls] = c.state === 'ended' ? ['encerrado', ''] : working(c) ? ['rodando', 'info'] : ['parado', '']
+      const on = open.has(key)
+      return `<div data-key="${key}"><div class="row${on ? ' on' : ''}" data-subtask="${key}"><span class="name">claude -p · ${esc(c.task ?? c.id.slice(0, 8))}</span>${chip(label, cls)}</div>
+        ${on ? detail([['sessão', c.id], ['começou', `há ${ago(c.createdAt)}`]]) : ''}</div>`
+    })
+    .join('')
+  return `<details class="fold" data-key="fold-subtasks"><summary>Subtarefas <span class="dim">· ${running} rodando de ${agents.length + children.length}</span><span class="chev">${ICONS.chevron}</span></summary><div class="rows">${childRows}${agentRows}</div></details>`
+}
+
+/** What a bubble holds, for copy and forward, by its `data-msg` key. */
+export type Bubbles = Map<string, string>
+
+function bubble(bubbles: Bubbles, key: string, who: string, text: string, cls = '') {
+  bubbles.set(key, text)
+  const tools = `<span class="tools"><button type="button" data-copy="${esc(key)}" title="Copiar" aria-label="Copiar mensagem">${ICONS.copy}</button><button type="button" data-forward="${esc(key)}" title="Encaminhar para outro terminal" aria-label="Encaminhar mensagem">${ICONS.forward}</button></span>`
+  return `<div class="msg ${cls}" data-msg="${esc(key)}"><div class="who">${who}${tools}</div>${text ? md(text) : ''}</div>`
+}
+
+/** A prompt and the answer it got, as cx-env's turns: the stored rows paired in order. */
+type Turn = { id: string; prompt: SessionTurnJson | null; answer: SessionTurnJson | null }
+export function pairTurns(rows: SessionTurnJson[]): Turn[] {
+  const turns: Turn[] = []
+  for (const row of rows) {
+    const last = turns[turns.length - 1]
+    if (row.role === 'assistant' && last && last.answer === null) last.answer = row
+    else
+      turns.push(
+        row.role === 'user'
+          ? { id: row.seq, prompt: row, answer: null }
+          : { id: row.seq, prompt: null, answer: row },
+      )
+  }
+  return turns
+}
+
+/**
+ * The conversation: each turn's prompt ("você pelo painel" when the panel sent it, "você no terminal" otherwise) and
+ * answer, the typing dots while the agent works, or the empty line. `older`: turns before the first one shown.
+ */
+export function thread(
+  bubbles: Bubbles,
+  rows: SessionTurnJson[],
+  fromPanel: Set<string>,
+  working: boolean,
+  more: boolean,
+): string {
+  const turns = pairTurns(rows)
+  const html = turns
+    .map((t) => {
+      const q = t.prompt
+        ? bubble(
+            bubbles,
+            `turn:${t.id}:q`,
+            `${fromPanel.has(t.prompt.text.trim()) ? 'você pelo painel' : 'você no terminal'} · ${since(t.prompt.at)} `,
+            t.prompt.text,
+            'sent',
+          )
+        : ''
+      const a = t.answer ? bubble(bubbles, `turn:${t.id}:a`, `terminal · ${since(t.answer.at)}`, t.answer.text) : ''
+      return `<div data-key="turn-${esc(t.id)}">
+      ${q}
+      ${a}
+    </div>`
+    })
+    .join('')
+  const typing = working
+    ? '<div class="msg typing" data-key="typing" title="A sessão está trabalhando nisso"><span class="dots"><span></span><span></span><span></span></span></div>'
+    : ''
+  const earlier = more
+    ? '<button type="button" class="btn small more-turns" data-key="more" data-more-turns>mensagens anteriores</button>'
+    : ''
+  return earlier + html + typing
+}
+
+/** The body under the head: the offline banner, "Conversa" and the thread. */
+export function panelBody(s: SessionJson, threadHtml: string, awaiting: boolean): string {
+  return `
+
+
+      ${s.state === 'ended' ? `<div class="banner warn" style="margin-top:10px">Terminal offline · visto ${since(s.endedAt ?? s.stateAt)}. Instruções só são aceitas com ele online.</div>` : ''}
+
+      <div class="groupname">Conversa</div>
+      <div data-key="thread" class="${awaiting ? 'awaiting' : ''}">${threadHtml || '<div class="empty">Nada trocado por aqui ainda. Escreva abaixo: vira um prompt nessa sessão.</div>'}</div>`
+}
+
+/** The model chip: the reported model (or the one asked for, until it reports), switched by the picker. */
+export function modelPick(s: SessionDetailJson, wanted: string | null): string {
+  const current = wanted ?? s.model
+  return `<button type="button" class="pick" data-key="model" data-pick-model="${esc(s.id)}" ${s.state !== 'ended' ? '' : 'disabled'} title="Trocar o modelo desta sessão (envia /model)">${esc(modelName(current)).replace(/^Claude /, '<span class="pfx">Claude </span>')}${ICONS.chevron}</button>${wanted ? '<span class="dim" data-key="model-wait" style="font-size:12px">trocando…</span>' : ''}`
+}
+
+/** The transcriber chip: the member's pick, else the first ready one ("Whisper nuvem" or "Whisper local"). */
+export function voicePick(transcribers: SpeechTranscriberJson[], chosen: string | null): string {
+  const now = transcribers.find((t) => t.provider === chosen) ?? transcribers.find((t) => t.ready)
+  if (!now) return ''
+  const tip = `${now.local ? 'Whisper local' : 'Whisper na nuvem'} (${now.provider}). Trocar de Whisper`
+  return `<button type="button" class="pick" data-key="voice" data-pick-voice title="${esc(tip)}"><span class="pfx">Whisper </span>${now.local ? 'local' : 'nuvem'}${ICONS.chevron}</button>`
+}
+
+/** "Fila · N": the instructions waiting for the agent to be free. */
+export function queueChip(s: SessionDetailJson): string {
+  const held = s.instructions.filter((i) => i.delivered_at === null)
+  if (held.length === 0) return ''
+  return `<span class="qwrap"><button type="button" class="qchip" data-queue-open="${esc(s.id)}" aria-expanded="false" title="Mensagens aguardando o terminal">${ICONS.queue}<span>Fila · ${held.length}</span></button></span>`
+}
+
+/** "ctx N% US$ X": how full the context window is and what the session spent. */
+export function contextMini(s: SessionDetailJson): string {
+  const p = s.context?.percent ?? null
+  if (p === null && s.costUsd === null) return ''
+  const tip = [
+    s.context ? `janela de ${tokens(s.context.window)} tokens` : null,
+    p !== null && s.context ? `${pct(p)} usado (${tokens(s.context.tokens)})` : null,
+    s.costUsd !== null ? `custo ${money(s.costUsd)} (subagentes incluídos)` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return `<span class="ctxmini" title="${esc(tip)}">${p !== null ? `<span class="ctxring">${ring(p, p >= 85 ? 'hot' : p >= 65 ? 'warm' : '')}</span><span><span class="pfx">ctx </span>${pct(p)}</span>` : ''}${s.costUsd !== null ? `<span class="mono">${moneyShort(s.costUsd)}</span>` : ''}</span>`
+}
+
+export { plural }
