@@ -15,8 +15,7 @@
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use base64::Engine as _;
@@ -134,67 +133,69 @@ pub fn read(config: &Config) -> DockerReading {
 }
 
 /// The CLI's stdout, or what went wrong: its first stderr line, a spawn
-/// failure, or the timeout.
+/// failure, or the timeout. Started through sys-windows spawn, hidden
+/// (`CREATE_NO_WINDOW`), so a console app started by the service does not
+/// flash.
+#[cfg(windows)]
 fn run(command: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(command);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: a console app started by the service would flash.
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = cmd
-        .spawn()
+    use std::{collections::BTreeMap, io::PipeReader, os::windows::io::AsHandle};
+
+    use devrounds_sys_windows::spawn::{self, CreationFlags, Spawn, Stdio, Stream};
+
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let cwd = std::env::current_dir().map_err(|error| clip(&error.to_string()))?;
+    let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+    let (program, line) = devrounds_runner_windows::resolve_command(command, &args, &env, &cwd)
         .map_err(|error| clip(&format!("{command} did not start: {error}")))?;
+    let pipes = || spawn::pipe().map_err(|error| clip(&format!("pipe: {error}")));
+    let (out_read, out_write) = pipes()?;
+    let (err_read, err_write) = pipes()?;
+    let child = spawn::spawn(&Spawn {
+        program: &program,
+        command_line: &line,
+        environment: None,
+        cwd: None,
+        stdio: Stdio::Handles {
+            stdin: Stream::Null,
+            stdout: Stream::Handle(out_write.as_handle()),
+            stderr: Stream::Handle(err_write.as_handle()),
+        },
+        inherit: &[],
+        job: None,
+        flags: CreationFlags {
+            no_window: true,
+            ..CreationFlags::default()
+        },
+    })
+    .map_err(|error| clip(&format!("{command} did not start: {error}")))?;
+    drop(out_write);
+    drop(err_write);
     // Both pipes drain on their own threads so a full pipe cannot stall the
     // child while this one waits.
-    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+    let drain = |mut pipe: PipeReader| {
         std::thread::spawn(move || {
             let mut text = String::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_string(&mut text);
-            }
+            let _ = pipe.read_to_string(&mut text);
             text
         })
     };
-    let stdout = drain(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = drain(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "{command} {} did not answer in {} s",
-                    args.first().unwrap_or(&""),
-                    COMMAND_TIMEOUT.as_secs()
-                ));
-            }
-            Err(error) => return Err(clip(&error.to_string())),
+    let stdout = drain(out_read);
+    let stderr = drain(err_read);
+    let code = match child.wait_timeout(COMMAND_TIMEOUT) {
+        Ok(Some(code)) => code,
+        Ok(None) => {
+            let _ = child.terminate(1);
+            return Err(format!(
+                "{command} {} did not answer in {} s",
+                args.first().map_or("", String::as_str),
+                COMMAND_TIMEOUT.as_secs()
+            ));
         }
+        Err(error) => return Err(clip(&error.to_string())),
     };
     let out = stdout.join().unwrap_or_default();
     let err = stderr.join().unwrap_or_default();
-    if status.success() {
+    if code == 0 {
         return Ok(out);
     }
     let line = err
@@ -203,6 +204,12 @@ fn run(command: &str, args: &[&str]) -> Result<String, String> {
         .find(|line| !line.is_empty())
         .unwrap_or("exited with an error");
     Err(clip(line))
+}
+
+/// Off Windows there is no spawn to start the CLI with.
+#[cfg(not(windows))]
+fn run(command: &str, _args: &[&str]) -> Result<String, String> {
+    Err(format!("{command} is read only on Windows"))
 }
 
 fn clip(text: &str) -> String {
@@ -259,25 +266,29 @@ pub fn parse_size(text: &str) -> Option<u64> {
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(text.len());
     let (number, unit) = text.split_at(split);
-    let number: f64 = number.parse().ok()?;
-    let scale: f64 = match unit.trim() {
-        "" | "B" => 1.0,
-        "KiB" => 1024.0,
-        "MiB" => 1024.0 * 1024.0,
-        "GiB" => 1024.0 * 1024.0 * 1024.0,
-        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        "kB" | "KB" => 1e3,
-        "MB" => 1e6,
-        "GB" => 1e9,
-        "TB" => 1e12,
+    let scale: u64 = match unit.trim() {
+        "" | "B" => 1,
+        "KiB" => 1 << 10,
+        "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
+        "TiB" => 1 << 40,
+        "kB" | "KB" => 1_000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        "TB" => 1_000_000_000_000,
         _ => return None,
     };
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a non-negative size well under u64::MAX"
-    )]
-    Some((number * scale).round() as u64)
+    // Integer arithmetic on the decimal digits, so no float is cast back.
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    if whole.is_empty() && fraction.is_empty() {
+        return None;
+    }
+    let fraction = &fraction[..fraction.len().min(6)];
+    let digits: u64 = format!("{whole}{fraction}").parse().ok()?;
+    let divisor = 10u64.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+    let bytes = u128::from(digits) * u128::from(scale);
+    let divisor = u128::from(divisor);
+    u64::try_from((bytes + divisor / 2) / divisor).ok()
 }
 
 fn read_broker(config: &BrokerConfig) -> Result<BrokerReading, String> {

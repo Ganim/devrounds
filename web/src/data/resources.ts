@@ -523,7 +523,8 @@ export function useMachineCommands() {
     refresh,
   })
   const rescan = useWrite<string, { name: string; rescanning: true }, never>({
-    send: (machine) => write(urlOf(endpoints.rescanDisk, { name: machine }), { method: 'POST', action: 'machine.rescan' }),
+    send: (machine) =>
+      write(urlOf(endpoints.rescanDisk, { name: machine }), { method: 'POST', action: 'machine.rescan' }),
     refresh,
   })
   const reclaim = useWrite<

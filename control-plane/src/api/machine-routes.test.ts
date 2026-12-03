@@ -50,7 +50,7 @@ async function setup(
   } as unknown as Parameters<Sessions['open']>[1]['socket']
   sessions.open(machineId, { tenantId: tenant.tenantId, socket, features })
   const human = await createToken(t.admin, tenant.tenantId, 'human', 'human')
-  const post = async (path: string, body?: unknown) => {
+  const post = async (path: string, body?: Record<string, unknown>) => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/machines/build-01/${path}`,

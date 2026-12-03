@@ -11,6 +11,7 @@ import { useLiveConnected } from '../../data/live.ts'
 import {
   useCleanupBatches,
   useEnvironments,
+  useMachineCommands,
   useMemberPref,
   usePullRequests,
   useQueueAction,
@@ -19,7 +20,6 @@ import {
   useRamGate,
   useRunAction,
   useRuns,
-  useMachineCommands,
   useStartRun,
   useSubmitBatch,
   useSystem,
@@ -596,9 +596,10 @@ export function V1SystemScreen({ machine: wanted }: { machine: string }) {
               brokerError: m.docker.broker_error,
             }
           : null,
-        reclaim: m.connected && m.commands.includes('reclaim')
-          ? { count: candidates.length, bytes: candidates.reduce((a, c) => a + c.bytes, 0) }
-          : null,
+        reclaim:
+          m.connected && m.commands.includes('reclaim')
+            ? { count: candidates.length, bytes: candidates.reduce((a, c) => a + c.bytes, 0) }
+            : null,
         canRestart: m.connected && m.commands.includes('machine-commands'),
         health: {
           verdict: m.health.verdict,

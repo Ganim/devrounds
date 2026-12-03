@@ -1931,6 +1931,20 @@ const MACHINE = (() => {
     { path: wt('pr-merged'), branch: 'p5-t57-system', bytes: 1.2 * GIB, last: 600, group: 'merged', pr: 401 },
     { path: wt('pr-closed'), branch: 'p5-t38-machines', bytes: 1.1 * GIB, last: 3000, group: 'closed', pr: 377 },
   ]
+  // Docker and one residual tree, the same on both sides (P5-T83/T93): the card, the Otimizar total and the VM tile.
+  const residual = {
+    pid: 41020,
+    name: 'node.exe',
+    bytes: 0.4 * GIB,
+    processes: 3,
+    reason: 'o processo que o abriu já morreu',
+    commandLine: 'node C:/code/lanes/old/node_modules/vite/bin/vite.js --port 5180',
+  }
+  const containers = [
+    { name: 'clickmax-postgres', memoryBytes: 0.35 * GIB, memoryLimitBytes: 2 * GIB, cpuPct: 3.2 },
+    { name: 'clickmax-rabbitmq', memoryBytes: 0.18 * GIB, memoryLimitBytes: 1 * GIB, cpuPct: 1.1 },
+  ]
+  const rabbit = { memoryUsedBytes: 0.15 * GIB, memoryLimitBytes: 0.4 * GIB, memAlarm: false, diskAlarm: false }
   const scanned = at(4)
   return {
     cx: {
@@ -1972,11 +1986,11 @@ const MACHINE = (() => {
             items: items.map((c) => ({ label: c.label, detail: `${c.processes} processos`, bytes: c.bytes })),
           }
         }),
-        candidates: [],
-        candidatesBytes: 0,
+        candidates: [residual],
+        candidatesBytes: residual.bytes,
         kernel: null,
       },
-      docker: { containers: [], rabbit: null, rabbitError: 'sem dados', vmMemoryTotalBytes: null, vmCpus: null },
+      docker: { containers, rabbit, rabbitError: null, vmMemoryTotalBytes: 4 * GIB, vmCpus: 4 },
       health: {
         verdict: 'yellow',
         checks: checks.map((c) => ({ name: c.key, verdict: CXV[c.verdict], detail: c.detail })),
@@ -1985,7 +1999,7 @@ const MACHINE = (() => {
       worktrees: { scannedAt: scanned, scanning: false, cleanup: null },
       ramGateBypassed: false,
       providers: ['legacy'],
-      trayAlive: false,
+      trayAlive: true,
       inventory: {
         status: null,
         inventory: {
@@ -2013,17 +2027,42 @@ const MACHINE = (() => {
             executorVersion: '0.1.0',
             reportAt: new Date(at(0.08)).toISOString(),
             connected: true,
+            commands: ['machine-commands', 'reclaim'],
             figures: {
               totalBytes: FIXTURE.total,
               availableBytes: FIXTURE.total - FIXTURE.used,
               commitBytes: 0,
               commitLimitBytes: 0,
               cpuPercent: FIXTURE.cpuPct,
+              cpuCount: FIXTURE.cpuCount,
               pressure: 'normal',
               running: 1,
               executorPrivateBytes: 0,
             },
-            memory: { categories: cats.map(({ category, bytes, processes }) => ({ category, bytes, processes })), top },
+            memory: {
+              categories: cats.map(({ category, bytes, processes }) => ({ category, bytes, processes })),
+              top,
+              reclaim: [{ ...residual, command_line: residual.commandLine }],
+            },
+            docker: {
+              read_at: new Date(at(0.1)).toISOString(),
+              vm_memory_bytes: 4 * GIB,
+              vm_cpus: 4,
+              containers: containers.map((c) => ({
+                name: c.name,
+                memory_bytes: c.memoryBytes,
+                memory_limit_bytes: c.memoryLimitBytes,
+                cpu_percent: c.cpuPct,
+              })),
+              broker: {
+                memory_used_bytes: rabbit.memoryUsedBytes,
+                memory_limit_bytes: rabbit.memoryLimitBytes,
+                memory_alarm: false,
+                disk_alarm: false,
+              },
+              error: null,
+              broker_error: null,
+            },
             admission: { freeBytes: null, reservedBytes: 0, reserveBytes: null, roomBytes: null, waiting: [] },
             projects: [{ projectKey: FIXTURE.key, runs: 1, privateBytes: 1.2 * GIB, peakBytes: 1.5 * GIB }],
             runs: [{ runId: runId(8120), members: 14, privateBytes: 1.2 * GIB }],
