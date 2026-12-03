@@ -322,6 +322,31 @@ export async function sendTestPush(
   return { ...delivered, toasts: toasted.size === 0 ? 0 : sentToasts }
 }
 
+/**
+ * The Fluxo screen's "Enviar resumo agora" (P5-T80): `message` to every human member of the tenant, as cx-env sends its
+ * digest to every activated device; a toast on each of their live machines, the web push to their devices (desktop
+ * ones skipped where a toast went out). A human's click (DR453).
+ */
+export async function sendDigestPush(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  message: PushMessage,
+  fetch: PushFetch,
+  toasts: { sessions: Sessions; origin: string },
+): Promise<TestResult> {
+  requireHuman(ctx, 'send the digest')
+  const humans = (
+    await withTenant(db, ctx.tenantId, (trx) =>
+      trx.selectFrom('members').select('id').where('kind', '=', 'human').execute(),
+    )
+  ).map((m) => m.id)
+  const machines = await toastMachines(db, toasts.sessions, ctx.tenantId)
+  const toasted = sendToasts(toasts.sessions, machines, humans, `flow-digest|${Date.now()}`, message, toasts.origin)
+  const delivered = await deliver(db, vault, ctx.tenantId, humans, message, fetch, toasted)
+  return { ...delivered, toasts: [...toasted].reduce((n, id) => n + (machines.get(id)?.length ?? 0), 0) }
+}
+
 /** The sources member `memberId` wants pushed in project `projectId`: their `push.sources` pref, every source when unset. */
 export function wantedSources(value: unknown): Set<PushSource> {
   if (!Array.isArray(value)) return new Set(PUSH_SOURCES)

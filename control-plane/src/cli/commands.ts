@@ -577,6 +577,8 @@ function unplacedText(u: Unplaced): string {
       return 'a daily agent budget is spent (see `devrounds budget list`)'
     case 'queue_paused':
       return fmt`queue ${u.queue} is paused (\`devrounds queue resume ${u.queue}\`)`
+    case 'dispatch_paused':
+      return "the project's dispatch is paused (the web's Fluxo screen resumes it)"
     case 'memory':
       return fmt`needs ${mib(u.needBytes)}, above the ${mib(Math.max(u.freeBytes, 0))} free on ${u.machine}`
     default:

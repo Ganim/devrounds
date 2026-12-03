@@ -14,6 +14,15 @@ import {
   rollbackFlow,
 } from '../flows/editor.ts'
 import {
+  fluxoDigest,
+  fluxoFlowStats,
+  fluxoOverview,
+  fluxoRun,
+  fluxoRunStats,
+  fluxoRuns,
+  setDispatchPaused,
+} from '../flows/fluxo.ts'
+import {
   cancelFlowRun,
   type FlowCancelInput,
   FlowRerunInput,
@@ -164,6 +173,54 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       },
     },
     (r) => traceStats(memberCtx(db, r), r.params.key, r.query.days),
+  )
+
+  // Fluxo (P5-T80, P5-T81): cx-env's `/api/flow/*` and `/api/stats/{run,flow}` reads, flows/fluxo.ts.
+  app.get('/fluxo/overview', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    fluxoOverview(memberCtx(db, r), r.params.key),
+  )
+  app.get('/fluxo/digest', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    fluxoDigest(memberCtx(db, r), r.params.key),
+  )
+  app.get(
+    '/fluxo/runs',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        querystring: Type.Object({ status: Type.Optional(Type.String({ maxLength: 200 })) }),
+      },
+    },
+    (r) => fluxoRuns(memberCtx(db, r), r.params.key, r.query.status ?? ''),
+  )
+  app.get('/fluxo/runs/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>
+    fluxoRun(memberCtx(db, r), r.params.key, r.params.id),
+  )
+  app.get('/fluxo/runs/:id/stats', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>
+    fluxoRunStats(memberCtx(db, r), r.params.key, r.params.id),
+  )
+  app.get(
+    '/fluxo/flows/:flow/stats',
+    {
+      schema: {
+        params: Type.Object({ key: Key, flow: Key }),
+        querystring: Type.Object({ days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })) }),
+      },
+    },
+    (r) => fluxoFlowStats(memberCtx(db, r), r.params.key, r.params.flow, r.query.days),
+  )
+  const DispatchBody = Type.Object(
+    { reason: Type.Optional(Type.String({ maxLength: 300 })) },
+    { additionalProperties: false },
+  )
+  app.post(
+    '/fluxo/dispatch/pause',
+    { schema: { params: Type.Object({ key: Key }), headers: Headers, body: DispatchBody } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setDispatchPaused(ctx, r.params.key, true, r.body.reason)),
+  )
+  app.post(
+    '/fluxo/dispatch/resume',
+    { schema: { params: Type.Object({ key: Key }), headers: Headers, body: DispatchBody } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setDispatchPaused(ctx, r.params.key, false, r.body.reason)),
   )
 
   app.get('/flow-runs/:id', { schema: { params: Type.Object({ key: Key, id: Key }) } }, (r) =>

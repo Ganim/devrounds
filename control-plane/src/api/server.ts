@@ -198,7 +198,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(messagingRoutes, { prefix: '/api/messaging', db: opts.db, vault })
   app.register(mailCalendarRoutes, { prefix: '/api/mail-calendar', db: opts.db, vault })
   app.register(mailCalendarConsentRoutes, { prefix: '/api/mail-calendar', db: opts.db, vault })
-  app.register(notificationRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
+  app.register(notificationRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, sessions })
   app.register(pushRoutes, { prefix: '/api/push', db: opts.db, vault, sessions })
   app.register(webhookRoutes, { prefix: '/api', db: opts.db, vault })
   app.register(projectWebhookRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })

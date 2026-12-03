@@ -53,6 +53,10 @@ export interface ProjectsTable {
   name: string
   // The Agentes board's "Auto" switch (0061_architect): the human who turned it on; null = off.
   triage_auto_run_by: Generated<string | null>
+  // The Fluxo screen's despacho pause (0064_dispatch_pause): why, who and when; a null reason = dispatching.
+  dispatch_paused_reason: Generated<string | null>
+  dispatch_paused_by: Generated<string | null>
+  dispatch_paused_at: Generated<Date | null>
 }
 
 export interface PhasesTable {

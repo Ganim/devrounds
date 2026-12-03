@@ -156,9 +156,11 @@ export class ModelBatches {
       join jobs j on j.id = r.job_id
       join job_types jt on jt.id = r.job_type_id
       join queues q on q.id = j.queue_id
+      join projects p on p.id = r.project_id
       where r.state = 'queued' and r.not_before <= now() and jt.agent is not null and ${BATCHED}
-        -- A paused queue holds its batch runs as claim_run holds the others (0057).
+        -- A paused queue holds its batch runs as claim_run holds the others (0057), a paused despacho all of them (0064).
         and not q.paused
+        and p.dispatch_paused_reason is null
         and not exists (
           select 1 from job_dependencies d join jobs dj on dj.id = d.depends_on_job_id
           where d.job_id = j.id and dj.state <> 'finished'

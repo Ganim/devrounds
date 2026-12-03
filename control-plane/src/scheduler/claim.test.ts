@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { sql, type Transaction } from 'kysely'
 import type { Database } from '../db/schema.ts'
+import type { Sessions } from '../executor/gateway.ts'
+import { setDispatchPaused } from '../flows/fluxo.ts'
 import { putJobType } from '../job-types/service.ts'
 import { enqueueRun, submitBatch } from '../jobs/enqueue.ts'
 import type { Ctx } from '../planning/resolve.ts'
@@ -14,6 +16,7 @@ import { applyRunEvent, createRun, markOffered } from '../runs/record.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { TEST_APP_ROLE, testDb } from '../test-support/db.ts'
 import { claimRun, defaultReserve } from './claim.ts'
+import { unplacedReasons } from './placeable.ts'
 
 const projectKey = 'devrounds'
 const MIB = 1024n * 1024n
@@ -122,6 +125,22 @@ test('a paused queue is skipped until resumed, and a prioritized run goes first 
   assert.equal(await s.claim(), null)
   await setQueuePaused(s.ctx, projectKey, 'high', false)
   assert.deepEqual([(await s.claim())?.runId, (await s.claim())?.runId], [newer, older])
+})
+
+test('a paused despacho holds every queued run of the project, with the reason why, until a person resumes it', async () => {
+  const s = await setup()
+  const queued = await s.enqueue()
+  await assert.rejects(setDispatchPaused(s.ctx, projectKey, true, ' '), { code: 'DR101' })
+  const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
+  await assert.rejects(setDispatchPaused(agent, projectKey, true, 'deploy'), { code: 'DR453' })
+  await setDispatchPaused(s.ctx, projectKey, true, 'deploy')
+
+  assert.equal(await s.claim(), null)
+  const noMachines = { list: () => [] } as unknown as Sessions
+  const why = await unplacedReasons(s.ctx, noMachines, [queued])
+  assert.deepEqual(why.get(queued), { reason: 'dispatch_paused' })
+  await setDispatchPaused(s.ctx, projectKey, false, undefined)
+  assert.equal((await s.claim())?.runId, queued)
 })
 
 test('a deprioritized run goes back to its queue order', async () => {

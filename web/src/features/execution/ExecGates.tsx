@@ -133,6 +133,8 @@ function waitsText(u: Check['unplaced']): string | null {
   switch (u.reason) {
     case 'queue_paused':
       return `a fila ${u.queue} está pausada`
+    case 'dispatch_paused':
+      return 'o despacho do projeto está pausado'
     case 'no_machine':
       return 'nenhum computador pode rodar'
     case 'budget':

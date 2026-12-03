@@ -110,6 +110,8 @@ export type Unplaced =
   | { reason: 'budget' }
   // A person paused the run's queue (queues/service.ts setQueuePaused); it waits until the queue is resumed.
   | { reason: 'queue_paused'; queue: string }
+  // A person paused the project's despacho (flows/fluxo.ts setDispatchPaused); nothing queued is placed until resumed.
+  | { reason: 'dispatch_paused' }
   | { reason: 'machine_offline'; machine: string }
   | { reason: 'memory'; machine: string; needBytes: number; freeBytes: number }
 
@@ -133,6 +135,7 @@ export async function unplacedReasons(
       .innerJoin('jobs as j', 'j.id', 'r.job_id')
       .innerJoin('job_types as jt', 'jt.id', 'r.job_type_id')
       .innerJoin('queues as q', 'q.id', 'j.queue_id')
+      .innerJoin('projects as p', 'p.id', 'r.project_id')
       // A resume of an agent session is pinned to the machine that holds it, like a job pin (engines/agent-runtime).
       .leftJoin('machines as m', (join) => join.on(sql<boolean>`m.id = coalesce(j.machine_id, r.pinned_machine_id)`))
       .select([
@@ -143,6 +146,7 @@ export async function unplacedReasons(
         'm.name as pin_name',
         'q.key as queue',
         'q.paused',
+        sql<boolean>`p.dispatch_paused_reason is not null`.as('dispatch_paused'),
         sql<boolean>`jt.agent is not null and public.run_over_budget(r.id)`.as('over_budget'),
         sql<boolean>`coalesce(jt.agent ->> 'model_batch', 'false') = 'true'`.as('batched'),
       ])
@@ -167,6 +171,10 @@ export async function unplacedReasons(
           ).map((m) => [m.id, m.name]),
     )
     for (const row of rows) {
+      if (row.dispatch_paused) {
+        reasons.set(row.id, { reason: 'dispatch_paused' })
+        continue
+      }
       // A paused queue holds every run of it, a batch run too (claim_run and the batch tick, migrations/0057).
       if (row.paused) {
         reasons.set(row.id, { reason: 'queue_paused', queue: row.queue })
