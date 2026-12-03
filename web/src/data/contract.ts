@@ -402,6 +402,13 @@ export const endpoints = {
   editTask: write<MutationJson>('PATCH', '/tasks/:task'),
   checkCriterion: write<MutationJson>('POST', '/criteria/check'),
   addLink: write<MutationJson>('POST', '/links'),
+  // The Plano screen (P5-T73): new task, criterion, finding and dependency, the routes of `task add`, `criterion add`,
+  // `task open-finding` and `dep add|rm`.
+  createTask: write<MutationJson>('POST', '/tasks'),
+  addCriterion: write<MutationJson>('POST', '/criteria'),
+  openFinding: write<MutationJson>('POST', '/findings'),
+  addTaskDependency: write<MutationJson>('POST', '/tasks/:task/dependencies'),
+  removeTaskDependency: del<MutationJson>('/tasks/:task/dependencies'),
   // Terminal sessions: the routes of `devrounds session list|show|open|send|close|resume` (P5-T16).
   sessions: get<SessionListJson>('/sessions'),
   sessionJobTypes: get<SessionJobTypesJson>('/sessions/job-types'),
