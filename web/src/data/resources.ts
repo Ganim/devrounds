@@ -195,6 +195,37 @@ export const useRefreshTrace = () => () =>
       queryClient.invalidateQueries({ queryKey: projectKeyOf(n) }),
     ),
   )
+// Fluxo (P5-T80, P5-T81): cx-env reads its flow screens every 15 s (FLOW_REFRESH_MS); the writes are one click each.
+const FLUXO_POLL_MS = 15_000
+const FLUXO_READS = [
+  'fluxoOverview',
+  'fluxoDigest',
+  'fluxoRuns',
+  'fluxoRun',
+  'fluxoRunStats',
+  'fluxoFlowStats',
+] as const
+export const useFluxoOverview = () => usePolled('fluxoOverview', FLUXO_POLL_MS)
+export const useFluxoDigest = () => usePolled('fluxoDigest', FLUXO_POLL_MS)
+export const useFluxoRuns = (status: string) =>
+  usePolled('fluxoRuns', FLUXO_POLL_MS, {}, true, new URLSearchParams(status ? { status } : {}))
+export const useFluxoRun = (id: string) => usePolled('fluxoRun', FLUXO_POLL_MS, { id }, id !== '')
+export const useFluxoRunStats = (id: string) => usePolled('fluxoRunStats', FLUXO_POLL_MS, { id }, id !== '')
+export const useFluxoFlowStats = (flow: string, days = 14) =>
+  usePolled('fluxoFlowStats', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
+/** "Ler de novo" and the end of every Fluxo write: every Fluxo read again. */
+export const refreshFluxo = (): Promise<unknown> =>
+  Promise.all(FLUXO_READS.map((n) => queryClient.invalidateQueries({ queryKey: projectKeyOf(n) })))
+/** A Fluxo write (cx-env `flowAct`): `path` names the endpoint, `params` fill it; every Fluxo read refreshes after. */
+export async function fluxoAct(
+  path: 'pauseDispatch' | 'resumeDispatch' | 'sendDigest' | 'cancelFlowRun' | 'rerunFlowRun',
+  params: Record<string, string> = {},
+  body: unknown = {},
+): Promise<unknown> {
+  const out = await write<unknown>(urlOf(endpoints[path], params), { method: 'POST', action: `fluxo.${path}`, body })
+  await refreshFluxo()
+  return out
+}
 // The flow editor (P5-T03): the project's flows, a flow's versions and runs (its observe mode's run picker, newest
 // first), and the node catalog its palette and inspector render.
 const FLOW_RUNS_LIMIT = 50

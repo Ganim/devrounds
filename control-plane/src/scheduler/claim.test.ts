@@ -130,10 +130,11 @@ test('a paused queue is skipped until resumed, and a prioritized run goes first 
 test('a paused despacho holds every queued run of the project, with the reason why, until a person resumes it', async () => {
   const s = await setup()
   const queued = await s.enqueue()
-  await assert.rejects(setDispatchPaused(s.ctx, projectKey, true, ' '), { code: 'DR101' })
   const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
   await assert.rejects(setDispatchPaused(agent, projectKey, true, 'deploy'), { code: 'DR453' })
-  await setDispatchPaused(s.ctx, projectKey, true, 'deploy')
+  assert.deepEqual(await setDispatchPaused(s.ctx, projectKey, true, undefined), {
+    dispatchPaused: `pausado por ${s.tenant.human.name}`,
+  })
 
   assert.equal(await s.claim(), null)
   const noMachines = { list: () => [] } as unknown as Sessions

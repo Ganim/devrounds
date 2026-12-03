@@ -657,8 +657,9 @@ export function fluxoFlowStats(ctx: TenantCtx, projectKey: string, flow: string,
 }
 
 /**
- * Pauses (with a person's `reason`) or resumes the project's despacho: while paused no queued run of the project is
- * placed (claim_run, the model batch tick, placeable.ts); runs already placed go on. A human member's (DR453).
+ * Pauses or resumes the project's despacho: while paused no queued run of the project is placed (claim_run, the model
+ * batch tick, placeable.ts); runs already placed go on. A human member's (DR453). The web pauses in one click, so
+ * without a `reason` the card says who paused it (cx-env asked for one in a modal; DevRounds keeps who and when).
  */
 export async function setDispatchPaused(
   ctx: Ctx,
@@ -667,10 +668,10 @@ export async function setDispatchPaused(
   reason: string | undefined,
 ): Promise<{ dispatchPaused: string | null }> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: paused ? 'pause dispatch' : 'resume dispatch' })
-  const why = reason?.trim() ?? ''
-  if (paused && why === '') fail('DR101', { path: '/reason', reason: 'say why the dispatch is paused' })
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey, { lock: true })
+    const who = await trx.selectFrom('members').select('name').where('id', '=', ctx.actor.id).executeTakeFirst()
+    const why = (reason?.trim() || `pausado por ${who?.name ?? 'uma pessoa'}`).slice(0, 300)
     await trx
       .updateTable('projects')
       .set(

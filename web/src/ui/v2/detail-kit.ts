@@ -336,6 +336,49 @@ export const dkPage = (key: string, main: string, side: string, wide: boolean) =
     : `<div class="rs dk" data-key="${key}">${main}${side}</div>`
 /** The side cards in the right panel (cx-env's `detailAside.body`). */
 export const dkSide = (key: string, side: string) => `<div class="rs dk-side" data-key="${key}-side">${side}</div>`
+// cx-env page.html's detail helpers beside dkPage (P5-T80): a related entity's link, a RAM figure, a Fluxo run's tone,
+// the per-day run series and a day chart's hover texts.
+/** A related entity: label, value (HTML), chevron (or a chip). `attrs` adds data-* attributes to the link. */
+export const dkLink = (href: string, k: string, v: string, tail = '', attrs = ''): string =>
+  `<a class="dk-link" href="${dkEsc(href)}"${dkExternal(href)}${attrs}><span class="k">${dkEsc(k)}</span><span class="v">${v}</span>${tail || TRACE_SVG.next}</a>`
+export const dkMb = (mb: number | null | undefined): string =>
+  mb === null || mb === undefined
+    ? '–'
+    : mb >= 1024
+      ? `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
+      : `${Math.round(mb)} MB`
+/** Status of a Fluxo run / step / fire → a kit tone; the chip next to it carries the label. */
+export const DK_RUN_TONE: Record<string, string> = {
+  done: 'ok',
+  running: 'run',
+  parked: 'bad',
+  needs_attention: 'warn',
+  cancelled: 'idle',
+  failed: 'bad',
+  skipped: 'idle',
+  pending: 'run',
+  emitted: 'ok',
+  duplicate: 's1',
+}
+export const dkRunTone = (status: string): string => DK_RUN_TONE[status] ?? 'idle'
+/** The Fluxo run series of the per-day charts, in stacking order (bottom-up). */
+export const DK_RUN_SERIES: DkSeries[] = [
+  ['done', 'concluídas', 'ok'],
+  ['running', 'rodando', 'run'],
+  ['needs_attention', 'precisam de você', 'warn'],
+  ['parked', 'paradas', 'bad'],
+  ['cancelled', 'canceladas', 'idle'],
+]
+/** Hover texts of a per-day sparkline: `até <day>: <value>` ("nada" for an empty day). */
+export const dkTips = (
+  buckets: ReadonlyArray<{ start: number }> | null | undefined,
+  values: ReadonlyArray<number | null>,
+  fmt: (v: number) => string,
+): string[] =>
+  (buckets ?? []).map((b, i) => {
+    const v = values[i]
+    return `até ${dkDayLabel(b.start)}: ${v === null || v === undefined ? 'nada' : fmt(v)}`
+  })
 /** A flow run on the Fluxo screen, observed. */
 export const runHref = (flow: string, id: string) =>
   `#/flows?flow=${encodeURIComponent(flow)}&mode=observe&run=${encodeURIComponent(id)}`

@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
+import { useFlowRunPanel, V1Flow } from '../features/flows/V1Flow.tsx'
 import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
 import { usePrsPanel, V1Prs } from '../features/pulls/V1Prs.tsx'
 import { useTraceRunPage, V1TraceList } from '../features/runs/V1Trace.tsx'
@@ -402,6 +403,18 @@ export function V1TriggersPage({ project, params }: { project: string; params: R
   return (
     <V1Page screen="triggers" project={project} panel={null}>
       <V1Triggers name={null} wide={wide} />
+    </V1Page>
+  )
+}
+
+/** The whole V1 page for `#fluxo` and `#fluxo/execucoes[/<id>]` (cx-env `flowScreen`): the home, the runs or one run. */
+export function V1FlowPage({ project, params }: { project: string; params: Record<string, string> }) {
+  const wide = useWide()
+  const run = params.run || null
+  const panel = useFlowRunPanel(wide ? run : null)
+  return (
+    <V1Page screen="flow" project={project} panel={panel}>
+      <V1Flow key={run ?? params.view} view={params.view === 'runs' ? 'runs' : 'home'} run={run} wide={wide} />
     </V1Page>
   )
 }

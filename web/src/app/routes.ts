@@ -351,6 +351,12 @@ export function matchRoute(hash: string): Route {
     if (pr) return { name: 'pulls', params: { number: pr[1] }, query, screen: 'prs' }
     const trigger = /^(?:gatilhos|triggers)\/([A-Za-z0-9._-]{1,80})$/.exec(path)
     if (trigger) return { name: 'triggers', params: { trigger: trigger[1] }, query, screen: 'triggers' }
+    // cx-env's Fluxo sub-screens (P5-T80, P5-T81): the Esteira (the flow editor) and Execuções, one run by its uuid.
+    const fluxo = /^(?:fluxo|flow)\/(esteira|execucoes)(?:\/([0-9a-fA-F-]{36}))?$/.exec(path)
+    if (fluxo) {
+      const params = { view: fluxo[1] === 'esteira' ? 'esteira' : 'runs', run: (fluxo[2] ?? '').toLowerCase() }
+      return { name: 'flows', params, query, screen: 'flow' }
+    }
     // cx-env's `#trace/<id>`: one run of Atividade (P5-T55), a flow run's uuid here.
     const trace = /^trace\/([0-9a-fA-F-]{36})$/.exec(path)
     if (trace) return { name: 'runs', params: { trace: trace[1].toLowerCase() }, query, screen: 'trace' }

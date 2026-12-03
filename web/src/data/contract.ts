@@ -40,6 +40,14 @@ import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
 import type { MeasurementView } from '../../../control-plane/src/flows/correction.ts'
 import type { FlowPlan, FlowVersionSummary } from '../../../control-plane/src/flows/editor.ts'
 import type {
+  FluxoDigest,
+  FluxoFlowStats,
+  FluxoJobInsight,
+  FluxoOverview,
+  FluxoRunCard,
+  FluxoRunDetail,
+} from '../../../control-plane/src/flows/fluxo.ts'
+import type {
   FlowBoard,
   FlowRunSummary,
   FlowRunView,
@@ -299,6 +307,13 @@ export type AccountMemberJson = Wire<AccountMember>
 export type PushStatusJson = Wire<PushStatus>
 export type PushDeviceJson = Wire<PushDevice>
 export type PushDeliveryJson = TestResult
+// Fluxo (P5-T80, P5-T81): already epoch ms, as cx-env.
+export type FluxoOverviewJson = FluxoOverview
+export type FluxoDigestJson = FluxoDigest
+export type FluxoRunCardJson = FluxoRunCard
+export type FluxoRunDetailJson = FluxoRunDetail
+export type FluxoJobJson = FluxoJobInsight
+export type FluxoFlowStatsJson = FluxoFlowStats
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 
@@ -488,6 +503,16 @@ export const endpoints = {
   traceRuns: get<{ runs: Wire<TraceRunSummary>[] }>('/trace/runs'),
   traceRun: get<Wire<TraceRun>>('/trace/runs/:id'),
   traceStats: get<{ stats: Wire<TraceStepStat>[] }>('/trace/stats'),
+  // Fluxo (P5-T80, P5-T81): cx-env's `/api/flow/*` and `/api/stats/{run,flow}` shapes, flows/fluxo.ts.
+  fluxoOverview: get<FluxoOverviewJson>('/fluxo/overview'),
+  fluxoDigest: get<{ digest: FluxoDigestJson; sentAt: number | null }>('/fluxo/digest'),
+  fluxoRuns: get<{ runs: FluxoRunCardJson[] }>('/fluxo/runs'),
+  fluxoRun: get<FluxoRunDetailJson>('/fluxo/runs/:id'),
+  fluxoRunStats: get<{ runId: string; jobs: FluxoJobJson[] }>('/fluxo/runs/:id/stats'),
+  fluxoFlowStats: get<FluxoFlowStatsJson>('/fluxo/flows/:flow/stats'),
+  pauseDispatch: act<{ dispatchPaused: string | null }>('/fluxo/dispatch/pause'),
+  resumeDispatch: act<{ dispatchPaused: string | null }>('/fluxo/dispatch/resume'),
+  sendDigest: act<PushDeliveryJson>('/fluxo/digest/send'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),
