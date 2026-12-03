@@ -140,6 +140,31 @@ export const useFlowBoard = (flow: string) =>
 export const useTaskFlowRuns = (task: string) =>
   useEndpoint('flowRuns', {}, new URLSearchParams({ task, limit: String(TASK_RUNS_LIMIT) }))
 export const useFlowRun = (id: string) => useEndpoint('flowRun', { id })
+// Atividade (P5-T55): the runs list (cx-env reads 200), one run and the last 7 days' step stats.
+const TRACE_LIST = new URLSearchParams({ limit: '200' })
+export const useTraceRuns = () => useEndpoint('traceRuns', {}, TRACE_LIST)
+/**
+ * The list as last read, without reading it: a run opened from the list shows its task chip, one opened cold does
+ * not, as in cx-env (its run screen looks the row up in `traceList` and never loads it).
+ */
+export function useTraceRunsRead() {
+  const query = TRACE_LIST.toString()
+  return useQuery({
+    queryKey: queryKeyOf('traceRuns', {}, query),
+    queryFn: () => request<ResponseOf<Endpoints['traceRuns']>>(urlOf(endpoints.traceRuns, {}, TRACE_LIST)),
+    enabled: false,
+  }).data
+}
+export const useTraceTagRuns = (tag: string) =>
+  useEndpoint('traceRuns', {}, new URLSearchParams({ tag: tag || '-', limit: '20' }))
+export const useTraceRun = (id: string) => useEndpoint('traceRun', { id })
+export const useTraceStats = () => useEndpoint('traceStats', {}, new URLSearchParams({ days: '7' }))
+export const useRefreshTrace = () => () =>
+  Promise.all(
+    (['traceRuns', 'traceRun', 'traceStats'] as const).map((n) =>
+      queryClient.invalidateQueries({ queryKey: projectKeyOf(n) }),
+    ),
+  )
 // The flow editor (P5-T03): the project's flows, a flow's versions and runs (its observe mode's run picker, newest
 // first), and the node catalog its palette and inspector render.
 const FLOW_RUNS_LIMIT = 50

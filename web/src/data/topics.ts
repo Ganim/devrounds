@@ -83,6 +83,10 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'flowBoard',
     'flowRuns',
     'flowRun',
+    // Atividade lists the flow runs as cx-env's Rastro (P5-T55).
+    'traceRuns',
+    'traceRun',
+    'traceStats',
     'notifications',
     'flows',
     'flowVersions',

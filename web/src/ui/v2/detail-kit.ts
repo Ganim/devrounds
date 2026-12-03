@@ -135,3 +135,127 @@ export function dkSeg(key: string, parts: DkPart[], o: { label: string }): strin
 export function dkWindow(attr: string, current: number, windows: readonly number[] = [7, 14, 30]): string {
   return `<span class="dk-win" role="group" aria-label="Período">${windows.map((d) => `<button type="button" ${attr}="${d}" class="${d === current ? 'on' : ''}" aria-pressed="${d === current}">${d}d</button>`).join('')}</span>`
 }
+
+// The Atividade run screen's parts (P5-T55), vendored the same way.
+
+export interface DkHeadOpts {
+  key: string
+  eyebrow: string
+  /** HTML (already escaped). */
+  title: string
+  chips?: string
+  /** One line of context under the title (HTML). */
+  sub?: string
+  /** The action buttons (HTML). */
+  actions?: string
+}
+
+export function dkHead(o: DkHeadOpts): string {
+  return `<header class="dk-head" data-key="${dkEsc(o.key)}"><div class="dk-head-t"><span class="dk-eyebrow">${dkEsc(o.eyebrow)}</span><div class="dk-title"><h1>${o.title}</h1>${o.chips ?? ''}</div>${o.sub ? `<div class="dk-sub">${o.sub}</div>` : ''}</div>${o.actions ? `<div class="dk-acts">${o.actions}</div>` : ''}</header>`
+}
+
+export interface DkStat {
+  label: string
+  /** Already formatted. */
+  value: string
+  /** A short line under the value (HTML): a delta, a comparison, a unit. */
+  sub?: string
+  tone?: string
+  /** A `dkSpark` (HTML). */
+  spark?: string
+  title?: string
+}
+
+export function dkStats(key: string, tiles: DkStat[]): string {
+  return `<div class="dk-stats" data-key="${dkEsc(key)}">${tiles.map((t) => `<div class="dk-stat${t.tone ? ` ${dkTone(t.tone)}` : ''}"${t.title ? ` title="${dkEsc(t.title)}"` : ''}><span class="l">${dkEsc(t.label)}</span><b class="v">${dkEsc(t.value)}</b>${t.sub ? `<span class="s">${t.sub}</span>` : ''}${t.spark ?? ''}</div>`).join('')}</div>`
+}
+
+export interface DkCardOpts {
+  key: string
+  title: string
+  /** Right side of the card's header (HTML): a period, a count, a link. */
+  meta?: string
+  body: string
+  cls?: string
+}
+
+export function dkCard(o: DkCardOpts): string {
+  return `<section class="dk-card${o.cls ? ` ${o.cls}` : ''}" data-key="${dkEsc(o.key)}" aria-label="${dkEsc(o.title)}"><header><h2>${dkEsc(o.title)}</h2>${o.meta ? `<span class="dk-meta">${o.meta}</span>` : ''}</header>${o.body}</section>`
+}
+
+export interface DkFeedItem {
+  tone: string
+  /** HTML. */
+  title: string
+  /** HTML, the dim line (when, who). */
+  meta?: string
+  href?: string
+  /** A secondary line (HTML), e.g. a reason or an error. */
+  note?: string
+}
+
+/** An http(s) link opens in a new tab (GitHub, Slack): the panel's own `#…` links stay in place. */
+export const dkExternal = (href: string): string =>
+  /^https?:\/\//i.test(href) ? ' target="_blank" rel="noreferrer"' : ''
+
+/** A vertical activity list: dot + rail, title, meta, optional note; a row with `href` is a link. */
+export function dkFeed(key: string, items: DkFeedItem[], empty = 'Nada ainda.'): string {
+  if (items.length === 0) return `<div class="dk-empty" data-key="${dkEsc(key)}">${dkEsc(empty)}</div>`
+  return `<ol class="dk-feed" data-key="${dkEsc(key)}">${items
+    .map((x) => {
+      const inner = `<i class="dk-dot ${dkTone(x.tone)}" aria-hidden="true"></i><span class="b"><span class="t">${x.title}</span>${x.meta ? `<span class="m">${x.meta}</span>` : ''}${x.note ? `<span class="n">${x.note}</span>` : ''}</span>`
+      return `<li>${x.href ? `<a href="${dkEsc(x.href)}"${dkExternal(x.href)}>${inner}</a>` : `<div>${inner}</div>`}</li>`
+    })
+    .join('')}</ol>`
+}
+
+export interface DkSpan {
+  label: string
+  /** A dim second line or right-hand text (HTML). */
+  sub?: string
+  start: number
+  /** null = still open (drawn to `t1`, striped). */
+  end: number | null
+  tone: string
+  tip: string
+  href?: string
+}
+
+/**
+ * A gantt of spans on one time axis (Temporal's timeline, Inngest's step bars): a label column and a track per row,
+ * each bar placed by its start and length (>= 2 px), an open span drawn to the axis end with stripes. `ticks` labels the
+ * axis at 0/25/50/75/100% with `fmt(ms since t0)`.
+ */
+export function dkGantt(key: string, spans: DkSpan[], t0: number, t1: number, fmt: (ms: number) => string): string {
+  const total = Math.max(1, t1 - t0)
+  const pos = (t: number) => Math.min(100, Math.max(0, ((t - t0) / total) * 100))
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+    .map((f) => `<span style="left:${f * 100}%">${dkEsc(fmt(total * f))}</span>`)
+    .join('')
+  const rows = spans
+    .map((s, i) => {
+      const left = pos(s.start)
+      const right = pos(s.end ?? t1)
+      // g-nm / g-sb, not nm / sb: `.rs .sb` is Rastro's old step button.
+      const label = `<span class="g-l"><span class="g-nm">${dkEsc(s.label)}</span>${s.sub ? `<span class="g-sb">${s.sub}</span>` : ''}</span>`
+      const bar = `<span class="g-t"><i class="${dkTone(s.tone)}${s.end === null ? ' open' : ''}" style="left:${left.toFixed(2)}%;width:max(3px, ${(right - left).toFixed(2)}%)"></i></span>`
+      const attrs = `class="g-r" data-key="${dkEsc(key)}-${i}" data-dk-tip="${dkEsc(s.tip)}" aria-label="${dkEsc(s.tip)}"`
+      return s.href
+        ? `<a ${attrs} href="${dkEsc(s.href)}">${label}${bar}</a>`
+        : `<div ${attrs} tabindex="0">${label}${bar}</div>`
+    })
+    .join('')
+  return `<div class="dk-gantt" data-key="${dkEsc(key)}"><div class="g-r g-axis" aria-hidden="true"><span class="g-l"></span><span class="g-t">${ticks}</span></div>${rows}</div>`
+}
+
+/**
+ * A bullet: this value against the usual p50 and p90 (Rastro: a step's time vs the last 7 days). The track spans
+ * max(value, p90) * 1.15; the bar turns `warn` above p90; the two ticks are labelled in the tip.
+ */
+export function dkBullet(value: number, p50: number | null, p90: number | null, fmt: (v: number) => string): string {
+  const top = Math.max(1, value, p90 ?? 0) * 1.15
+  const at = (v: number) => `${((v / top) * 100).toFixed(1)}%`
+  const over = p90 !== null && value > p90
+  const tip = `agora ${fmt(value)}${p50 !== null ? ` · p50 ${fmt(p50)}` : ''}${p90 !== null ? ` · p90 ${fmt(p90)}` : ''}`
+  return `<span class="dk-bullet" data-dk-tip="${dkEsc(tip)}" aria-label="${dkEsc(tip)}"><i class="v ${over ? 't-warn' : 't-s1'}" style="width:${at(value)}"></i>${p50 !== null ? `<i class="m p50" style="left:${at(p50)}"></i>` : ''}${p90 !== null ? `<i class="m p90" style="left:${at(p90)}"></i>` : ''}</span>`
+}

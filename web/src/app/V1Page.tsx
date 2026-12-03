@@ -11,6 +11,7 @@ import {
 import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
 import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
+import { useTraceRunPage, V1TraceList } from '../features/runs/V1Trace.tsx'
 import { V1BoardComposer } from '../features/sessions/V1BoardComposer.tsx'
 import { architectPanel, V1Architect } from '../features/work/V1Architect.tsx'
 import type { V1IconName } from '../ui/v1/icons.ts'
@@ -316,6 +317,38 @@ export function V1ArchitectPage({ project, composing }: { project: string; compo
       onClosePanel={close}
     >
       <V1Architect />
+    </V1Page>
+  )
+}
+
+/** `#trace/<id>`: one run, its context column in the side panel when wide (cx-env `dkPage`). */
+function V1TraceRunPage({ project, id }: { project: string; id: string }) {
+  const wide = useWide()
+  const { body, side, title } = useTraceRunPage(id, wide)
+  const panel: V1Panel | null = side
+    ? {
+        head: (
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="k">Detalhes</div>
+            <h2>{title}</h2>
+          </div>
+        ),
+        body: side,
+      }
+    : null
+  return (
+    <V1Page screen="trace" project={project} panel={panel}>
+      {body}
+    </V1Page>
+  )
+}
+
+/** The whole V1 page for `#trace…` (cx-env `traceScreen`): the list, or one run. */
+export function V1TracePage({ project, run }: { project: string; run: string | null }) {
+  if (run) return <V1TraceRunPage key={run} project={project} id={run} />
+  return (
+    <V1Page screen="trace" project={project} panel={null}>
+      <V1TraceList />
     </V1Page>
   )
 }

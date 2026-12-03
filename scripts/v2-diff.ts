@@ -940,7 +940,133 @@ const LINEAR = (() => {
     } as Record<string, unknown>,
   }
 })()
-const V1_HASHES = ['architect', 'architect/new', 'linear', 'linear/mine', `linear/issue/${LINEAR.detail.tag}`]
+// Atividade (`--hash trace`, `trace/run`; P5-T55): cx-env's Rastro reads `/api/trace/*`, DevRounds the same JSON off its
+// flow runs. cx-env's run ids are numbers and DevRounds' uuids, so a uuid starts with the number's digits and both
+// sides print the same `#1200` in "Execuções desta TAG".
+const TRACE = (() => {
+  const H = 60 * MIN
+  const tok = (input: number, output: number, cacheRead: number, cacheWrite: number) => ({
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+  })
+  const uuid = (n: number) => `${n}0000-0000-4000-8000-000000000000`
+  const row = (
+    n: number,
+    tag: string,
+    pipeline: string,
+    runStatus: string,
+    taskStatus: string,
+    startedAgo: number,
+    durationMs: number,
+    output: number,
+  ) => ({
+    n,
+    tag,
+    pipeline,
+    mode: 'auto',
+    status: runStatus,
+    runStatus,
+    taskStatus,
+    chainStatus: null,
+    startedAt: NOW - startedAgo,
+    lastSignalAt: NOW - startedAgo + durationMs,
+    durationMs,
+    total: tok(output * 4, output, output * 30, output * 2),
+    stepCount: 4,
+    sessionCount: 1,
+  })
+  const rows = [
+    row(1201, 'DR-201', 'work', 'running', 'running', 25 * MIN, 23 * MIN, 41_200),
+    row(1200, 'DR-198', 'ship', 'shipped', 'shipped', 2 * H, 38 * MIN, 18_900),
+    row(1199, 'DR-198', 'work', 'ready', 'shipped', 4 * H, 72 * MIN, 96_400),
+    row(1198, 'DR-190', 'work', 'failed', 'failed', 6 * H, 31 * MIN, 22_700),
+    row(1196, 'DR-180', 'ship', 'shipped', 'shipped', 26 * H, 44 * MIN, 15_300),
+  ]
+  const runRow = rows[1]
+  const steps = [
+    ['preflight', 0, 4 * MIN, 'ok', 2_100],
+    ['rebase', 4 * MIN, 7 * MIN, 'ok', 900],
+    ['tests', 7 * MIN, 29 * MIN, 'fail', 6_800],
+    ['tests', 29 * MIN, 34 * MIN, 'ok', 3_400],
+    ['open-pr', 34 * MIN, 38 * MIN, 'ok', 5_700],
+  ] as const
+  const trace = (id: number | string) => ({
+    run: {
+      id,
+      tag: runRow.tag,
+      pipeline: runRow.pipeline,
+      mode: 'auto',
+      branch: 'ganim/dr-198-trace-screen',
+      startedAt: runRow.startedAt,
+      endedAt: runRow.startedAt + runRow.durationMs,
+    },
+    status: 'shipped',
+    lastActivityAt: runRow.lastSignalAt,
+    lastSignalAt: runRow.lastSignalAt,
+    endAt: runRow.startedAt + runRow.durationMs,
+    sessions: ['7f3c2a91-5b1e-4c8a-9d2f-1e0a6b4c3d21'],
+    sessionUsage: [
+      { sessionId: '7f3c2a91-5b1e-4c8a-9d2f-1e0a6b4c3d21', output: 18_900, subagentOutput: 0, subagents: 0 },
+    ],
+    steps: steps.map(([name, from, to, status, output], i) => ({
+      id: `${id}-${i}`,
+      name,
+      startedAt: runRow.startedAt + from,
+      endedAt: runRow.startedAt + to,
+      status,
+      exitCode: status === 'fail' ? 1 : null,
+      detail:
+        status === 'fail'
+          ? 'web/src/app/routes.test.ts: every nav route has a home\n  AssertionError: trace has no home'
+          : null,
+      tokens: tok(output * 4, output, output * 30, output * 2),
+      subagentTokens: tok(0, 0, 0, 0),
+    })),
+    unattributed: tok(0, 0, 0, 0),
+    total: runRow.total,
+  })
+  const stat = (step: string, p50: number, p90: number, failRate: number) => ({
+    pipeline: 'ship',
+    step,
+    n: 24,
+    p50Ms: p50 * MIN,
+    p90Ms: p90 * MIN,
+    failRate,
+    meanOutput: 3_000,
+    meanInput: 12_000,
+  })
+  const stats = [
+    stat('preflight', 3, 6, 0),
+    stat('rebase', 2, 5, 0.02),
+    stat('tests', 14, 26, 0.08),
+    stat('open-pr', 3, 4, 0),
+  ]
+  const cxRows = rows.map(({ n, ...r }) => ({ ...r, id: n }))
+  const drRows = rows.map(({ n, ...r }) => ({ ...r, id: uuid(n) }))
+  return {
+    cxRows,
+    drRows,
+    cxRun: trace(runRow.n),
+    drRun: trace(uuid(runRow.n)),
+    stats,
+    cxHash: `trace/${runRow.n}`,
+    drHash: `trace/${uuid(runRow.n)}`,
+    drId: uuid(runRow.n),
+  }
+})()
+
+const V1_HASHES = [
+  'architect',
+  'architect/new',
+  'linear',
+  'linear/mine',
+  `linear/issue/${LINEAR.detail.tag}`,
+  'trace',
+  'trace/run',
+]
+const isTrace = values.hash.startsWith('trace')
 const isLinear = values.hash.startsWith('linear')
 const isV1 = V1_HASHES.includes(values.hash)
 
@@ -1849,7 +1975,12 @@ async function cxEnvServer(): Promise<Server> {
     } else if (path === '/v1/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(v1Page)
-    } else if (path === '/api/board') json(res, 200, ARCHITECT.cx)
+    } else if (path === '/api/trace/runs') {
+      const tag = query.get('tag')
+      json(res, 200, { runs: tag ? TRACE.cxRows.filter((r) => r.tag === tag) : TRACE.cxRows })
+    } else if (path === '/api/trace/stats') json(res, 200, { stats: TRACE.stats })
+    else if (path.startsWith('/api/trace/runs/')) json(res, 200, TRACE.cxRun)
+    else if (path === '/api/board') json(res, 200, ARCHITECT.cx)
     else if (path === '/api/linear/projects')
       json(res, 200, { ...LINEAR.overview, scope: query.get('scope') ?? 'relevant' })
     else if (path === '/api/linear/loose') json(res, 200, LINEAR.loose)
@@ -1905,6 +2036,12 @@ function devroundsServer(): Server {
       res.writeHead(200, { 'content-type': 'image/svg+xml' })
       return res.end(execPicture(path))
     }
+    if (path === `${P}/trace/runs`) {
+      const tag = new URL(req.url ?? '/', 'http://x').searchParams.get('tag')
+      return json(res, 200, { runs: tag ? TRACE.drRows.filter((r) => r.tag === tag) : TRACE.drRows })
+    }
+    if (path === `${P}/trace/stats`) return json(res, 200, { stats: TRACE.stats })
+    if (path === `${P}/trace/runs/${TRACE.drId}`) return json(res, 200, TRACE.drRun)
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
     // Anything else the shell does not need (the plan included: the header falls back to the project's name).
@@ -1932,7 +2069,22 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     // The V1 page: its rail, then the board's own request.
     await page.waitForSelector('#rail button', { state: 'attached' })
     // A card's panel opens over the projects grid.
-    await page.waitForSelector(isLinear ? (values.hash === 'linear/mine' ? '.lin-row' : '.lpc .lstages') : '.bitem')
+    await page.waitForSelector(
+      isTrace
+        ? values.hash === 'trace'
+          ? '.rs-rows .rrow'
+          : '[data-key="tr-tiles"]'
+        : isLinear
+          ? values.hash === 'linear/mine'
+            ? '.lin-row'
+            : '.lpc .lstages'
+          : '.bitem',
+    )
+    // A run's stats and its TAG's runs come by their own reads.
+    if (isTrace)
+      await page.waitForFunction(
+        () => ![...document.querySelectorAll('.dk-empty, .rs-empty')].some((e) => e.textContent === 'lendo…'),
+      )
     if (values.hash.startsWith('linear/issue/')) await page.waitForSelector('.lwrite')
     // One click, as a person opens each control; then what it shows once the team's options are in.
     if (values.act === 'picker') {
@@ -2183,8 +2335,9 @@ try {
         )
         continue
       }
-      const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${values.hash}`)
-      const ours = await shoot(page, `${drUrl}/#${values.hash}`)
+      const trace = values.hash === 'trace/run'
+      const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${trace ? TRACE.cxHash : values.hash}`)
+      const ours = await shoot(page, `${drUrl}/#${trace ? TRACE.drHash : values.hash}`)
       await context.close()
       const diff = new PNG({ width: v2.width, height: v2.height })
       const differing = pixelmatch(v2.data, ours.data, diff.data, v2.width, v2.height, { threshold: 0.1 })

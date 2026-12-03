@@ -46,6 +46,7 @@ import type {
   FlowSummary,
   FlowView,
 } from '../../../control-plane/src/flows/service.ts'
+import type { TraceRun, TraceRunSummary, TraceStepStat } from '../../../control-plane/src/flows/trace.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../../../control-plane/src/gates/indicators.ts'
 import type { GateView } from '../../../control-plane/src/gates/service.ts'
 import type { BatchView, JobSummary } from '../../../control-plane/src/jobs/enqueue.ts'
@@ -471,6 +472,10 @@ export const endpoints = {
   flowBoard: get<FlowBoardJson>('/flows/:flow/board'),
   flowRuns: get<FlowRunSummaryJson[]>('/flow-runs'),
   flowRun: get<FlowRunJson>('/flow-runs/:id'),
+  // Atividade (P5-T55): cx-env's Rastro reads off the flow runs.
+  traceRuns: get<{ runs: Wire<TraceRunSummary>[] }>('/trace/runs'),
+  traceRun: get<Wire<TraceRun>>('/trace/runs/:id'),
+  traceStats: get<{ stats: Wire<TraceStepStat>[] }>('/trace/stats'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),

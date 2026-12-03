@@ -346,6 +346,9 @@ export function matchRoute(hash: string): Route {
       const params = { view: lin[1] ?? '', issue: lin[2] ?? '', project: (lin[3] ?? '').toLowerCase() }
       return { name: 'issues', params, query, screen: 'linear' }
     }
+    // cx-env's `#trace/<id>`: one run of Atividade (P5-T55), a flow run's uuid here.
+    const trace = /^trace\/([0-9a-fA-F-]{36})$/.exec(path)
+    if (trace) return { name: 'runs', params: { trace: trace[1].toLowerCase() }, query, screen: 'trace' }
     // cx-env's `#metricas/<tab>`: one of Métricas' categories (P5-T64); no tab is Visão geral.
     const metrics = /^(?:metricas|metrics)\/(fluxo|qualidade|volume|custo)$/.exec(path)
     if (metrics) return { name: 'metrics', params: { tab: metrics[1] }, query, screen: 'metrics' }
