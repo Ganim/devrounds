@@ -124,18 +124,18 @@ export function PrsSlackDialog({
     channelsError: directory.data ? null : (directory.error?.message ?? null),
     settings,
   }
-  const live = useRef({ state, data, toast, onClose, onPosted })
-  live.current = { state, data, toast, onClose, onPosted }
+  const live = useRef({ state, data, toast, onClose, onPosted, suggested })
+  live.current = { state, data, toast, onClose, onPosted, suggested }
 
-  // Opening builds the state from the open PRs; closing drops it.
-  const key = numbers?.join(',') ?? null
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the state is built once per opening, from that moment's rows.
+  // Opening builds the state from that moment's open PRs (through `live`: a refreshed list must not reset it); closing
+  // drops it.
   useEffect(() => {
     if (numbers === null) return setState(null)
-    const open = numbers.map((n) => rows.get(n)).filter((x): x is PrRow => x !== undefined && x.state === 'open')
-    setState(open.length === 0 ? null : prsSlackState(open, suggested))
-    if (open.length === 0) onClose()
-  }, [key])
+    const { data: d, suggested: pick, onClose: close } = live.current
+    const open = numbers.map((n) => d.rows.get(n)).filter((x): x is PrRow => x !== undefined && x.state === 'open')
+    setState(open.length === 0 ? null : prsSlackState(open, pick))
+    if (open.length === 0) close()
+  }, [numbers])
 
   // The member's own review channel fills a PR left without one, once the channel list says its name.
   const channels = directory.data?.channels
