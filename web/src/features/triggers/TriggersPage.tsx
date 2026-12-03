@@ -45,7 +45,10 @@ export function TriggersPage({ filters, selected }: { filters: URLSearchParams; 
   }
   return (
     <Stack>
-      <Text muted>A trigger starts a flow when the code host sends a matching event. {CLI_HINT}</Text>
+      {/* With no trigger yet the empty state below explains the screen; the CLI hint is for people who already use them. */}
+      {all.length > 0 ? (
+        <Text muted>A trigger starts a flow when the code host sends a matching event. {CLI_HINT}</Text>
+      ) : null}
       <Toolbar label="Trigger filters">
         <Segmented
           label="State"
