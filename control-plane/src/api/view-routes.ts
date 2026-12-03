@@ -9,7 +9,7 @@ import { gateIndicators } from '../gates/indicators.ts'
 import type { JobSummary } from '../jobs/enqueue.ts'
 import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { indicatorsNow, runIndicators } from '../runs/indicators.ts'
-import type { RunSummary } from '../runs/view.ts'
+import type { RunRow } from '../runs/view.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 import { periodWindow } from './period-window.ts'
 
@@ -38,7 +38,7 @@ export function listRuns(
   ctx: TenantCtx,
   projectKey: string,
   q: { state?: RunState; jobType?: string; queue?: string; task?: string; cursor?: string; limit: number },
-): Promise<{ runs: RunSummary[]; nextCursor: string | null }> {
+): Promise<{ runs: RunRow[]; nextCursor: string | null }> {
   const cursor = decodeCursor(q.cursor)
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
@@ -58,6 +58,9 @@ export function listRuns(
         'r.finished_at',
         'r.failure_class',
         'r.cached_from_run_id',
+        'r.prioritized_at',
+        'r.failure_summary',
+        't.key as task',
         'jt.key as job_type',
         'q.key as queue',
         'm.name as machine',
@@ -89,6 +92,9 @@ export function listRuns(
         failureClass: r.failure_class,
         cachedFrom: r.cached_from_run_id,
         totalMs: r.finished_at ? r.finished_at.getTime() - r.queued_at.getTime() : null,
+        task: r.task,
+        prioritizedAt: r.prioritized_at,
+        failureSummary: r.failure_summary,
       })),
       nextCursor,
     }

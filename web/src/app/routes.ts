@@ -377,6 +377,16 @@ export function matchRoute(hash: string): Route {
         return { name: spec.detail, params: { tab, [spec.param]: item }, query, screen }
       return { name: spec.list, params: { tab }, query, screen }
     }
+    // cx-env's sub-screens and slot panel (P5-T57): `#queue` under Slots, `#worktrees` under Computador, `#slot/<n>`;
+    // `#system/<machine>` and `#worktrees/<machine>` pick the machine (the Machines page's place now).
+    if (path === 'queue') return { name: 'environments', params: { sub: 'queue' }, query, screen: 'slots' }
+    const slot = /^slot\/(\d{1,3})$/.exec(path)
+    if (slot) return { name: 'environments', params: { slot: slot[1] }, query, screen: 'slots' }
+    const box = /^(system|worktrees)(?:\/([\w.-]{1,64}))?$/.exec(path)
+    if (box && (box[1] === 'worktrees' || box[2])) {
+      const params = { sub: box[1] === 'worktrees' ? 'worktrees' : '', machine: box[2] ?? '' }
+      return { name: 'system', params, query, screen: 'system' }
+    }
     // cx-env's `#architect/new`: the Agentes screen with the new-item composer open (the sheet on a phone, P5-T53).
     if (path === 'architect/new') return { name: 'issues', params: { new: '1' }, query, screen: 'architect' }
     const wanted = `#${path}`

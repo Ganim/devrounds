@@ -1361,6 +1361,334 @@ const TRACE = (() => {
   }
 })()
 
+// Computador, Slots, Fila and Worktrees (`--hash system|slots|queue|worktrees`, P5-T57): one machine, three slots and
+// five runs, written once and shaped for each side: cx-env's snapshot pieces and `/api/worktrees`, DevRounds'
+// `/api/system`, environments, runs, queues and pull requests. A run's id starts with the number cx-env shows for the
+// job (`#8120`), so both cards read the same.
+const MACHINE = (() => {
+  const runId = (n: number) => `${n}0000-0000-4000-8000-000000000000`.slice(0, 36)
+  const at = (minutes: number) => NOW - minutes * MIN
+  const isoAt = (minutes: number) => new Date(at(minutes)).toISOString()
+  const cats = [
+    { category: 'system', bytes: 3.1 * GIB, processes: 180, label: 'Windows e serviços', kind: 'fixed' },
+    { category: 'agents', bytes: 1.2 * GIB, processes: 8, label: 'Sessões de agente', kind: 'fixed' },
+    { category: 'apps', bytes: 0.9 * GIB, processes: 60, label: 'Outros programas', kind: 'fixed' },
+    { category: 'containers', bytes: 0.6 * GIB, processes: 12, label: 'Containers e VMs', kind: 'fixed' },
+    { category: 'browsers', bytes: 0.5 * GIB, processes: 30, label: 'Navegadores', kind: 'fixed' },
+    { category: 'lanes', bytes: 0.4 * GIB, processes: 20, label: 'Lanes de dev', kind: 'temporary' },
+    { category: 'runs', bytes: 0.3 * GIB, processes: 4, label: 'Runs', kind: 'temporary' },
+    { category: 'node', bytes: 0.2 * GIB, processes: 6, label: 'Node', kind: 'temporary' },
+  ]
+  const top = [
+    { name: 'MsMpEng.exe', category: 'system', bytes: 0.8 * GIB, processes: 1 },
+    { name: 'claude.exe', category: 'agents', bytes: 0.7 * GIB, processes: 3 },
+    { name: 'vmmemWSL', category: 'containers', bytes: 0.6 * GIB, processes: 1 },
+    { name: 'msedge.exe', category: 'browsers', bytes: 0.5 * GIB, processes: 30 },
+  ]
+  const label = (c: string) => cats.find((x) => x.category === c)?.label ?? c
+  const checks = [
+    { key: 'report', verdict: 'ok', detail: 'last report 5 s ago' },
+    { key: 'memory', verdict: 'ok', detail: 'pressure normal, 7.2 GiB of 16.0 GiB in use' },
+    { key: 'commit', verdict: 'warn', detail: '82 % of the commit limit (24.0 GiB)' },
+  ]
+  const CXV = { ok: 'green', warn: 'yellow', bad: 'red' } as Record<string, string>
+  // Slots: one running a test run, one with its lane up and idle, one free that ran before.
+  const wt = (name: string) => `C:/Users/fixture/WorkTree/${name}`
+  const unit = (name: string, port: number) => ({ name, state: 'running', urls: [`http://127.0.0.1:${port}`] })
+  const runs = {
+    running: { n: 8120, task: 'P5-T57', jobType: 'devrounds-test', state: 'running', queued: 12, cwd: 'a-lane' },
+    queuedUrgent: { n: 8131, task: 'P5-T63', jobType: 'devrounds-lint', state: 'queued', queued: 6, urgent: true },
+    queued: { n: 8125, task: 'P5-T59', jobType: 'devrounds-typecheck', state: 'queued', queued: 9 },
+    done: { n: 8102, task: 'P5-T55', jobType: 'devrounds-test', state: 'finished', queued: 50, finished: 41 },
+    failed: {
+      n: 8099,
+      task: 'P5-T56',
+      jobType: 'devrounds-test',
+      state: 'failed',
+      queued: 70,
+      finished: 63,
+      error: 'check red: 2 tests failed in web/src/app/routes.test.ts',
+    },
+  }
+  type R = {
+    n: number
+    task: string
+    jobType: string
+    state: string
+    queued: number
+    finished?: number
+    urgent?: boolean
+    error?: string
+  }
+  const drRun = (r: R) => ({
+    id: runId(r.n),
+    state: r.state,
+    attempt: 1,
+    cause: 'first',
+    jobType: r.jobType,
+    queue: 'default',
+    machine: r.state === 'queued' ? null : 'fixture',
+    queuedAt: isoAt(r.queued),
+    finishedAt: r.finished === undefined ? null : isoAt(r.finished),
+    failureClass: r.state === 'failed' ? 'check_red' : null,
+    cachedFrom: null,
+    totalMs: null,
+    task: r.task,
+    prioritizedAt: r.urgent ? isoAt(2) : null,
+    failureSummary: r.error ?? null,
+  })
+  const cxJob = (r: R, slot: number | null, position?: number) => ({
+    id: r.n,
+    tag: r.task,
+    kind: r.jobType,
+    state: { finished: 'done', running: 'running', queued: 'queued', failed: 'failed' }[r.state],
+    urgent: r.urgent === true,
+    slot,
+    attempts: 1,
+    phase: null,
+    updatedAt: at(r.finished ?? r.queued),
+    error: r.error ?? null,
+    position,
+    notBefore: null,
+  })
+  const all = Object.values(runs) as R[]
+  const worktrees = [
+    {
+      cwd: wt('a-lane'),
+      branch: 'lane-p5-t57',
+      live: [{ id: runId(8120), jobType: 'devrounds-test', state: 'running', at: isoAt(12), failureSummary: null }],
+      lastRun: { id: runId(8120), jobType: 'devrounds-test', state: 'running', at: isoAt(12), failureSummary: null },
+      units: [unit('web', 4100), unit('control-plane', 4101)],
+    },
+    {
+      cwd: wt('b-lane'),
+      branch: 'lane-p5-t63',
+      live: [],
+      lastRun: { id: runId(8111), jobType: 'devrounds-lint', state: 'finished', at: isoAt(30), failureSummary: null },
+      units: [unit('web', 4200)],
+    },
+    {
+      cwd: wt('c-lane'),
+      branch: 'lane-p5-t55',
+      live: [],
+      lastRun: { id: runId(8102), jobType: 'devrounds-test', state: 'finished', at: isoAt(41), failureSummary: null },
+      units: [{ name: 'web', state: 'stopped', urls: [] }],
+    },
+  ]
+  const drEnv = {
+    jobTypes: ['devrounds-test', 'devrounds-lint'],
+    worktrees: worktrees.map((w) => ({
+      id: `fixture:${w.cwd.toLowerCase()}`,
+      machineId: 'fixture',
+      machine: 'fixture',
+      cwd: w.cwd,
+      cwdKey: w.cwd.toLowerCase(),
+      runs: 3,
+      live: w.live,
+      lastRun: w.lastRun,
+      lastGate: null,
+      environment: {
+        runId: w.lastRun.id,
+        at: w.lastRun.at,
+        lane: { reference: w.branch, branch: w.branch, path: w.cwd, state: 'ready', units: w.units },
+      },
+      disk: null,
+      lastActivity: w.lastRun.at,
+    })),
+  }
+  const cxSlots = [
+    {
+      slot: 1,
+      status: 'running',
+      tag: 'lane-p5-t57',
+      ports: [4100],
+      memoryBytes: 1.2 * GIB,
+      processes: 14,
+      job: cxJob(runs.running, 1),
+      lastJob: null,
+    },
+    { slot: 2, status: 'claimed_idle', tag: 'lane-p5-t63', ports: [4200], memoryBytes: 0, processes: 0, job: null },
+    {
+      slot: 3,
+      status: 'free',
+      tag: null,
+      ports: [],
+      memoryBytes: 0,
+      processes: 0,
+      job: null,
+      lastJob: { id: 8102, tag: 'lane-p5-t55', kind: 'devrounds-test', state: 'done', at: at(41), reason: null },
+    },
+  ].map((s) => ({
+    lastJob: null,
+    unhealthy: 0,
+    foreignPorts: [],
+    externalPorts: [],
+    caddyPublished: null,
+    services: [],
+    worktree: null,
+    ownerSource: null,
+    mode: null,
+    runtimeState: null,
+    killable: s.processes > 0,
+    ...s,
+  }))
+  // Worktrees on disk: the running lane, one with an open pull request, one closed without merge.
+  const disk = [
+    { path: wt('a-lane'), branch: 'lane-p5-t57', bytes: 2.1 * GIB, last: 12, group: 'in-use', pr: null },
+    { path: wt('pr-open'), branch: 'p5-t63-slots', bytes: 1.4 * GIB, last: 90, group: 'open', pr: 412 },
+    { path: wt('pr-closed'), branch: 'p5-t38-machines', bytes: 1.1 * GIB, last: 3000, group: 'closed', pr: 377 },
+  ]
+  const scanned = at(4)
+  return {
+    cx: {
+      machine: {
+        cpuPct: FIXTURE.cpuPct,
+        cpuCount: FIXTURE.cpuCount,
+        memoryUsedBytes: FIXTURE.used,
+        memoryTotalBytes: FIXTURE.total,
+        dockerVmMemoryBytes: 0.6 * GIB,
+        nodeProcesses: 6,
+        nodeMemoryBytes: 0.2 * GIB,
+        slotsMemoryBytes: 0.7 * GIB,
+        consumers: top.map((t) => ({
+          label: t.name,
+          detail: `${label(t.category)} · ${t.processes} ${t.processes === 1 ? 'processo' : 'processos'}`,
+          memoryBytes: t.bytes,
+        })),
+      },
+      daemon: { pid: 4242, startedAt: at(180) },
+      slots: cxSlots,
+      queue: {
+        active: [cxJob(runs.running, 1)],
+        queued: [cxJob(runs.queuedUrgent, null, 1), cxJob(runs.queued, null, 2)],
+        capacity: 4,
+        deadLetter: 0,
+        stalls24h: 0,
+        humanHoldMs: 0,
+      },
+      recent: [cxJob(runs.done, 3), cxJob(runs.failed, null)].map((j) => ({ ...j, slot: null })),
+      memory: {
+        totalBytes: FIXTURE.total,
+        usedBytes: FIXTURE.used,
+        standbyBytes: 0,
+        groups: ['fixed', 'temporary', 'residual', 'cache'].map((kind) => {
+          const items = cats.filter((c) => c.kind === kind)
+          return {
+            kind,
+            bytes: items.reduce((a, c) => a + c.bytes, 0),
+            items: items.map((c) => ({ label: c.label, detail: `${c.processes} processos`, bytes: c.bytes })),
+          }
+        }),
+        candidates: [],
+        candidatesBytes: 0,
+        kernel: null,
+      },
+      docker: { containers: [], rabbit: null, rabbitError: 'sem dados', vmMemoryTotalBytes: null, vmCpus: null },
+      health: {
+        verdict: 'yellow',
+        checks: checks.map((c) => ({ name: c.key, verdict: CXV[c.verdict], detail: c.detail })),
+      },
+      projects: [],
+      worktrees: { scannedAt: scanned, scanning: false, cleanup: null },
+      ramGateBypassed: false,
+      providers: ['legacy'],
+      trayAlive: false,
+      inventory: {
+        status: null,
+        inventory: {
+          items: disk.map((d) => ({
+            path: d.path,
+            name: d.path.split('/').pop(),
+            branch: d.branch,
+            group: d.group,
+            pr: d.pr === null ? null : { number: d.pr, url: '#' },
+            lastActivity: at(d.last),
+            blocked: d.group === 'in-use' || d.group === 'open' ? 'em uso' : null,
+            registered: true,
+            changes: [],
+          })),
+        },
+      },
+    },
+    dr: {
+      system: {
+        queued: 2,
+        machines: [
+          {
+            id: 'fixture',
+            name: 'fixture',
+            executorVersion: '0.1.0',
+            reportAt: new Date(at(0.08)).toISOString(),
+            connected: true,
+            figures: {
+              totalBytes: FIXTURE.total,
+              availableBytes: FIXTURE.total - FIXTURE.used,
+              commitBytes: 0,
+              commitLimitBytes: 0,
+              cpuPercent: FIXTURE.cpuPct,
+              pressure: 'normal',
+              running: 1,
+              executorPrivateBytes: 0,
+            },
+            memory: { categories: cats.map(({ category, bytes, processes }) => ({ category, bytes, processes })), top },
+            admission: { freeBytes: null, reservedBytes: 0, reserveBytes: null, roomBytes: null, waiting: [] },
+            projects: [{ projectKey: FIXTURE.key, runs: 1, privateBytes: 1.2 * GIB, peakBytes: 1.5 * GIB }],
+            runs: [{ runId: runId(8120), members: 14, privateBytes: 1.2 * GIB }],
+            disk: {
+              scanned_at: new Date(scanned).toISOString(),
+              duration_ms: 900,
+              complete: true,
+              volumes: [],
+              paths: [],
+              worktrees: disk.map((d) => ({
+                path: d.path,
+                branch: d.branch,
+                bytes: d.bytes,
+                entries: 1000,
+                complete: true,
+                runs: 3,
+                lastRunAt: isoAt(d.last),
+              })),
+            },
+            health: { verdict: 'warn', checks },
+          },
+        ],
+      },
+      env: drEnv,
+      runs: (state: string | null) => ({
+        runs: all.filter((r) => (state ? r.state === state : true)).map(drRun),
+        nextCursor: null,
+      }),
+      queues: [
+        {
+          key: 'default',
+          priority: 10,
+          concurrency: 4,
+          machineConcurrency: null,
+          paused: false,
+          jobTypes: [],
+          depth: 2,
+          inFlight: 1,
+          oldestQueuedAt: isoAt(9),
+        },
+      ],
+      pulls: {
+        pullRequests: disk
+          .filter((d) => d.pr !== null)
+          .map((d) => ({
+            id: `pr-${d.pr}`,
+            number: d.pr,
+            state: d.group,
+            headRef: d.branch,
+            title: d.branch,
+            task: null,
+            ci: 'success',
+          })),
+      },
+    },
+  }
+})()
+
 const V1_HASHES = [
   'architect',
   'architect/new',
@@ -1373,11 +1701,23 @@ const V1_HASHES = [
   `gatilhos/${TRIGGERS.name}`,
   'trace',
   'trace/run',
+  'system',
+  'slots',
+  'queue',
+  'worktrees',
 ]
 const isTrace = values.hash.startsWith('trace')
 const isLinear = values.hash.startsWith('linear')
 const isPrs = values.hash.startsWith('prs')
 const isTriggers = values.hash.startsWith('gatilhos')
+// What each machine screen draws once its reads are in.
+const MACHINE_READY: Record<string, string> = {
+  system: '[data-key="checks"] .row',
+  slots: '.slotc .m',
+  queue: '[data-key="recent"] .job',
+  worktrees: '.wtgroup',
+}
+const isMachine = values.hash in MACHINE_READY
 const isV1 = V1_HASHES.includes(values.hash)
 
 // Integrações (#integrations, P5-T52): five cards both sides can draw, in the panel's order. The browser and Linear
@@ -2071,6 +2411,12 @@ const EXEC_API: Record<string, unknown> = {
 }
 /** GET /runs filters by one state (`?state=running`), as Execução › Jobs reads it. */
 const execRuns = (state: string | null) => ({ runs: EXEC_RUNS.filter((r) => r.state === state), nextCursor: null })
+/** The same runs as cx-env's queue: only its size reaches the V1 rail, as the badge on Slots. */
+const EXEC_QUEUE = {
+  active: EXEC_RUNS.filter((r) => ['offered', 'admitted', 'running'].includes(r.state)),
+  queued: EXEC_RUNS.filter((r) => r.state === 'queued'),
+  capacity: 4,
+}
 // The pictures of the visual fixture: a flat card per artifact, the diff in red.
 const execPicture = (id: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="${id.endsWith('503') ? '#fde8e8' : '#eef1f8'}"/><rect x="40" y="40" width="560" height="56" rx="12" fill="#c7cde3"/><rect x="40" y="128" width="260" height="220" rx="16" fill="#d9deee"/><rect x="340" y="128" width="260" height="${id.endsWith('502') ? 160 : 220}" rx="16" fill="${id.endsWith('503') ? '#e5484d' : '#d9deee'}"/></svg>`
@@ -2245,11 +2591,13 @@ async function cxEnvServer(): Promise<Server> {
   const page = buildPage(CX_UI, 'page-v2.html')
   // The V1 panel the V2 dock's "Agentes" opens (`/v1/#architect`).
   const v1Page = (buildPage as (dir: string, file: 'page.html') => string)(CX_UI, 'page.html')
-  const snapshot = isLinear
-    ? { ...cxSnapshot, linearMine: LINEAR.cxMine }
-    : isV1
-      ? { ...cxSnapshot, board: ARCHITECT.cx.summary }
-      : cxSnapshot
+  const snapshot = isMachine
+    ? { ...cxSnapshot, ...MACHINE.cx, inventory: undefined }
+    : isLinear
+      ? { ...cxSnapshot, queue: EXEC_QUEUE, linearMine: LINEAR.cxMine }
+      : isV1
+        ? { ...cxSnapshot, queue: EXEC_QUEUE, board: ARCHITECT.cx.summary }
+        : cxSnapshot
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     const [path, search] = (req.url ?? '/').split('?')
     const query = new URLSearchParams(search ?? '')
@@ -2290,6 +2638,7 @@ async function cxEnvServer(): Promise<Server> {
       json(res, 200, { runs: tag ? TRACE.cxRows.filter((r) => r.tag === tag) : TRACE.cxRows })
     } else if (path === '/api/trace/stats') json(res, 200, { stats: TRACE.stats })
     else if (path.startsWith('/api/trace/runs/')) json(res, 200, TRACE.cxRun)
+    else if (path === '/api/worktrees') json(res, 200, MACHINE.cx.inventory)
     else if (path === '/api/board') json(res, 200, ARCHITECT.cx)
     else if (path === '/api/linear/projects')
       json(res, 200, { ...LINEAR.overview, scope: query.get('scope') ?? 'relevant' })
@@ -2347,6 +2696,17 @@ function devroundsServer(): Server {
       return
     }
     if (req.method !== 'GET' && path.startsWith('/api/')) return json(res, 200, { ok: true })
+    if (isMachine && path === `${P}/runs`)
+      return json(res, 200, MACHINE.dr.runs(new URL(req.url ?? '/', 'http://x').searchParams.get('state')))
+    if (isMachine) {
+      const machine: Record<string, unknown> = {
+        '/api/system': MACHINE.dr.system,
+        [`${P}/environments`]: MACHINE.dr.env,
+        [`${P}/queues`]: MACHINE.dr.queues,
+        [`${P}/pull-requests`]: MACHINE.dr.pulls,
+      }
+      if (path in machine) return json(res, 200, machine[path])
+    }
     if (path === `${P}/runs`)
       return json(res, 200, execRuns(new URL(req.url ?? '/', 'http://x').searchParams.get('state')))
     if (path.startsWith(`${P}/artifacts/`)) {
@@ -2405,7 +2765,9 @@ async function shoot(page: Page, url: string): Promise<PNG> {
             ? values.hash === 'linear/mine'
               ? '.lin-row'
               : '.lpc .lstages'
-            : '.bitem'
+            : isMachine
+              ? MACHINE_READY[values.hash]
+              : '.bitem'
     await page.waitForSelector(ready)
     // A run's stats and its TAG's runs come by their own reads.
     if (isTrace)

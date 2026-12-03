@@ -55,6 +55,8 @@ export type SystemMachine = {
   }
   // The running runs of the report's jobs (feature run-jobs) summed per project, largest first; empty without them.
   projects: ProjectUse[]
+  // Each running run of the tenant at the report's sample (feature run-jobs): what the Slots cards sum per worktree.
+  runs: { runId: string; members: number; privateBytes: number }[]
   // The executor's latest disk scan (feature disk-scan); null from an executor that predates it or before its first.
   disk: SystemDisk | null
   health: Health
@@ -210,6 +212,9 @@ export async function systemView(ctx: TenantCtx, now = new Date()): Promise<Syst
             })),
         },
         projects: projectUse(report?.jobs ?? [], projectOf),
+        runs: (report?.jobs ?? [])
+          .filter((j) => projectOf.has(j.run))
+          .map((j) => ({ runId: j.run, members: j.members, privateBytes: j.private_bytes })),
         disk,
         health: machineHealth({ reportAt: m.reportAt, figures, disk: report?.disk ?? null }, now),
       }

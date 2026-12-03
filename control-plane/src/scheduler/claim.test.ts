@@ -124,6 +124,15 @@ test('a paused queue is skipped until resumed, and a prioritized run goes first 
   assert.deepEqual([(await s.claim())?.runId, (await s.claim())?.runId], [newer, older])
 })
 
+test('a deprioritized run goes back to its queue order', async () => {
+  const s = await setup()
+  const older = await s.enqueue()
+  const newer = await s.enqueue()
+  await prioritizeRun(s.ctx, newer, projectKey)
+  await prioritizeRun(s.ctx, newer, projectKey, false)
+  assert.deepEqual([(await s.claim())?.runId, (await s.claim())?.runId], [older, newer])
+})
+
 test('a job waits until every dependency job is finished', async () => {
   const s = await setup()
   const batch = await submitBatch(s.ctx, projectKey, {

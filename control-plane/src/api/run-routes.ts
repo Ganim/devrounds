@@ -255,6 +255,10 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
   app.post('/runs/:id/prioritize', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>
     mutateIdempotent(db, request, reply, (ctx) => prioritizeRun(ctx, request.params.id, request.params.key)),
   )
+  // Back to the queue's normal order (the Fila's "Tirar urgência"); the same rules.
+  app.post('/runs/:id/deprioritize', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) => prioritizeRun(ctx, request.params.id, request.params.key, false)),
+  )
 
   // A person's retry of an ended run (runs/record.ts retryRun): the scheduler is woken at the commit.
   app.post('/runs/:id/retry', { schema: { params: RunParams, headers: Headers } }, (request, reply) =>

@@ -211,7 +211,12 @@ export const useArchitectBoard = () => useEndpoint('architectBoard')
 // too, this only makes it immediate.
 const projectKeyOf = (name: keyof Endpoints) => queryKeyOf(name).slice(0, 2)
 
-const RUN_VERBS = { stop: endpoints.stopRun, retry: endpoints.retryRun, prioritize: endpoints.prioritizeRun }
+const RUN_VERBS = {
+  stop: endpoints.stopRun,
+  retry: endpoints.retryRun,
+  prioritize: endpoints.prioritizeRun,
+  deprioritize: endpoints.deprioritizeRun,
+}
 
 /** Stop a live run, retry an ended one (a new attempt of the same job) or put a queued one first in its queue. */
 export function useRunAction() {
