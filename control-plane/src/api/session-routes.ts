@@ -17,6 +17,13 @@ import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { addSessionFile, MAX_SESSION_FILE_BYTES, readSessionFile, SessionFileInput } from '../sessions/attachments.ts'
 import {
+  clearSessionDefaults,
+  getSessionDefaults,
+  launchSession,
+  SessionDefaultsInput,
+  setSessionDefaults,
+} from '../sessions/defaults.ts'
+import {
   cancelInstruction,
   canSteer,
   closeSession,
@@ -162,6 +169,30 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
       const { event, ...input } = request.body
       return report(db, gateway, vault, caller, event, input)
     },
+  )
+
+  // "Novo terminal" in one click (sessions/defaults.ts): what the project opens, and the launch itself.
+  app.get('/sessions/defaults', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
+    getSessionDefaults(memberCtx(db, request), request.params.key),
+  )
+
+  app.put(
+    '/sessions/defaults',
+    { schema: { params: Type.Object({ key: Key }), headers: Headers, body: SessionDefaultsInput } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) => setSessionDefaults(ctx, request.params.key, request.body)),
+  )
+
+  app.delete(
+    '/sessions/defaults',
+    { schema: { params: Type.Object({ key: Key }), headers: Headers } },
+    (request, reply) => mutateIdempotent(db, request, reply, (ctx) => clearSessionDefaults(ctx, request.params.key)),
+  )
+
+  app.post('/sessions/launch', { schema: { params: Type.Object({ key: Key }), headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      launchSession(callerOf(request, ctx), gateway, vault, request.params.key),
+    ),
   )
 
   // The terminal job types with what their runtime offers a composer: slash commands and models (P5-T16).

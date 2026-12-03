@@ -5,6 +5,7 @@ import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
 import { Dock } from '../features/notifications/Dock.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
+import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
 import { formatBytes, shortId } from '../lib/format.ts'
 import { Icon, useToast } from '../ui/index.ts'
 import type { V2IconName } from '../ui/v2/icons.ts'
@@ -145,18 +146,25 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
         <main id="main" className="scroll">
           <div id="banner" />
           <div id="screen">
-            <div className={`v2-legacy${master ? ' has-detail' : ''}`} style={{ ['--aside' as string]: `${aside}px` }}>
-              <div className="v2-legacy-main">{render(main)}</div>
-              {master ? (
-                <Detail
-                  title={detailTitle(name, shown.params)}
-                  closeHref={hrefOf(master, {}, main.query)}
-                  onWidth={setAside}
-                >
-                  {render(shown)}
-                </Detail>
-              ) : null}
-            </div>
+            {shown.screen === 'terminals' ? (
+              <V2Terminals panelId={shown.params.id ?? null} intent={shown.query.get('new') ?? undefined} />
+            ) : (
+              <div
+                className={`v2-legacy${master ? ' has-detail' : ''}`}
+                style={{ ['--aside' as string]: `${aside}px` }}
+              >
+                <div className="v2-legacy-main">{render(main)}</div>
+                {master ? (
+                  <Detail
+                    title={detailTitle(name, shown.params)}
+                    closeHref={hrefOf(master, {}, main.query)}
+                    onWidth={setAside}
+                  >
+                    {render(shown)}
+                  </Detail>
+                ) : null}
+              </div>
+            )}
           </div>
         </main>
       </div>

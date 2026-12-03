@@ -1,0 +1,52 @@
+import { createElement, Fragment, type ReactElement, type ReactNode } from 'react'
+
+// V2 message markup (ui/v2/md.ts) as React elements, the way svg.tsx does for the glyphs: React would only take the
+// string through dangerouslySetInnerHTML, which the lint bans. The input is md()'s output, whose text is escaped and
+// whose links are http(s) only; parsing it with DOMParser runs no script, and only tags and attributes are copied.
+
+const ATTR: Record<string, string> = {
+  class: 'className',
+  for: 'htmlFor',
+  tabindex: 'tabIndex',
+  colspan: 'colSpan',
+  rowspan: 'rowSpan',
+  readonly: 'readOnly',
+  'stroke-width': 'strokeWidth',
+  'stroke-linecap': 'strokeLinecap',
+  'stroke-linejoin': 'strokeLinejoin',
+  'fill-rule': 'fillRule',
+  'clip-rule': 'clipRule',
+  viewbox: 'viewBox',
+}
+
+const propOf = (name: string) => ATTR[name] ?? name
+
+function styleOf(css: string): Record<string, string> {
+  return Object.fromEntries(
+    css
+      .split(';')
+      .map((decl) => decl.split(':').map((part) => part.trim()))
+      .filter(([prop, value]) => prop && value)
+      .map(([prop, value]) => [prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), value]),
+  )
+}
+
+function toNode(node: Node, key: number): ReactNode {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent
+  if (node.nodeType !== Node.ELEMENT_NODE) return null
+  const el = node as Element
+  const props: Record<string, unknown> = { key }
+  for (const attr of el.attributes) {
+    if (attr.name.startsWith('on')) continue
+    // An attribute with no value (`data-cp`, `data-expand`) stays present, as in the panel's DOM.
+    props[propOf(attr.name)] = attr.name === 'style' ? styleOf(attr.value) : attr.value
+  }
+  const children = [...el.childNodes].map(toNode)
+  return createElement(el.tagName.toLowerCase(), props, ...(children.length > 0 ? children : []))
+}
+
+/** HTML markup as React elements (one fragment), parsed each call: callers memoize by the text they render. */
+export function htmlOf(markup: string): ReactElement {
+  const doc = new DOMParser().parseFromString(`<body>${markup}</body>`, 'text/html')
+  return createElement(Fragment, null, ...[...doc.body.childNodes].map(toNode))
+}

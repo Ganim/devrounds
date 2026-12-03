@@ -1402,6 +1402,58 @@ const sessionCommands: Spec[] = [
     },
   },
   {
+    // What "Novo terminal" opens (sessions/defaults.ts); with no option it shows them.
+    path: ['session', 'defaults'],
+    usage:
+      'session defaults [--job-type <key> --cwd <path> [--machine <name>] [--model <id>] [--start <command>]...] ' +
+      '[--clear]   what a launch opens in the project; without options it shows them',
+    args: 0,
+    options: { 'job-type': str, cwd: str, machine: str, model: str, start: many, clear: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const api = await connect()
+      type Launch = {
+        source: string
+        jobType: string
+        cwd: string
+        machine: string | null
+        model: string | null
+        startCommands: string[]
+      }
+      let shown: { defaults: Launch | null; launch?: Launch | null }
+      if (inv.values.clear === true) shown = await api.send('DELETE', '/sessions/defaults')
+      else if (text(inv, 'job-type') !== undefined || text(inv, 'cwd') !== undefined) {
+        shown = await api.send('PUT', '/sessions/defaults', {
+          jobType: text(inv, 'job-type') ?? fail('DR101', { path: '--job-type', reason: 'is required' }),
+          cwd: text(inv, 'cwd') ?? fail('DR101', { path: '--cwd', reason: 'is required' }),
+          machine: text(inv, 'machine') ?? null,
+          model: text(inv, 'model') ?? null,
+          startCommands: (inv.values.start as string[] | undefined) ?? [],
+        })
+      } else shown = await api.get('/sessions/defaults')
+      const l = shown.defaults ?? shown.launch ?? null
+      const body = l
+        ? [
+            fmt`${l.source === 'project' ? 'project defaults' : 'no defaults: repeats the newest session'}: ${l.jobType} in ${l.cwd}` +
+              (l.machine ? fmt` on ${l.machine}` : '') +
+              (l.model ? fmt` · model ${l.model}` : ''),
+            ...l.startCommands.map((c) => fmt`  then: ${c}`),
+          ]
+        : ['nothing to launch: set defaults or open a session first']
+      return { failures: [], body, next: 'devrounds session launch' }
+    },
+  },
+  {
+    path: ['session', 'launch'],
+    usage: 'session launch   open a terminal session with what the project launches (`session defaults`)',
+    args: 0,
+    options: {},
+    run: async (inv, connect, deps) => {
+      const api = await sessionConnect(inv, connect, deps)()
+      const s = await api.send<SessionJson>('POST', '/sessions/launch')
+      return { failures: [], body: [sessionLine(s)], next: `devrounds session show ${shellArg(s.id)}` }
+    },
+  },
+  {
     path: ['session', 'send'],
     usage:
       'session send <id> --text <instruction> [--answer]   queue an instruction (--answer: an answer to its ' +

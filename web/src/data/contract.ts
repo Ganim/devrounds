@@ -84,6 +84,7 @@ import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts
 import type { FiredSchedule, ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
 import type { SessionFileView } from '../../../control-plane/src/sessions/attachments.ts'
+import type { LaunchSource, SessionDefaultsInput } from '../../../control-plane/src/sessions/defaults.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
 import type { BaselineView, TargetView } from '../../../control-plane/src/visual/service.ts'
 
@@ -200,6 +201,10 @@ export type SessionSubagentJson = SessionDetailJson['subagentList'][number]
 export type SessionCommandJson = SessionDetailJson['slashCommands'][number]
 export type SessionJobTypeJson = SessionJobType
 export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
+// What "Novo terminal" opens (P5-T45, sessions/defaults.ts): the project's defaults, and what a launch opens now.
+export type SessionLaunchJson = LaunchSource
+export type SessionDefaultsJson = { defaults: SessionLaunchJson | null; launch?: SessionLaunchJson | null }
+export type SessionDefaultsInputJson = SessionDefaultsInput
 export type SessionFileJson = Wire<SessionFileView>
 // Voice input in the composer (P5-T24, api/speech-routes.ts): which provider serves each step, and the two calls.
 export type SpeechStatusJson = SpeechStatus
@@ -381,6 +386,11 @@ export const endpoints = {
   sessionJobTypes: get<SessionJobTypesJson>('/sessions/job-types'),
   sessionDetail: get<SessionDetailJson>('/sessions/:id'),
   openSession: act<SessionJson>('/sessions'),
+  // One-click open (P5-T45): `devrounds session launch|defaults`.
+  launchSession: act<SessionJson>('/sessions/launch'),
+  sessionDefaults: get<SessionDefaultsJson>('/sessions/defaults'),
+  setSessionDefaults: put<SessionDefaultsJson>('/sessions/defaults'),
+  clearSessionDefaults: del<SessionDefaultsJson>('/sessions/defaults'),
   instructSession: act<SessionJson>('/sessions/:id/instructions'),
   closeSession: act<SessionDetailJson>('/sessions/:id/close'),
   resumeSession: act<SessionJson>('/sessions/:id/resume'),

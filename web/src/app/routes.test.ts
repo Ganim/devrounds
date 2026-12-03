@@ -50,6 +50,8 @@ test('an old list hash moves to its V2 screen with its filters; a detail stays',
   assert.equal(v2Redirect(matchRoute('#/runs?state=failed')), '#trace?state=failed')
   assert.equal(v2Redirect(matchRoute('#/sessions')), '#terminals')
   assert.equal(v2Redirect(matchRoute('#/runs/abc')), null)
+  assert.equal(v2Redirect(matchRoute('#/sessions/abc')), '#terminal/abc')
+  assert.deepEqual(matchRoute('#terminal/abc').params, { id: 'abc' })
   assert.equal(v2Redirect(matchRoute('#/')), null)
   assert.equal(v2Redirect(matchRoute('#trace')), null)
 })

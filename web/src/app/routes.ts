@@ -241,6 +241,9 @@ export function matchRoute(hash: string): Route {
   const [path, search = ''] = (hash.replace(/^#/, '') || 'terminals').split('?', 2)
   const query = new URLSearchParams(search)
   if (!path.startsWith('/')) {
+    // cx-env's `#terminal/<id>`: Terminais with that session's modal open over it (page-v2.html `route`).
+    const panel = /^terminal\/([A-Za-z0-9_-]+)$/.exec(path)
+    if (panel) return { name: 'sessions', params: { id: panel[1] }, query, screen: 'terminals' }
     const wanted = `#${path}`
     const screen = (Object.keys(V2_SCREENS) as V2Screen[]).find(
       (id) => V2_SCREENS[id].hash === wanted || V2_SCREENS[id].aliases?.includes(wanted),
@@ -299,6 +302,8 @@ const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
 
 /** The V2 hash an old DevRounds list hash moves to, filters kept (`#/runs?state=failed` → `#trace?state=failed`). */
 export function v2Redirect(route: Route): string | null {
+  // A session's page is its modal over Terminais now (P5-T46).
+  if (!route.screen && route.name === 'session') return `#terminal/${route.params.id}`
   const screen = route.screen || route.name === null ? undefined : OLD_TO_V2[route.name]
   if (!screen) return null
   return `${V2_SCREENS[screen].hash}${route.query.size > 0 ? `?${route.query}` : ''}`

@@ -386,6 +386,14 @@ Schedule {schedule} cannot fire now: {reason}.
 
 A fire now makes what a due fire would, and waits for what a due fire waits for: let the previous job or flow run end (`devrounds schedule list` shows it), or pin the schedule to another machine with `devrounds schedule set`.
 
+## DR336
+
+Project {project} has nothing to launch a terminal session with.
+
+### Fix
+
+Set what "Novo terminal" opens with `devrounds session defaults --job-type <key> --cwd <path>` (or the advanced settings of the project in the web view), or open one session with `devrounds session open <jobType> --cwd <path>`: launches repeat the newest one.
+
 ## DR350
 
 Machine {machine} is not connected.

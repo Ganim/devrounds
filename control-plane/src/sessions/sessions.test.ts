@@ -54,7 +54,7 @@ async function setup() {
   )
   const humanToken = await createToken(t.admin, tenant.tenantId, 'human', 'human')
   const agentToken = await createToken(t.admin, tenant.tenantId, 'robot', 'agent')
-  const call = async (token: string, method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
+  const call = async (token: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) => {
     const res = await app.inject({
       method,
       url: `/api/projects/alpha${url}`,
@@ -402,7 +402,7 @@ test('waiting instructions cancel, merge and go out now; delivered ones do not c
   const own = buildServer({ db: t.db, logger: false, sessions: gateway })
   try {
     const { open, running, humanToken, agentToken } = await setup()
-    const call = async (token: string, method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
+    const call = async (token: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) => {
       const res = await own.inject({
         method,
         url: `/api/projects/alpha${url}`,
@@ -548,4 +548,34 @@ test('a session file is read by members and its own run only', async () => {
   assert.equal(await read(humanToken), 'trace line\n')
   assert.equal(await read(ownRun), 'trace line\n')
   assert.equal(await read(otherRun), 'DR201')
+})
+
+// "Novo terminal" opens in one click (P5-T45): the project's defaults, or else its newest top-level session's job, with
+// the prompt inputs empty; the model switch and the start commands are queued after the open, in that order.
+test('a launch opens with the project defaults, else repeats the newest session, else is DR336', async () => {
+  const { call, humanToken, agentToken, human } = await setup()
+  await putJobType(
+    human,
+    'alpha',
+    parseJobTypeFile(`key: term
+agent: { runtime: claude-code, prompt: "{{input.prompt}}", result: { kind: text } }
+terminal: { children: { max: 1, job_types: [term] } }
+`),
+  )
+  assert.equal((await call(humanToken, 'POST', '/sessions/launch')).body.code, 'DR336')
+  await call(humanToken, 'POST', '/sessions', { jobType: 'term', cwd: 'C:a', input: { prompt: 'hi' } })
+  const repeated = await call(humanToken, 'POST', '/sessions/launch')
+  assert.deepEqual([repeated.status, repeated.body.jobType, repeated.body.cwd], [200, 'term', 'C:a'])
+
+  const defaults = { jobType: 'term', cwd: 'C:\b', model: 'claude-opus-5-5', startCommands: ['/clear'] }
+  assert.equal((await call(agentToken, 'PUT', '/sessions/defaults', defaults)).body.code, 'DR453')
+  assert.equal((await call(humanToken, 'PUT', '/sessions/defaults', defaults)).status, 200)
+  const launched = await call(humanToken, 'POST', '/sessions/launch')
+  assert.equal(launched.body.cwd, 'C:\b')
+  const shown = await call(humanToken, 'GET', `/sessions/${launched.body.id}`)
+  assert.deepEqual(shown.body.instructions.map((i: { body: string }) => i.body).reverse(), [
+    '/model claude-opus-5-5',
+    '/clear',
+  ])
+  assert.equal((await call(humanToken, 'DELETE', '/sessions/defaults')).body.launch.cwd, 'C:\b')
 })

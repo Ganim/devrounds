@@ -292,6 +292,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['schedule', 'reason'],
   },
+  DR336: {
+    text: 'Project {project} has nothing to launch a terminal session with.',
+    hint: 'Set what "Novo terminal" opens with `devrounds session defaults --job-type <key> --cwd <path>` (or the advanced settings of the project in the web view), or open one session with `devrounds session open <jobType> --cwd <path>`: launches repeat the newest one.',
+    httpStatus: 409,
+    keys: ['project'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

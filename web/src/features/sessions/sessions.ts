@@ -56,7 +56,7 @@ export type SessionNames = Record<string, string>
  * A member's section of the list. A routine section is a saved set of sessions the member opens again together each
  * day ("Open routine" starts a fresh session with each one's inputs, POST /sessions/:id/again).
  */
-export type SessionSection = { id: string; name: string; sessions: string[]; routine?: boolean }
+export type SessionSection = { id: string; name: string; sessions: string[]; routine?: boolean; autoOpen?: boolean }
 
 /** Pref `sessions.layout`: card order (top-level ids), sections, and ended sessions dismissed from the list. */
 export type SessionLayout = { order: string[]; sections: SessionSection[]; dismissed: string[] }

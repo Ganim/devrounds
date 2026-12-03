@@ -1192,6 +1192,19 @@ export interface SessionAttachmentsTable {
   created_at: Timestamp
 }
 
+// What "Novo terminal" opens in a project (0059_session_defaults.ts, sessions/defaults.ts).
+export interface SessionDefaultsTable {
+  tenant_id: string
+  project_id: string
+  job_type_id: string
+  cwd: string
+  machine_id: string | null
+  model: string | null
+  start_commands: Json
+  updated_by: string
+  updated_at: Timestamp
+}
+
 export interface SessionAttachmentContentsTable {
   tenant_id: string
   attachment_id: string
@@ -1267,6 +1280,7 @@ export interface Database {
   task_attachment_contents: TaskAttachmentContentsTable
   session_attachments: SessionAttachmentsTable
   session_attachment_contents: SessionAttachmentContentsTable
+  session_defaults: SessionDefaultsTable
   measurements: MeasurementsTable
   patrol_versions: PatrolVersionsTable
   patrols: PatrolsTable

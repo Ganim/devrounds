@@ -33,6 +33,8 @@ import {
   type ScheduleJson,
   type ScheduleSettings,
   type SecretJson,
+  type SessionDefaultsInputJson,
+  type SessionDefaultsJson,
   type SessionDetailJson,
   type SessionFileJson,
   type SessionInstructionJson,
@@ -398,6 +400,36 @@ export const useSession = (id: string) => useEndpoint('sessionDetail', { id })
 export const useSessionJobTypes = () => useEndpoint('sessionJobTypes')
 
 const sessionKeys = () => [projectKeyOf('sessions'), projectKeyOf('sessionDetail')]
+
+/** "Novo terminal" in one click (`devrounds session launch`): the project's defaults open, no form (P5-T45). */
+export function useLaunchSession() {
+  const action = useWrite<void, SessionJson, never>({
+    send: () => write<SessionJson>(urlOf(endpoints.launchSession), { method: 'POST', action: 'session.launch' }),
+    refresh: sessionKeys(),
+  })
+  return { launch: action.write, pending: action.pending, error: action.error }
+}
+
+export const useSessionDefaults = () => useEndpoint('sessionDefaults')
+
+/** The project's advanced setting of what a launch opens (`devrounds session defaults`); null forgets it. */
+export function useSetSessionDefaults() {
+  const action = useWrite<SessionDefaultsInputJson | null, SessionDefaultsJson, never>({
+    send: (body) =>
+      body === null
+        ? write<SessionDefaultsJson>(urlOf(endpoints.clearSessionDefaults), {
+            method: 'DELETE',
+            action: 'session.defaults',
+          })
+        : write<SessionDefaultsJson>(urlOf(endpoints.setSessionDefaults), {
+            method: 'PUT',
+            action: 'session.defaults',
+            body,
+          }),
+    refresh: [projectKeyOf('sessionDefaults')],
+  })
+  return { save: action.write, pending: action.pending, error: action.error }
+}
 
 /**
  * What the open dialog sends (`devrounds session open <jobType> --cwd <path> [--machine] [--task]`). `afterOpen`: an
