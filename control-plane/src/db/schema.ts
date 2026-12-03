@@ -1243,6 +1243,46 @@ export interface SessionDefaultsTable {
   updated_at: Timestamp
 }
 
+// A work slot of Configurações › Slots de trabalho (0067_work_slots.ts, slots/service.ts).
+export interface WorkSlotsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  machine_id: string
+  name: string
+  path: string
+  checkout: string
+  base_ref: Generated<string>
+  profile: Generated<string>
+  extra_units: OptionalJson
+  auto_refresh: Generated<boolean>
+  state: Generated<WorkSlotState>
+  prepared_at: NullableTimestamp
+  prep_head: string | null
+  template_db: string | null
+  last_refresh: NullableJson
+  last_start_ms: number | null
+  last_error: string | null
+  failed_at: NullableTimestamp
+  health: NullableJson
+  health_at: NullableTimestamp
+  action_verb: string | null
+  action_run_id: string | null
+  action_detail: string | null
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+
+export type WorkSlotState = 'new' | 'ready' | 'stale' | 'failed'
+
+export interface WorkSlotSettingsTable {
+  tenant_id: string
+  project_id: string
+  auto_refresh_minutes: Generated<number>
+  options: NullableJson
+  updated_at: Timestamp
+}
+
 // A project's own target of a delivery goal (0062_delivery.ts, stats/goals.ts); no row means the default.
 export interface DeliveryGoalsTable {
   tenant_id: string
@@ -1332,6 +1372,8 @@ export interface Database {
   session_attachment_contents: SessionAttachmentContentsTable
   session_defaults: SessionDefaultsTable
   delivery_goals: DeliveryGoalsTable
+  work_slots: WorkSlotsTable
+  work_slot_settings: WorkSlotSettingsTable
   measurements: MeasurementsTable
   patrol_versions: PatrolVersionsTable
   patrols: PatrolsTable

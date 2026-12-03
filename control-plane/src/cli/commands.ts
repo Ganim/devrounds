@@ -63,6 +63,8 @@ import type { RunView } from '../runs/view.ts'
 import type { Unplaced } from '../scheduler/placeable.ts'
 import { readTranscriptTail, scanCommands, type Telemetry, transcriptTelemetry } from '../sessions/telemetry.ts'
 import { lastAnswer, MAX_TURN_TEXT } from '../sessions/turns.ts'
+import { SLOT_VERBS, type SlotVerb } from '../slots/contract.ts'
+import { runVerb, type SlotJob } from '../slots/machine.ts'
 import { parseVisualFile, specLine, targetUrl, visualTargets } from '../visual/file.ts'
 import type { BaselineView, CheckView, TargetView } from '../visual/service.ts'
 import { failYamlIssue, parseYamlFile } from '../yaml-file.ts'
@@ -2715,6 +2717,57 @@ export const COMMANDS: Spec[] = [
       const task = arg(inv, 0, '<task>')
       const r = await api.get<{ measurements: MeasurementJson[] }>(path('findings', task, 'measurement'))
       return measurementShow(task, r.measurements)
+    },
+  },
+  {
+    // The machine half of Configurações › Slots de trabalho (P5-T63): the work-slot job runs it in the slot folder with
+    // the machine's agent token (slots/machine.ts). A failure is reported too, so the card shows why.
+    path: ['slot', 'exec'],
+    usage:
+      'slot exec <verb> <name> [--slug <slug>] [--tag <TAG>] [--force]   does one verb of a work slot on this machine ' +
+      'and reports it (refresh, start, stop, reset-db, handoff, delete, health)',
+    args: 2,
+    options: { slug: str, tag: str, force: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const verb = arg(inv, 0, '<verb>')
+      if (!(SLOT_VERBS as readonly string[]).includes(verb))
+        fail('DR101', { path: '<verb>', reason: `must be one of ${SLOT_VERBS.join(', ')}` })
+      const name = arg(inv, 1, '<name>')
+      const api = await connect()
+      const known = await api.get<Omit<SlotJob, 'verb' | 'branchPrefix'>>(path('slots', name, 'job'))
+      const job: SlotJob = {
+        ...known,
+        verb: verb as SlotVerb,
+        slug: text(inv, 'slug'),
+        tag: text(inv, 'tag'),
+        force: inv.values.force === true,
+        branchPrefix: process.env.DEVROUNDS_BRANCH_PREFIX ?? '',
+      }
+      try {
+        const report = await runVerb(job)
+        await api.send('PUT', path('slots', name, 'report'), report)
+        return { failures: [], body: [`${verb} ${name}: ok`], next: '' }
+      } catch (err) {
+        const message = (err instanceof Error ? err.message : String(err)).slice(0, 2000)
+        await api.send('PUT', path('slots', name, 'report'), {
+          verb,
+          lastError: message,
+          ...(verb === 'refresh' ? { state: 'failed' } : {}),
+        })
+        return { failures: [], body: [`${verb} ${name} falhou: ${message}`], next: '', exitCode: 1 }
+      }
+    },
+  },
+  {
+    // The work-slot-tick schedule: reads again, and refreshes, the slots that are due (slots/service.ts tickSlots).
+    path: ['slot', 'tick'],
+    usage: 'slot tick   queues the reading or refresh of every work slot that is due',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const r = await api.send<{ queued: { name: string; verb: string }[] }>('POST', path('slots', 'tick'))
+      return { failures: [], body: r.queued.map((q) => `${q.verb} ${q.name}`), next: '' }
     },
   },
   {

@@ -316,6 +316,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['trigger'],
   },
+  DR340: {
+    text: 'Slot {slot} is busy: {verb} is still running.',
+    hint: 'Wait until the slot card shows the outcome of {verb}, then try again.',
+    httpStatus: 409,
+    keys: ['slot', 'verb'],
+  },
+  DR341: {
+    text: 'Project {project} has no folder for work slots on a machine.',
+    hint: 'Set the folder and machine of Novo terminal in Configurações › Projeto (the checkout the slots are added from), then create the slot again.',
+    httpStatus: 409,
+    keys: ['project'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

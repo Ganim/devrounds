@@ -1,0 +1,14 @@
+# The work slots' auto-refresh (P5-T63): queues a refresh of every slot that fell behind its base or is not ready, and
+# a health reading of the others once the project's interval passed (slots/service.ts tickSlots). Schedule it with
+#   devrounds schedule set work-slot-tick --job-type work-slot-tick --cwd <repo> --every 300
+key: work-slot-tick
+command:
+  program: devrounds
+  args: [slot, tick]
+env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, DEVROUNDS_URL, DEVROUNDS_TOKEN, DEVROUNDS_PROJECT]
+timeout_s: 120
+classify:
+  - class: infra
+    exit_codes: [4]
+  - class: environment
+    exit_codes: [5]

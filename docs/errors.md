@@ -418,6 +418,22 @@ Trigger {trigger} never matched an event, so there is nothing to fire again.
 
 A trigger fires for code host events: wait for the first event it matches (see its screen), then fire it again.
 
+## DR340
+
+Slot {slot} is busy: {verb} is still running.
+
+### Fix
+
+Wait until the slot card shows the outcome of {verb}, then try again.
+
+## DR341
+
+Project {project} has no folder for work slots on a machine.
+
+### Fix
+
+Set the folder and machine of Novo terminal in Configurações › Projeto (the checkout the slots are added from), then create the slot again.
+
 ## DR350
 
 Machine {machine} is not connected.

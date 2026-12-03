@@ -1,0 +1,40 @@
+# Configurações › Slots de trabalho (P5-T63): one verb of one work slot per run, queued by the screen or the tick
+# (control-plane/src/slots/service.ts). Its job args are `<verb> <name>` and the verb's flags; its cwd is the slot
+# folder, or the project checkout for a first refresh (the folder does not exist yet) and for delete (Windows does not
+# remove a folder a process runs in). `devrounds slot exec` reads the slot's job, does the verb (slots/machine.ts:
+# git, pnpm, devlanes) and reports what it found. DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent token) and DEVROUNDS_PROJECT
+# are user variables on the machine; git needs HOME. DEVROUNDS_BRANCH_PREFIX names the branch a handoff opens
+# (`<prefix><slug>`), so set it per project with env_set when its branches have one. need_mb covers a first refresh,
+# which installs, builds the dependencies and starts the lane once to seed it.
+key: work-slot
+command:
+  program: devrounds
+  args: [slot, exec]
+args_from_job: true
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    HOME,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+  ]
+need_mb: 6000
+timeout_s: 7200
+# Exit 1: the verb failed and was reported (the card shows the error). 4 control plane unreachable, 5 auth or
+# permission (AGENTS.md).
+classify:
+  - class: check_red
+    exit_codes: [1]
+  - class: infra
+    exit_codes: [4]
+  - class: environment
+    exit_codes: [5]

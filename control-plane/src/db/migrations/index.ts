@@ -66,6 +66,7 @@ import { pullRequestDetail } from './0064_pull_request_detail.ts'
 import { ramGate } from './0065_ram_gate.ts'
 import { dispatchPause } from './0066_dispatch_pause.ts'
 import { reviewSettings } from './0067_review_settings.ts'
+import { workSlots } from './0068_work_slots.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -140,5 +141,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0065_ram_gate': ramGate,
     '0066_dispatch_pause': dispatchPause,
     '0067_review_settings': reviewSettings,
+    '0068_work_slots': workSlots,
   }
 }
