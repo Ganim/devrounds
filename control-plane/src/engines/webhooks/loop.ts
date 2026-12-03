@@ -326,7 +326,7 @@ export class WebhookLoop {
 async function knownPulls(trx: Trx, provider: string, repo: string) {
   const rows = await trx
     .selectFrom('pull_requests')
-    .select(['number', 'state', 'head_sha', 'source_updated_at', 'ci_suites', 'mergeable'])
+    .select(['number', 'state', 'head_sha', 'source_updated_at', 'ci_suites', 'mergeable', 'review_detail'])
     .where('provider', '=', provider)
     .where('repo', '=', repo)
     .where('state', '=', 'open')
@@ -339,6 +339,7 @@ async function knownPulls(trx: Trx, provider: string, repo: string) {
       sourceUpdatedAt: row.source_updated_at === null ? null : new Date(row.source_updated_at).toISOString(),
       ciSuites: row.ci_suites as KnownPull['ciSuites'],
       mergeable: row.mergeable,
+      detail: row.review_detail as KnownPull['detail'],
     }),
   )
 }

@@ -64,6 +64,8 @@ type FakeHost = {
   open: Record<string, unknown>[]
   pulls: Record<number, Record<string, unknown>>
   suites: Record<string, { id: number; status: string; conclusion: string | null }[]>
+  // The review graph (GraphQL) of the open pull requests; none answers 404, like a host without it.
+  graph?: Record<string, unknown>[]
 }
 
 // A tenant with project alpha (task T-1), a relay and a code host fake, both providers set up with vault secrets,
@@ -108,13 +110,15 @@ async function setup() {
     const suites = url.pathname.match(/^\/repos\/acme\/app\/commits\/([^/]+)\/check-suites$/)
     const pull = url.pathname.match(/^\/repos\/acme\/app\/pulls\/(\d+)$/)
     const body =
-      url.pathname === '/repos/acme/app/pulls'
-        ? host.open
-        : suites
-          ? { check_suites: host.suites[suites[1]] ?? [] }
-          : pull
-            ? host.pulls[Number(pull[1])]
-            : undefined
+      url.pathname === '/graphql' && host.graph
+        ? { data: { repository: { pullRequests: { nodes: host.graph } } } }
+        : url.pathname === '/repos/acme/app/pulls'
+          ? host.open
+          : suites
+            ? { check_suites: host.suites[suites[1]] ?? [] }
+            : pull
+              ? host.pulls[Number(pull[1])]
+              : undefined
     res.writeHead(body === undefined ? 404 : 200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(body ?? { message: 'Not Found' }))
   })
@@ -551,6 +555,46 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
   s.host.suites.c8 = [{ id: 81, status: 'completed', conclusion: 'failure' }]
   // The list never says whether #8 merges cleanly; only its own read does (F-0051).
   s.host.pulls[8] = pullJson(8, 'c8', { mergeable: false, mergeable_state: 'dirty' })
+  // No webhook carries kody's verdict, the threads, who reviewed or which checks failed: only the review graph does.
+  s.host.graph = [
+    {
+      number: 8,
+      commits: {
+        nodes: [
+          {
+            commit: {
+              committedDate: '2026-11-28T09:00:00Z',
+              statusCheckRollup: {
+                contexts: {
+                  nodes: [
+                    { __typename: 'CheckRun', name: 'lint', conclusion: 'FAILURE', status: 'COMPLETED' },
+                    { __typename: 'CheckRun', name: 'test', conclusion: 'SUCCESS', status: 'COMPLETED' },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+      reviews: {
+        nodes: [
+          { author: { login: 'kody-ai' }, state: 'CHANGES_REQUESTED' },
+          { author: { login: 'kody-ai' }, state: 'COMMENTED' },
+          { author: { login: 'ana', name: 'Ana Lima' }, state: 'CHANGES_REQUESTED' },
+          { author: { login: 'ana', name: 'Ana Lima' }, state: 'APPROVED' },
+          { author: { login: 'bia' }, state: 'APPROVED' },
+          { author: { login: 'bia' }, state: 'DISMISSED' },
+        ],
+      },
+      reviewThreads: {
+        nodes: [
+          { isResolved: false, comments: { nodes: [{ author: { login: 'kody-ai' } }] } },
+          { isResolved: true, comments: { nodes: [{ author: { login: 'kody-ai' } }] } },
+          { isResolved: false, comments: { nodes: [{ author: { login: 'ana' } }] } },
+        ],
+      },
+    },
+  ]
   await loop().reconcileOnce()
 
   const prs = await s.inTenant((trx) =>
@@ -574,6 +618,16 @@ test('reconciliation makes up a dropped CI result and a dropped close', async ()
   const fires = await s.inTenant((trx) => trx.selectFrom('trigger_fires').select(['outcome', 'subject']).execute())
   assert.deepEqual(fires, [{ outcome: 'started', subject: `github:${REPO}#8` }])
   assert.ok(s.hostSeen.every((line) => line.endsWith('Bearer pat-fake-token-0001')))
+  const detail = await s.inTenant((trx) =>
+    trx.selectFrom('pull_requests').select('review_detail').where('number', '=', 8).executeTakeFirstOrThrow(),
+  )
+  assert.deepEqual(detail.review_detail, {
+    kody: 'changes',
+    threads: { kody: 1, human: 1 },
+    reviewers: { approved: ['Ana Lima'], changes: [] },
+    failing: ['lint'],
+    headAt: '2026-11-28T09:00:00Z',
+  })
 
   // A second pass over the same state stores nothing new.
   const before = await s.inTenant((trx) => trx.selectFrom('webhook_deliveries').select('id').execute())

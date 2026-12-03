@@ -4,8 +4,9 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 import { DevRoundsError } from '../../errors/error.ts'
+import { putFlow } from '../../flows/service.ts'
 import type { Ctx } from '../../planning/resolve.ts'
-import { createProject } from '../../planning/service.ts'
+import { addTask, createProject } from '../../planning/service.ts'
 import { kekFromBytes } from '../../secrets/kek.ts'
 import { grantSecret, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
@@ -13,7 +14,8 @@ import { withTenant } from '../../tenancy/scope.ts'
 import { type TestDb, testDb } from '../../test-support/db.ts'
 import { callTool, memberActionCaller } from '../hub/calls.ts'
 import { setProvider } from '../hub/settings.ts'
-import { mergePullRequest, pullRequestConflicts } from './merge.ts'
+import { mergePullRequest, pullRequestConflicts, startPullRequestRound } from './merge.ts'
+import { putTrigger } from './triggers.ts'
 
 // The merge box and the conflict map against a fake code host. Why: a merge acts as a person on a shared repository
 // and cannot be undone, so who may click, which token goes out, which head is merged and the audit row must hold; a
@@ -254,4 +256,49 @@ test('the conflict map names pull requests that change the same file and orders 
   await pullRequestConflicts(t.db, vault, s.human, 'alpha', {})
   assert.equal(seen.length, 3)
   assert.equal(await codeOf(pullRequestConflicts(t.db, vault, s.other, 'beta', {})), 'DR201')
+})
+
+// Why: "Solicitar correção" (P5-T56) is one click that starts an agent round on a person's behalf; a round on a closed
+// pull request, without its task or of no flow, or a second round racing the first, would waste a run or push to the
+// wrong branch, and nothing else calls it.
+test('a correction round starts the trigger flow on the open pull request for its task, once at a time', async () => {
+  const s = await setup()
+  await addTask(s.human, { projectKey: 'alpha', key: 'T-1', title: 'ship it' })
+  const linked = (id: string, state: 'open' | 'closed') =>
+    withTenant(t.db, s.tenant.tenantId, async (trx) => {
+      const task = await trx.selectFrom('tasks').select('id').where('key', '=', 'T-1').executeTakeFirstOrThrow()
+      await trx.updateTable('pull_requests').set({ state, task_id: task.id }).where('id', '=', id).execute()
+    })
+  const closed = await s.pull(20)
+  await linked(closed, 'closed')
+  const loose = await s.pull(21)
+  const id = await s.pull(22)
+  await linked(id, 'open')
+  const round = (pr: string) => startPullRequestRound(s.human, 'alpha', pr)
+
+  assert.equal(await codeOf(round(closed)), 'DR334')
+  assert.equal(await codeOf(round(loose)), 'DR334')
+  // No trigger names a flow yet.
+  assert.equal(await codeOf(round(id)), 'DR334')
+
+  await putFlow(s.human, 'alpha', {
+    key: 'fix-ci',
+    start: 'hold',
+    nodes: { hold: { kind: 'wait', duration_s: 3600, next: { done: 'end' } }, end: { kind: 'finish' } },
+  })
+  await putTrigger(s.human, 'alpha', {
+    key: 'red-ci',
+    flow: 'fix-ci',
+    on: { provider: 'github', event: 'check_suite', actions: ['completed'], where: { conclusion: 'failure' } },
+    task: 'T-1',
+    throttle_per_h: 2,
+  })
+  const started = await round(id)
+  assert.equal(started.flow, 'fix-ci')
+  assert.equal(started.task, 'T-1')
+  assert.equal(started.sourceKey, 'github:acme/app#22')
+  assert.equal(started.input.number, '22')
+  assert.equal(started.input.event, 'manual')
+  // The first round is still live: a second click does not start another.
+  assert.equal(await codeOf(round(id)), 'DR314')
 })

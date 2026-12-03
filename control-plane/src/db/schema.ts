@@ -939,6 +939,8 @@ export interface PullRequestsTable {
   approved_at: NullableTimestamp
   conflict_episodes: Generated<number>
   conflicted_at: NullableTimestamp
+  // engines/webhooks/contract.ts ReviewDetail as the last reconciliation read it (0064); null before the first.
+  review_detail: OptionalJson
 }
 
 export type MeasurementVerdict = 'improved' | 'not_improved' | 'insufficient'

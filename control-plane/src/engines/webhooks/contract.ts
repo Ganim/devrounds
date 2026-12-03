@@ -44,6 +44,19 @@ export type WebhookRelay = {
   ack(io: HubIo, ids: string[]): Promise<void>
 }
 
+/**
+ * What a webhook does not carry and the reconciliation reads from the host's review graph (P5-T78, the cx-env pull
+ * request row): kody's verdict, unresolved threads by who opened them, the people behind the human review, the checks
+ * failing on the head and when its last commit was made.
+ */
+export type ReviewDetail = {
+  kody: 'approved' | 'changes' | 'commented' | 'pending'
+  threads: { kody: number; human: number }
+  reviewers: { approved: string[]; changes: string[] }
+  failing: string[]
+  headAt: string | null
+}
+
 /** What an event tells of one pull request; a field left out is not told by this event and stays as it was. */
 export type PullUpdate = {
   number: number
@@ -72,6 +85,8 @@ export type PullUpdate = {
   mergeCommitSha?: string
   // When the host created the pull request (ISO 8601): the start of PR → merge on the Métricas screen.
   openedAt?: string
+  // Replaces the stored detail whole (only the reconciliation reads it).
+  detail?: ReviewDetail
 }
 
 /** One inline review comment on a pull request, as the code host last told it. */
@@ -123,6 +138,7 @@ export type KnownPull = {
   ciSuites: Record<string, PullRequestCi>
   // Null while the host has not said whether it merges cleanly: the source asks again (F-0051).
   mergeable: boolean | null
+  detail: ReviewDetail | null
 }
 
 export type WebhookSource = {

@@ -6,11 +6,12 @@ import type {
   KnownPull,
   PullUpdate,
   ReviewComment,
+  ReviewDetail,
   SourceEvent,
   WebhookSource,
 } from '../../engines/webhooks/contract.ts'
-import { APP_EVENTS, APP_PERMISSIONS, appManifest, permissionDrift, registeredApp } from './app.ts'
-import { rest } from './rest.ts'
+import { APP_EVENTS, APP_PERMISSIONS, apiBase, apiHeaders, appManifest, permissionDrift, registeredApp } from './app.ts'
+import { repoToken, rest } from './rest.ts'
 
 // GitHub as a webhook source (engines/webhooks/contract.ts). Deliveries are signed with HMAC-SHA256 of the raw body
 // under the App's webhook secret (`X-Hub-Signature-256: sha256=<hex>`); the secret is vault secret
@@ -238,6 +239,109 @@ async function suitesOf(io: HubIo, repo: string, sha: string): Promise<Record<st
   return results
 }
 
+// The review graph no webhook carries whole (contract.ts ReviewDetail), as cx-env's pull request panel reads it
+// (src/ui/pr-panel.ts QUERY): one GraphQL request per repository and pass, for the open pull requests of one page.
+const DETAIL_QUERY = `query($owner:String!,$name:String!,$first:Int!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$first,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}} reviews(last:50){nodes{author{login ... on User{name}} state}} reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}}`
+const DETAIL_PAGE = 50
+const FAILED = /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|STARTUP_FAILURE|ACTION_REQUIRED)$/
+const isKody = (login: unknown) => typeof login === 'string' && /kody/i.test(login)
+const nodes = (value: unknown): Json[] => {
+  const list = obj(value).nodes
+  return Array.isArray(list) ? list.map(obj) : []
+}
+
+/** One pull request node's detail, by cx-env's rules (pr-panel.ts columnsOf and reviewersOf). */
+export function reviewDetailOf(node: Json): ReviewDetail {
+  const commit = obj(nodes(node.commits)[0]?.commit)
+  // A re-run check reports again under its name: the latest report of each name counts.
+  const byName = new Map<string, string>()
+  for (const c of nodes(obj(obj(commit.statusCheckRollup).contexts))) {
+    byName.set(String(c.name ?? c.context ?? '?'), String(c.conclusion ?? c.state ?? ''))
+  }
+  const failing = [...byName].filter(([, verdict]) => FAILED.test(verdict)).map(([name]) => name)
+  let verdict: string | null = null
+  let commented = false
+  const people = new Map<string, { state: string; name: string }>()
+  for (const review of nodes(node.reviews)) {
+    const author = obj(review.author)
+    const login = str(author.login)
+    const state = str(review.state)
+    if (isKody(login)) {
+      if (state === 'APPROVED' || state === 'CHANGES_REQUESTED') verdict = state
+      else if (state === 'COMMENTED') commented = true
+      continue
+    }
+    // The cell names people: any other bot is left out; DISMISSED drops the person, plain comments never count.
+    if (login === undefined || login.endsWith('[bot]')) continue
+    if (state === 'APPROVED' || state === 'CHANGES_REQUESTED')
+      people.set(login, { state, name: (str(author.name) ?? '').trim() || login })
+    else if (state === 'DISMISSED') people.delete(login)
+  }
+  const named = (state: string) => [...people.values()].filter((p) => p.state === state).map((p) => p.name)
+  const threads = { kody: 0, human: 0 }
+  for (const thread of nodes(node.reviewThreads)) {
+    if (thread.isResolved === true) continue
+    if (isKody(obj(nodes(thread.comments)[0]?.author).login)) threads.kody++
+    else threads.human++
+  }
+  const headAt = str(commit.committedDate)
+  return {
+    kody:
+      verdict === 'APPROVED'
+        ? 'approved'
+        : verdict === 'CHANGES_REQUESTED'
+          ? 'changes'
+          : commented
+            ? 'commented'
+            : 'pending',
+    threads,
+    reviewers: { approved: named('APPROVED'), changes: named('CHANGES_REQUESTED') },
+    failing: failing.sort(),
+    headAt: headAt !== undefined && !Number.isNaN(Date.parse(headAt)) ? headAt : null,
+  }
+}
+
+// The stored jsonb comes back with its keys reordered, so details compare by their values in a fixed order.
+const detailKey = (d: ReviewDetail | null) =>
+  d === null
+    ? ''
+    : JSON.stringify([
+        d.kody,
+        d.threads.kody,
+        d.threads.human,
+        d.reviewers.approved,
+        d.reviewers.changes,
+        d.failing,
+        d.headAt,
+      ])
+
+/**
+ * The detail of the open pull requests of `repo` by number. Best effort: a host without GraphQL, a token without the
+ * scope or an error leaves the stored detail as it is instead of failing the pass (what the REST reads keep is worth
+ * more than this).
+ */
+async function detailsOf(io: HubIo, repo: string): Promise<Map<number, ReviewDetail>> {
+  const found = new Map<number, ReviewDetail>()
+  const [owner, name] = repo.split('/')
+  try {
+    // GitHub Enterprise serves REST at /api/v3 and GraphQL at /api/graphql.
+    const answer = await io.http({
+      method: 'POST',
+      url: `${apiBase(io).replace(/\/v3$/, '')}/graphql`,
+      headers: apiHeaders(await repoToken(io, repo)),
+      body: { query: DETAIL_QUERY, variables: { owner, name, first: DETAIL_PAGE } },
+    })
+    if (answer.status >= 400) return found
+    const pulls = obj(obj(obj(obj(answer.body).data).repository).pullRequests)
+    for (const node of nodes(pulls)) {
+      if (typeof node.number === 'number') found.set(node.number, reviewDetailOf(node))
+    }
+  } catch {
+    return found
+  }
+  return found
+}
+
 // A delivery id for a made-up event, from the state it describes: two passes over one change make one delivery.
 function reconcileId(repo: string, event: string, action: string, pull: PullUpdate): string {
   const digest = createHash('sha256')
@@ -253,6 +357,7 @@ function reconcileId(repo: string, event: string, action: string, pull: PullUpda
         pull.suites,
         pull.mergeable,
         pull.behind,
+        pull.detail,
       ]),
     )
     .digest('hex')
@@ -288,6 +393,7 @@ async function reconcile(io: HubIo, repo: string, known: KnownPull[]): Promise<S
     path: `/repos/${repo}/pulls?state=open&sort=updated&direction=desc&per_page=${OPEN_PAGE}`,
   })) as Json[]
   const byNumber = new Map(known.map((pull) => [pull.number, pull]))
+  const details = await detailsOf(io, repo)
   const events: SourceEvent[] = []
   const seen = new Set<number>()
   for (const pr of Array.isArray(open) ? open : []) {
@@ -318,7 +424,11 @@ async function reconcile(io: HubIo, repo: string, known: KnownPull[]): Promise<S
     const newer =
       before?.sourceUpdatedAt == null ||
       (pull.sourceUpdatedAt !== undefined && Date.parse(pull.sourceUpdatedAt) > Date.parse(before.sourceUpdatedAt))
-    if (moved !== null || newer || mergeChanged) events.push(made(repo, 'pull_request', moved ?? 'edited', pull))
+    const detail = details.get(pull.number)
+    const detailChanged = detail !== undefined && detailKey(detail) !== detailKey(before?.detail ?? null)
+    if (detailChanged) pull.detail = detail
+    if (moved !== null || newer || mergeChanged || detailChanged)
+      events.push(made(repo, 'pull_request', moved ?? 'edited', pull))
     const ci = ciOf(results)
     const ciBefore = before === undefined || moved === 'synchronize' ? null : ciOf(before.ciSuites)
     if (ci !== ciBefore && !(ci === 'pending' && ciBefore === null)) {

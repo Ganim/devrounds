@@ -8,6 +8,7 @@ import type { Vault } from '../../secrets/vault.ts'
 import { validate } from '../../validate.ts'
 import { providerSettings } from '../hub/settings.ts'
 import { findHubProvider, findWebhookSource, listWebhookRelays, listWebhookSources } from '../registry.ts'
+import type { ReviewDetail } from './contract.ts'
 import { intakeIo } from './io.ts'
 import { OVERDUE_INTERVALS, OVERDUE_MIN_MS, PULL_EVERY_MS, RECONCILE_EVERY_MS } from './loop.ts'
 
@@ -308,6 +309,8 @@ export type PullRequestView = {
   // The newest review request posted to Slack for any head (notifications/review-request.ts): the PRs list's "Slack"
   // column and its "Sem RFR" filter.
   lastReviewPost: { conversation: string; url: string | null; postedAt: string } | null
+  // Kody, threads, reviewers, failing checks and head time as the last reconciliation read them; null before it.
+  detail: ReviewDetail | null
 }
 
 export type PullRequestFilter = { state?: PullRequestState | 'all'; repo?: string; limit: number }
@@ -408,6 +411,7 @@ async function pullRequestViews(trx: Trx, projectId: string, rows: PullRequestRo
       lastReviewPost: post
         ? { conversation: post.conversation, url: post.url, postedAt: new Date(post.posted_at as Date).toISOString() }
         : null,
+      detail: (r.review_detail ?? null) as ReviewDetail | null,
     }
   })
 }
