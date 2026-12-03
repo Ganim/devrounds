@@ -61,7 +61,7 @@ const V2_RADIUS = 22
 const drafts = new Map<string, string>()
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-const uiZoom = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--uiz')) || 1
+const uiZoom = () => Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
 const cardOf = (id: string) =>
   [...document.querySelectorAll<HTMLElement>('.v2card[data-task]')].find((el) => el.dataset.task === id) ?? null
 
@@ -191,7 +191,7 @@ export function V2Panel({ id }: { id: string }) {
               : null}
           </div>
           <div id="aside-strip" />
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated clicks on the panel's own buttons */}
+          {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the panel's own buttons */}
           <div
             className="panel-body scroll"
             id="aside-body"
@@ -234,7 +234,14 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
   const strip = subtasksFold(s.subagentList, children, openRows)
   const body = panelBody(
     s,
-    thread(bubbles, turns.data?.turns ?? [], fromPanel, s.state === 'working', turns.data?.more ?? false),
+    // cx-env `thinking`: the dots stand for a prompt still waiting for its answer, not for any work.
+    thread(
+      bubbles,
+      turns.data?.turns ?? [],
+      fromPanel,
+      s.state === 'working' && turns.data?.turns.at(-1)?.role === 'user',
+      turns.data?.more ?? false,
+    ),
     state[0] === 'Aguardando',
   )
   const bar = `${modelPick(s, wantedModel)}${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${queueChip(s)}${contextMini(s)}`
@@ -309,15 +316,15 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
   const others = all.filter((o: SessionJson) => o.id !== s.id && o.state !== 'ended')
   return (
     <>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated clicks on the panel's own buttons */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the panel's own buttons */}
       <div className="panel-head" id="aside-head" onClick={onClick}>
         {htmlOf(head)}
       </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated clicks on the subtask rows */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the subtask rows */}
       <div id="aside-strip" onClick={onClick}>
         {htmlOf(strip)}
       </div>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated clicks on the bubbles' tools */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the bubbles' tools */}
       <div
         className="panel-body scroll"
         id="aside-body"
@@ -331,7 +338,7 @@ function Session({ s, onClose }: { s: SessionDetailJson; onClose: () => void }):
         {htmlOf(body)}
       </div>
       <div className="panel-foot" id="aside-foot">
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated clicks on the pickers */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegated clicks on the pickers */}
         <div className="compose-bar" id="compose-bar" hidden={bar === ''} onClick={onClick}>
           {htmlOf(bar)}
         </div>
@@ -605,7 +612,7 @@ function Composer({
           <div className="none">Nenhum comando com esse nome.</div>
         ) : (
           matches.map((c, i) => (
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the field's arrows and Enter pick from the list
+            // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/useFocusableInteractive: the field's arrows and Enter pick from the list
             <div
               key={c.name}
               className={`opt${i === active ? ' on' : ''}`}

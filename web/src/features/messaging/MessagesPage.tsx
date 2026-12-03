@@ -114,7 +114,7 @@ function Workspace({ conversation, thread }: { conversation: string; thread: str
   })
 
   return (
-    <div className={cx('msg', conversation && thread && 'has-thread')}>
+    <div className={cx('msg-page', conversation && thread && 'has-thread')}>
       <nav className={cx('msg-side', front === 'side' && 'is-front')} aria-label="Conversations">
         <div className="msg-side__head">
           <div className="msg-side__workspace">{list.data?.me.workspace ?? 'Workspace'}</div>

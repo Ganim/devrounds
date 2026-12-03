@@ -16,8 +16,8 @@ import { isUuid } from '../runs/view.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
-import { recordTurn } from './turns.ts'
 import { contextPercent, type SessionCommand, type Subagent, type Telemetry } from './telemetry.ts'
+import { recordTurn } from './turns.ts'
 
 // Terminal sessions (P4-T08, the cx-env model): an agent CLI running interactively in a run's pseudo console. A
 // session is one job of a job type with a `terminal` block (job-types/file.ts); migrations/0042_sessions.ts has the

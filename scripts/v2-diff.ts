@@ -55,6 +55,77 @@ const TERMINALS = [
   { id: 'ses-idle-002', name: 'Revisão da PR', state: 'waiting_input', answer: ANSWER, ctx: 42, cost: 1.23 },
   { id: 'ses-wait-003', name: 'Deploy do painel', state: 'question', answer: QUESTION, ctx: 18, cost: 0.4 },
 ] as const
+
+// The session modal (`--hash terminal/ses-idle-002`, P5-T46): a long conversation with lists, inline code and a fenced
+// block, two subagents done and one still running (the "Subtarefas" fold), on the Claude model, as both sides draw it.
+const MODAL = 'ses-idle-002'
+const MODEL = 'claude-opus-5-5'
+const MIN = 60_000
+const CONVERSATION: { prompt: string; answer: string; at: number }[] = [
+  {
+    at: NOW - 50 * MIN,
+    prompt: 'Revise a PR #8517 da migração de `sessions` antes do merge.',
+    answer:
+      'Li o diff inteiro. Três pontos:\n\n1. O índice novo cobre `tenant_id, session_id`.\n2. A coluna `seq` ordena os turnos.\n3. Falta o teste do hook de Stop.\n\nQuer que eu escreva o teste?',
+  },
+  {
+    at: NOW - 40 * MIN,
+    prompt: 'Sim, escreva o teste e rode só ele.',
+    answer:
+      'Escrevi `control-plane/src/sessions/turns.test.ts` e rodei:\n\n```\nnode --test control-plane/src/sessions/turns.test.ts\nℹ pass 2\nℹ fail 0\n```\n\nOs dois casos passam.',
+  },
+  {
+    at: NOW - 25 * MIN,
+    prompt: 'Rode o gate completo agora.',
+    answer:
+      'Gate verde em **4 min**. Checagens:\n\n- `typecheck` ok\n- `lint` ok\n- `test` ok (412 testes)\n\nNada mais pendente na PR.',
+  },
+  {
+    at: NOW - 10 * MIN,
+    prompt: 'Resuma o que muda para quem usa o painel.',
+    answer:
+      'O modal da sessão mostra a conversa guardada no control plane, com páginas de 40 turnos. Cada bolha copia e encaminha; código tem botão de copiar.',
+  },
+]
+const SUBAGENTS = [
+  { id: 'tu1', description: 'Mapear as rotas de sessão', type: 'Explore', status: 'completed', start: 9, end: 3 },
+  {
+    id: 'tu2',
+    description: 'Revisar o diff da migração',
+    type: 'general-purpose',
+    status: 'completed',
+    start: 8,
+    end: 2,
+  },
+  {
+    id: 'tu3',
+    description: 'Rodar o gate em segundo plano',
+    type: 'general-purpose',
+    status: 'running',
+    start: 4,
+    end: null,
+  },
+] as const
+const cxTurns = CONVERSATION.map((c, i) => ({
+  id: `t${i + 1}`,
+  terminalId: MODAL,
+  sessionId: MODAL,
+  instructionId: null,
+  kind: 'person',
+  prompt: c.prompt,
+  answer: c.answer,
+  startedAt: c.at,
+  endedAt: c.at + 2 * MIN,
+  steps: [],
+  tags: [],
+  tagSource: null,
+}))
+const drTurns = CONVERSATION.flatMap((c, i) => [
+  { seq: String(i * 2 + 1), role: 'user', text: c.prompt, at: new Date(c.at).toISOString() },
+  { seq: String(i * 2 + 2), role: 'assistant', text: c.answer, at: new Date(c.at + 2 * MIN).toISOString() },
+])
+const iso = (minutesAgo: number | null) => (minutesAgo === null ? null : new Date(NOW - minutesAgo * MIN).toISOString())
+
 const SECTIONS = [
   { id: 'sect-review', name: 'Revisão', members: ['ses-idle-002'], routine: false },
   { id: 'sect-morning', name: 'Manhã', members: ['ses-wait-003'], routine: true },
@@ -75,7 +146,25 @@ const cxTerminal = (t: (typeof TERMINALS)[number], i: number) => ({
   progress: null,
   contextPercent: t.ctx,
   costUsd: t.cost,
-  subagents: [],
+  ...(t.id === MODAL
+    ? {
+        model: MODEL,
+        contextWindow: 200_000,
+        contextTokens: (t.ctx ?? 0) * 2000,
+        turnCount: cxTurns.length,
+        lastTurnAt: cxTurns[cxTurns.length - 1].endedAt,
+      }
+    : {}),
+  subagents:
+    t.id === MODAL
+      ? SUBAGENTS.map((a) => ({
+          description: a.description,
+          type: a.type,
+          status: a.status,
+          startedAt: NOW - a.start * MIN,
+          endedAt: a.end === null ? null : NOW - a.end * MIN,
+        }))
+      : [],
   lastPrompt: null,
   lastAnswer: t.answer,
   liveTurn: null,
@@ -115,9 +204,9 @@ const drSession = (t: (typeof TERMINALS)[number], i: number) => ({
   run: { id: `run-${i}`, state: 'running', machine: 'fixture' },
   parent: null,
   pending: 0,
-  model: null,
+  model: t.id === MODAL ? MODEL : null,
   context: t.ctx === null ? null : { tokens: t.ctx * 2000, window: 200_000, percent: t.ctx },
-  subagents: { running: 0, background: 0, total: 0 },
+  subagents: t.id === MODAL ? { running: 1, background: 0, total: 3 } : { running: 0, background: 0, total: 0 },
   createdAt: new Date(NOW - (i + 1) * 60_000).toISOString(),
   endedAt: null,
 })
@@ -391,6 +480,8 @@ const cxSnapshot = {
     memoryUsedBytes: FIXTURE.used,
     memoryTotalBytes: FIXTURE.total,
   },
+  // The composer's "Whisper nuvem" chip (DevRounds: a ready transcriber that is not local).
+  voice: { provider: 'cloud', usedNeurons: 120, limit: 10_000 },
 }
 
 const devroundsApi: Record<string, unknown> = {
@@ -421,6 +512,28 @@ const devroundsApi: Record<string, unknown> = {
     ],
   },
   [`/api/projects/${FIXTURE.key}/sessions`]: { sessions: TERMINALS.map(drSession) },
+  [`/api/projects/${FIXTURE.key}/sessions/${MODAL}`]: {
+    ...drSession(TERMINALS[1], 1),
+    instructions: [],
+    attaches: [],
+    pullRequest: null,
+    subagentList: SUBAGENTS.map((a) => ({
+      id: a.id,
+      description: a.description,
+      type: a.type,
+      background: a.status === 'running',
+      status: a.status,
+      startedAt: iso(a.start),
+      endedAt: iso(a.end),
+    })),
+    slashCommands: [],
+  },
+  [`/api/projects/${FIXTURE.key}/sessions/${MODAL}/turns`]: { turns: drTurns, more: false },
+  '/api/speech': {
+    transcribe: { provider: 'cloudflare', ready: true, reason: null },
+    polish: { provider: 'anthropic', ready: true, reason: null },
+    transcribers: [{ provider: 'cloudflare', ready: true, reason: null, local: false }],
+  },
   [`/api/projects/${FIXTURE.key}/notifications`]: { sources: DR_INBOX },
   [`/api/projects/${FIXTURE.key}/prefs/sessions.names`]: { name: 'sessions.names', value: NAMES, updatedAt: null },
   [`/api/projects/${FIXTURE.key}/plan`]: {
@@ -501,6 +614,8 @@ async function cxEnvServer(): Promise<Server> {
         at: NOW,
       })
     else if (path === '/api/prs') json(res, 200, { rows: [] })
+    else if (path === '/api/models') json(res, 200, { models: [{ id: MODEL, name: 'Claude Opus 5.5' }] })
+    else if (path === `/api/terminals/${MODAL}/turns`) json(res, 200, { turns: cxTurns })
     else json(res, 404, {})
   })
 }
@@ -544,8 +659,36 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   await page.waitForSelector('#v2-inbox .ibub', { state: 'attached' })
   if (values.hash === 'terminals') await page.waitForSelector('.v2card')
   if (values.hash === 'tarefas') await page.waitForSelector('.kb-card')
+  // The modal: its conversation and its model chip arrive by their own requests.
+  if (values.hash.startsWith('terminal/')) {
+    await page.waitForSelector('#aside-body .msg')
+    await page.waitForSelector('#compose-bar .pick')
+  }
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
+  // V2_DUMP=1 keeps each side's DOM next to the shots, to read where two pictures part.
+  if (process.env.V2_DUMP) {
+    writeFileSync(join(OUT, `${new URL(url).port}.html`), await page.content())
+    const boxes = await page.evaluate(() => {
+      const body = document.querySelector('#aside-body')
+      return {
+        scroll: body ? [body.scrollTop, body.scrollHeight, body.clientHeight] : null,
+        msgs: [...document.querySelectorAll('#aside-body .msg')].map((e) => {
+          const r = e.getBoundingClientRect()
+          const cs = getComputedStyle(e)
+          return [
+            Math.round(r.top),
+            Math.round(r.height),
+            cs.minHeight,
+            [...e.querySelectorAll('*')]
+              .map((c) => `${c.tagName}:${Math.round(c.getBoundingClientRect().height)}`)
+              .join(' '),
+          ]
+        }),
+      }
+    })
+    writeFileSync(join(OUT, `${new URL(url).port}.json`), JSON.stringify(boxes))
+  }
   return PNG.sync.read(await page.screenshot({ animations: 'disabled', caret: 'hide' }))
 }
 
@@ -591,7 +734,7 @@ try {
       const diff = new PNG({ width: v2.width, height: v2.height })
       const differing = pixelmatch(v2.data, ours.data, diff.data, v2.width, v2.height, { threshold: 0.1 })
       const pct = (differing / (v2.width * v2.height)) * 100
-      const name = `${values.hash}-${viewport.name}-${theme}`
+      const name = `${values.hash.replaceAll('/', '-')}-${viewport.name}-${theme}`
       writeFileSync(join(OUT, `${name}.png`), PNG.sync.write(sideBySide([v2, ours, diff])))
       const ok = pct <= LIMIT_PCT
       failed ||= !ok

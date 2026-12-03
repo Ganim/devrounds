@@ -1,7 +1,8 @@
 /* The Messages screen (P5-T05): layout and the message rows only; colors are the semantic tokens of ui/tokens.css, so
    both themes follow. The page fills the main column below its title instead of scrolling with it, so the list, the
-   conversation and the thread each scroll on their own. */
-.msg {
+   conversation and the thread each scroll on their own. The root is .msg-page, not .msg: V2's chat bubbles (v2.css)
+   own .msg, and this grid would stretch them. */
+.msg-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   height: calc(var(--vvh, 100dvh) - var(--tabs, 68px) - 120px - env(safe-area-inset-bottom));
@@ -421,12 +422,12 @@
 
 /* Wide: the list beside the conversation, the thread as a third column when open; Back links are a phone's. */
 @media (min-width: 900px) {
-  .msg {
+  .msg-page {
     grid-template-columns: 264px minmax(0, 1fr);
     height: calc(100dvh - 150px);
     min-height: 420px;
   }
-  .msg.has-thread {
+  .msg-page.has-thread {
     grid-template-columns: 264px minmax(0, 1fr) minmax(300px, 380px);
   }
   .msg-side {

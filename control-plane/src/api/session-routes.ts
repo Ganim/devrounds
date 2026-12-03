@@ -210,7 +210,10 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
       schema: {
         params: SessionParams,
         querystring: Type.Object(
-          { before: Type.Optional(Type.String({ maxLength: 20 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) },
+          {
+            before: Type.Optional(Type.String({ maxLength: 20 })),
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+          },
           { additionalProperties: false },
         ),
       },

@@ -60,7 +60,12 @@ export function listTurns(ctx: TenantCtx, projectKey: string, id: string, page: 
     const project = await findProject(trx, projectKey)
     // service.ts findSession, without its joins (and without importing service.ts, which records the turns).
     const found = isUuid(id)
-      ? await trx.selectFrom('sessions').select('id').where('id', '=', id).where('project_id', '=', project.id).executeTakeFirst()
+      ? await trx
+          .selectFrom('sessions')
+          .select('id')
+          .where('id', '=', id)
+          .where('project_id', '=', project.id)
+          .executeTakeFirst()
       : undefined
     if (!found) fail('DR201', { kind: 'session', key: id })
     if (page.before !== undefined && !/^\d{1,18}$/.test(page.before)) {
