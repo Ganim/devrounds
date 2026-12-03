@@ -22,7 +22,7 @@ import { withTenant } from '../tenancy/scope.ts'
 import { type IsolatedTestDb, isolatedTestDb, type TestTenant } from '../test-support/db.ts'
 import { heldClasses, type PatrolDocument, parsePatrolFile } from './document.ts'
 import { patrolMonitor, patrolReview } from './monitor.ts'
-import { armPatrol, getPatrol, listPatrols, putPatrol, runPatrol } from './service.ts'
+import { armPatrol, findingKeys, getPatrol, listPatrols, putPatrol, runPatrol } from './service.ts'
 import { UNTRUSTED_COMMENTS } from './sweep.ts'
 
 // Why: a patrol acts on its own every day. A missed slot fired twice, a regression opened twice, a level that lets an
@@ -267,6 +267,13 @@ test('a metrics regression opens one finding and starts its correction; the next
     [row.key, row.pending, row.sweeps, row.findings, row.pullRequests.total, row.spendUsd, row.cadence.daily_at],
     ['metrics', false, 2, 1, 0, 0.42, '06:30'],
   )
+  assert.equal(row.openFindings, 1)
+  // F-0053: a sweep that only meets open findings still counts them (opened by an earlier version, by hand or by a
+  // sweep outside the window), and a malformed node adds nothing.
+  assert.deepEqual(findingKeys([{ seen: ['F-0002'] }, { opened: ['F-0001'], seen: ['F-0002'] }, null]), [
+    'F-0002',
+    'F-0001',
+  ])
   const review = await patrolReview(s.ctx, 'devrounds', 'metrics')
   assert.deepEqual(review.resolved, {
     flow: 'patrol',

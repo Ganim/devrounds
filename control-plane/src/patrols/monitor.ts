@@ -6,7 +6,7 @@ import {
   holdsInForce,
   type PatrolDocument,
 } from './document.ts'
-import { getPatrol, listPatrols, type PatrolSummary, type PatrolView } from './service.ts'
+import { findingKeys, getPatrol, listPatrols, type PatrolSummary, type PatrolView } from './service.ts'
 
 // What the monitors screen (P5-T27) reads beyond `patrol list` and `patrol show`: each patrol's totals over every
 // sweep it ran, and a version with the values the document leaves to defaults, resolved here so the screen shows what
@@ -17,7 +17,9 @@ export type PatrolMonitorRow = PatrolSummary & {
   // The latest version is not the armed one: a person has a version to read and confirm.
   pending: boolean
   sweeps: number
+  // Findings opened or seen by its sweeps (findingKeys), and how many of them are still open.
   findings: number
+  openFindings: number
   pullRequests: { open: number; merged: number; total: number }
   // Cost of the agent runs on the patrol's task and on the findings it opened; null when no run reported one.
   spendUsd: number | null
@@ -64,15 +66,13 @@ async function totals(trx: Trx, projectId: string, summary: PatrolSummary) {
           .where('r.task_id', '=', head.task_id)
           .where('n.kind', '=', 'patrol')
           .execute()
-  const opened = [
-    ...new Set(nodes.flatMap((n) => ((n.data as { opened?: unknown } | null)?.opened as string[] | undefined) ?? [])),
-  ]
+  const opened = findingKeys(nodes.map((n) => n.data))
   const tasks =
     opened.length === 0
       ? []
       : await trx
           .selectFrom('tasks')
-          .select('id')
+          .select(['id', 'state'])
           .where('project_id', '=', projectId)
           .where('key', 'in', opened)
           .execute()
@@ -102,7 +102,8 @@ async function totals(trx: Trx, projectId: string, summary: PatrolSummary) {
     cadence: (head.document as PatrolDocument).cadence,
     pending: summary.armedVersion !== summary.version,
     sweeps: nodes.length,
-    findings: opened.length,
+    findings: tasks.length,
+    openFindings: tasks.filter((k) => k.state !== 'done' && k.state !== 'cancelled').length,
     pullRequests: {
       open: pulls.filter((p) => p.state === 'open').length,
       merged: pulls.filter((p) => p.state === 'merged').length,

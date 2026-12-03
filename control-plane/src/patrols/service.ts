@@ -379,9 +379,7 @@ async function patrolView(trx: Trx, projectId: string, key: string, version?: nu
           .orderBy('n.started_at', 'desc')
           .limit(SWEEPS_SHOWN)
           .execute()
-  const openedKeys = [
-    ...new Set(sweeps.flatMap((s) => ((s.data as { opened?: unknown }).opened as string[] | undefined) ?? [])),
-  ]
+  const openedKeys = findingKeys(sweeps.map((s) => s.data))
   const tasks =
     openedKeys.length === 0
       ? []
@@ -445,6 +443,19 @@ async function patrolView(trx: Trx, projectId: string, key: string, version?: nu
         .map((p) => ({ repo: p.repo, number: p.number, state: p.state })),
     })),
   }
+}
+
+/**
+ * The finding keys patrol sweeps name, each once: the ones a sweep opened and the ones it met already open (F-0053).
+ * A finding opened by an earlier version, by hand or by a sweep older than the window is still this patrol's work, so
+ * a patrol that only sees open findings does not read as "0 findings".
+ */
+export function findingKeys(data: unknown[]): string[] {
+  const keys = (d: unknown, name: 'opened' | 'seen') => {
+    const v = (d as Record<string, unknown> | null)?.[name]
+    return Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : []
+  }
+  return [...new Set(data.flatMap((d) => [...keys(d, 'opened'), ...keys(d, 'seen')]))]
 }
 
 /** Every patrol of the project, by key: its latest version, the armed one and its last sweep. */
