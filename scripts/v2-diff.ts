@@ -2012,6 +2012,121 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   return PNG.sync.read(await page.screenshot({ animations: 'disabled', caret: 'hide' }))
 }
 
+// Configurações › Integrações (`--hash configuracoes/integracoes`, P5-T76): V2 draws these cards on its page and DevRounds
+// inside the modal's section column, so the two are compared card by card rather than as whole windows. What sits behind
+// a card differs (V2's page gradient, the modal's translucent panel over the blurred page) and the cards are glass that
+// blurs it; so both sides get the same opaque floor under the grid, the modal's color made solid, and cx-env's grid takes
+// the column's width and track sizes. The cards themselves are drawn by each side's own CSS.
+const REGION = values.hash === 'configuracoes/integracoes'
+const FLOOR = { light: 'rgb(247, 247, 253)', dark: 'rgb(26, 27, 48)' } as const
+type GridLayout = { width: number; columns: string }
+
+async function shootCards(page: Page, url: string, floor: string, layout?: GridLayout) {
+  await page.goto(url)
+  await page.waitForSelector('header.v2-top .meters')
+  await page.waitForSelector('.intg .intcard')
+  // The modal's entrance (and any other finite animation) must be over: a capture during it measures a scaled box.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Number.POSITIVE_INFINITY),
+  )
+  await page.evaluate(
+    ([floor, layout]) => {
+      const grid = document.querySelector<HTMLElement>('.intg')
+      if (!grid) return
+      grid.style.background = floor
+      // Over an opaque, even floor a backdrop blur draws nothing, but it still puts the cards (and the modal) in a layer
+      // of their own, where text lands on the screen's pixels differently from V2's page; off on both sides.
+      for (const el of [...grid.querySelectorAll<HTMLElement>('.intcard')]) el.style.backdropFilter = 'none'
+      for (let el = grid.parentElement; el; el = el.parentElement) el.style.backdropFilter = 'none'
+      if (layout) {
+        grid.style.width = `${layout.width}px`
+        grid.style.gridTemplateColumns = layout.columns
+      }
+    },
+    [floor, layout] as const,
+  )
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForTimeout(300)
+  const cards = page.locator('.intg .intcard')
+  const shots: PNG[] = []
+  for (let i = 0; i < (await cards.count()); i++) {
+    // The two grids start at different fractions of a pixel (the modal is centered, V2's page is not), and each line of
+    // text snaps to the screen's pixels on its own: a card at y = 229.33 and one at 147.59 draw some lines a pixel apart.
+    // So the scrolling layer and then the card (position: relative) are moved onto whole pixels, and the cut is rounded.
+    const box = await cards.nth(i).evaluate((e) => {
+      e.scrollIntoView({ block: 'center', behavior: 'instant' })
+      const card = e as HTMLElement
+      const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
+      // Text snaps within its scrolling layer, so that layer goes onto a whole pixel first, then the card inside it.
+      const snap = (el: HTMLElement, from: { left: number; top: number }) => {
+        if (getComputedStyle(el).position === 'static') el.style.position = 'relative'
+        // A few passes: under the desktop zoom an offset lands on layout units, a few hundredths of a pixel off.
+        let left = 0
+        let top = 0
+        for (let pass = 0; pass < 4; pass++) {
+          const b = el.getBoundingClientRect()
+          left += (Math.round(b.left - from.left) - (b.left - from.left)) / zoom
+          top += (Math.round(b.top - from.top) - (b.top - from.top)) / zoom
+          el.style.left = `${left}px`
+          el.style.top = `${top}px`
+        }
+      }
+      let layer: HTMLElement | null = card.parentElement
+      while (layer && !/(auto|scroll)/.test(getComputedStyle(layer).overflowY)) layer = layer.parentElement
+      if (layer) snap(layer, { left: 0, top: 0 })
+      snap(card, layer ? layer.getBoundingClientRect() : { left: 0, top: 0 })
+      const r = card.getBoundingClientRect()
+      return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }
+    })
+    await page.waitForTimeout(80)
+    shots.push(PNG.sync.read(await page.screenshot({ clip: box, animations: 'disabled', caret: 'hide' })))
+  }
+  const own = await page.evaluate(() => {
+    const grid = document.querySelector('.intg') as HTMLElement
+    return { width: grid.clientWidth, columns: getComputedStyle(grid).gridTemplateColumns }
+  })
+  return { shots, layout: own }
+}
+
+// The cards one under another, each pair compared over the box both cover; what only one side covers counts as differing.
+function stackCompare(v2: PNG[], ours: PNG[]) {
+  const width = Math.max(...v2.map((p) => p.width), ...ours.map((p) => p.width))
+  const gap = 8
+  const heights = v2.map((p, i) => Math.max(p.height, ours[i]?.height ?? 0))
+  const height = heights.reduce((a, b) => a + b + gap, 0)
+  const cols = [0, 1, 2].map(() => {
+    const c = new PNG({ width, height })
+    c.data.fill(255)
+    return c
+  })
+  let differing = 0
+  let total = 0
+  let y = 0
+  v2.forEach((a, i) => {
+    const b = ours[i]
+    const w = Math.min(a.width, b?.width ?? 0)
+    const h = Math.min(a.height, b?.height ?? 0)
+    if (b && w > 0 && h > 0) {
+      const cropA = new PNG({ width: w, height: h })
+      const cropB = new PNG({ width: w, height: h })
+      const diff = new PNG({ width: w, height: h })
+      PNG.bitblt(a, cropA, 0, 0, w, h, 0, 0)
+      PNG.bitblt(b, cropB, 0, 0, w, h, 0, 0)
+      differing += pixelmatch(cropA.data, cropB.data, diff.data, w, h, { threshold: 0.1 })
+      PNG.bitblt(diff, cols[2], 0, 0, w, h, 0, y)
+      PNG.bitblt(b, cols[1], 0, 0, b.width, b.height, 0, y)
+    }
+    const area = Math.max(a.width, b?.width ?? 0) * Math.max(a.height, b?.height ?? 0)
+    differing += area - w * h
+    total += area
+    PNG.bitblt(a, cols[0], 0, 0, a.width, a.height, 0, y)
+    y += heights[i] + gap
+  })
+  return { image: sideBySide(cols), differing, total }
+}
+
 // [cx-env V2 | DevRounds | diff], 8 px apart.
 function sideBySide(images: PNG[]): PNG {
   const gap = 8
@@ -2053,6 +2168,21 @@ try {
         ['devrounds.theme', theme],
       )
       const page = await context.newPage()
+      if (REGION) {
+        const ours = await shootCards(page, `${drUrl}/#${values.hash}`, FLOOR[theme])
+        const v2 = await shootCards(page, `${cxUrl}/#integrations`, FLOOR[theme], ours.layout)
+        await context.close()
+        const { image, differing, total } = stackCompare(v2.shots, ours.shots)
+        const pct = (differing / total) * 100
+        const name = `integracoes-cards-${viewport.name}-${theme}`
+        writeFileSync(join(OUT, `${name}.png`), PNG.sync.write(image))
+        const ok = v2.shots.length === ours.shots.length && pct <= LIMIT_PCT
+        failed ||= !ok
+        lines.push(
+          `| ${name} | ${viewport.width}×${viewport.height}, ${ours.shots.length} cards, grid ${ours.layout.width} px | ${differing} | ${pct.toFixed(3)}% | ${ok ? 'ok' : 'FAIL'} |`,
+        )
+        continue
+      }
       const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${values.hash}`)
       const ours = await shoot(page, `${drUrl}/#${values.hash}`)
       await context.close()

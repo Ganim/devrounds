@@ -88,12 +88,12 @@ const INT_META: Record<string, Meta> = {
   slack: {
     name: 'Slack',
     cat: 'Mensagens e canais',
-    desc: 'Converse nos canais e nas DMs pelo painel e receba DMs e menções nas notificações.',
+    desc: 'Publique os pedidos de review das suas PRs, receba DMs e menções nas notificações e deixe os agentes lerem conversas.',
   },
   google: {
     name: 'Google',
     cat: 'Gmail, Agenda e Meet',
-    desc: 'E-mail e agenda no painel; e-mails não lidos e próximas reuniões nas notificações.',
+    desc: 'E-mails não lidos e próximas reuniões nas notificações; os agentes leem e-mails, agenda e transcrições do Meet.',
   },
   github: {
     name: 'GitHub',

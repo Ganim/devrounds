@@ -204,3 +204,13 @@ html[data-ui="v2"] .v2-title .own-tabs {
     overflow-x: auto;
   }
 }
+
+/* Reduced motion: V2's own off-switch (`.dlg[open]`) is less specific than its entrance rule
+   (`.dlg:not(.lnew):not(.bdlg)[open]`), so the modal still scaled in from .97, and a capture taken during it measured the
+   section column about 3% narrower (the 710 px vs 732 px seen in P5-T69). */
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="v2"] .dlg.cfg-modal:not(.lnew):not(.bdlg)[open],
+  html[data-ui="v2"] .dlg.cfg-modal:not(.lnew):not(.bdlg)::backdrop {
+    animation: none;
+  }
+}
