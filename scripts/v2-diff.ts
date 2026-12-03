@@ -1307,7 +1307,14 @@ const TRIGGERS = (() => {
 const FLUXO = (() => {
   const H = 60 * MIN
   const uuid = (n: number) => `${n}0000-0000-4000-8000-000000000000`
-  const card = (n: number, flow: string, status: string, ago: number, input: Record<string, unknown>, error: string | null) => ({
+  const card = (
+    n: number,
+    flow: string,
+    status: string,
+    ago: number,
+    input: Record<string, unknown>,
+    error: string | null,
+  ) => ({
     id: n,
     flow,
     status,
@@ -1359,7 +1366,20 @@ const FLUXO = (() => {
     end: number,
     output: unknown,
     error: string | null,
-  ) => ({ id: seq, seq, node, type, status, attempt, failureClass, jobId: job, startedAt: NOW - start, endedAt: NOW - end, output, error })
+  ) => ({
+    id: seq,
+    seq,
+    node,
+    type,
+    status,
+    attempt,
+    failureClass,
+    jobId: job,
+    startedAt: NOW - start,
+    endedAt: NOW - end,
+    output,
+    error,
+  })
   const steps = [
     step(1, 'implement', 'agent', 'done', 1, null, 3001, 3 * H, 150 * MIN, { branch: 'lane-p5-t80' }, null),
     step(2, 'gate', 'shell', 'failed', 2, 'check_red', 3002, 150 * MIN, 2 * H, null, STOP),
