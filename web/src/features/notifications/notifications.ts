@@ -4,13 +4,23 @@ import type { IconName } from '../../ui/index.ts'
 // The dock's sources as the web shows them (control-plane notifications/dock.ts owns what each one holds).
 
 export const SOURCES: { id: DockSourceJson['id']; label: string; icon: IconName; hint: string }[] = [
-  { id: 'messages', label: 'Messages', icon: 'message-square', hint: 'Direct messages and mentions on chat.' },
-  { id: 'flow-runs', label: 'Flow runs waiting', icon: 'play', hint: 'A flow run parked for a person.' },
-  { id: 'questions', label: 'Agent questions', icon: 'message-circle', hint: 'An agent session waiting on an answer.' },
+  { id: 'messages', label: 'Mensagens', icon: 'message-square', hint: 'Mensagens diretas e menções no Slack.' },
+  {
+    id: 'flow-runs',
+    label: 'Execuções esperando',
+    icon: 'play',
+    hint: 'Uma execução de fluxo parada esperando uma pessoa.',
+  },
+  {
+    id: 'questions',
+    label: 'Perguntas dos agentes',
+    icon: 'message-circle',
+    hint: 'Um terminal esperando uma resposta sua.',
+  },
 ]
 
 // Sources shown in the dock only, never pushed to a device (control-plane notifications/push.ts PUSH_SOURCES), so the
-// Notifications page offers no switch for them.
+// Notificações section offers no switch for them.
 const DOCK_ONLY: { id: DockSourceJson['id']; icon: IconName }[] = [
   { id: 'mail', icon: 'mail' },
   { id: 'calendar', icon: 'calendar' },

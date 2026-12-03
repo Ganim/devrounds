@@ -1,0 +1,166 @@
+/* The rows of a Configurações section (ui/v2/settings-rows.tsx, P5-T68), inside a V2 card. Only V2 tokens: the same
+   hairline, glass and select look as .cfg-ctl. */
+
+html[data-ui="v2"] .cfs {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+html[data-ui="v2"] .cfr {
+  display: flex;
+  flex-direction: column;
+}
+html[data-ui="v2"] .cfr-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--v2-hair);
+}
+html[data-ui="v2"] .cfr-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+html[data-ui="v2"] .cfr-row:last-child {
+  padding-bottom: 2px;
+}
+html[data-ui="v2"] .cfr-text {
+  flex: 1;
+  min-width: 0;
+}
+html[data-ui="v2"] .cfr-label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-fg);
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .cfr-hint {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--v2-dim);
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .cfr-ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 55%;
+}
+html[data-ui="v2"] .cfr-ctl :is(select, input, textarea) {
+  min-width: 0;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--v2-fg);
+  background: var(--v2-glass-strong);
+  border: 1px solid var(--v2-hair);
+  border-radius: 10px;
+  color-scheme: light dark;
+}
+html[data-ui="v2"] .cfr-ctl :is(select, input, textarea):focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--v2-primary) 70%, transparent);
+}
+html[data-ui="v2"] .cfr-ctl select {
+  width: 240px;
+}
+html[data-ui="v2"] .cfr-ctl input {
+  width: 320px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .cfr-row.wide {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+html[data-ui="v2"] .cfr-row.wide .cfr-ctl {
+  max-width: none;
+  justify-content: flex-start;
+}
+html[data-ui="v2"] .cfr-row.wide :is(textarea, input) {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .cfr-row.wide textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+/* A list of things inside a row (devices, tokens): the item and its action on one line. */
+html[data-ui="v2"] .cfr-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 0;
+  border-top: 1px dashed var(--v2-hair);
+}
+html[data-ui="v2"] .cfr-item:first-child {
+  border-top: 0;
+}
+html[data-ui="v2"] .cfr-item .cfr-text {
+  font-size: 13.5px;
+  color: var(--v2-fg);
+}
+html[data-ui="v2"] .cfr-item .cfr-hint {
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .cfr-secret {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+html[data-ui="v2"] .cfr-secret code {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font: 12.5px var(--mono);
+  color: var(--v2-fg);
+  background: var(--v2-glass-strong);
+  border: 1px solid var(--v2-hair);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+/* A member inside the Membros card: its name and action, then its tokens. */
+html[data-ui="v2"] .cfr-member {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--v2-hair);
+}
+html[data-ui="v2"] .cfr-member .sl-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+html[data-ui="v2"] .cfr-member .sl-id {
+  flex: 1;
+  min-width: 0;
+}
+/* The switch's off track is white on white in the light theme. */
+html[data-theme="light"][data-ui="v2"] .sw[aria-checked="false"] {
+  background: color-mix(in srgb, var(--v2-fg) 18%, transparent);
+}
+
+@media (max-width: 899px) {
+  html[data-ui="v2"] .cfr-row:not(.inline) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  html[data-ui="v2"] .cfr-ctl {
+    max-width: none;
+    justify-content: flex-start;
+  }
+  html[data-ui="v2"] .cfr-ctl :is(select, input) {
+    width: 100%;
+  }
+}
