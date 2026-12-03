@@ -12,7 +12,7 @@ import {
 import { useToast } from '../../ui/index.ts'
 import { plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
-import { SLACK_MARK } from '../../ui/v2/logos.ts'
+import { GOOGLE_MARK, LINEAR_MARK, SLACK_MARK } from '../../ui/v2/logos.ts'
 import { svgOf, V2Icon } from '../../ui/v2/svg.tsx'
 import { grantedTo, providerSecretOf } from './integrations.ts'
 import './v2-integrations.css'
@@ -59,12 +59,10 @@ const SEARCH_ICON =
 const INT_LOGO: Record<string, string> = {
   playwright:
     '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="16" cy="16" r="11.5"/><ellipse cx="16" cy="16" rx="5" ry="11.5"/><path d="M4.5 16h23M6 10.5h20M6 21.5h20"/></svg>',
-  linear:
-    '<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="12.5" fill="#5E6AD2"/><path d="M5.6 19.3 12.7 26.4M4.3 13.1 18.9 27.7M6.4 7.6 24.4 25.6M10.7 4.3 27.7 21.3M17.3 3.9 28.1 14.7" stroke="#fff" stroke-width="1.7" stroke-linecap="round" opacity=".92"/></svg>',
+  linear: LINEAR_MARK,
   sentry:
     '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 25.5H4.5L16 5.5l11.5 20h-6.2"/><path d="M10.6 21.5A10 10 0 0 1 16 12.6a14 14 0 0 1 7 12.9"/></svg>',
-  google:
-    '<svg viewBox="0 0 32 32"><path fill="#4285F4" d="M4 10v14.5A1.5 1.5 0 0 0 5.5 26H9V13.8z"/><path fill="#34A853" d="M23 26h3.5a1.5 1.5 0 0 0 1.5-1.5V10l-5 3.8z"/><path fill="#EA4335" d="M9 13.8 16 19l7-5.2V8l-7 5.2L9 8z"/><path fill="#FBBC04" d="M23 8v5.8l5-3.8V8.6c0-1.6-1.9-2.6-3.2-1.6z"/><path fill="#C5221F" d="M4 10l5 3.8V8L7.2 6.9C5.9 6 4 7 4 8.6z"/></svg>',
+  google: GOOGLE_MARK,
   github:
     '<svg viewBox="0 0 32 32" fill="currentColor"><path d="M16 3.5a12.5 12.5 0 0 0-3.95 24.36c.62.11.85-.27.85-.6v-2.13c-3.48.76-4.21-1.67-4.21-1.67-.57-1.44-1.39-1.83-1.39-1.83-1.13-.78.09-.76.09-.76 1.26.09 1.92 1.29 1.92 1.29 1.12 1.91 2.93 1.36 3.64 1.04.11-.81.44-1.36.8-1.67-2.78-.32-5.7-1.39-5.7-6.18 0-1.37.49-2.49 1.29-3.36-.13-.32-.56-1.59.12-3.31 0 0 1.05-.34 3.44 1.28a11.9 11.9 0 0 1 6.26 0c2.39-1.62 3.44-1.28 3.44-1.28.68 1.72.25 2.99.12 3.31.8.87 1.29 1.99 1.29 3.36 0 4.8-2.93 5.86-5.72 6.17.45.39.85 1.15.85 2.32v3.44c0 .33.23.72.86.6A12.5 12.5 0 0 0 16 3.5z"/></svg>',
 }
@@ -193,7 +191,7 @@ const OAUTH_STEPS = [
   'Clique em <b>Conectar com o Google</b>: a página de autorização abre no navegador. O aviso de "app não verificado" é esperado; siga por <i>Avançado</i>.',
 ]
 
-/** The card's mark: Slack's is the panel's brand mark (ui/v2/logos.ts), the rest are drawn here. */
+/** The card's mark: the coloured brand marks (Slack, Linear, Google) live in ui/v2/logos.ts, the rest are drawn here. */
 function IntLogo({ id }: { id: string }) {
   if (id === 'slack') return svgOf(SLACK_MARK)
   return INT_LOGO[id] ? svgOf(INT_LOGO[id]) : <V2Icon name="integrations" />
