@@ -3,12 +3,11 @@ import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
 import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
-import { V2Integrations, V2IntegrationsTitle } from '../features/integrations/V2Integrations.tsx'
+import { ExecutionScreen, ExecutionTitle } from '../features/execution/ExecutionScreen.tsx'
 import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { V2Metrics, V2MetricsTitle } from '../features/metrics/V2Metrics.tsx'
-import { V2Settings, V2SettingsTitle } from '../features/notifications/V2Settings.tsx'
-import { LaunchSettings } from '../features/projects/LaunchSettings.tsx'
+import { PlanScreen, PlanTitle } from '../features/planning/PlanScreen.tsx'
 import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
@@ -19,7 +18,23 @@ import type { V2IconName } from '../ui/v2/icons.ts'
 import { V2Defs, V2Icon } from '../ui/v2/svg.tsx'
 import { ASIDE_DEFAULT, clampAside, saveAside, savedAside } from './aside.ts'
 import { useEscapeLayer } from './layers.ts'
-import { hrefOf, NAV, ROUTES, type Route, type RouteName, V2_SCREENS, type V2Screen, v2Redirect } from './routes.ts'
+import {
+  hrefOf,
+  matchRoute,
+  ROUTES,
+  type Route,
+  type RouteName,
+  SCREEN_TABS,
+  V2_DEVROUNDS,
+  V2_MORE,
+  V2_PHONE_MORE,
+  V2_PINNED,
+  V2_SCREENS,
+  V2_TABS,
+  type V2Screen,
+  v2Redirect,
+} from './routes.ts'
+import { SettingsModal } from './SettingsModal.tsx'
 import { useTheme } from './theme.ts'
 import { V1ArchitectPage, V1LinearPage } from './V1Page.tsx'
 import { V2Inbox } from './V2Inbox.tsx'
@@ -27,34 +42,10 @@ import './legacy.css'
 
 // The cx-env V2 shell (page-v2.html @7d69dd2: `.app`, `v2Header`, `v2Title`, `v2NavHtml`, `v2ProjectsHtml`), drawn as
 // the same DOM and classes so ui/v2/v2.css styles it exactly as in the panel; only the data comes from DevRounds. A
-// screen not ported yet (P5-T45..T58) draws its DevRounds page in `#screen`, with its detail beside it (legacy.css).
+// screen not ported yet draws its DevRounds page in `#screen`, with its detail beside it (legacy.css). The menu and
+// the Configurações modal follow the P5 IA spec (docs/superpowers/specs/2026-12-03-p5-ia-redesign.md).
 
-/** The bar's tabs in cx-env order. `v1` marks the ones cx-env still opened in its old panel (an `<a>`, not a button). */
-const V2_TABS: { id: V2Screen; v1: boolean }[] = [
-  { id: 'terminals', v1: false },
-  { id: 'tarefas', v1: false },
-  { id: 'architect', v1: true },
-  { id: 'linear', v1: true },
-  { id: 'trace', v1: true },
-]
-/** Apps with a pill of their own after a divider on a wide screen; in the "…" menu on a phone. */
-const V2_PINNED: V2Screen[] = ['slack', 'google']
-/** The "…" menu, cx-env order. */
-const V2_MORE: { id: V2Screen; v1: boolean }[] = [
-  { id: 'metrics', v1: false },
-  { id: 'settings', v1: false },
-  { id: 'integrations', v1: false },
-  { id: 'slack', v1: false },
-  { id: 'google', v1: false },
-  { id: 'prs', v1: true },
-  { id: 'flow', v1: true },
-  { id: 'triggers', v1: true },
-  { id: 'slots', v1: true },
-  { id: 'system', v1: true },
-]
 const METRICS_TABS = ['fluxo', 'qualidade', 'volume', 'custo'] as const
-/** Tabs that do not fit a phone's bar: there they move into the menu. */
-const V2_PHONE_MORE: V2Screen[] = ['architect', 'trace']
 
 const ICON_OF: Partial<Record<V2Screen, V2IconName>> = {
   metrics: 'metrics',
@@ -69,11 +60,29 @@ const ICON_OF: Partial<Record<V2Screen, V2IconName>> = {
   system: 'system',
   architect: 'architect',
   trace: 'trace',
+  plano: 'target',
+  execucao: 'play',
 }
 
-// DevRounds pages with no V2 screen yet: the menu's "DevRounds" group, so none becomes unreachable (spec decision 6).
-const SHOWN_BY_V2 = new Set<RouteName>(Object.values(V2_SCREENS).map((s) => s.page))
-const DEVROUNDS_ONLY = NAV.filter((e) => !SHOWN_BY_V2.has(e.name))
+// The hash under the Configurações modal: it draws that screen and closing goes back to it (P5 IA spec, decision 4).
+// Per browser tab; a modal opened from a link with nothing under it sits over Terminais.
+const UNDER_KEY = 'devrounds.under-settings'
+let underHash = (() => {
+  try {
+    return sessionStorage.getItem(UNDER_KEY) ?? V2_SCREENS.terminals.hash
+  } catch {
+    return V2_SCREENS.terminals.hash
+  }
+})()
+function rememberUnder(route: Route) {
+  if (route.settings) return
+  underHash = location.hash || V2_SCREENS.terminals.hash
+  try {
+    sessionStorage.setItem(UNDER_KEY, underHash)
+  } catch {
+    // Private mode: closing the modal lands on Terminais after a reload.
+  }
+}
 
 // The last hash seen under each tab, so coming back through its pill reopens what was open (cx-env `tabMemory`). Per
 // browser tab, like the panel.
@@ -118,14 +127,23 @@ export type V2ShellProps = {
 }
 
 export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
+  const settings = route.settings
+  // The Configurações modal sits over the screen it was opened from. A V1 screen swaps the whole stylesheet, so under
+  // the modal Terminais stands in for it.
+  const below = settings ? matchRoute(underHash) : route
+  const v1Below = settings && (below.screen === 'architect' || below.screen === 'linear' || below.settings)
   // An unknown hash lands on Terminais, as in cx-env.
   const shown: Route =
-    route.name === null ? { name: 'sessions', params: {}, query: route.query, screen: 'terminals' } : route
+    below.name === null || v1Below ? { name: 'sessions', params: {}, query: below.query, screen: 'terminals' } : below
   const name = shown.name ?? 'sessions'
-  const master = shown.screen ? undefined : ROUTES[name].master
+  // Plano and Execução open an item beside its tab's list, as the old pages did, until their redraw (P5-T73, P5-T74).
+  const tabs = shown.screen ? SCREEN_TABS[shown.screen] : undefined
+  const master = !shown.screen || tabs ? ROUTES[name].master : undefined
+  const tab = shown.params.tab ?? ''
   const [aside, setAside] = useState(savedAside)
   const toast = useToast()
   useEffect(() => rememberTab(shown.screen), [shown.screen])
+  useEffect(() => rememberUnder(route), [route])
   // An old DevRounds list hash (a bookmark, a page's own link) moves to its V2 screen, without a history entry.
   const redirect = v2Redirect(route)
   useEffect(() => {
@@ -142,6 +160,21 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   if (shown.screen === 'linear') return <V1LinearPage project={project} params={shown.params} />
 
   const main: Route = master ? { name: master, params: {}, query: shown.query } : shown
+  const closeHref = master
+    ? tabs && shown.screen
+      ? `${V2_SCREENS[shown.screen].hash}/${tab}${shown.query.size > 0 ? `?${shown.query}` : ''}`
+      : hrefOf(master, {}, main.query)
+    : ''
+  const legacy = (
+    <div className={`v2-legacy${master ? ' has-detail' : ''}`} style={{ ['--aside' as string]: `${aside}px` }}>
+      <div className="v2-legacy-main">{render(main)}</div>
+      {master ? (
+        <Detail title={detailTitle(name, shown.params)} closeHref={closeHref} onWidth={setAside}>
+          {render(shown)}
+        </Detail>
+      ) : null}
+    </div>
+  )
   const switchProject = (to: ProjectSummaryJson) => {
     setProject(to.key)
     if (master) go(hrefOf(master, {}, main.query))
@@ -172,30 +205,16 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
                 box={shown.params.box ?? ''}
                 thread={shown.params.thread ?? ''}
               />
-            ) : shown.screen === 'settings' ? (
-              <V2Settings launchDialog={LaunchSettings} />
-            ) : shown.screen === 'integrations' ? (
-              <V2Integrations />
             ) : shown.screen === 'metrics' ? (
               <V2Metrics tab={METRICS_TABS.find((t) => t === shown.params.tab) ?? 'geral'} />
             ) : shown.screen === 'tarefas' ? (
               <V2Tarefas panelId={shown.params.id ?? null} />
+            ) : shown.screen === 'plano' ? (
+              <PlanScreen tab={tab}>{legacy}</PlanScreen>
+            ) : shown.screen === 'execucao' ? (
+              <ExecutionScreen tab={tab}>{legacy}</ExecutionScreen>
             ) : (
-              <div
-                className={`v2-legacy${master ? ' has-detail' : ''}`}
-                style={{ ['--aside' as string]: `${aside}px` }}
-              >
-                <div className="v2-legacy-main">{render(main)}</div>
-                {master ? (
-                  <Detail
-                    title={detailTitle(name, shown.params)}
-                    closeHref={hrefOf(master, {}, main.query)}
-                    onWidth={setAside}
-                  >
-                    {render(shown)}
-                  </Detail>
-                ) : null}
-              </div>
+              legacy
             )}
           </div>
         </main>
@@ -207,6 +226,15 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
       <V2Nav route={shown} onSignOut={onSignOut} />
       <V2Projects onSwitch={switchProject} />
       <V2Inbox />
+      {settings ? (
+        <SettingsModal
+          section={settings.section}
+          item={settings.item}
+          query={route.query}
+          project={project}
+          onClose={() => go(underHash)}
+        />
+      ) : null}
     </>
   )
 }
@@ -341,9 +369,14 @@ function V2Title({ route }: { route: Route }) {
   }
   if (route.screen === 'tarefas') return <V2TarefasTitle />
   if (route.screen === 'slack') return <V2SlackTitle />
-  if (route.screen === 'integrations') return <V2IntegrationsTitle />
   if (route.screen === 'metrics') return <V2MetricsTitle />
-  if (route.screen === 'settings') return <V2SettingsTitle />
+  const tabs = route.screen ? SCREEN_TABS[route.screen] : undefined
+  if (tabs) {
+    const list = Object.entries(tabs).map(([id, t]): [string, string] => [id, t.label])
+    const tab = route.params.tab ?? list[0][0]
+    if (route.screen === 'plano') return <PlanTitle tab={tab} tabs={list} />
+    return <ExecutionTitle tab={tab} tabs={list} />
+  }
   if (route.screen === 'google') return <V2GoogleTitle tab={route.params.tab === 'agenda' ? 'agenda' : 'mail'} />
   if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>
   const name = route.name ?? 'sessions'
@@ -368,12 +401,16 @@ function V2Nav({ route, onSignOut }: { route: Route; onSignOut: () => void }) {
   }, [open])
 
   const target = (id: V2Screen) => (current === id ? V2_SCREENS[id].hash : (tabMemory[id] ?? V2_SCREENS[id].hash))
-  const extra = V2_MORE.find((t) => t.id === current && !t.v1 && !V2_PINNED.includes(t.id))
-  const v2Items = V2_MORE.filter((t) => !t.v1).map((t) => ({ ...t, cls: V2_PINNED.includes(t.id) ? 'phone-only' : '' }))
-  const v1Items = [
-    ...V2_TABS.filter((t) => V2_PHONE_MORE.includes(t.id)).map((t) => ({ ...t, cls: 'phone-only' })),
-    ...V2_MORE.filter((t) => t.v1).map((t) => ({ ...t, cls: '' })),
-  ]
+  const own = V2_DEVROUNDS.map((id) => ({ id, v1: false }))
+  // A ⋯ screen drawn in V2 gets a pill of its own beside ⋯ while it is open (cx-env `xtra`).
+  const extra = [...V2_MORE, ...own].find((t) => t.id === current && !t.v1)
+  // On a phone the tabs and apps that left the bar come first (P5 IA spec §3).
+  const phoneItems = [
+    ...V2_TABS.filter((t) => V2_PHONE_MORE.includes(t.id)),
+    ...V2_PINNED.map((id) => ({ id, v1: false })),
+  ].map((t) => ({ ...t, cls: 'phone-only' }))
+  const moreItems = V2_MORE.map((t) => ({ ...t, cls: '' }))
+  const ownItems = own.map((t) => ({ ...t, cls: '' }))
   const row = (t: { id: V2Screen; v1: boolean; cls: string }) => {
     const icon = ICON_OF[t.id]
     const body = (
@@ -444,9 +481,10 @@ function V2Nav({ route, onSignOut }: { route: Route; onSignOut: () => void }) {
       </button>
       {open ? (
         <NavMenu
-          v2Items={v2Items.map(row)}
-          v1Items={v1Items.map(row)}
-          route={route}
+          phoneItems={phoneItems.map(row)}
+          moreItems={moreItems.map(row)}
+          ownItems={ownItems.map(row)}
+          settingsOpen={route.settings !== undefined}
           onSignOut={onSignOut}
           onClose={() => setOpen(false)}
         />
@@ -455,30 +493,35 @@ function V2Nav({ route, onSignOut }: { route: Route; onSignOut: () => void }) {
   )
 }
 
+/** The ⋯ menu (P5 IA spec §3): the V2's screens, the DevRounds block, then Configurações and Sair. */
 function NavMenu(props: {
-  v2Items: ReactNode[]
-  v1Items: ReactNode[]
-  route: Route
+  phoneItems: ReactNode[]
+  moreItems: ReactNode[]
+  ownItems: ReactNode[]
+  settingsOpen: boolean
   onSignOut: () => void
   onClose: () => void
 }) {
   useEscapeLayer(props.onClose)
-  const lit = props.route.screen ? null : (ROUTES[props.route.name ?? 'sessions'].master ?? props.route.name)
   return (
     <div className="v2menu glass navmore" role="menu">
-      {props.v2Items}
+      {props.phoneItems}
+      {props.moreItems}
       <hr />
-      <div className="nm-k">Ainda no painel atual</div>
-      {props.v1Items}
-      <hr />
-      {/* DevRounds pages with no cx-env screen: kept reachable here until their own port (P5-T58). */}
       <div className="nm-k">DevRounds</div>
-      {DEVROUNDS_ONLY.map((entry) => (
-        <a key={entry.name} role="menuitem" href={hrefOf(entry.name)} className={entry.name === lit ? 'on' : ''}>
-          {entry.label}
-        </a>
-      ))}
+      {props.ownItems}
+      <hr />
+      <button
+        type="button"
+        role="menuitem"
+        className={props.settingsOpen ? 'on' : ''}
+        onClick={() => go(V2_SCREENS.settings.hash)}
+      >
+        <V2Icon name="gear" />
+        Configurações
+      </button>
       <button type="button" role="menuitem" onClick={props.onSignOut}>
+        <V2Icon name="forward" />
         Sair
       </button>
     </div>

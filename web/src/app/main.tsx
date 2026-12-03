@@ -83,7 +83,14 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
   flows: ({ query }) => <FlowsPage filters={query} />,
   pulls: ({ query }) => <PullRequestsPage filters={query} selected={selectedId('pull')} />,
   pull: ({ params }) => <PullRequestPanel pullId={params.id} />,
-  balance: () => <BalancePage />,
+  // Overview stops being a screen (P5 IA spec, decision 8): until P5-T74 splits it, Execução › Balanço draws it on top.
+  balance: (_, plan) => (
+    <>
+      <OverviewPage plan={plan} />
+      <a href="#/metrics/runs">Indicadores dos runs: gasto, falhas e gates por período</a>
+      <BalancePage />
+    </>
+  ),
   history: () => <HistoryPage />,
   conventions: () => <ConventionsPage />,
   overview: (_, plan) => <OverviewPage plan={plan} />,

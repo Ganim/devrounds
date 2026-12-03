@@ -19,6 +19,7 @@ import {
   Time,
   Toolbar,
 } from '../../ui/index.ts'
+import type { SettingsSectionProps } from '../../ui/v2/settings.tsx'
 import { outcomeTone, riskTone } from './integrations.ts'
 import './integrations.css'
 
@@ -238,4 +239,14 @@ function Details({ call: c }: { call: HubCallJson }) {
       ) : null}
     </div>
   )
+}
+
+// Configurações › Registros › Chamadas do hub (P5 IA spec §4): the audit above, its filters kept in the hash's query.
+// P5-T72 redraws it.
+export function HubCallsSection({ query }: SettingsSectionProps) {
+  return <HubCallsPage filters={query} />
+}
+
+export function HubCallsBadge() {
+  return null
 }

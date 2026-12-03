@@ -77,6 +77,8 @@ function MachineSection({ machine }: { machine: SystemMachineJson }) {
             'no report yet'
           )}
         </span>
+        {/* The room per machine left the menu (P5 IA spec, decision 9); P5-T57 brings it inside this screen. */}
+        <a href="#/machines">Espaço livre por máquina</a>
       </header>
       {figures ? <Meters machine={machine} /> : null}
       <div className="sys-machine__grid">

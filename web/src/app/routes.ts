@@ -208,6 +208,8 @@ export type V2Screen =
   | 'triggers'
   | 'slots'
   | 'system'
+  | 'plano'
+  | 'execucao'
 
 export const V2_SCREENS: Record<V2Screen, { label: string; hash: string; page: RouteName; aliases?: string[] }> = {
   terminals: { label: 'Terminais', hash: '#terminals', page: 'sessions' },
@@ -216,8 +218,10 @@ export const V2_SCREENS: Record<V2Screen, { label: string; hash: string; page: R
   linear: { label: 'Projetos', hash: '#linear', page: 'issues' },
   trace: { label: 'Atividade', hash: '#trace', page: 'runs' },
   metrics: { label: 'Métricas', hash: '#metricas', page: 'metrics', aliases: ['#metrics'] },
+  // Both open the Configurações modal over the screen below (P5 IA spec, decision 4): matchRoute reads them as
+  // `settings`, never as a screen. Kept here so a link to either (the V1 rail's Integrações) has its hash.
   settings: { label: 'Configurações', hash: '#configuracoes', page: 'notifications', aliases: ['#settings'] },
-  integrations: { label: 'Integrações', hash: '#integrations', page: 'integrations' },
+  integrations: { label: 'Integrações', hash: '#configuracoes/integracoes', page: 'integrations' },
   slack: { label: 'Slack', hash: '#slack', page: 'messages' },
   google: { label: 'Google', hash: '#google', page: 'mail' },
   prs: { label: 'PRs', hash: '#prs', page: 'pulls' },
@@ -225,6 +229,70 @@ export const V2_SCREENS: Record<V2Screen, { label: string; hash: string; page: R
   triggers: { label: 'Gatilhos', hash: '#triggers', page: 'triggers', aliases: ['#gatilhos'] },
   slots: { label: 'Slots', hash: '#slots', page: 'environments' },
   system: { label: 'Computador', hash: '#system', page: 'system' },
+  // DevRounds' own screens (P5 IA spec §5): the plan and what runs. `page` is the list a bare hash draws.
+  plano: { label: 'Plano', hash: '#plano', page: 'roadmap' },
+  execucao: { label: 'Execução', hash: '#execucao', page: 'gates' },
+}
+
+/** The bar's tabs in cx-env order. `v1` marks the ones cx-env opens in its old panel (an `<a>`, not a button). */
+export const V2_TABS: { id: V2Screen; v1: boolean }[] = [
+  { id: 'terminals', v1: false },
+  { id: 'tarefas', v1: false },
+  { id: 'architect', v1: true },
+  { id: 'linear', v1: true },
+  { id: 'trace', v1: true },
+]
+/** Apps with a pill of their own after a divider on a wide screen; in the ⋯ menu on a phone. */
+export const V2_PINNED: V2Screen[] = ['slack', 'google']
+/** Tabs that do not fit a phone's bar: there they move into the ⋯ menu. */
+export const V2_PHONE_MORE: V2Screen[] = ['architect', 'trace']
+/**
+ * The ⋯ menu (P5 IA spec §3): the V2's screens in cx-env order minus Configurações and Integrações (both in the
+ * modal), then the DevRounds block. The shell ends it with Configurações and Sair, and on a phone puts the tabs and
+ * apps that left the bar on top.
+ */
+export const V2_MORE: { id: V2Screen; v1: boolean }[] = [
+  { id: 'metrics', v1: false },
+  { id: 'prs', v1: true },
+  { id: 'flow', v1: true },
+  { id: 'triggers', v1: true },
+  { id: 'slots', v1: true },
+  { id: 'system', v1: true },
+]
+export const V2_DEVROUNDS: V2Screen[] = ['plano', 'execucao']
+
+type ScreenTab = { label: string; list: RouteName; detail?: RouteName; param?: string }
+/** Plano's tabs (`#plano/<tab>[/<item>]`): the list each draws and the detail an item opens beside it. */
+export const PLAN_TABS = {
+  fases: { label: 'Fases', list: 'roadmap', detail: 'phase', param: 'key' },
+  quadro: { label: 'Quadro', list: 'board', detail: 'task', param: 'task' },
+  achados: { label: 'Achados', list: 'findings' },
+} as const satisfies Record<string, ScreenTab>
+/** Execução's tabs (`#execucao/<tab>[/<item>]`). */
+export const EXECUTION_TABS = {
+  gates: { label: 'Gates', list: 'gates', detail: 'gate', param: 'id' },
+  visual: { label: 'Visual', list: 'visual' },
+  lotes: { label: 'Lotes', list: 'batches', detail: 'batch', param: 'id' },
+  jobs: { label: 'Jobs', list: 'jobs' },
+  balanco: { label: 'Balanço', list: 'balance' },
+} as const satisfies Record<string, ScreenTab>
+export type PlanTab = keyof typeof PLAN_TABS
+export type ExecutionTab = keyof typeof EXECUTION_TABS
+/** The tabs of a DevRounds screen, by screen. */
+export const SCREEN_TABS: Partial<Record<V2Screen, Record<string, ScreenTab>>> = {
+  plano: PLAN_TABS,
+  execucao: EXECUTION_TABS,
+}
+
+/**
+ * Pages with no place in the bar, the menu or the modal, and the screen that links to each (P5 IA spec, decision 9).
+ * routes.test.ts holds every nav route to a home: a menu entry, a section, a tab, or one of these.
+ */
+export const LINKED_FROM: Partial<Record<RouteName, string>> = {
+  artifacts: 'a run, from its artifacts strip (features/runs/RunPage.tsx)',
+  browser: 'Integrações, from the hub card (features/integrations/V2Integrations.tsx)',
+  machines: 'Computador, from its header (features/system/SystemPage.tsx); moves inside it with P5-T57',
+  runMetrics: 'Execução › Balanço, from its link (app/main.tsx); P5-T74 decides its place in Execução',
 }
 
 // `name` null: no route matches, or a hand-typed param is not valid percent-encoding (#/phase/%); the app shows the
@@ -234,6 +302,8 @@ export type Route = {
   params: Record<string, string>
   query: URLSearchParams
   screen?: V2Screen
+  /** `#configuracoes[/<section>[/<item>]]`: the modal over the screen below; a null `section` lets the modal pick. */
+  settings?: { section: string | null; item: string | null }
 }
 
 const TABLE: [pattern: string, name: RouteName][] = [
@@ -277,6 +347,26 @@ export function matchRoute(hash: string): Route {
     // cx-env's `#metricas/<tab>`: one of Métricas' categories (P5-T64); no tab is Visão geral.
     const metrics = /^(?:metricas|metrics)\/(fluxo|qualidade|volume|custo)$/.exec(path)
     if (metrics) return { name: 'metrics', params: { tab: metrics[1] }, query, screen: 'metrics' }
+    // The Configurações modal (P5 IA spec, decision 4); `#integrations`, the V2 cards, is its Integrações section now.
+    const cfg = /^(?:configuracoes|settings)(?:\/([a-z]+)(?:\/(.+))?)?$/.exec(path)
+    if (cfg || path === 'integrations') {
+      const settings = cfg
+        ? { section: cfg[1] ?? null, item: safeDecode(cfg[2]) }
+        : { section: 'integracoes', item: null }
+      return { name: null, params: {}, query, settings }
+    }
+    // Plano and Execução: a tab, and an item of it open beside its list (P5 IA spec §5).
+    const own = /^(plano|execucao)(?:\/([a-z]+)(?:\/(.+))?)?$/.exec(path)
+    if (own) {
+      const screen = own[1] as 'plano' | 'execucao'
+      const tabs = SCREEN_TABS[screen] ?? {}
+      const tab = own[2] && own[2] in tabs ? own[2] : Object.keys(tabs)[0]
+      const spec = tabs[tab]
+      const item = safeDecode(own[3])
+      if (item && spec.detail && spec.param)
+        return { name: spec.detail, params: { tab, [spec.param]: item }, query, screen }
+      return { name: spec.list, params: { tab }, query, screen }
+    }
     // cx-env's `#architect/new`: the Agentes screen with the new-item composer open (the sheet on a phone, P5-T53).
     if (path === 'architect/new') return { name: 'issues', params: { new: '1' }, query, screen: 'architect' }
     const wanted = `#${path}`
@@ -303,6 +393,15 @@ export function matchRoute(hash: string): Route {
   return { name: null, params: {}, query }
 }
 
+function safeDecode(value: string | undefined): string | null {
+  if (!value) return null
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
+}
+
 /** The nav entry a route lights up: its own, or its master's for a detail route. */
 export function navOf(name: RouteName | null): RouteName | null {
   if (name === null) return null
@@ -324,8 +423,6 @@ const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
   issues: 'linear',
   runs: 'trace',
   metrics: 'metrics',
-  notifications: 'settings',
-  integrations: 'integrations',
   messages: 'slack',
   mail: 'google',
   pulls: 'prs',
@@ -335,8 +432,44 @@ const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
   system: 'system',
 }
 
+// The old DevRounds pages the IA moved (P5 IA spec §3, decision 4): into a Configurações section, or a tab of Plano or
+// Execução. A detail keeps its id as the item (`#/vault/<id>` → `#configuracoes/segredos/<id>`).
+const OLD_TO_HOME: Partial<Record<RouteName, string>> = {
+  notifications: 'configuracoes/notificacoes',
+  integrations: 'configuracoes/provedores',
+  integration: 'configuracoes/provedores/:id',
+  vault: 'configuracoes/segredos',
+  secret: 'configuracoes/segredos/:id',
+  monitors: 'configuracoes/patrulhas',
+  monitor: 'configuracoes/patrulhas/:id',
+  queues: 'configuracoes/filas',
+  schedules: 'configuracoes/agendamentos',
+  conventions: 'configuracoes/convencoes',
+  history: 'configuracoes/eventos',
+  hubCalls: 'configuracoes/chamadas',
+  roadmap: 'plano/fases',
+  phase: 'plano/fases/:key',
+  board: 'plano/quadro',
+  task: 'plano/quadro/:task',
+  findings: 'plano/achados',
+  gates: 'execucao/gates',
+  gate: 'execucao/gates/:id',
+  visual: 'execucao/visual',
+  batches: 'execucao/lotes',
+  batch: 'execucao/lotes/:id',
+  jobs: 'execucao/jobs',
+  balance: 'execucao/balanco',
+  // Overview stops being a screen (P5 IA spec, decision 8); until P5-T74 splits it, Balanço draws it above the balance.
+  overview: 'execucao/balanco',
+}
+
 /** The V2 hash an old DevRounds list hash moves to, filters kept (`#/runs?state=failed` → `#trace?state=failed`). */
 export function v2Redirect(route: Route): string | null {
+  const home = route.screen || route.settings || route.name === null ? undefined : OLD_TO_HOME[route.name]
+  if (home) {
+    const path = home.replace(/:(\w+)/g, (_, param: string) => encodeURIComponent(route.params[param] ?? ''))
+    return `#${path}${route.query.size > 0 ? `?${route.query}` : ''}`
+  }
   // A session's page is its modal over Terminais now (P5-T46).
   if (!route.screen && route.name === 'session') return `#terminal/${route.params.id}`
   // The Messages and Mail pages kept the open conversation in the query (`?c=&t=`, `?box=&t=`); the V2 hash has it in

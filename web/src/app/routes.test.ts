@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { clampAside } from './aside.ts'
-import { hrefOf, matchRoute, NAV, navOf, ROUTES, type RouteName, v2Redirect } from './routes.ts'
+import {
+  hrefOf,
+  LINKED_FROM,
+  matchRoute,
+  NAV,
+  navOf,
+  ROUTES,
+  type RouteName,
+  SCREEN_TABS,
+  V2_DEVROUNDS,
+  V2_MORE,
+  V2_PHONE_MORE,
+  V2_PINNED,
+  V2_SCREENS,
+  V2_TABS,
+  v2Redirect,
+} from './routes.ts'
+import { SETTINGS_SECTIONS } from './settings-sections.ts'
 
 test('a hash resolves to its route, params and filters', () => {
   const run = matchRoute('#/runs/abc?state=failed')
@@ -20,15 +37,67 @@ test('a hash resolves to its route, params and filters', () => {
   assert.equal(matchRoute('#/phase/%').name, null)
 })
 
-test('every route is reachable from the nav, directly or as the detail of a list in it', () => {
+test('Configurações is a modal hash: a section, an item in it, and the old names', () => {
+  assert.deepEqual(matchRoute('#configuracoes').settings, { section: null, item: null })
+  assert.deepEqual(matchRoute('#configuracoes/segredos/a%2Fb').settings, { section: 'segredos', item: 'a/b' })
+  assert.deepEqual(matchRoute('#settings/filas').settings, { section: 'filas', item: null })
+  assert.deepEqual(matchRoute('#integrations').settings, { section: 'integracoes', item: null })
+  assert.equal(matchRoute('#configuracoes/chamadas?tool=x').query.get('tool'), 'x')
+})
+
+test('Plano and Execução open a tab, and an item of it beside the list', () => {
+  assert.deepEqual([matchRoute('#plano').name, matchRoute('#plano').params.tab], ['roadmap', 'fases'])
+  const task = matchRoute('#plano/quadro/P5-T67')
+  assert.deepEqual([task.screen, task.name, task.params.task], ['plano', 'task', 'P5-T67'])
+  const gate = matchRoute('#execucao/gates/abc')
+  assert.deepEqual([gate.screen, gate.name, gate.params.id], ['execucao', 'gate', 'abc'])
+  assert.equal(matchRoute('#execucao/nada').params.tab, 'gates')
+})
+
+test('an old hash moves to its new home with its filters; a V2 hash stays', () => {
+  assert.equal(v2Redirect(matchRoute('#/runs?state=failed')), '#trace?state=failed')
+  assert.equal(v2Redirect(matchRoute('#/sessions')), '#terminals')
+  assert.equal(v2Redirect(matchRoute('#/runs/abc')), null)
+  assert.equal(v2Redirect(matchRoute('#/sessions/abc')), '#terminal/abc')
+  assert.deepEqual(matchRoute('#terminal/abc').params, { id: 'abc' })
+  assert.equal(v2Redirect(matchRoute('#/')), '#plano/fases')
+  assert.equal(v2Redirect(matchRoute('#/board/P5-T1?phase=P5')), '#plano/quadro/P5-T1?phase=P5')
+  assert.equal(v2Redirect(matchRoute('#/gates/g%2F1')), '#execucao/gates/g%2F1')
+  assert.equal(v2Redirect(matchRoute('#/overview')), '#execucao/balanco')
+  assert.equal(v2Redirect(matchRoute('#/vault/s1')), '#configuracoes/segredos/s1')
+  assert.equal(v2Redirect(matchRoute('#/hub-calls?outcome=refused')), '#configuracoes/chamadas?outcome=refused')
+  assert.equal(v2Redirect(matchRoute('#/notifications')), '#configuracoes/notificacoes')
+  assert.equal(v2Redirect(matchRoute('#trace')), null)
+  assert.equal(v2Redirect(matchRoute('#configuracoes/filas')), null)
+  assert.equal(v2Redirect(matchRoute('#plano/quadro')), null)
+})
+
+test('every nav route has a home: the bar, the ⋯ menu, the Configurações modal or a link from a screen', () => {
+  const menu = new Set([...V2_TABS.map((t) => t.id), ...V2_PINNED, ...V2_MORE.map((t) => t.id), ...V2_DEVROUNDS])
+  const sections = new Set(SETTINGS_SECTIONS.map((s) => s.id))
+  const placeholders = { id: 'x', key: 'x', task: 'x' }
   for (const name of Object.keys(ROUTES) as RouteName[]) {
     const lit = navOf(name)
     assert.ok(lit !== null && NAV.some((e) => e.name === lit), `${name} lights no nav entry`)
     const master = ROUTES[name].master
     if (master) assert.equal(ROUTES[master].master, undefined, `${name}: a detail opens beside a list, not a detail`)
+    if (!ROUTES[name].nav) continue
+    const hash = v2Redirect(matchRoute(hrefOf(name, placeholders))) ?? hrefOf(name)
+    const home = matchRoute(hash)
+    if (home.settings) assert.ok(sections.has(home.settings.section as never), `${name}: no section ${hash}`)
+    else if (home.screen) assert.ok(menu.has(home.screen), `${name}: ${home.screen} is in no menu`)
+    else assert.ok(LINKED_FROM[name], `${name} (${hash}) has no home`)
   }
-  // The phone bar holds at most four entries plus "More" (cx-env: four tabs share the pill).
-  assert.ok(NAV.filter((e) => e.phone === 'bar').length <= 4)
+  // Each own screen's tabs point at real routes.
+  for (const tabs of Object.values(SCREEN_TABS)) for (const t of Object.values(tabs)) assert.ok(ROUTES[t.list])
+})
+
+test('the ⋯ menu stays short: at most 12 entries on a wide screen', () => {
+  // The V2 screens, the DevRounds block, Configurações and Sair; the phone adds the tabs and apps that left the bar.
+  const wide = V2_MORE.length + V2_DEVROUNDS.length + 2
+  assert.ok(wide <= 12, `${wide} entries`)
+  assert.ok(wide + V2_PHONE_MORE.length + V2_PINNED.length <= 16)
+  assert.ok(V2_SCREENS.settings.hash === '#configuracoes')
 })
 
 test('hrefOf builds the hash matchRoute reads back', () => {
@@ -44,14 +113,4 @@ test('the aside stays between 320 and 720 px and leaves the list its room', () =
   assert.equal(clampAside(2000, 1600), 720)
   assert.equal(clampAside(700, 1000), 520)
   assert.equal(clampAside(450.4, 1600), 450)
-})
-
-test('an old list hash moves to its V2 screen with its filters; a detail stays', () => {
-  assert.equal(v2Redirect(matchRoute('#/runs?state=failed')), '#trace?state=failed')
-  assert.equal(v2Redirect(matchRoute('#/sessions')), '#terminals')
-  assert.equal(v2Redirect(matchRoute('#/runs/abc')), null)
-  assert.equal(v2Redirect(matchRoute('#/sessions/abc')), '#terminal/abc')
-  assert.deepEqual(matchRoute('#terminal/abc').params, { id: 'abc' })
-  assert.equal(v2Redirect(matchRoute('#/')), null)
-  assert.equal(v2Redirect(matchRoute('#trace')), null)
 })
