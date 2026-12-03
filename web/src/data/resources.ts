@@ -41,6 +41,7 @@ import {
   type SessionFileJson,
   type SessionInstructionJson,
   type SessionJson,
+  type SessionLaunchTargetJson,
   type SignedIn,
   type SpeechTextJson,
   type TriggerJson,
@@ -408,10 +409,18 @@ export const useSessionJobTypes = () => useEndpoint('sessionJobTypes')
 
 const sessionKeys = () => [projectKeyOf('sessions'), projectKeyOf('sessionDetail'), projectKeyOf('sessionTurns')]
 
-/** "Novo terminal" in one click (`devrounds session launch`): the project's defaults open, no form (P5-T45). */
+/**
+ * "Novo terminal" in one click (`devrounds session launch`): the project's defaults open, no form (P5-T45). A Linear
+ * `target` is the Projetos screen's ▶ (P5-T66): the control plane builds its first prompt.
+ */
 export function useLaunchSession() {
-  const action = useWrite<void, SessionJson, never>({
-    send: () => write<SessionJson>(urlOf(endpoints.launchSession), { method: 'POST', action: 'session.launch' }),
+  const action = useWrite<SessionLaunchTargetJson | undefined, SessionJson, never>({
+    send: (target) =>
+      write<SessionJson>(urlOf(endpoints.launchSession), {
+        method: 'POST',
+        action: 'session.launch',
+        ...(target ? { body: target } : {}),
+      }),
     refresh: sessionKeys(),
   })
   return { launch: action.write, pending: action.pending, error: action.error }
@@ -921,6 +930,51 @@ export function useHubWrite() {
   })
   return { write: action.write, pending: action.pending, error: action.error }
 }
+
+// The Projetos screen's Linear writes (P5-T66) answer with the changed values, as cx-env's do: the screen puts them
+// into the reads it shows (patchHubReads) instead of reading everything again, since each read is an audited call.
+
+const hubReadKey = (tool: string, args?: Record<string, unknown>) =>
+  args === undefined ? ['hubRead', getProject(), tool] : ['hubRead', getProject(), tool, args]
+
+/** One issue tracker write (POST /api/hub/writes) that refreshes nothing on its own. */
+export const hubWrite = async <T>(tool: string, args: Record<string, unknown>): Promise<T> =>
+  (
+    await write<HubReadJson>(urlOf(endpoints.hubWrite), {
+      method: 'POST',
+      action: 'hub.write',
+      body: { tool, args, project: getProject() },
+    })
+  ).result as T
+
+/** Changes every cached answer of read tool `tool` (any args) with `fn`; nothing is asked again. */
+export function patchHubReads<T>(tool: string, fn: (value: T) => T): void {
+  queryClient.setQueriesData<T>({ queryKey: hubReadKey(tool) }, (old) => (old == null ? old : fn(old)))
+}
+
+/** The cached answers of read tool `tool` (any args), without asking. */
+export const peekHubReads = <T>(tool: string): T[] =>
+  queryClient.getQueriesData<T>({ queryKey: hubReadKey(tool) }).flatMap(([, value]) => (value == null ? [] : [value]))
+
+/** The answer of one read, from the cache while fresh (the minute useHubRead keeps it), else one audited call. */
+export const fetchHubRead = <T>(tool: string, args: Record<string, unknown>): Promise<T> =>
+  queryClient.fetchQuery({
+    queryKey: hubReadKey(tool, args),
+    queryFn: async () =>
+      (
+        await request<HubReadJson>(urlOf(endpoints.hubRead), {
+          method: 'POST',
+          body: { tool, args, project: getProject() },
+          headers: { 'x-devrounds-action': 'hub.read' },
+        })
+      ).result as T,
+    staleTime: 60_000,
+    retry: false,
+  })
+
+/** Marks the reads of `tools` stale: the next screen that shows one asks again (a new task changes counts and lists). */
+export const forgetHubReads = (tools: string[]): Promise<unknown> =>
+  Promise.all(tools.map((tool) => queryClient.invalidateQueries({ queryKey: hubReadKey(tool), refetchType: 'none' })))
 
 /**
  * Voice input for the composer (P5-T24): whether each step has a provider ready (refreshed by the vault topic, so a

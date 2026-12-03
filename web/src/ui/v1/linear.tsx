@@ -69,15 +69,42 @@ export const ColorDot = ({ color, className }: { color: string; className?: stri
 export const LinearSpaced = ({
   className,
   top,
+  bottom,
   children,
 }: {
   className?: string
-  top: number
+  top?: number
+  bottom?: number
   children?: ReactNode
 }) => (
-  <div className={className} style={{ marginTop: top }}>
+  <div className={className} style={{ marginTop: top, marginBottom: bottom }}>
     {children}
   </div>
+)
+
+/** The "Nova task" state chip before a state is picked: cx-env's backlog ring in Linear's gray. */
+export const LinearDefaultStateIcon = () => <LinearStateIcon type="backlog" color="#8C94BD" />
+
+/** The "Nova task" assignee chip's glyph (`<span class="lin-avatar" style="width:14px;height:14px;font-size:8px">@`). */
+export const LinearAtAvatar = () => (
+  <span className="lin-avatar" style={{ width: 14, height: 14, fontSize: 8 }}>
+    @
+  </span>
+)
+
+/** "Nova task"'s team key when no team is known (`<input class="lnew-team" style="width:70px;text-transform:uppercase">`). */
+export const LinearTeamKeyInput = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+  <input
+    className="lnew-team"
+    name="team"
+    placeholder="TIME"
+    maxLength={10}
+    aria-label="Chave do time"
+    style={{ width: 70, textTransform: 'uppercase' }}
+    required
+    value={value}
+    onChange={(e) => onChange(e.target.value)}
+  />
 )
 
 /** A search hit's project sub line (`<div class="sub" style="margin:2px 0 8px">`). */

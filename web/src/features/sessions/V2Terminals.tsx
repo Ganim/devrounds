@@ -109,7 +109,7 @@ export function V2Terminals({ panelId, intent }: { panelId: string | null; inten
     setPending((list) => [...list.filter((p) => Date.now() - p.at < PENDING_DROP_MS), entry])
     setTimeout(() => redraw((n) => n + 1), LAUNCH_PENDING_MS + 500)
     try {
-      const opened = await launcher.launch()
+      const opened = await launcher.launch(undefined)
       setPending((list) => list.map((p) => (p.key === entry.key ? { ...p, session: opened.id } : p)))
       if (section !== null) await saveLayout(moveToSection(layout, opened.id, section))
     } catch (err) {

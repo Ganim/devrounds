@@ -85,7 +85,7 @@ import type { Unplaced } from '../../../control-plane/src/scheduler/placeable.ts
 import type { FiredSchedule, ScheduleSettings, ScheduleView } from '../../../control-plane/src/scheduler/schedules.ts'
 import type { SecretView, UseView } from '../../../control-plane/src/secrets/service.ts'
 import type { SessionFileView } from '../../../control-plane/src/sessions/attachments.ts'
-import type { LaunchSource, SessionDefaultsInput } from '../../../control-plane/src/sessions/defaults.ts'
+import type { LaunchSource, LaunchTarget, SessionDefaultsInput } from '../../../control-plane/src/sessions/defaults.ts'
 import type { SessionDetail, SessionJobType, SessionView } from '../../../control-plane/src/sessions/service.ts'
 import type { TurnsPage } from '../../../control-plane/src/sessions/turns.ts'
 import type { DeliveryReport } from '../../../control-plane/src/stats/delivery.ts'
@@ -215,6 +215,8 @@ export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
 export type SessionLaunchJson = LaunchSource
 export type SessionDefaultsJson = { defaults: SessionLaunchJson | null; launch?: SessionLaunchJson | null }
 export type SessionDefaultsInputJson = SessionDefaultsInput
+// What the Projetos screen's ▶ launches (P5-T66): a Linear card's `/work`, or a project's orchestrator.
+export type SessionLaunchTargetJson = LaunchTarget
 export type SessionFileJson = Wire<SessionFileView>
 // Voice input in the composer (P5-T24, api/speech-routes.ts): which provider serves each step, and the two calls.
 export type SpeechStatusJson = SpeechStatus

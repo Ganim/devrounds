@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-import type { ApiError } from '../../data/http.ts'
 import { refreshHubReads, useHubRead, useMemberPref } from '../../data/resources.ts'
 import { useV1Toast, V1Icon, type V1Panel, V1PanelTitle } from '../../ui/v1/kit.tsx'
 import {
@@ -14,6 +13,25 @@ import { ago } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { md } from '../../ui/v2/md.ts'
 import { svgOf } from '../../ui/v2/svg.tsx'
+import {
+  closed,
+  type Fail,
+  failOf,
+  failText,
+  go,
+  type Issue,
+  type IssueDetail,
+  LinearCommentBox,
+  LinearControls,
+  LinearNewTask,
+  LinearPlayProjectDialog,
+  LinearStatePop,
+  noImages,
+  openNewTask,
+  PlayProject,
+  PlayTask,
+  StateButton,
+} from './V1LinearWrites.tsx'
 
 // The Projetos screen (P5-T54): cx-env page.html @7d69dd2 `linearScreen`, `linearProjectsHtml`, `linearProjectCard`,
 // `linearIssuesHtml`, `linearRow`, `linearSearchHtml`, `linearPanel` as the same DOM, classes and words. Linear is read
@@ -21,21 +39,7 @@ import { svgOf } from '../../ui/v2/svg.tsx'
 // a minute; the grid's filter (scope, teams, status, order, pinned, hidden) is the member pref `linear.projects`, so it
 // follows them to every device as cx-env's daemon prefs do.
 
-type Label = { id?: string; name: string; color: string }
 type ProjectRef = { id: string; name: string; state: string; stateType: string; stateColor: string; progress: number }
-type Issue = {
-  tag: string
-  title: string
-  url: string
-  state: string
-  stateType: string
-  stateColor: string
-  priority?: number
-  updatedAt?: string
-  project?: { id: string; name: string } | null
-  labels?: Label[]
-  assignee?: string | null
-}
 type Mine = { issues: Issue[]; hasMore: boolean }
 type Stage = 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled'
 type Counts = Record<Stage, number>
@@ -52,15 +56,6 @@ type Overview = {
   projects: ProjectOverview[]
   hasMore: boolean
   loose: { counts: Counts; total: number; partial: boolean }
-}
-type IssueDetail = Issue & {
-  description: string
-  priority: number
-  assignee: string | null
-  labels: Label[]
-  project: ProjectRef | null
-  comments: { author: string; body: string; createdAt: string }[]
-  hasMoreComments: boolean
 }
 type ProjectDetail = ProjectRef & {
   url: string
@@ -123,11 +118,7 @@ let layoutChoice: 'list' | 'board' = (() => {
   }
 })()
 
-const go = (hash: string) => {
-  location.hash = hash
-}
 const emptyCounts = (): Counts => ({ backlog: 0, unstarted: 0, started: 0, completed: 0, canceled: 0 })
-const closed = (issue: Issue) => issue.stateType === 'completed' || issue.stateType === 'canceled'
 const initials = (name: string) =>
   name
     .trim()
@@ -149,29 +140,6 @@ function shortDate(iso: string | undefined) {
 }
 
 // ---------------------------------------------------------------------------------------------------- failures
-
-type Fail = { code: string; detail: string | null }
-
-/** A failed read in cx-env's words: DevRounds' hub codes to the panel's LINEAR_* ones. */
-function failOf(error: ApiError | null): Fail | null {
-  if (!error) return null
-  const text = error.message ?? ''
-  if (['DR315', 'DR403', 'DR201'].includes(error.code)) return { code: 'LINEAR_NOT_CONNECTED', detail: null }
-  if (/HTTP 429|RATELIMITED/i.test(text)) return { code: 'LINEAR_RATE_LIMITED', detail: null }
-  if (/HTTP 401|authenticat/i.test(text)) return { code: 'LINEAR_KEY_REJECTED', detail: null }
-  if (/HTTP 400/.test(text)) return { code: 'LINEAR_QUERY_INVALID', detail: text.slice(0, 200) }
-  return { code: 'LINEAR_UNAVAILABLE', detail: null }
-}
-
-function failText(fail: Fail) {
-  if (fail.code === 'LINEAR_RATE_LIMITED') return 'O limite do Linear já passou: toque em Atualizar.'
-  if (fail.code === 'LINEAR_NOT_CONNECTED')
-    return 'O Linear não está conectado. Cole a Personal API key em Integrações.'
-  if (fail.code === 'LINEAR_KEY_REJECTED') return 'O Linear recusou a chave. Conecte de novo em Integrações.'
-  if (fail.code === 'LINEAR_QUERY_INVALID')
-    return `O Linear recusou a consulta (LINEAR_QUERY_INVALID)${fail.detail ? `: ${fail.detail}` : ''}. Avise quem mantém o DevRounds.`
-  return 'Não consegui falar com o Linear agora. Toque em Atualizar para tentar de novo.'
-}
 
 function FailBox({ fail, retry }: { fail: Fail; retry?: () => void }) {
   const needsKey = fail.code === 'LINEAR_NOT_CONNECTED' || fail.code === 'LINEAR_KEY_REJECTED'
@@ -203,36 +171,6 @@ const Bar = ({ pct }: { pct: number }) => (
   <div className="bar">
     <span className="progress" style={{ width: `${Math.max(0, Math.min(100, pct || 0)).toFixed(1)}%` }} />
   </div>
-)
-
-function PlayTask({ issue }: { issue: Issue }) {
-  const toast = useV1Toast()
-  if (closed(issue)) return null
-  return (
-    <button
-      type="button"
-      className="iconbtn small playbtn"
-      title={`Executar ${issue.tag}: abre um terminal Claude que roda /work ${issue.tag} --auto (só no PC)`}
-      aria-label={`Executar ${issue.tag}`}
-      onClick={(e) => {
-        e.stopPropagation()
-        toast(`Executar ${issue.tag}: o ▶ do Linear chega na P5-T66.`)
-      }}
-    >
-      <V1Icon name="play" />
-    </button>
-  )
-}
-
-const StateButton = ({ issue }: { issue: Issue }) => (
-  <button
-    type="button"
-    className="lin-st"
-    title={`${issue.state} · mudar o estado`}
-    aria-label={`Estado ${issue.state}: mudar`}
-  >
-    <LinearStateIcon type={issue.stateType} color={issue.stateColor} />
-  </button>
 )
 
 const PrioritySpan = ({ issue }: { issue: Issue }) => (
@@ -304,15 +242,13 @@ function stateGroups(issues: Issue[]) {
   return [...states.values()].sort((a, b) => (STATE_ORDER[a.type] ?? 9) - (STATE_ORDER[b.type] ?? 9))
 }
 
-const newTask = () => window.open('https://linear.app/new', '_blank', 'noreferrer')
-
 const AddButton = ({ state }: { state: string }) => (
   <button
     type="button"
     className="lin-add"
     title={`Nova task em ${state}`}
     aria-label={`Nova task em ${state}`}
-    onClick={newTask}
+    onClick={() => openNewTask(state)}
   >
     <V1Icon name="plus" />
   </button>
@@ -392,14 +328,14 @@ const asGroup = (el: HTMLDivElement | null) => {
 
 /**
  * cx-env's delegated `[data-go]` click: a row, a card or a chip goes to its hash, unless the click landed on a link or
- * on one of its own buttons (▶, ⋯, the menu). The state glyph has no popover yet (P5-T66), so it opens the card.
+ * on one of its own buttons (▶, ⋯, the menu, the state glyph).
  */
 function useDataGo() {
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const target = e.target instanceof Element ? e.target : null
       const el = target?.closest<HTMLElement>('[data-go]')
-      if (!el?.dataset.go || target?.closest('a, button:not(.lin-st)')) return
+      if (!el?.dataset.go || target?.closest('a, button')) return
       go(el.dataset.go)
     }
     document.addEventListener('click', onClick)
@@ -446,7 +382,6 @@ function ProjectCard({
   onPin?: () => void
   onHide?: () => void
 }) {
-  const toast = useV1Toast()
   const { total, counts } = p
   const plus = p.partial ? '+' : ''
   const dimmed = p.id === null && total === 0
@@ -486,20 +421,7 @@ function ProjectCard({
           </span>
         )}
         <span className="lpc-actions">
-          {p.id !== null && openTasks > 0 ? (
-            <button
-              type="button"
-              className="iconbtn small playbtn"
-              title="Orquestrar o projeto: abre um Claude que decide como resolver as tasks abertas (só no PC)"
-              aria-label={`Orquestrar ${p.name}`}
-              onClick={(e) => {
-                e.stopPropagation()
-                toast(`Orquestrar ${p.name}: o ▶ do Linear chega na P5-T66.`)
-              }}
-            >
-              <V1Icon name="play" />
-            </button>
-          ) : null}
+          {p.id === null ? null : <PlayProject id={p.id} name={p.name} open={openTasks} plus={p.partial} />}
           {p.id === null ? null : (
             <button
               type="button"
@@ -1023,12 +945,15 @@ export function V1Linear({
         >
           <V1Icon name="refresh" />
         </button>
-        <button type="button" className="lin-newbtn" title="Nova task" onClick={newTask}>
+        <button type="button" className="lin-newbtn" title="Nova task" onClick={() => openNewTask()}>
           <V1Icon name="plus" />
           Nova task
         </button>
       </div>
       {content}
+      <LinearStatePop />
+      <LinearNewTask />
+      <LinearPlayProjectDialog />
     </>
   )
 }
@@ -1098,13 +1023,6 @@ function ProjectRow({ p, sel }: { p: ProjectRef; sel: boolean }) {
 
 // ---------------------------------------------------------------------------------------------------- panel
 
-/** Linear's markdown images become plain links: the panel never loads an image from Linear (they need its login). */
-const noImages = (src: string) =>
-  src.replace(
-    /!\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)(?:\s+"[^"]*")?\)/g,
-    (_, alt: string, url: string) => `[imagem${alt ? `: ${alt}` : ''}](${url})`,
-  )
-
 /** Linear text through md(); a long one shows its first paragraphs and folds the rest behind "Ver tudo". */
 function LinearText({ src, empty }: { src: string; empty: string }) {
   const text = noImages(String(src ?? '').trim())
@@ -1171,6 +1089,7 @@ function IssueBody({ d }: { d: IssueDetail }) {
         <PlayTask issue={d} />
         <OpenInLinear url={d.url} />
       </div>
+      <LinearControls d={d} />
       <div className="groupname">Descrição</div>
       <LinearText src={d.description} empty="Sem descrição." />
       <div className="groupname">
@@ -1194,12 +1113,12 @@ function IssueBody({ d }: { d: IssueDetail }) {
           Há mais comentários no Linear.
         </LinearSpaced>
       ) : null}
+      <LinearCommentBox d={d} />
     </>
   )
 }
 
 function ProjectBody({ d }: { d: ProjectDetail }) {
-  const toast = useV1Toast()
   const pct = Math.round((d.progress ?? 0) * 100)
   const target = longDate(d.targetDate)
   const open = d.issues.filter((i) => !closed(i)).length
@@ -1219,17 +1138,7 @@ function ProjectBody({ d }: { d: ProjectDetail }) {
         <b>{pct}%</b>
       </div>
       <div className="lactions">
-        {open > 0 ? (
-          <button
-            type="button"
-            className="iconbtn small playbtn"
-            title="Orquestrar o projeto: abre um Claude que decide como resolver as tasks abertas (só no PC)"
-            aria-label={`Orquestrar ${d.name}`}
-            onClick={() => toast(`Orquestrar ${d.name}: o ▶ do Linear chega na P5-T66.`)}
-          >
-            <V1Icon name="play" />
-          </button>
-        ) : null}
+        <PlayProject id={d.id} name={d.name} open={open} plus={d.hasMoreIssues} />
         <OpenInLinear url={d.url} />
       </div>
       <div className="groupname">Descrição</div>

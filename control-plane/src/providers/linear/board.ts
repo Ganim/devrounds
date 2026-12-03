@@ -340,4 +340,206 @@ const search = tool({
   },
 })
 
-export const BOARD_TOOLS = [myOpenIssues, looseIssues, projectsOverview, issueDetail, projectDetail, search]
+// ---------------------------------------------------------------------------------------------------- writes (P5-T66)
+
+// cx-env's Linear writes (linear-client.ts @7d69dd2 `teamOptions`, `updateIssue`, `createComment`, `createIssue`) as
+// this provider's tools. The panel's click is the approval: each write is one member's audited call through POST
+// /api/hub/writes (memberTrackerWriteCaller takes only an issue tracker's write-internal tool), under the key's person.
+// Only the fields cx-env's panel changes travel; ids are Linear's own, read back from linear_team_options.
+
+export const COMMENT_MAX = 10_000
+export const TITLE_MAX = 255
+export const DESCRIPTION_MAX = 100_000
+const LABELS_PER_PATCH = 50
+const TEAM_PAGE = 100
+const TeamKey = Type.String({ pattern: '^[A-Z][A-Z0-9]{0,9}$' })
+const PriorityValue = Type.Integer({ minimum: 0, maximum: 4 })
+// Triage is a state Linear moves cards into by itself, not one a person picks; the rest in workflow order.
+const STATE_RANK = ['backlog', 'unstarted', 'started', 'completed', 'canceled']
+const stateRank = (type: unknown) => {
+  const i = STATE_RANK.indexOf(String(type))
+  return i === -1 ? STATE_RANK.length : i
+}
+const idOf = (value: unknown): string | null => {
+  const id = obj(value)?.id
+  return typeof id === 'string' ? id : null
+}
+
+const teamOptions = tool({
+  name: 'linear_team_options',
+  risk: 'read',
+  description:
+    'What the write controls offer for the team of an issue (a TAG) or of a team (its id): its states in workflow order, its people (the key owner first, isMe), its labels and its open projects.',
+  input: Type.Object({ ref: Type.Union([Tag, Uuid]) }, { additionalProperties: false }),
+  call: async (args, io) => {
+    const byTag = !/^[0-9a-fA-F-]{36}$/.test(args.ref)
+    const fields = `id states(first: ${TEAM_PAGE}) { nodes { id name type color position } } labels(first: ${TEAM_PAGE}) { nodes { id name color isGroup } } members(first: ${TEAM_PAGE}) { nodes { id name active } } projects(first: ${TEAM_PAGE}) { nodes { id name color status { type } } }`
+    const data = await graphql(
+      io,
+      byTag
+        ? `query($ref: String!) { viewer { id } issue(id: $ref) { team { ${fields} } } }`
+        : `query($ref: String!) { viewer { id } team(id: $ref) { ${fields} } }`,
+      { ref: args.ref },
+    )
+    const team = obj(byTag ? obj(data.issue)?.team : data.team)
+    if (team === null || typeof team.id !== 'string') return null
+    const me = idOf(data.viewer)
+    return {
+      teamId: team.id,
+      states: nodes(obj(team.states))
+        .filter((s) => typeof s.id === 'string' && typeof s.name === 'string' && s.type !== 'triage')
+        .sort((a, b) => stateRank(a.type) - stateRank(b.type) || num(a.position) - num(b.position))
+        .map((s) => ({ id: s.id as string, name: s.name as string, type: str(s.type), color: str(s.color) })),
+      people: nodes(obj(team.members))
+        .filter((u) => typeof u.id === 'string' && typeof u.name === 'string' && u.active !== false)
+        .map((u) => ({ id: u.id as string, name: u.name as string, isMe: u.id === me }))
+        .sort((a, b) => Number(b.isMe) - Number(a.isMe) || a.name.localeCompare(b.name)),
+      // A label group only organises its children: it cannot be put on a card.
+      labels: nodes(obj(team.labels))
+        .filter((l) => typeof l.id === 'string' && typeof l.name === 'string' && l.isGroup !== true)
+        .map((l) => ({ id: l.id as string, name: l.name as string, color: str(l.color) })),
+      projects: nodes(obj(team.projects))
+        .filter(
+          (p) =>
+            typeof p.id === 'string' &&
+            typeof p.name === 'string' &&
+            !['completed', 'canceled'].includes(str(obj(p.status)?.type)),
+        )
+        .map((p) => ({ id: p.id as string, name: p.name as string, color: str(p.color) }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+    }
+  },
+})
+
+const updateIssue = tool({
+  name: 'linear_update_issue',
+  risk: 'write-internal',
+  description:
+    "Changes an issue's state, assignee (null clears it), priority (0 none, 1 urgent .. 4 low) or labels (the full set) by TAG, with Linear ids read from linear_team_options. Returns the issue's new values.",
+  input: Type.Object(
+    {
+      tag: Tag,
+      patch: Type.Object(
+        {
+          stateId: Type.Optional(Uuid),
+          assigneeId: Type.Optional(Type.Union([Uuid, Type.Null()])),
+          priority: Type.Optional(PriorityValue),
+          labelIds: Type.Optional(Type.Array(Uuid, { maxItems: LABELS_PER_PATCH, uniqueItems: true })),
+        },
+        { additionalProperties: false, minProperties: 1 },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  call: async (args, io) => {
+    const data = await graphql(
+      io,
+      `mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue {
+        ${ISSUE_CORE} stateId: state { id } priority priorityLabel assignee { id name } labels(first: ${LABELS_PER_PATCH}) { nodes { id name color } }
+      } } }`,
+      { id: args.tag, input: args.patch },
+    )
+    const payload = obj(data.issueUpdate)
+    const raw = obj(payload?.issue)
+    const issue = raw === null ? null : readIssue(raw)
+    if (payload?.success !== true || raw === null || issue === null)
+      return io.failure('Linear did not apply the change')
+    return {
+      issue: {
+        ...issue,
+        priority: num(raw.priority),
+        priorityLabel: str(raw.priorityLabel),
+        stateId: str(obj(raw.stateId)?.id),
+        assigneeId: idOf(raw.assignee),
+        assignee: nameOf(raw.assignee),
+        labels: readLabels(raw.labels),
+      },
+    }
+  },
+})
+
+const createComment = tool({
+  name: 'linear_create_comment',
+  risk: 'write-internal',
+  description: `Posts a markdown comment (1 to ${COMMENT_MAX} characters) on an issue by TAG as the key's owner.`,
+  input: Type.Object(
+    { tag: Tag, body: Type.String({ minLength: 1, maxLength: COMMENT_MAX }) },
+    { additionalProperties: false },
+  ),
+  call: async (args, io) => {
+    const body = args.body.trim()
+    if (body === '') return io.failure('a comment needs text')
+    const data = await graphql(
+      io,
+      'mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id body createdAt user { name } } } }',
+      { input: { issueId: args.tag, body } },
+    )
+    const payload = obj(data.commentCreate)
+    const comment = obj(payload?.comment)
+    if (payload?.success !== true || comment === null || typeof comment.id !== 'string') {
+      return io.failure('Linear did not post the comment')
+    }
+    return {
+      comment: {
+        id: comment.id,
+        author: nameOf(comment.user) ?? '',
+        body: str(comment.body),
+        createdAt: str(comment.createdAt),
+      },
+    }
+  },
+})
+
+const createIssue = tool({
+  name: 'linear_create_issue',
+  risk: 'write-internal',
+  description:
+    'Creates an issue in team `teamKey` with a title and a markdown description, and optionally a state, assignee, priority and project (Linear ids from linear_team_options). Returns its TAG and URL.',
+  input: Type.Object(
+    {
+      teamKey: TeamKey,
+      title: Type.String({ minLength: 1, maxLength: TITLE_MAX }),
+      description: Type.String({ maxLength: DESCRIPTION_MAX }),
+      stateId: Type.Optional(Uuid),
+      assigneeId: Type.Optional(Uuid),
+      priority: Type.Optional(PriorityValue),
+      projectId: Type.Optional(Uuid),
+    },
+    { additionalProperties: false },
+  ),
+  call: async (args, io) => {
+    const title = args.title.trim()
+    if (title === '') return io.failure('a new issue needs a title')
+    const teams = await graphql(
+      io,
+      'query($key: String!) { teams(first: 1, filter: { key: { eq: $key } }) { nodes { id } } }',
+      { key: args.teamKey },
+    )
+    const teamId = idOf(nodes(obj(teams.teams))[0]) ?? io.failure(`no team ${args.teamKey}`)
+    const { teamKey: _key, ...rest } = args
+    const data = await graphql(
+      io,
+      'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }',
+      { input: { ...rest, title, teamId } },
+    )
+    const payload = obj(data.issueCreate)
+    const raw = obj(payload?.issue)
+    if (payload?.success !== true || typeof raw?.identifier !== 'string') {
+      return io.failure('Linear did not create the issue')
+    }
+    return { issue: { tag: raw.identifier, url: str(raw.url) } }
+  },
+})
+
+export const BOARD_TOOLS = [
+  myOpenIssues,
+  looseIssues,
+  projectsOverview,
+  issueDetail,
+  projectDetail,
+  search,
+  teamOptions,
+  updateIssue,
+  createComment,
+  createIssue,
+]

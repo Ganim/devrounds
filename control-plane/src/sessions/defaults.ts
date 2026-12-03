@@ -132,14 +132,112 @@ export function clearSessionDefaults(ctx: Ctx, projectKey: string) {
   })
 }
 
+// ---------------------------------------------------------------------------------------------------- Linear play
+
+// The Projetos screen's ▶ (P5-T66, cx-env linear-play.ts and linear-orchestrator.ts @7d69dd2): a launch whose first
+// prompt is built here from validated data only, never text the page sends. A task runs `/work <TAG> --auto`; a
+// project opens ONE orchestrator that opens a child session per open card (its job type's `terminal.children`).
+
+const LINEAR_TAG = /^[A-Z][A-Z0-9]+(?:-[A-Z][A-Z0-9]+)?-\d+$/
+const LINEAR_UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+/** Cards listed in the orchestrator's prompt; past it the prompt says how many were left out. */
+export const ORCHESTRATOR_MAX_TAGS = 50
+const Tag = Type.String({ pattern: LINEAR_TAG.source, maxLength: 40 })
+
+export const LaunchTarget = Type.Union([
+  Type.Object({ linearTag: Tag }, { additionalProperties: false }),
+  Type.Object(
+    {
+      linearProject: Type.Object(
+        {
+          id: Type.String({ pattern: LINEAR_UUID.source }),
+          name: Type.String({ maxLength: 500 }),
+          url: Type.String({ maxLength: 1000 }),
+          tags: Type.Array(Tag, { minItems: 1, maxItems: 500 }),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+])
+export type LaunchTarget = Static<typeof LaunchTarget>
+
+export const workCommand = (tag: string) => `/work ${tag} --auto`
+
+/** Name and URL come from Linear and end up inside a prompt: control characters, quotes and markup are dropped. */
+const clean = (value: string, max: number) =>
+  value
+    .replace(/[\p{Cc}<>"'`\\]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
+
+function cleanUrl(value: string) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.hostname === 'linear.app' ? url.href.slice(0, 200) : ''
+  } catch {
+    return ''
+  }
+}
+
+/** The orchestrator's first prompt: fixed text, the project's cleaned name and URL, and TAGs that passed the pattern. */
+export function orchestratorPrompt(project: Extract<LaunchTarget, { linearProject: unknown }>['linearProject']) {
+  const tags = [...new Set(project.tags)]
+  const listed = tags.slice(0, ORCHESTRATOR_MAX_TAGS)
+  const omitted = tags.length - listed.length
+  const name = clean(project.name, 80) || 'project'
+  const url = cleanUrl(project.url)
+  const more = omitted > 0 ? ` (+${omitted} more open cards not listed: read them from the project in Linear)` : ''
+  return `You orchestrate Linear project "${name}" (${url === '' ? 'no URL' : url}, id ${project.id}). Open cards: ${listed.join(', ')}${more}.
+Goal: every card ends implemented or correctly closed. You choose the method.
+Re-check each card against origin/trunk, git history and open PRs, then:
+- Valid → implement. Preferred: one child session per card: \`devrounds session open <child job type> --cwd <this checkout>\`, then \`devrounds session send <id> --text "${workCommand('<TAG>')}"\` (it uses its own subagents). Small read-only checks may go to your own subagents. Stay within the child limit of your job type.
+- On a refusal for the child limit or a busy machine, keep the card queued, wait on a running child (\`devrounds session list --parent <your id>\`), retry. Never bypass the limit. Claude usage-limit errors = wait, not failure.
+- Done (merged PR) → Concluída; obsolete → Cancelada; duplicate → Duplicada + duplicateOf, via your Linear tools. EVERY such change gets a card comment with the evidence (PR, commit, path:line, duplicate TAG).
+Never edit code yourself; never touch other projects' cards. End with a table TAG → outcome → PR/evidence.`
+}
+
+/** The first prompt of `target` and the open session that already runs it, if any (one terminal per card). */
+async function playOf(trx: Trx, projectId: string, target: LaunchTarget) {
+  const prompt = 'linearTag' in target ? workCommand(target.linearTag) : orchestratorPrompt(target.linearProject)
+  // A project's orchestrator is busy while one is open with any prompt for the same Linear project id.
+  const busy = await trx
+    .selectFrom('session_instructions as i')
+    .innerJoin('sessions as s', 's.id', 'i.session_id')
+    .select('s.id')
+    .where('s.project_id', '=', projectId)
+    .where('s.state', '!=', 'ended')
+    .where('s.parent_session_id', 'is', null)
+    .where(
+      'i.body',
+      'like',
+      'linearTag' in target ? prompt : `You orchestrate Linear project %, id ${target.linearProject.id}). Open cards:%`,
+    )
+    .orderBy('s.created_at', 'desc')
+    .executeTakeFirst()
+  const what = 'linearTag' in target ? target.linearTag : clean(target.linearProject.name, 80) || 'project'
+  return { prompt, busy: busy?.id ?? null, what }
+}
+
 /**
  * Opens a terminal session in one click: the project's defaults, else its newest top-level session's job (DR336 with
  * neither). Every prompt input the job type reads starts empty, so the agent opens idle as cx-env's does; a model
- * other than the job type's and the start commands are queued right after the open, in that order.
+ * other than the job type's and the start commands are queued right after the open, in that order. A Linear `target`
+ * (the ▶ of the Projetos screen) adds its first prompt last, and is DR337 while a session already runs it.
  */
-export async function launchSession(caller: SessionCaller, gateway: Sessions, vault: Vault, projectKey: string) {
+export async function launchSession(
+  caller: SessionCaller,
+  gateway: Sessions,
+  vault: Vault,
+  projectKey: string,
+  target?: LaunchTarget,
+) {
   const plan = await run(caller.ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
+    const play = target === undefined ? null : await playOf(trx, project.id, target)
+    if (play?.busy) fail('DR337', { what: play.what, session: play.busy })
     const source =
       (await projectDefaults(trx, project.id)) ??
       (await lastSession(trx, project.id)) ??
@@ -161,7 +259,11 @@ export async function launchSession(caller: SessionCaller, gateway: Sessions, va
       ...(source.machine ? { machineName: source.machine } : {}),
       ...(agent ? { input: Object.fromEntries(promptInputs(agent.prompt).map((key) => [key, ''])) } : {}),
     }
-    const after = [...(switchModel ? [`/${modelCommand} ${source.model}`] : []), ...source.startCommands]
+    const after = [
+      ...(switchModel ? [`/${modelCommand} ${source.model}`] : []),
+      ...source.startCommands,
+      ...(play ? [play.prompt] : []),
+    ]
     return { open, after }
   })
   const opened = await openSession(caller, projectKey, plan.open)

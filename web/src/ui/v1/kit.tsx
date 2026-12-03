@@ -16,6 +16,10 @@ export const V1PanelTitle = ({ kicker, title }: { kicker: string; title: string 
     <h2>{title}</h2>
   </div>
 )
+/** A dialog head's text block: its h3 and sub2 (`<div style="flex:1;min-width:0">`). */
+export const V1DlgText = ({ children }: { children: ReactNode }) => (
+  <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+)
 /** A panel's lead line (`<div class="sub2" style="padding:6px 2px">`). */
 export const V1PanelNote = ({ children }: { children: ReactNode }) => (
   <div className="sub2" style={{ padding: '6px 2px' }}>

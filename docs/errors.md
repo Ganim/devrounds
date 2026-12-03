@@ -394,6 +394,14 @@ Project {project} has nothing to launch a terminal session with.
 
 Set what "Novo terminal" opens with `devrounds session defaults --job-type <key> --cwd <path>` (or the advanced settings of the project in the web view), or open one session with `devrounds session open <jobType> --cwd <path>`: launches repeat the newest one.
 
+## DR337
+
+{what} already has an open terminal session: {session}.
+
+### Fix
+
+One terminal per Linear card or project: open session {session} (`devrounds session show {session}`) instead, or close it with `devrounds session close {session}` and press ▶ again.
+
 ## DR350
 
 Machine {machine} is not connected.

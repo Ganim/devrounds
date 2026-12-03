@@ -298,6 +298,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['project'],
   },
+  DR337: {
+    text: '{what} already has an open terminal session: {session}.',
+    hint: 'One terminal per Linear card or project: open session {session} (`devrounds session show {session}`) instead, or close it with `devrounds session close {session}` and press ▶ again.',
+    httpStatus: 409,
+    keys: ['what', 'session'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

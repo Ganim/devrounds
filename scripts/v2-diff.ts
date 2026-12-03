@@ -30,6 +30,8 @@ const { values } = parseArgs({
     'cx-env': { type: 'string' },
     out: { type: 'string', default: '.shots/v2-diff' },
     hash: { type: 'string', default: 'terminals' },
+    // Projetos' open controls (P5-T66): `picker` the card's Estado picker, `pop` a row's state menu, `new` "Nova task".
+    act: { type: 'string' },
   },
 })
 if (!values['cx-env']) throw new Error('--cx-env <path of the cx-env checkout> is required')
@@ -879,6 +881,43 @@ const LINEAR = (() => {
     issue('DR-70', 'Atalho de teclado para a busca', BACKLOG, 0, null, [], 9),
   ]
   const loose = mine.filter((i) => i.project === null)
+  // The panel's card and its team's options (P5-T66): what cx-env `/api/linear/issue/:tag` and
+  // `/api/linear/team-options/:ref` answer and the hub's `linear_issue_detail` / `linear_team_options` return.
+  const states = [
+    { id: 'st-backlog', name: 'Backlog', type: 'backlog', color: '#bec2c8' },
+    { id: 'st-todo', name: 'Todo', type: 'unstarted', color: '#e2e2e2' },
+    { id: 'st-doing', name: 'In Progress', type: 'started', color: '#f2c94c' },
+    { id: 'st-done', name: 'Done', type: 'completed', color: '#5e6ad2' },
+    { id: 'st-canceled', name: 'Canceled', type: 'canceled', color: '#95a2b3' },
+  ]
+  const options = {
+    teamId: 'team-dr',
+    states,
+    people: [
+      { id: 'u-me', name: 'Guilherme', isMe: true },
+      { id: 'u-ana', name: 'Ana Souza', isMe: false },
+    ],
+    labels: [
+      { id: 'lb-bug', name: 'Bug', color: '#eb5757' },
+      { id: 'lb-ui', name: 'UI', color: '#5e6ad2' },
+    ],
+    projects: projects.map((p) => ({ id: p.id, name: p.name, color: '#5e6ad2' })),
+  }
+  const detail = {
+    ...mine[0],
+    labels: [{ id: 'lb-ui', name: 'UI', color: '#5e6ad2' }],
+    description: 'Copiar a tela **Projetos** do cx-env V1 com as escritas.\n\n- trocar estado\n- comentar',
+    priorityLabel: 'High',
+    stateId: 'st-doing',
+    teamId: 'team-dr',
+    teamKey: 'DR',
+    assigneeId: 'u-me',
+    assignee: 'Guilherme',
+    comments: [
+      { author: 'Ana Souza', body: 'Pode seguir com o *diff*.', createdAt: new Date(NOW - DAY).toISOString() },
+    ],
+    hasMoreComments: false,
+  }
   const overview = {
     scope: 'relevant',
     projects,
@@ -890,14 +929,18 @@ const LINEAR = (() => {
     mine: { issues: mine, hasMore: false },
     loose: { issues: loose, hasMore: false },
     cxMine: { status: 'ready', issues: mine, hasMore: false, at: NOW, retryInMs: null, error: null },
+    detail,
+    options,
     reads: {
       linear_projects_overview: overview,
       linear_my_open_issues: { issues: mine, hasMore: false },
       linear_loose_issues: { issues: loose, hasMore: false },
+      linear_issue_detail: detail,
+      linear_team_options: options,
     } as Record<string, unknown>,
   }
 })()
-const V1_HASHES = ['architect', 'architect/new', 'linear', 'linear/mine']
+const V1_HASHES = ['architect', 'architect/new', 'linear', 'linear/mine', `linear/issue/${LINEAR.detail.tag}`]
 const isLinear = values.hash.startsWith('linear')
 const isV1 = V1_HASHES.includes(values.hash)
 
@@ -1469,6 +1512,8 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/linear/projects')
       json(res, 200, { ...LINEAR.overview, scope: query.get('scope') ?? 'relevant' })
     else if (path === '/api/linear/loose') json(res, 200, LINEAR.loose)
+    else if (path.startsWith('/api/linear/issue/')) json(res, 200, { issue: LINEAR.detail })
+    else if (path.startsWith('/api/linear/team-options/')) json(res, 200, LINEAR.options)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
     else if (path === '/api/stats/delivery') json(res, 200, metricsReport)
@@ -1539,7 +1584,20 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (isV1) {
     // The V1 page: its rail, then the board's own request.
     await page.waitForSelector('#rail button', { state: 'attached' })
-    await page.waitForSelector(isLinear ? (values.hash === 'linear' ? '.lpc .lstages' : '.lin-row') : '.bitem')
+    // A card's panel opens over the projects grid.
+    await page.waitForSelector(isLinear ? (values.hash === 'linear/mine' ? '.lin-row' : '.lpc .lstages') : '.bitem')
+    if (values.hash.startsWith('linear/issue/')) await page.waitForSelector('.lwrite')
+    // One click, as a person opens each control; then what it shows once the team's options are in.
+    if (values.act === 'picker') {
+      await page.click('.lwrite .lpickbtn')
+      await page.waitForSelector('.lpick .lopt')
+    } else if (values.act === 'pop') {
+      await page.click('.lin-row .lin-st')
+      await page.waitForSelector('.lin-pop button')
+    } else if (values.act === 'new') {
+      await page.click('.lin-newbtn')
+      await page.waitForSelector('.lnew-chips select[name=state]')
+    }
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(400)
     if (process.env.V2_DUMP) writeFileSync(join(OUT, `${new URL(url).port}.html`), await page.content())
@@ -1649,7 +1707,7 @@ try {
       const diff = new PNG({ width: v2.width, height: v2.height })
       const differing = pixelmatch(v2.data, ours.data, diff.data, v2.width, v2.height, { threshold: 0.1 })
       const pct = (differing / (v2.width * v2.height)) * 100
-      const name = `${values.hash.replaceAll('/', '-')}-${viewport.name}-${theme}`
+      const name = `${values.hash.replaceAll('/', '-')}${values.act ? `-${values.act}` : ''}-${viewport.name}-${theme}`
       writeFileSync(join(OUT, `${name}.png`), PNG.sync.write(sideBySide([v2, ours, diff])))
       const ok = pct <= LIMIT_PCT
       failed ||= !ok

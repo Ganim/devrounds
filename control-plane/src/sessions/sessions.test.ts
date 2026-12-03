@@ -590,4 +590,13 @@ terminal: { children: { max: 1, job_types: [term] } }
     '/clear',
   ])
   assert.equal((await call(humanToken, 'DELETE', '/sessions/defaults')).body.launch.cwd, 'C:\b')
+
+  // The Projetos ▶ (P5-T66): the card's /work comes last, and a second ▶ on the same card opens no second terminal.
+  const played = await call(humanToken, 'POST', '/sessions/launch', { linearTag: 'ABC-12' })
+  const queued = await call(humanToken, 'GET', `/sessions/${played.body.id}`)
+  assert.equal(queued.body.instructions[0].body, '/work ABC-12 --auto')
+  const again = await call(humanToken, 'POST', '/sessions/launch', { linearTag: 'ABC-12' })
+  assert.deepEqual([again.status, again.body.code], [409, 'DR337'])
+  // The page reads the open session from the text's end (web V1LinearWrites `playRefused`).
+  assert.match(again.body.text, new RegExp(`session: ${played.body.id}\\.$`))
 })

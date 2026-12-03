@@ -19,6 +19,7 @@ import { addSessionFile, MAX_SESSION_FILE_BYTES, readSessionFile, SessionFileInp
 import {
   clearSessionDefaults,
   getSessionDefaults,
+  LaunchTarget,
   launchSession,
   SessionDefaultsInput,
   setSessionDefaults,
@@ -194,10 +195,20 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
     (request, reply) => mutateIdempotent(db, request, reply, (ctx) => clearSessionDefaults(ctx, request.params.key)),
   )
 
-  app.post('/sessions/launch', { schema: { params: Type.Object({ key: Key }), headers: Headers } }, (request, reply) =>
-    mutateIdempotent(db, request, reply, (ctx) =>
-      launchSession(callerOf(request, ctx), gateway, vault, request.params.key),
-    ),
+  // The body is optional: none is "Novo terminal", a Linear target is the Projetos screen's ▶ (P5-T66).
+  app.post(
+    '/sessions/launch',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        headers: Headers,
+        body: Type.Optional(Type.Union([LaunchTarget, Type.Null()])),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        launchSession(callerOf(request, ctx), gateway, vault, request.params.key, request.body ?? undefined),
+      ),
   )
 
   // The terminal job types with what their runtime offers a composer: slash commands and models (P5-T16).
