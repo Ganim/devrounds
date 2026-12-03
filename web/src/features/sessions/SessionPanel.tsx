@@ -4,9 +4,9 @@ import type { ApiError } from '../../data/http.ts'
 import {
   type SessionVerb,
   uploadSessionFile,
+  useInstructionAction,
   useInstructSession,
   useMemberPref,
-  useQueueAction,
   useSession,
   useSessionAction,
   useSessionJobTypes,
@@ -355,7 +355,7 @@ function SessionView({ session: s, jobType }: { session: SessionDetailJson; jobT
 // one queued before it, or type it now instead of at the end of the agent's turn.
 function Conversation({ session: s }: { session: SessionDetailJson }) {
   const report = lastReportText(s)
-  const queue = useQueueAction(s.id)
+  const queue = useInstructionAction(s.id)
   const toast = useToast()
   const waiting = s.instructions.filter((i) => i.delivered_at === null)
   // Newest first: the oldest waiting one has nothing queued before it to merge into.

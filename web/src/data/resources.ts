@@ -492,37 +492,37 @@ export function useSessionAction() {
   return { run: action.write, pending: action.pending, error: action.error }
 }
 
-const QUEUE_VERBS = {
+const INSTRUCTION_VERBS = {
   cancel: { endpoint: endpoints.cancelInstruction, method: 'DELETE' },
   merge: { endpoint: endpoints.mergeInstruction, method: 'POST' },
   now: { endpoint: endpoints.sendInstructionNow, method: 'POST' },
 } as const
-export type QueueVerb = keyof typeof QUEUE_VERBS
+export type InstructionVerb = keyof typeof INSTRUCTION_VERBS
 
 /**
  * The composer's queue on a waiting instruction (cx-env X / Juntar / Enviar agora): cancel it, merge it into the one
  * queued before it, or type it into the agent now. The instruction leaves or changes in the thread at once and comes
  * back when the server refuses (it was delivered meanwhile: DR333).
  */
-export function useQueueAction(id: string) {
+export function useInstructionAction(id: string) {
   const key = queryKeyOf('sessionDetail', { id })
-  const action = useWrite<{ instruction: string; verb: QueueVerb }, unknown, SessionDetailJson | undefined>({
+  const action = useWrite<{ instruction: string; verb: InstructionVerb }, unknown, SessionDetailJson | undefined>({
     send: ({ instruction, verb }) =>
-      write(urlOf(QUEUE_VERBS[verb].endpoint, { id, instruction }), {
-        method: QUEUE_VERBS[verb].method,
+      write(urlOf(INSTRUCTION_VERBS[verb].endpoint, { id, instruction }), {
+        method: INSTRUCTION_VERBS[verb].method,
         action: `session.queue.${verb}`,
       }),
-    optimistic: { key, apply: (current, sent) => withQueueAction(current, sent.instruction, sent.verb) },
+    optimistic: { key, apply: (current, sent) => withInstructionAction(current, sent.instruction, sent.verb) },
     refresh: sessionKeys(),
   })
   return { run: action.write, pending: action.pending, error: action.error }
 }
 
 // What the server will do to the waiting rows (sessions/service.ts), shown before it answers.
-function withQueueAction(
+function withInstructionAction(
   current: SessionDetailJson | undefined,
   instruction: string,
-  verb: QueueVerb,
+  verb: InstructionVerb,
 ): SessionDetailJson | undefined {
   if (!current) return undefined
   const rows = current.instructions
