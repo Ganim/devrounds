@@ -280,7 +280,9 @@ function Uses({ secret, scope }: { secret: SecretJson; scope: SecretScope }) {
   return (
     <section className="cxn-sec">
       <div className="cxn-k">Leituras {rows.length > 0 ? `· ${plural(rows.length, 'última', 'últimas')}` : ''}</div>
-      {!uses.data ? (
+      {uses.error ? (
+        <div className="cxn-note warn">Não deu para ler as leituras agora. Reabra o segredo em instantes.</div>
+      ) : !uses.data ? (
         <div className="cxn-loading">Lendo…</div>
       ) : rows.length === 0 ? (
         <div className="cxn-note">Ninguém leu este segredo ainda.</div>

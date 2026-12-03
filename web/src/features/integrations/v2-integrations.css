@@ -129,6 +129,8 @@ html[data-ui="v2"] .cxn-side > svg {
   width: 16px;
   height: 16px;
   color: var(--v2-dim);
+  /* The V2 chevron points down; a row that opens its item in place points right. */
+  transform: rotate(-90deg);
 }
 html[data-ui="v2"] .cxn-row .int-st,
 html[data-ui="v2"] .cxn-head .int-st,
