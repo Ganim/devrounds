@@ -940,8 +940,164 @@ const LINEAR = (() => {
     } as Record<string, unknown>,
   }
 })()
-const V1_HASHES = ['architect', 'architect/new', 'linear', 'linear/mine', `linear/issue/${LINEAR.detail.tag}`]
+// PRs (`--hash prs`, `prs/104`; P5-T56): five pull requests, one per section and state the list draws: a stalled red CI,
+// one being fixed by a live run, an approved one with its RFR and a finished round, a conflicting one pushed 10 minutes
+// ago (the detail's), one merged yesterday. cx-env's rows (pr-panel.ts PrRow) and DevRounds' PullRequestView from one list.
+const PRS = (() => {
+  const min = 60_000
+  const hour = 60 * min
+  const list = [
+    { n: 101, tag: 'FLOWS-3301', title: 'FLOWS-3301 Corrige o reenvio do webhook', state: 'open', ci: 'red', human: null, conflict: false, head: 2 * hour, live: null, last: null, post: null },
+    { n: 102, tag: 'FLOWS-3302', title: 'FLOWS-3302 Ajusta o cache do quadro', state: 'open', ci: 'pending', human: null, conflict: false, head: 20 * min, live: 5 * min, last: null, post: null },
+    { n: 103, tag: 'PLAT-1100', title: 'PLAT-1100 Novo filtro de PRs', state: 'open', ci: 'green', human: 'approved', conflict: false, head: 4 * hour, live: null, last: 3 * hour, post: hour },
+    { n: 104, tag: null, title: 'Atualiza as dependências do painel', state: 'open', ci: 'green', human: null, conflict: true, head: 10 * min, live: null, last: null, post: null },
+    { n: 105, tag: 'DESIGN-300', title: 'DESIGN-300 Ícones do menu', state: 'merged', ci: 'green', human: 'approved', conflict: false, head: 26 * hour, live: null, last: null, post: null },
+  ] as const
+  const cx = list.map((p) => ({
+    pr: p.n,
+    tag: p.tag,
+    title: p.title,
+    state: p.state,
+    draft: false,
+    url: prUrl(p.n),
+    branch: `feature-${p.n}`,
+    ci: { state: p.ci, failing: [] },
+    pendingChecks: p.ci === 'pending' ? 1 : 0,
+    kody: 'pending',
+    threads: { kody: 0, human: 0 },
+    human: p.human,
+    reviewers: { approved: [], changes: [] },
+    conflict: p.conflict,
+    headAt: NOW - p.head,
+    updatedAt: NOW - p.head,
+    live: p.live === null ? null : { runId: p.n },
+    round: p.live === null ? null : { phase: 'running', runId: p.n, startedAt: NOW - p.live, actor: 'human' },
+    lastRound: p.last === null ? null : { status: 'done', runId: p.n, startedAt: NOW - p.last - 10 * min, endedAt: NOW - p.last, reason: null },
+    posts: p.post === null ? [] : [{ kind: 'channel', channelName: 'dev-review', permalink: 'https://slack.com/archives/C1/p1', postedAt: NOW - p.post }],
+    posted: p.post !== null,
+    channel: null,
+    channelBy: null,
+  }))
+  const iso = (ago: number) => new Date(NOW - ago).toISOString()
+  const dr = list.map((p) => ({
+    id: prId(p.n),
+    provider: 'github',
+    repo: REPO,
+    number: p.n,
+    title: p.title,
+    state: p.state,
+    draft: false,
+    headRef: `feature-${p.n}`,
+    headSha: 'a'.repeat(40),
+    baseRef: 'main',
+    ci: p.ci === 'green' ? 'success' : p.ci === 'red' ? 'failure' : 'pending',
+    checks: { success: p.ci === 'green' ? 3 : 2, failure: p.ci === 'red' ? 1 : 0, pending: p.ci === 'pending' ? 1 : 0 },
+    review: p.human,
+    mergeable: !p.conflict,
+    behind: false,
+    labels: [],
+    url: prUrl(p.n),
+    task: null,
+    taskTitle: null,
+    taskState: null,
+    flowRuns: [
+      ...(p.live === null ? [] : [{ id: `run-${p.n}`, flow: 'pr-round', state: 'running', startedAt: iso(p.live), endedAt: null }]),
+      ...(p.last === null
+        ? []
+        : [{ id: `run-${p.n}`, flow: 'pr-round', state: 'done', startedAt: iso(p.last + 10 * min), endedAt: iso(p.last) }]),
+    ],
+    lastEvent: null,
+    sourceUpdatedAt: iso(p.head),
+    lastEventAt: iso(p.head),
+    lastReviewPost:
+      p.post === null ? null : { conversation: 'dev-review', url: 'https://slack.com/archives/C1/p1', postedAt: iso(p.post) },
+  }))
+  return { cx, dr, detail: 104 }
+})()
+
+// Gatilhos (`--hash gatilhos`, `gatilhos/ci-vermelho`; P5-T56): one trigger on, one off. The on one fired twice (a run
+// done, a run parked) and was throttled once in the last two days.
+const TRIGGERS = (() => {
+  const hour = 3_600_000
+  const fires = [
+    { ago: 2 * hour, cx: 'emitted', dr: 'started', run: 'done' },
+    { ago: 5 * hour, cx: 'skipped', dr: 'throttled', run: null },
+    { ago: 26 * hour, cx: 'emitted', dr: 'started', run: 'parked' },
+  ] as const
+  const on = { provider: 'github', event: 'check_suite', actions: ['completed'] }
+  const off = { provider: 'github', event: 'pull_request', actions: ['closed'] }
+  const legend = (o: typeof on) => `${o.provider} ${o.event} (${o.actions.join(', ')})`
+  const cxList = [
+    { name: 'ci-vermelho', type: 'event', status: 'active', emit: 'flow:fix-ci', lastFireAt: NOW - 2 * hour, pending: 0, detail: legend(on) },
+    { name: 'pr-fechada', type: 'event', status: 'disabled', emit: 'flow:cleanup', lastFireAt: null, pending: 0, detail: legend(off) },
+  ]
+  const days = 14
+  const perDay = Array.from({ length: days }, (_, i) => {
+    const start = NOW - (days - i) * 24 * hour
+    const counts: Record<string, number> = {}
+    for (const f of fires) if (NOW - f.ago > start && NOW - f.ago <= start + 24 * hour) counts[f.cx] = (counts[f.cx] ?? 0) + 1
+    return { start, counts }
+  })
+  const cxDetail = {
+    ...cxList[0],
+    detail: null,
+    version: '3',
+    builtin: false,
+    lastPollAt: null,
+    nextDueAt: null,
+    paused: null,
+    lastError: null,
+    fires: fires.map((f, i) => ({ createdAt: NOW - f.ago, status: f.cx, runId: f.run ? 7 - i : null, jobId: null, occurrences: 1, error: null })),
+  }
+  const cxStats = { total: 3, perDay, byStatus: { emitted: 2, skipped: 1 }, latencyP50Ms: null, latencyP90Ms: null, occurrences: 3, runOutcomes: { done: 1, parked: 1 } }
+  const view = (key: string, flow: string, o: typeof on, enabled: boolean, last: number | null) => ({
+    key,
+    flow,
+    on: o,
+    task: 'linked',
+    throttlePerH: 2,
+    debounceS: 0,
+    enabled,
+    updatedBy: 'Fixture',
+    updatedAt: new Date(NOW - 72 * hour).toISOString(),
+    flowVersion: 3,
+    fires24h: 2,
+    pending: 0,
+    lastFire: last === null ? null : { at: new Date(NOW - last).toISOString(), subject: `github:${REPO}#101`, outcome: 'started', errorCode: null },
+  })
+  const drList = [view('ci-vermelho', 'fix-ci', on, true, 2 * hour), view('pr-fechada', 'cleanup', off, false, null)]
+  const drDetail = {
+    trigger: drList[0],
+    fires: fires.map((f, i) => ({
+      id: `fire-${i}`,
+      at: new Date(NOW - f.ago).toISOString(),
+      subject: `github:${REPO}#101`,
+      outcome: f.dr,
+      errorCode: null,
+      errorData: null,
+      dueAt: null,
+      delivery: { event: 'check_suite', action: 'completed', repo: REPO },
+      task: null,
+      flowRun: f.run ? { id: `run-${i}`, version: 3, state: f.run } : null,
+    })),
+  }
+  return { cxList, cxDetail, cxStats, drList, drDetail, name: 'ci-vermelho' }
+})()
+
+const V1_HASHES = [
+  'architect',
+  'architect/new',
+  'linear',
+  'linear/mine',
+  `linear/issue/${LINEAR.detail.tag}`,
+  'prs',
+  `prs/${PRS.detail}`,
+  'gatilhos',
+  `gatilhos/${TRIGGERS.name}`,
+]
 const isLinear = values.hash.startsWith('linear')
+const isPrs = values.hash.startsWith('prs')
+const isTriggers = values.hash.startsWith('gatilhos')
 const isV1 = V1_HASHES.includes(values.hash)
 
 // Integrações (#integrations, P5-T52): five cards both sides can draw, in the panel's order. The browser and Linear
@@ -1859,6 +2015,14 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
     else if (path === '/api/stats/delivery') json(res, 200, metricsReport)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
+    else if (path === '/api/prs/conflicts' && (isPrs || isTriggers))
+      json(res, 200, { conflicts: [], trunkConflicts: [], prs: [], order: [], at: NOW })
+    else if (path === '/api/prs' && isPrs) json(res, 200, { rows: PRS.cx, viewer: null, readAt: NOW })
+    else if (path.startsWith('/api/stats/pr/')) json(res, 200, { rounds: [], posts: [] })
+    else if (path === '/api/trace/runs') json(res, 200, { runs: [] })
+    else if (path === '/api/triggers') json(res, 200, { triggers: TRIGGERS.cxList })
+    else if (path === `/api/triggers/${TRIGGERS.name}`) json(res, 200, TRIGGERS.cxDetail)
+    else if (path === `/api/stats/trigger/${TRIGGERS.name}`) json(res, 200, TRIGGERS.cxStats)
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
         conflicts: [PAIR],
@@ -1905,6 +2069,9 @@ function devroundsServer(): Server {
       res.writeHead(200, { 'content-type': 'image/svg+xml' })
       return res.end(execPicture(path))
     }
+    if (isPrs && path === `${P}/pull-requests`) return json(res, 200, { pullRequests: PRS.dr })
+    if (path === `${P}/triggers`) return json(res, 200, { triggers: TRIGGERS.drList })
+    if (path === `${P}/triggers/${TRIGGERS.name}`) return json(res, 200, TRIGGERS.drDetail)
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
     // Anything else the shell does not need (the plan included: the header falls back to the project's name).
@@ -1932,7 +2099,20 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     // The V1 page: its rail, then the board's own request.
     await page.waitForSelector('#rail button', { state: 'attached' })
     // A card's panel opens over the projects grid.
-    await page.waitForSelector(isLinear ? (values.hash === 'linear/mine' ? '.lin-row' : '.lpc .lstages') : '.bitem')
+    const ready = isPrs
+      ? values.hash === 'prs'
+        ? '.prr'
+        : '.dk-stats'
+      : isTriggers
+        ? values.hash === 'gatilhos'
+          ? '.rcard'
+          : '.dk-head'
+        : isLinear
+          ? values.hash === 'linear/mine'
+            ? '.lin-row'
+            : '.lpc .lstages'
+          : '.bitem'
+    await page.waitForSelector(ready)
     if (values.hash.startsWith('linear/issue/')) await page.waitForSelector('.lwrite')
     // One click, as a person opens each control; then what it shows once the team's options are in.
     if (values.act === 'picker') {

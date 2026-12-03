@@ -346,6 +346,11 @@ export function matchRoute(hash: string): Route {
       const params = { view: lin[1] ?? '', issue: lin[2] ?? '', project: (lin[3] ?? '').toLowerCase() }
       return { name: 'issues', params, query, screen: 'linear' }
     }
+    // cx-env's `#prs/<number>` and `#gatilhos/<name>` (P5-T56): one pull request or trigger on the V1 page.
+    const pr = /^prs\/(\d{1,7})$/.exec(path)
+    if (pr) return { name: 'pulls', params: { number: pr[1] }, query, screen: 'prs' }
+    const trigger = /^(?:gatilhos|triggers)\/([A-Za-z0-9._-]{1,80})$/.exec(path)
+    if (trigger) return { name: 'triggers', params: { trigger: trigger[1] }, query, screen: 'triggers' }
     // cx-env's `#metricas/<tab>`: one of Métricas' categories (P5-T64); no tab is Visão geral.
     const metrics = /^(?:metricas|metrics)\/(fluxo|qualidade|volume|custo)$/.exec(path)
     if (metrics) return { name: 'metrics', params: { tab: metrics[1] }, query, screen: 'metrics' }

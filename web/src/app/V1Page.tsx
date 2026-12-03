@@ -11,6 +11,8 @@ import {
 import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
 import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
+import { usePrsPanel, V1Prs } from '../features/pulls/V1Prs.tsx'
+import { useTriggerPanel, V1Triggers } from '../features/triggers/V1Triggers.tsx'
 import { V1BoardComposer } from '../features/sessions/V1BoardComposer.tsx'
 import { architectPanel, V1Architect } from '../features/work/V1Architect.tsx'
 import type { V1IconName } from '../ui/v1/icons.ts'
@@ -316,6 +318,39 @@ export function V1ArchitectPage({ project, composing }: { project: string; compo
       onClosePanel={close}
     >
       <V1Architect />
+    </V1Page>
+  )
+}
+
+/** The whole V1 page for `#prs[/<n>]` (cx-env `prsScreen`): the list, or one PR with its side cards in the panel. */
+export function V1PrsPage({ project, params }: { project: string; params: Record<string, string> }) {
+  const wide = useWide()
+  const n = params.number ? Number(params.number) : null
+  const panel = usePrsPanel(wide ? n : null)
+  return (
+    <V1Page screen="prs" project={project} panel={panel}>
+      <V1Prs prNumber={n} wide={wide} />
+    </V1Page>
+  )
+}
+
+function TriggerPage({ project, name, wide }: { project: string; name: string; wide: boolean }) {
+  const panel = useTriggerPanel(name)
+  return (
+    <V1Page screen="triggers" project={project} panel={wide ? panel : null}>
+      <V1Triggers name={name} wide={wide} />
+    </V1Page>
+  )
+}
+
+/** The whole V1 page for `#gatilhos[/<name>]` (cx-env `triggersScreen`). */
+export function V1TriggersPage({ project, params }: { project: string; params: Record<string, string> }) {
+  const wide = useWide()
+  const name = params.trigger || null
+  if (name) return <TriggerPage project={project} name={name} wide={wide} />
+  return (
+    <V1Page screen="triggers" project={project} panel={null}>
+      <V1Triggers name={null} wide={wide} />
     </V1Page>
   )
 }

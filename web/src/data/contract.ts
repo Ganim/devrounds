@@ -455,6 +455,7 @@ export const endpoints = {
   pullRequest: get<{ pullRequest: PullRequestJson }>('/pull-requests/:id'),
   pullRequestConflicts: get<ConflictMapJson>('/pull-request-conflicts'),
   mergePullRequest: act<MergeResultJson>('/pull-requests/:id/merge'),
+  startPullRequestRound: act<FlowRunJson>('/pull-requests/:id/round'),
   repos: tenant<{ repos: RepoJson[] }>('GET', '/api/vcs/repos'),
   // Webhook triggers (P5-T41): resuming one is a human member's (DR453), pausing any member's.
   triggers: get<{ triggers: TriggerJson[] }>('/triggers'),

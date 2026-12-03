@@ -36,7 +36,7 @@ import {
 } from './routes.ts'
 import { SettingsModal } from './SettingsModal.tsx'
 import { useTheme } from './theme.ts'
-import { V1ArchitectPage, V1LinearPage } from './V1Page.tsx'
+import { V1ArchitectPage, V1LinearPage, V1PrsPage, V1TriggersPage } from './V1Page.tsx'
 import { V2Inbox } from './V2Inbox.tsx'
 import './legacy.css'
 
@@ -131,7 +131,13 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   // The Configurações modal sits over the screen it was opened from. A V1 screen swaps the whole stylesheet, so under
   // the modal Terminais stands in for it.
   const below = settings ? matchRoute(underHash) : route
-  const v1Below = settings && (below.screen === 'architect' || below.screen === 'linear' || below.settings)
+  const v1Below =
+    settings &&
+    (below.screen === 'architect' ||
+      below.screen === 'linear' ||
+      below.screen === 'prs' ||
+      below.screen === 'triggers' ||
+      below.settings)
   // An unknown hash lands on Terminais, as in cx-env.
   const shown: Route =
     below.name === null || v1Below ? { name: 'sessions', params: {}, query: below.query, screen: 'terminals' } : below
@@ -158,6 +164,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   // Agentes is still the panel's V1 screen in cx-env (V2 dock's `<a>`), so it draws the whole V1 page instead.
   if (shown.screen === 'architect') return <V1ArchitectPage project={project} composing={shown.params.new === '1'} />
   if (shown.screen === 'linear') return <V1LinearPage project={project} params={shown.params} />
+  if (shown.screen === 'prs') return <V1PrsPage project={project} params={shown.params} />
+  if (shown.screen === 'triggers') return <V1TriggersPage project={project} params={shown.params} />
 
   const main: Route = master ? { name: master, params: {}, query: shown.query } : shown
   const closeHref = master

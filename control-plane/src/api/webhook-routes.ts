@@ -3,7 +3,12 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { pollUserLogin, startUserLogin } from '../engines/credentials/service.ts'
-import { MERGE_METHODS, mergePullRequest, pullRequestConflicts } from '../engines/webhooks/merge.ts'
+import {
+  MERGE_METHODS,
+  mergePullRequest,
+  pullRequestConflicts,
+  startPullRequestRound,
+} from '../engines/webhooks/merge.ts'
 import {
   appView,
   getPullRequest,
@@ -213,5 +218,11 @@ export const projectWebhookRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Databa
       mutateIdempotent(db, r, reply, (ctx) =>
         mergePullRequest(db, vault, ctx, r.params.key, r.params.id, { method: r.body.method, sha: r.body.sha }),
       ),
+  )
+
+  app.post(
+    '/pull-requests/:id/round',
+    { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => startPullRequestRound(ctx, r.params.key, r.params.id)),
   )
 }

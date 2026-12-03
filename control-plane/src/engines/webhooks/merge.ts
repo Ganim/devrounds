@@ -6,6 +6,8 @@ import { isUuid } from '../../runs/view.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { callTool, memberActionCaller, memberReadCaller } from '../hub/calls.ts'
 import { findHubTool } from '../registry.ts'
+import { type FlowRunView, startFlowRun } from '../../flows/service.ts'
+import { pullFields, pullSubject, safeInput } from './fields.ts'
 
 // A pull request's merge box and the conflicts between open pull requests (P5-T31, parity rows 26 and 30; cx-env
 // pr-merge-box and pr-conflicts.ts).
@@ -87,6 +89,46 @@ export async function mergePullRequest(
     merged: answer.merged === true,
     sha: typeof answer.sha === 'string' ? answer.sha : null,
   }
+}
+
+/**
+ * "Solicitar correção" (cx-env `/api/prs/fix`, P5-T56): starts, as the caller, the flow the project's code host triggers
+ * run on pull request `id`, for its linked task, with the input a trigger fire would give it, so the round reads the same
+ * fields. The flow is the one of the project's enabled triggers of the pull request's provider (the first by key when
+ * they differ). DR334 when it is not open, has no linked task or no trigger names a flow; startFlowRun's codes past that
+ * (DR314 when that flow already has a live run for it).
+ */
+export async function startPullRequestRound(ctx: Ctx, projectKey: string, id: string): Promise<FlowRunView> {
+  const start = await run(ctx, async (trx) => {
+    const { project, pr: found } = await openPullRequest(trx, projectKey, id)
+    const pr = await trx.selectFrom('pull_requests').selectAll().where('id', '=', found.id).executeTakeFirstOrThrow()
+    const refuse = (reason: string): never => fail('DR334', { pullRequest: `#${pr.number}`, reason })
+    if (pr.state !== 'open') refuse(`it is ${pr.state}`)
+    if (pr.task_id === null) refuse('it has no linked task')
+    const trigger = await trx
+      .selectFrom('triggers')
+      .select('flow_key')
+      .where('project_id', '=', project.id)
+      .where('provider', '=', pr.provider)
+      .where('enabled', '=', true)
+      .orderBy('key')
+      .executeTakeFirst()
+    if (!trigger) refuse(`no enabled ${pr.provider} trigger of the project names a flow to run`)
+    const task = await trx
+      .selectFrom('tasks')
+      .select('key')
+      .where('id', '=', pr.task_id as string)
+      .executeTakeFirstOrThrow()
+    const subject = pullSubject(pr.provider, pr.repo, pr.number)
+    const fields = { ...pullFields(pr), event: 'manual', action: '', repo: pr.repo }
+    return {
+      flow: (trigger as { flow_key: string }).flow_key,
+      task: task.key,
+      input: safeInput({ subject, delivery: '' }, fields),
+      sourceKey: subject,
+    }
+  })
+  return startFlowRun(ctx, projectKey, start.flow, { task: start.task, input: start.input, sourceKey: start.sourceKey })
 }
 
 export type ConflictPull = {

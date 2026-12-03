@@ -13,6 +13,7 @@ import {
   type Endpoint,
   endpoints,
   type FiredScheduleJson,
+  type FlowRunJson,
   type GoalJson,
   type HubReadJson,
   type LiveLogJson,
@@ -122,6 +123,26 @@ export const useProjects = () => usePolled('projects', PROJECTS_POLL_MS)
 export const useEnvironments = () => useEndpoint('environments')
 export const usePullRequests = (query: URLSearchParams) => useEndpoint('pullRequests', {}, query)
 export const usePullRequest = (id: string) => useEndpoint('pullRequest', { id })
+/** The V1 PRs screen's "Ler de novo" (P5-T56): every pull request list and detail read again. */
+export const refreshPullRequests = (): Promise<unknown> =>
+  Promise.all(
+    (['pullRequests', 'pullRequest'] as const).map((name) =>
+      queryClient.invalidateQueries({ queryKey: queryKeyOf(name).slice(0, 2) }),
+    ),
+  )
+/** Posts the review request of pull request `id` to the member's chosen conversation (one click on the V1 PRs screen). */
+export const requestReviewOf = (id: string) =>
+  write<ReviewRequestResultJson>(urlOf(endpoints.requestReview, { id }), {
+    method: 'POST',
+    action: 'pulls.request-review',
+    body: {},
+  })
+/** Merges pull request `id` at `sha` with the member's last method (the V1 PRs screen's "Mergear"). */
+export const mergePullRequestOf = (id: string, body: { method: MergeMethodJson; sha: string }) =>
+  write<MergeResultJson>(urlOf(endpoints.mergePullRequest, { id }), { method: 'POST', action: 'pulls.merge', body })
+/** Starts a round of the triggers' flow on pull request `id` for its task ("Solicitar correção"). */
+export const startPullRequestRoundOf = (id: string) =>
+  write<FlowRunJson>(urlOf(endpoints.startPullRequestRound, { id }), { method: 'POST', action: 'pulls.round', body: {} })
 export const useRepos = () => useEndpoint('repos')
 // Webhook triggers (P5-T41). Triggers and their fires are not watched tables (0040_webhooks.ts), so a fire shows within
 // TRIGGERS_POLL_MS; a fire's flow run changing state notifies `flow` (topics.ts).

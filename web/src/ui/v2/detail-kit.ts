@@ -135,3 +135,135 @@ export function dkSeg(key: string, parts: DkPart[], o: { label: string }): strin
 export function dkWindow(attr: string, current: number, windows: readonly number[] = [7, 14, 30]): string {
   return `<span class="dk-win" role="group" aria-label="Período">${windows.map((d) => `<button type="button" ${attr}="${d}" class="${d === current ? 'on' : ''}" aria-pressed="${d === current}">${d}d</button>`).join('')}</span>`
 }
+
+// The V1 detail screens' pieces (P5-T56: PRs and Gatilhos), cx-env detail-kit.ts @7d69dd2 the same way.
+
+export type DkSeries = [key: string, label: string, tone: string]
+
+export interface DkHeadOpts {
+  key: string
+  eyebrow: string
+  /** HTML (already escaped). */
+  title: string
+  chips?: string
+  /** One line of context under the title (HTML). */
+  sub?: string
+  /** The action buttons (HTML). */
+  actions?: string
+}
+
+export function dkHead(o: DkHeadOpts): string {
+  return `<header class="dk-head" data-key="${dkEsc(o.key)}"><div class="dk-head-t"><span class="dk-eyebrow">${dkEsc(o.eyebrow)}</span><div class="dk-title"><h1>${o.title}</h1>${o.chips ?? ''}</div>${o.sub ? `<div class="dk-sub">${o.sub}</div>` : ''}</div>${o.actions ? `<div class="dk-acts">${o.actions}</div>` : ''}</header>`
+}
+
+export interface DkStat {
+  label: string
+  /** Already formatted. */
+  value: string
+  /** A short line under the value (HTML): a delta, a comparison, a unit. */
+  sub?: string
+  tone?: string
+  /** A `dkSpark` (HTML). */
+  spark?: string
+  title?: string
+}
+
+export function dkStats(key: string, tiles: DkStat[]): string {
+  return `<div class="dk-stats" data-key="${dkEsc(key)}">${tiles.map((t) => `<div class="dk-stat${t.tone ? ` ${dkTone(t.tone)}` : ''}"${t.title ? ` title="${dkEsc(t.title)}"` : ''}><span class="l">${dkEsc(t.label)}</span><b class="v">${dkEsc(t.value)}</b>${t.sub ? `<span class="s">${t.sub}</span>` : ''}${t.spark ?? ''}</div>`).join('')}</div>`
+}
+
+export interface DkCardOpts {
+  key: string
+  title: string
+  /** Right side of the card's header (HTML): a period, a count, a link. */
+  meta?: string
+  body: string
+  cls?: string
+}
+
+export function dkCard(o: DkCardOpts): string {
+  return `<section class="dk-card${o.cls ? ` ${o.cls}` : ''}" data-key="${dkEsc(o.key)}" aria-label="${dkEsc(o.title)}"><header><h2>${dkEsc(o.title)}</h2>${o.meta ? `<span class="dk-meta">${o.meta}</span>` : ''}</header>${o.body}</section>`
+}
+
+export interface DkFeedItem {
+  tone: string
+  /** HTML. */
+  title: string
+  /** HTML, the dim line (when, who). */
+  meta?: string
+  href?: string
+  /** A secondary line (HTML), e.g. a reason or an error. */
+  note?: string
+}
+
+/** An http(s) link opens in a new tab (GitHub, Slack): the panel's own `#…` links stay in place. */
+export const dkExternal = (href: string): string =>
+  /^https?:\/\//i.test(href) ? ' target="_blank" rel="noreferrer"' : ''
+
+/** A vertical activity list: dot + rail, title, meta, optional note; a row with `href` is a link. */
+export function dkFeed(key: string, items: DkFeedItem[], empty = 'Nada ainda.'): string {
+  if (items.length === 0) return `<div class="dk-empty" data-key="${dkEsc(key)}">${dkEsc(empty)}</div>`
+  return `<ol class="dk-feed" data-key="${dkEsc(key)}">${items
+    .map((x) => {
+      const inner = `<i class="dk-dot ${dkTone(x.tone)}" aria-hidden="true"></i><span class="b"><span class="t">${x.title}</span>${x.meta ? `<span class="m">${x.meta}</span>` : ''}${x.note ? `<span class="n">${x.note}</span>` : ''}</span>`
+      return `<li>${x.href ? `<a href="${dkEsc(x.href)}"${dkExternal(x.href)}>${inner}</a>` : `<div>${inner}</div>`}</li>`
+    })
+    .join('')}</ol>`
+}
+
+export interface DkColumn {
+  /** The axis label (short: "04/11"). */
+  label: string
+  /** Hover title (the full date). */
+  title: string
+  parts: Record<string, number>
+}
+
+/** Stacked columns, one per bucket, parts bottom-up in series order; each column carries its breakdown as `data-dk-tip`. */
+export function dkColumns(
+  key: string,
+  cols: DkColumn[],
+  series: DkSeries[],
+  o: { label: string; empty?: string; unit?: [string, string] } = { label: '' },
+): string {
+  const total = (c: DkColumn) => series.reduce((s, [k]) => s + (c.parts[k] ?? 0), 0)
+  const max = Math.max(0, ...cols.map(total))
+  const [one, many] = o.unit ?? ['', '']
+  const unit = (n: number) => (one ? ` ${n === 1 ? one : many}` : '')
+  if (max === 0) return `<div class="dk-empty" data-key="${dkEsc(key)}">${dkEsc(o.empty ?? 'Nada no período.')}</div>`
+  const sums = series.map(([k]) => cols.reduce((s, c) => s + (c.parts[k] ?? 0), 0))
+  const shown = series.map((s, i) => [s, sums[i] ?? 0] as const).filter(([, n]) => n > 0)
+  const legend =
+    shown.length > 1 || series.length > 1
+      ? `<div class="dk-legend">${shown.map(([[, label, tone], n]) => `<span><i class="dk-sw ${dkTone(tone)}"></i>${dkEsc(label)} <b>${n}</b></span>`).join('')}</div>`
+      : ''
+  const mid = Math.floor((cols.length - 1) / 2)
+  const bars = cols
+    .map((c, i) => {
+      const t = total(c)
+      const kinds = series
+        .filter(([k]) => (c.parts[k] ?? 0) > 0)
+        .map(([k, label]) => `${label} ${c.parts[k]}`)
+        .join(', ')
+      const tip = `${c.title}: ${t}${unit(t)}${t > 0 ? ` (${kinds})` : ''}`
+      const parts = series
+        .filter(([k]) => (c.parts[k] ?? 0) > 0)
+        .map(([k, , tone]) => `<i class="${dkTone(tone)}" style="flex-grow:${c.parts[k]}"></i>`)
+        .join('')
+      const showLabel = i === 0 || i === mid || i === cols.length - 1
+      return `<div class="dk-col" tabindex="0" data-dk-tip="${dkEsc(tip)}" aria-label="${dkEsc(tip)}"><span class="bar" style="height:${t === 0 ? 0 : Math.max(4, (t / max) * 100).toFixed(1)}%">${parts}</span><span class="x">${showLabel ? dkEsc(c.label) : ''}</span></div>`
+    })
+    .join('')
+  return `<div class="dk-chart" data-key="${dkEsc(key)}" role="group" aria-label="${dkEsc(o.label)}">${legend}<div class="dk-cols"><span class="dk-ymax">${max}</span>${bars}</div></div>`
+}
+
+/** Rolling-day bucket label: the bucket's END as dd/mm in local time. */
+export function dkDayLabel(start: number, dayMs = 86_400_000): string {
+  const d = new Date(start + dayMs - 1)
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** Day buckets as columns. */
+export function dkColumnsOf(buckets: ReadonlyArray<{ start: number; counts: Record<string, number> }>): DkColumn[] {
+  return buckets.map((b) => ({ label: dkDayLabel(b.start), title: `até ${dkDayLabel(b.start)}`, parts: b.counts }))
+}
