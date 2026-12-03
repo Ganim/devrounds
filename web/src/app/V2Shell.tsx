@@ -17,6 +17,7 @@ import { ASIDE_DEFAULT, clampAside, saveAside, savedAside } from './aside.ts'
 import { useEscapeLayer } from './layers.ts'
 import { hrefOf, NAV, ROUTES, type Route, type RouteName, V2_SCREENS, type V2Screen, v2Redirect } from './routes.ts'
 import { useTheme } from './theme.ts'
+import { V1ArchitectPage } from './V1Page.tsx'
 import { V2Inbox } from './V2Inbox.tsx'
 import './legacy.css'
 
@@ -126,8 +127,13 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
     if (redirect) location.replace(redirect)
   }, [redirect])
   useEffect(() => {
-    document.documentElement.dataset.ui = 'v2'
+    // A V1 screen drawn first already set 'v1' (ui/v1/V1Page.tsx) and puts 'v2' back when it leaves.
+    const root = document.documentElement
+    if (!root.dataset.ui) root.dataset.ui = 'v2'
   }, [])
+
+  // Agentes is still the panel's V1 screen in cx-env (V2 dock's `<a>`), so it draws the whole V1 page instead.
+  if (shown.screen === 'architect') return <V1ArchitectPage project={project} composing={shown.params.new === '1'} />
 
   const main: Route = master ? { name: master, params: {}, query: shown.query } : shown
   const switchProject = (to: ProjectSummaryJson) => {

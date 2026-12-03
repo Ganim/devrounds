@@ -24,6 +24,7 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'pullRequest',
     'triageBoard',
     'triageItem',
+    'architectBoard',
     'patrolMonitor',
     'patrolReview',
   ],
@@ -88,6 +89,7 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     // A triage run's state shows on its card and in the modal (P5-T29).
     'triageBoard',
     'triageItem',
+    'architectBoard',
     'patrolMonitor',
     'patrolReview',
     // A measure node stores its verdict as a flow run moves on; a merged pull request's rework counts flow runs.
@@ -107,6 +109,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'patrolMonitor',
     'patrolReview',
     'deliveryIndicators',
+    // An item's PR chip on the Agentes board (P5-T53).
+    'architectBoard',
   ],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.

@@ -59,6 +59,7 @@ import { opsActions } from './0057_ops_actions.ts'
 import { sessionTelemetry } from './0058_session_telemetry.ts'
 import { sessionDefaults } from './0059_session_defaults.ts'
 import { sessionTurns } from './0060_session_turns.ts'
+import { architect } from './0061_architect.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -126,5 +127,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0058_session_telemetry': sessionTelemetry,
     '0059_session_defaults': sessionDefaults,
     '0060_session_turns': sessionTurns,
+    '0061_architect': architect,
   }
 }

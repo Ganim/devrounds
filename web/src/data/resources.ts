@@ -149,6 +149,8 @@ export const useFlowCatalog = () => useEndpoint('flowCatalog')
 // Triage (P5-T29): each triaged task's kind, plan state and triage run for the board's cards; one task's whole thread.
 export const useTriageBoard = () => useEndpoint('triageBoard')
 export const useTriageItem = (task: string) => useEndpoint('triageItem', { task })
+// The Agentes screen (P5-T53): the same triage as cx-env's Architect board.
+export const useArchitectBoard = () => useEndpoint('architectBoard')
 
 // Ops actions (P5-T13, P5-T34). Each runs the route the CLI runs (`run stop|prioritize`, `queue set|pause|resume|drain`,
 // `schedule set|fire`; retry has no CLI verb yet) and refetches what it changed once it settles; the live stream would

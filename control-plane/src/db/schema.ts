@@ -18,7 +18,7 @@ export type MemberKind = 'human' | 'agent'
 export type PhaseState = 'open' | 'delivered'
 export type TaskState = 'todo' | 'in_progress' | 'blocked' | 'done' | 'cancelled'
 // What a task is, as triage classifies it (0049_triage.ts); null when nobody did.
-export type ItemKind = 'bug' | 'idea' | 'feature' | 'chore' | 'question'
+export type ItemKind = 'bug' | 'idea' | 'feature' | 'chore' | 'question' | 'other'
 
 export interface TenantsTable {
   id: Generated<string>
@@ -49,6 +49,8 @@ export interface ProjectsTable {
   tenant_id: string
   key: string
   name: string
+  // The Agentes board's "Auto" switch (0061_architect): the human who turned it on; null = off.
+  triage_auto_run_by: Generated<string | null>
 }
 
 export interface PhasesTable {

@@ -55,6 +55,7 @@ import type { PushDevice, PushStatus, TestResult } from '../../../control-plane/
 import type { ReviewRequestResult, ReviewRequestView } from '../../../control-plane/src/notifications/review-request.ts'
 import type { PatrolMonitorRow, PatrolReview } from '../../../control-plane/src/patrols/monitor.ts'
 import type { PatrolVersionView, PatrolView } from '../../../control-plane/src/patrols/service.ts'
+import type { ArchitectBoard } from '../../../control-plane/src/planning/architect.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
 import type { ProjectSummary } from '../../../control-plane/src/planning/projects.ts'
@@ -230,6 +231,9 @@ export type OpenedTaskJson = OpenedTask
 export type TriageBoardJson = Wire<TriageBoard>
 export type TriageSummaryJson = TriageBoardJson['items'][number]
 export type TriageItemJson = Wire<TriageItem>
+// The Agentes screen (P5-T53, planning/architect.ts): cx-env's Architect board in its own words.
+export type ArchitectBoardJson = Wire<ArchitectBoard>
+export type BoardItemJson = ArchitectBoardJson['items'][number]
 export type PlanVersionJson = Wire<PlanVersionView>
 export type AttachmentJson = Wire<AttachmentView>
 export type AnsweredJson = { plan: PlanVersionJson; run: FlowRunJson | null }
@@ -459,6 +463,12 @@ export const endpoints = {
   addAttachment: act<AttachmentJson>('/tasks/:task/attachments'),
   attachment: get<never>('/tasks/:task/attachments/:id'),
   removeAttachment: del<{ removed: string }>('/tasks/:task/attachments/:id'),
+  // The Agentes board (P5-T53): the Auto switch, discard and resolve are a human member's (DR453).
+  architectBoard: get<ArchitectBoardJson>('/architect'),
+  addBoardItem: act<{ task: string; triageRun: string | null }>('/architect/items'),
+  launchTriager: act<{ started: string[] }>('/architect/launch'),
+  setAutoRun: act<{ autoRun: boolean }>('/architect/auto-run'),
+  closeBoardItem: act<{ task: string; state: string }>('/tasks/:task/board/:verb'),
   // The flow editor (P5-T03): plan is a dry run that writes nothing; apply and rollback are a human member's.
   flows: get<FlowSummaryJson[]>('/flows'),
   flowVersions: get<FlowVersionJson[]>('/flows/:flow/versions'),

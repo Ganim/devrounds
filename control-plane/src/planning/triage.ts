@@ -24,7 +24,7 @@ import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '
 // Turns are flow runs, not a resumed session: the plan, its questions and the answers live here, so a new run reads
 // the whole thread whatever machine or session it gets, and a lost session loses nothing.
 
-export const ITEM_KINDS: readonly ItemKind[] = ['bug', 'idea', 'feature', 'chore', 'question']
+export const ITEM_KINDS: readonly ItemKind[] = ['bug', 'idea', 'feature', 'chore', 'question', 'other']
 /** The flow whose runs are the triager's turns. */
 export const TRIAGE_FLOW = 'triage'
 /** The flow a promotion starts unless it names another. */
@@ -383,8 +383,37 @@ export function writePlan(ctx: Ctx, projectKey: string, taskKey: string, i: Plan
         written_by: ctx.actor.id,
       })
       .execute()
+    await autoPromote(ctx, trx, project.id, projectKey, task.id, task.key, questions.length)
     return planView(await planRows(trx, task.id).where('p.version', '=', version).executeTakeFirstOrThrow())
   })
+}
+
+/**
+ * The Agentes board's "Auto" switch (P5-T53, 0061_architect): a plan that asks nothing, on an item that is not a
+ * question, goes to delivery at once, promoted as the human who turned Auto on (they delegated that decision; the
+ * agent still cannot answer its own questions). Off, or with no delivery flow stored, the plan waits for a person.
+ */
+async function autoPromote(
+  ctx: Ctx,
+  trx: Trx,
+  projectId: string,
+  projectKey: string,
+  taskId: string,
+  taskKey: string,
+  questions: number,
+): Promise<void> {
+  if (questions > 0) return
+  const project = await trx
+    .selectFrom('projects')
+    .select('triage_auto_run_by')
+    .where('id', '=', projectId)
+    .executeTakeFirstOrThrow()
+  if (project.triage_auto_run_by === null) return
+  const task = await trx.selectFrom('tasks').select('item_kind').where('id', '=', taskId).executeTakeFirstOrThrow()
+  if (task.item_kind === 'question') return
+  if ((await latestFlowDocument(trx, projectId, DELIVERY_FLOW)) === null) return
+  const actor = { id: project.triage_auto_run_by, kind: 'human' as const }
+  await promoteTask({ ...ctx, trx, actor }, projectKey, taskKey, {})
 }
 
 /**

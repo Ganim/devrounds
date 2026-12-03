@@ -57,9 +57,9 @@ import { hrefOf, matchRoute, type Route, type RouteName } from './routes.ts'
 import { useTheme } from './theme.ts'
 import { V2Shell } from './V2Shell.tsx'
 import { publishViewport } from './viewport.ts'
+// The cx-env V2 and V1 sheets are linked after this bundle by web/build.ts (v2.css, v1.css), so they win where both
+// style an element and a V1 screen can swap them (ui/v1/V1Page.tsx).
 import '../ui/style.css'
-// After the DevRounds base: the cx-env V2 rules win where both style an element.
-import '../ui/v2/v2.css'
 
 const useHash = (): string => {
   const [hash, setHash] = useState(location.hash)

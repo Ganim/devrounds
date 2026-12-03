@@ -257,6 +257,8 @@ export function matchRoute(hash: string): Route {
       const params = { tab: google[1], box: mail ? (google[2] ?? '') : '', thread: mail ? (google[3] ?? '') : '' }
       return { name: 'mail', params, query, screen: 'google' }
     }
+    // cx-env's `#architect/new`: the Agentes screen with the new-item composer open (the sheet on a phone, P5-T53).
+    if (path === 'architect/new') return { name: 'issues', params: { new: '1' }, query, screen: 'architect' }
     const wanted = `#${path}`
     const screen = (Object.keys(V2_SCREENS) as V2Screen[]).find(
       (id) => V2_SCREENS[id].hash === wanted || V2_SCREENS[id].aliases?.includes(wanted),

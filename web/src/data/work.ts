@@ -26,7 +26,38 @@ const refreshed = () => [
   queryKeyOf('flowRun').slice(0, 2),
   queryKeyOf('triageBoard').slice(0, 2),
   queryKeyOf('triageItem').slice(0, 2),
+  queryKeyOf('architectBoard').slice(0, 2),
 ]
+
+/**
+ * The Agentes board's own verbs (P5-T53, planning/architect.ts): drop an item, reopen the triager, the Auto switch,
+ * discard and resolve. Answering ("Responder") and running a route ("Executar rota", "Virar tarefa") are the triage
+ * writes above, so their rules stay the server's.
+ */
+export function useArchitectWrites() {
+  const add = useWrite<
+    { text: string; images: { name: string; mediaType: string; content: string }[] },
+    { task: string; triageRun: string | null },
+    never
+  >({
+    send: (body) => write(urlOf(endpoints.addBoardItem), { method: 'POST', action: 'board.add', body }),
+    refresh: refreshed(),
+  })
+  const launch = useWrite<void, { started: string[] }, never>({
+    send: () => write(urlOf(endpoints.launchTriager), { method: 'POST', action: 'board.launch' }),
+    refresh: refreshed(),
+  })
+  const autoRun = useWrite<boolean, { autoRun: boolean }, never>({
+    send: (on) => write(urlOf(endpoints.setAutoRun), { method: 'POST', action: 'board.auto-run', body: { on } }),
+    refresh: refreshed(),
+  })
+  const close = useWrite<{ task: string; verb: 'discard' | 'resolve' }, unknown, never>({
+    send: ({ task, verb }) =>
+      write(urlOf(endpoints.closeBoardItem, { task, verb }), { method: 'POST', action: `board.${verb}` }),
+    refresh: refreshed(),
+  })
+  return { add, launch, autoRun, close }
+}
 
 export function useWorkWrites() {
   const openTask = useWrite<

@@ -3,6 +3,14 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database, ItemKind } from '../db/schema.ts'
 import {
+  addBoardItem,
+  architectBoard,
+  BoardItemInput,
+  closeBoardItem,
+  launchTriager,
+  setAutoRun,
+} from '../planning/architect.ts'
+import {
   AnswerInput,
   AttachmentInput,
   addAttachment,
@@ -107,5 +115,48 @@ export const triageRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> =
     { schema: { params: Type.Object({ key: Key, taskKey: Key, id: Key }), headers: Headers } },
     (r, reply) =>
       mutateIdempotent(db, r, reply, (ctx) => removeAttachment(ctx, r.params.key, r.params.taskKey, r.params.id)),
+  )
+
+  // The Agentes screen (planning/architect.ts): cx-env's Architect board on this triage.
+  app.get('/architect', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    architectBoard(memberCtx(db, r), r.params.key),
+  )
+
+  app.post(
+    '/architect/items',
+    {
+      // Up to MAX_ATTACHMENTS dropped files of MAX_ATTACHMENT_BYTES each, base64.
+      bodyLimit: ATTACHMENT_BODY_LIMIT * 4,
+      schema: { params: Type.Object({ key: Key }), headers: Headers, body: BoardItemInput },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => addBoardItem(ctx, r.params.key, r.body)),
+  )
+
+  app.post('/architect/launch', { schema: { params: Type.Object({ key: Key }), headers: Headers } }, (r, reply) =>
+    mutateIdempotent(db, r, reply, (ctx) => launchTriager(ctx, r.params.key)),
+  )
+
+  app.post(
+    '/architect/auto-run',
+    { schema: { params: Type.Object({ key: Key }), headers: Headers, body: Type.Object({ on: Type.Boolean() }) } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setAutoRun(ctx, r.params.key, r.body.on)),
+  )
+
+  app.post(
+    '/tasks/:taskKey/board/:verb',
+    {
+      schema: {
+        params: Type.Object({
+          key: Key,
+          taskKey: Key,
+          verb: Type.Union([Type.Literal('discard'), Type.Literal('resolve')]),
+        }),
+        headers: Headers,
+      },
+    },
+    (r, reply) =>
+      mutateIdempotent(db, r, reply, (ctx) =>
+        closeBoardItem(ctx, r.params.key, r.params.taskKey, r.params.verb as 'discard' | 'resolve'),
+      ),
   )
 }

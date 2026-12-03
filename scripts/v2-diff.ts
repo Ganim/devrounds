@@ -694,7 +694,113 @@ const cxSnapshot = {
   voice: { provider: 'cloud', usedNeurons: 120, limit: 10_000 },
 }
 
+// The Agentes board (`--hash architect`, P5-T53): one item per section, written once and shaped for each side (cx-env
+// `/api/board` items with `links`, DevRounds `/architect` items with the tag and block on the item). cx-env's flow runs
+// are numbered; DevRounds' are uuids, so the "Fluxo #" button reads differently on purpose.
+const ARCHITECT = (() => {
+  const H = 60 * MIN
+  const rows = [
+    {
+      id: 'it-1',
+      title: 'Botão de salvar some no tema claro',
+      text: 'O botão some no tema claro da tela de ajustes.',
+      kind: 'bug',
+      status: 'new',
+      created: 5 * MIN,
+    },
+    {
+      id: 'it-2',
+      title: 'Ordenar a lista de PRs por CI',
+      text: 'Pôr as PRs com CI vermelho no topo.',
+      kind: 'feature',
+      status: 'plan_ready',
+      created: 40 * MIN,
+      route: true,
+    },
+    {
+      id: 'it-3',
+      title: 'Por que o gate demora 9 minutos?',
+      text: 'O gate ficou lento desde ontem.',
+      kind: 'question',
+      status: 'needs_input',
+      created: 2 * H,
+    },
+    {
+      id: 'it-4',
+      title: 'Corrigir o scroll do painel',
+      text: 'O painel pula ao receber mensagem.',
+      kind: 'bug',
+      status: 'in_terminal',
+      created: 3 * H,
+      run: true,
+    },
+    {
+      id: 'it-5',
+      title: 'Trocar o ícone de Slots',
+      text: 'Ícone novo para Slots.',
+      kind: 'visual',
+      status: 'pr_open',
+      created: 5 * H,
+      pr: 41,
+    },
+    {
+      id: 'it-6',
+      title: 'Limpar worktrees antigas',
+      text: 'Apagar as worktrees já mergeadas.',
+      kind: 'chore',
+      status: 'done',
+      created: 26 * H,
+    },
+  ]
+  const at = (ago: number) => NOW - ago
+  const pr = (n: number) => ({ number: n, url: null, state: 'open', ci: 'pending', title: 'Trocar o ícone de Slots' })
+  const reason = 'Mudança pequena e isolada: um terminal novo resolve.'
+  const cxItems = rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    text: r.text,
+    kind: r.kind,
+    status: r.status,
+    createdAt: at(r.created),
+    updatedAt: at(r.created - MIN),
+    deliveredAt: r.status === 'new' ? null : at(r.created),
+    attachments: [],
+    thread: [],
+    hasPlan: false,
+    proposedRoute: r.route ? { kind: 'new', reason } : null,
+    links: { tag: r.pr ? 'DR-41' : null, pullRequest: r.pr ?? null },
+    pr: r.pr ? pr(r.pr) : null,
+    run: r.run ? { id: 12, status: 'running' } : null,
+  }))
+  const drItems = rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    text: r.text,
+    kind: r.kind,
+    status: r.status,
+    createdAt: at(r.created),
+    updatedAt: at(r.created - MIN),
+    deliveredAt: r.status === 'new' ? null : at(r.created),
+    attachments: [],
+    thread: [],
+    plan: null,
+    proposedRoute: r.route ? { kind: 'new', reason } : null,
+    run: r.run ? { id: '1f2e3d4c-0000-4000-8000-000000000012', status: 'running' } : null,
+    pr: r.pr ? { ...pr(r.pr), ci: 'pending' } : null,
+    tag: r.pr ? 'DR-41' : null,
+    blockedReason: null,
+  }))
+  const open = rows.filter((r) => r.status !== 'done' && r.status !== 'discarded').length
+  return {
+    cx: { items: cxItems, summary: { version: 1, open, architect: null, recentChildren: [], autoRun: false } },
+    dr: { items: drItems, summary: { open, triager: null, autoRun: false, triageFlow: true } },
+  }
+})()
+const V1_HASHES = ['architect', 'architect/new']
+const isV1 = V1_HASHES.includes(values.hash)
+
 const devroundsApi: Record<string, unknown> = {
+  [`/api/projects/${FIXTURE.key}/architect`]: ARCHITECT.dr,
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
   '/api/projects': { projects: [{ key: FIXTURE.key, name: FIXTURE.project, online: 3, waiting: 2, running: 0 }] },
   '/api/system': {
@@ -853,6 +959,9 @@ async function cxEnvServer(): Promise<Server> {
     buildPage: (dir: string, file: 'page-v2.html') => string
   }
   const page = buildPage(CX_UI, 'page-v2.html')
+  // The V1 panel the V2 dock's "Agentes" opens (`/v1/#architect`).
+  const v1Page = (buildPage as (dir: string, file: 'page.html') => string)(CX_UI, 'page.html')
+  const snapshot = isV1 ? { ...cxSnapshot, board: ARCHITECT.cx.summary } : cxSnapshot
   return createServer((req: IncomingMessage, res: ServerResponse) => {
     const [path, search] = (req.url ?? '/').split('?')
     const query = new URLSearchParams(search ?? '')
@@ -885,7 +994,11 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/' || path === '/v2/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       res.end(page)
-    } else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(cxSnapshot)}\n\n`)
+    } else if (path === '/v1/') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end(v1Page)
+    } else if (path === '/api/board') json(res, 200, ARCHITECT.cx)
+    else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
@@ -937,6 +1050,15 @@ const listen = (server: Server) =>
 
 async function shoot(page: Page, url: string): Promise<PNG> {
   await page.goto(url)
+  if (isV1) {
+    // The V1 page: its rail, then the board's own request.
+    await page.waitForSelector('#rail button', { state: 'attached' })
+    await page.waitForSelector('.bitem')
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(400)
+    if (process.env.V2_DUMP) writeFileSync(join(OUT, `${new URL(url).port}.html`), await page.content())
+    return PNG.sync.read(await page.screenshot({ animations: 'disabled', caret: 'hide' }))
+  }
   await page.waitForSelector('header.v2-top .meters')
   // The dock and the cards arrive by their own requests after the shell.
   await page.waitForSelector('#v2-inbox .ibub', { state: 'attached' })
@@ -1022,7 +1144,7 @@ try {
         ['devrounds.theme', theme],
       )
       const page = await context.newPage()
-      const v2 = await shoot(page, `${cxUrl}/#${values.hash}`)
+      const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${values.hash}`)
       const ours = await shoot(page, `${drUrl}/#${values.hash}`)
       await context.close()
       const diff = new PNG({ width: v2.width, height: v2.height })

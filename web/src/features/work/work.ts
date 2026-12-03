@@ -298,7 +298,7 @@ export const ciOf = (pr: PullRequestJson): { tone: Tone; label: string } =>
   CI[pr.ci ?? ''] ?? { tone: 'idle', label: 'no CI' }
 
 /** What a task is (planning/triage.ts ITEM_KINDS), offered by the dispatch form and the triage modal. */
-export const ITEM_KINDS = ['bug', 'idea', 'feature', 'chore', 'question'] as const
+export const ITEM_KINDS = ['bug', 'idea', 'feature', 'chore', 'question', 'other'] as const
 
 const KIND_TONE: Record<string, Tone> = { bug: 'danger', idea: 'info', feature: 'ok', chore: 'idle', question: 'warn' }
 export const kindTone = (kind: string): Tone => KIND_TONE[kind] ?? 'neutral'

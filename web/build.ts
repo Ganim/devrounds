@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { THEME_BOOT_SCRIPT } from './src/data/prefs.ts'
@@ -37,7 +37,13 @@ const page = (title: string, name: string, app = false) => `<!doctype html>
     <meta name="apple-mobile-web-app-capable" content="yes" />`
         : ''
     }
-    <link rel="stylesheet" href="${name}.css" />
+    <link rel="stylesheet" href="${name}.css" />${
+      app
+        ? `
+    <link rel="stylesheet" href="v2.css" id="css-v2" />
+    <link rel="stylesheet" href="v1.css" id="css-v1" media="not all" />`
+        : ''
+    }
   </head>
   <body>
     <div id="root"></div>
@@ -96,6 +102,13 @@ await build({
   target: 'es2022',
   minify: true,
 })
+// The cx-env panels' own stylesheets, each a file of its own after app.css (so they win where both style an element):
+// cx-env serves its V2 (page-v2.html) and its V1 (page.html) as two pages, and the two sheets share class names and
+// :root tokens, so they cannot both apply. A screen the V2 opens in the V1 (P5-T53, ui/v1/V1Page.tsx) turns v2.css off
+// and v1.css on through their `media`, the way cx-env's link to /v1/ swaps the whole page. Both load up front, so the
+// swap never waits on the network.
+await copyFile(new URL('./src/ui/v2/v2.css', import.meta.url), `${dist}v2.css`)
+await copyFile(new URL('./src/ui/v1/v1.css', import.meta.url), `${dist}v1.css`)
 await writeFile(`${dist}index.html`, page('DevRounds', 'app', true))
 await writeFile(`${dist}gallery.html`, page('DevRounds UI gallery', 'gallery'))
 await writeFile(`${dist}manifest.webmanifest`, `${JSON.stringify(manifest, null, 2)}\n`)
