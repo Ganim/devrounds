@@ -56,6 +56,7 @@ import { visual } from './0054_visual.ts'
 import { budgetHold } from './0055_budget_hold.ts'
 import { sessionAttachments } from './0056_session_attachments.ts'
 import { opsActions } from './0057_ops_actions.ts'
+import { sessionTelemetry } from './0058_session_telemetry.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -120,5 +121,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0055_budget_hold': budgetHold,
     '0056_session_attachments': sessionAttachments,
     '0057_ops_actions': opsActions,
+    '0058_session_telemetry': sessionTelemetry,
   }
 }

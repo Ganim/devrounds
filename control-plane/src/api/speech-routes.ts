@@ -24,11 +24,21 @@ export const speechRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vau
 
   app.get('/', (request) => speechStatus(memberCtx(db, request)))
 
-  app.post('/transcribe', { bodyLimit: MAX_WAV_BYTES }, (request) => {
-    // Any other type never reaches here: a type no parser takes is DR101 from Fastify.
-    const body = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0)
-    return transcribe(db, vault, memberCtx(db, request), body)
-  })
+  app.post(
+    '/transcribe',
+    {
+      bodyLimit: MAX_WAV_BYTES,
+      // The voice picker's transcriber (GET / transcribers); without it the first ready one.
+      schema: {
+        querystring: Type.Object({ provider: Type.Optional(Type.String({ pattern: '^[a-z][a-z0-9-]{0,63}$' })) }),
+      },
+    },
+    (request) => {
+      // Any other type never reaches here: a type no parser takes is DR101 from Fastify.
+      const body = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0)
+      return transcribe(db, vault, memberCtx(db, request), body, request.query.provider)
+    },
+  )
 
   app.post(
     '/polish',

@@ -194,12 +194,17 @@ export type SessionJson = Wire<SessionView>
 export type SessionListJson = { sessions: SessionJson[] }
 export type SessionDetailJson = Wire<SessionDetail>
 export type SessionInstructionJson = SessionDetailJson['instructions'][number]
+// What the agent's hooks read on its machine (P5-T47, sessions/telemetry.ts): its subagents (Subtarefas) and the slash
+// commands its checkout, user and plugins add to the job type's own.
+export type SessionSubagentJson = SessionDetailJson['subagentList'][number]
+export type SessionCommandJson = SessionDetailJson['slashCommands'][number]
 export type SessionJobTypeJson = SessionJobType
 export type SessionJobTypesJson = { jobTypes: SessionJobTypeJson[] }
 export type SessionFileJson = Wire<SessionFileView>
 // Voice input in the composer (P5-T24, api/speech-routes.ts): which provider serves each step, and the two calls.
 export type SpeechStatusJson = SpeechStatus
 export type SpeechTextJson = { text: string; provider: string }
+export type SpeechTranscriberJson = SpeechStatusJson['transcribers'][number]
 // The work board (P5-T18): flows and flow runs (flows/service.ts; `devrounds flow show|runs|run|cancel|resume|rerun`)
 // and the T- task a dispatch opens (POST /work-tasks; `devrounds task new|from-issue`).
 export type FlowJson = Wire<FlowView>

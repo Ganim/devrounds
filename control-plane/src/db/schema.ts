@@ -627,6 +627,7 @@ export interface SessionsTable {
   state: ColumnType<SessionState, SessionState | undefined, SessionState>
   state_at: Timestamp
   last_report: NullableJson
+  telemetry: NullableJson
   created_at: Timestamp
   ended_at: NullableTimestamp
 }

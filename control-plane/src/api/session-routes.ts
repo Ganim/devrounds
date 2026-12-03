@@ -36,6 +36,7 @@ import {
   sendInstructionNow,
   sessionJobTypes,
 } from '../sessions/service.ts'
+import { TelemetrySchema } from '../sessions/telemetry.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { memberCtx, memberOf } from './members.ts'
 
@@ -146,9 +147,11 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
               Type.Literal('prompt'),
               Type.Literal('notification'),
               Type.Literal('stop'),
+              Type.Literal('subagent'),
             ]),
             message: Type.Optional(Type.String({ maxLength: 20000 })),
             notificationType: Type.Optional(Type.String({ maxLength: 100 })),
+            telemetry: Type.Optional(TelemetrySchema),
           },
           { additionalProperties: false },
         ),

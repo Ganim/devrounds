@@ -232,6 +232,26 @@ test('a slash command is typed when the agent is idle, never handed to the Stop 
     assert.equal(pair.modelCommand, 'model')
     assert.ok(pair.commands.some((c: { name: string }) => c.name === 'compact'))
     assert.ok(pair.models.length > 0)
+
+    // Telemetry (P5-T47) merges field by field: the commands of the start stay through later hooks, and a subagent's
+    // stop changes neither the state nor the last report. A failing merge would fail the whole hook, unseen.
+    const subagent = { id: 's1', description: 'Map', type: null, background: true, status: 'running' }
+    const at = { startedAt: null, endedAt: null }
+    await report('start', {
+      telemetry: { model: 'claude-opus-5-5', commands: [{ name: 'ship', description: '', source: 'project' }] },
+    })
+    const lastReport = (await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body.lastReport
+    await report('subagent', {
+      telemetry: { context: { tokens: 50_000, window: 200_000 }, subagents: [{ ...subagent, ...at }] },
+    })
+    const detail = (await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body
+    assert.equal(detail.state, 'working')
+    assert.deepEqual(detail.lastReport, lastReport)
+    assert.equal(detail.model, 'claude-opus-5-5')
+    assert.deepEqual(detail.context, { tokens: 50_000, window: 200_000, percent: 25 })
+    assert.deepEqual(detail.subagents, { running: 1, background: 1, total: 1 })
+    assert.equal(detail.subagentList[0].description, 'Map')
+    assert.deepEqual(detail.slashCommands, [{ name: 'ship', description: '', source: 'project' }])
   } finally {
     await own.close()
   }

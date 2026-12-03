@@ -24,7 +24,14 @@ const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'default',
 // SessionStart says the CLI is up, a prompt starts a turn, a notification is a permission question or an idle prompt,
 // Stop ends the turn and may get the next queued instruction back as its `block` reason. Claude Code runs no hook in
 // a workspace it does not trust, so SessionStart is also what tells a started session from one stuck before it.
-const TERMINAL_HOOKS = { SessionStart: 'start', UserPromptSubmit: 'prompt', Notification: 'notification', Stop: 'stop' }
+// SubagentStop only refreshes the session's telemetry (its subagents, sessions/telemetry.ts).
+const TERMINAL_HOOKS = {
+  SessionStart: 'start',
+  UserPromptSubmit: 'prompt',
+  Notification: 'notification',
+  Stop: 'stop',
+  SubagentStop: 'subagent',
+}
 
 /**
  * Claude Code's own slash commands that do their work without a dialog, for a session's composer (P5-T16). Taken from

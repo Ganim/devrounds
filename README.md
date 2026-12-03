@@ -517,6 +517,13 @@ Any member watches. Instructions, answers, typing into the terminal and closing 
 parent session's run for a child session (DR456). Inside a session, `devrounds session open` opens a child within
 `terminal.children`.
 
+The same hooks read what the session list and modal show besides the state, on the session's machine: the
+model of the agent's last reply, how full its context window is, its subagents (running, in the background, done)
+and, at its start, the slash commands its checkout, its user and its enabled plugins add. They come from Claude
+Code's transcript and command files (`control-plane/src/sessions/telemetry.ts`); only names, counts and short
+descriptions leave the machine. A session switches model with `/model <id>` from the composer, and shows the new
+one after its next reply.
+
 The web view attaches from any browser: a live session run's detail (`#/runs/<run>`) has a Terminal button that opens
 `#/terminal/<session>`, an xterm.js screen relayed by the control plane (`GET /sessions/:id/pty`, a WebSocket) from the
 run's pty-host, redacted with the run's secrets. A human member types and resizes; any other member watches read-only;
@@ -536,7 +543,9 @@ The control plane then transcribes it (`POST /api/speech/transcribe`) and, when 
 never sent on its own. Only human members dictate. The providers are engine `speech`
 (`control-plane/src/engines/speech/contract.ts`): `cloudflare-ai` transcribes with Workers AI Whisper, and
 `anthropic-api` polishes with a small Claude model, reading the same `anthropic-api-key` as the runtime. Until
-transcription is set up, the mic says so:
+transcription is set up, the mic says so. `GET /api/speech` lists every transcriber with whether it is ready
+and whether its audio stays local; the composer's pick goes as `POST /api/speech/transcribe?provider=<id>` and is kept
+in the member's prefs (`voice.transcriber`). Only the cloud one exists today:
 
 ```
 devrounds secret set cloudflare-ai-token --from-stdin     # a Cloudflare API token with Workers AI access

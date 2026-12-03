@@ -28,7 +28,13 @@ export const MAX_WAV_BYTES = WAV_HEADER_BYTES + MAX_SECONDS * BYTES_PER_SECOND
 export const MAX_TRANSCRIPT_CHARS = 20_000
 
 export type StepStatus = { provider: string; ready: boolean; reason: string | null }
-export type SpeechStatus = { transcribe: StepStatus; polish: StepStatus }
+// transcribers: every transcriber, ready or not, for the composer's voice picker (P5-T47); the member's pick is sent
+// as /transcribe?provider=<id> and kept in their prefs by the web, never here.
+export type SpeechStatus = {
+  transcribe: StepStatus
+  polish: StepStatus
+  transcribers: Array<StepStatus & { local: boolean }>
+}
 
 /** The duration of `wav`, or DR101 when it is not the 16 kHz mono 16-bit PCM WAV the contract promises a provider. */
 export function wavSeconds(wav: Buffer): number {
@@ -54,9 +60,12 @@ export function wavSeconds(wav: Buffer): number {
 
 type Pick = { provider: SpeechProvider; settings: ProviderSettings; reason: string | null }
 
-async function pick(trx: Trx, step: SpeechStep): Promise<Pick> {
+// `only`: the member's pick, the one provider tried; without it the first ready one.
+async function pick(trx: Trx, step: SpeechStep, only?: string): Promise<Pick> {
   let first: Pick | null = null
-  for (const provider of speechProvidersFor(step)) {
+  const candidates = speechProvidersFor(step).filter((provider) => only === undefined || provider.manifest.id === only)
+  if (candidates.length === 0) fail('DR101', { path: '/provider', reason: `no ${step} provider ${only}` })
+  for (const provider of candidates) {
     const settings = await providerSettings(trx, provider)
     if (!settings.enabled) continue
     const required = provider.manifest.secrets.filter((s) => s.optional !== true).map((s) => s.name)
@@ -72,7 +81,7 @@ async function pick(trx: Trx, step: SpeechStep): Promise<Pick> {
   // Every provider of the step is registered; all of them disabled reads as the first one disabled.
   return (
     first ?? {
-      provider: speechProvidersFor(step)[0],
+      provider: candidates[0],
       settings: { enabled: false, config: {} },
       reason: 'it is disabled',
     }
@@ -87,10 +96,18 @@ const view = ({ provider, reason }: Pick): StepStatus => ({
 
 /** Whether each step has a provider ready, for the composer's mic. Any member reads it; no value is read. */
 export function speechStatus(ctx: TenantCtx): Promise<SpeechStatus> {
-  return run(ctx, async (trx) => ({
-    transcribe: view(await pick(trx, 'transcribe')),
-    polish: view(await pick(trx, 'polish')),
-  }))
+  return run(ctx, async (trx) => {
+    const transcribers = []
+    for (const provider of speechProvidersFor('transcribe')) {
+      const picked = await pick(trx, 'transcribe', provider.manifest.id)
+      transcribers.push({ ...view(picked), local: provider.local === true })
+    }
+    return {
+      transcribe: view(await pick(trx, 'transcribe')),
+      polish: view(await pick(trx, 'polish')),
+      transcribers,
+    }
+  })
 }
 
 const requireHuman = (ctx: Ctx) => {
@@ -108,9 +125,10 @@ async function callStep<T>(
   ctx: Ctx,
   step: SpeechStep,
   call: (provider: SpeechProvider, io: HubIo) => Promise<T>,
+  only?: string,
 ): Promise<T> {
   requireHuman(ctx)
-  const picked = await run(ctx, (trx) => pick(trx, step))
+  const picked = await run(ctx, (trx) => pick(trx, step, only))
   const id = picked.provider.manifest.id
   if (picked.reason !== null) fail('DR315', { provider: id, reason: picked.reason })
   const resolved: Resolved[] = []
@@ -156,14 +174,22 @@ export async function transcribe(
   vault: Vault,
   ctx: Ctx,
   wav: Buffer,
+  provider?: string,
 ): Promise<{ text: string; provider: string }> {
   // Before the audio is read: an agent is DR453 whatever it sent.
   requireHuman(ctx)
   const seconds = wavSeconds(wav)
-  return callStep(db, vault, ctx, 'transcribe', async (provider, io) => ({
-    text: await (provider.transcribe as NonNullable<SpeechProvider['transcribe']>)({ wav, seconds }, io),
-    provider: provider.manifest.id,
-  }))
+  return callStep(
+    db,
+    vault,
+    ctx,
+    'transcribe',
+    async (provider, io) => ({
+      text: await (provider.transcribe as NonNullable<SpeechProvider['transcribe']>)({ wav, seconds }, io),
+      provider: provider.manifest.id,
+    }),
+    provider,
+  )
 }
 
 /** A raw transcript cleaned up for the composer. */

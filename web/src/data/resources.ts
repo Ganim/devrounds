@@ -848,23 +848,36 @@ export function useHubWrite() {
  * Voice input for the composer (P5-T24): whether each step has a provider ready (refreshed by the vault topic, so a
  * secret granted elsewhere shows at once), and the two calls. The calls are outside the cache: each is billed by a
  * provider and its answer belongs to one recording, so nothing retries or keeps them.
+ *
+ * `transcriber` is the voice picker's choice (P5-T47, one of status.transcribers), a member pref so it follows them to
+ * every device; null leaves the pick to the control plane (the first ready one).
  */
 export function useSpeech() {
   const status = useEndpoint('speechStatus')
+  const choice = useMemberPref<string | null>(VOICE_TRANSCRIBER_PREF, null)
   const transcribe = (wav: Blob) =>
-    request<SpeechTextJson>(urlOf(endpoints.transcribe), {
-      method: 'POST',
-      body: wav,
-      headers: { 'content-type': 'audio/wav', 'x-devrounds-action': 'speech.transcribe' },
-    })
+    request<SpeechTextJson>(
+      urlOf(
+        endpoints.transcribe,
+        {},
+        choice.value === null ? undefined : new URLSearchParams({ provider: choice.value }),
+      ),
+      {
+        method: 'POST',
+        body: wav,
+        headers: { 'content-type': 'audio/wav', 'x-devrounds-action': 'speech.transcribe' },
+      },
+    )
   const polish = (text: string) =>
     request<SpeechTextJson>(urlOf(endpoints.polishTranscript), {
       method: 'POST',
       body: { text },
       headers: { 'x-devrounds-action': 'speech.polish' },
     })
-  return { status: status.data, transcribe, polish }
+  return { status: status.data, transcribe, polish, transcriber: choice.value, setTranscriber: choice.set }
 }
+
+const VOICE_TRANSCRIBER_PREF = 'voice.transcriber'
 
 // Messages (P5-T05). The service has no live stream of its own here, so these poll: the open conversation and thread
 // often, the sidebar and the feed less (cx-env: 5 s and 30 s; the conversation is slower here since every poll reads

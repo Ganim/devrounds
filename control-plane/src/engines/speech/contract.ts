@@ -29,6 +29,9 @@ export type SpeechProvider = {
   // Settings (providers.config): names, models and addresses, never a secret.
   configSchema: TObject
   defaults: Record<string, unknown>
+  // Whether the audio stays on the member's own machines (a Whisper the tenant runs) instead of a vendor's cloud: the
+  // composer's voice picker names a transcriber "nuvem" or "local" by it. Absent is cloud.
+  local?: boolean
   // What the tenant's settings still lack (DR315), e.g. an account id.
   notReady?(config: Record<string, unknown>): string | null
   // Present exactly when the manifest lists the capability of the same name (the registry checks).

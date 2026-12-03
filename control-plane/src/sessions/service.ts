@@ -16,6 +16,7 @@ import { isUuid } from '../runs/view.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
+import { contextPercent, type SessionCommand, type Subagent, type Telemetry } from './telemetry.ts'
 
 // Terminal sessions (P4-T08, the cx-env model): an agent CLI running interactively in a run's pseudo console. A
 // session is one job of a job type with a `terminal` block (job-types/file.ts); migrations/0042_sessions.ts has the
@@ -58,6 +59,12 @@ export type SessionView = {
   parent: string | null
   // Instructions not delivered yet.
   pending: number
+  // What the agent's hooks last read on its machine (sessions/telemetry.ts); null before a runtime that reports them
+  // ran a hook. model is the one its last reply ran on, so a `/model` switch shows after the next reply.
+  model: string | null
+  context: { tokens: number; window: number; percent: number } | null
+  // Its subagents: running now, of those how many in the background, and all it started in the transcript's tail.
+  subagents: { running: number; background: number; total: number }
   createdAt: Date
   endedAt: Date | null
 }
@@ -86,6 +93,8 @@ function sessionRows(trx: Trx) {
       's.state',
       's.state_at',
       's.last_report',
+      // Without the commands, which only the detail shows: a list of sessions should not carry hundreds of them each.
+      sql<Telemetry | null>`s.telemetry - 'commands'`.as('telemetry'),
       's.parent_session_id',
       's.created_at',
       's.ended_at',
@@ -164,6 +173,11 @@ function viewState(row: SessionRow): SessionView['state'] {
 const numberOrNull = (value: string | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value)
 
+function subagentCounts(list: Subagent[]): SessionView['subagents'] {
+  const running = list.filter((agent) => agent.status === 'running')
+  return { running: running.length, background: running.filter((a) => a.background).length, total: list.length }
+}
+
 function viewOf(row: SessionRow): SessionView {
   return {
     id: row.id,
@@ -185,6 +199,11 @@ function viewOf(row: SessionRow): SessionView {
     run: { id: row.run_id, state: row.run_state, machine: row.machine },
     parent: row.parent_session_id,
     pending: Number(row.pending ?? 0),
+    model: row.telemetry?.model ?? null,
+    context: row.telemetry?.context
+      ? { ...row.telemetry.context, percent: contextPercent(row.telemetry.context) ?? 0 }
+      : null,
+    subagents: subagentCounts(row.telemetry?.subagents ?? []),
     createdAt: row.created_at,
     endedAt: row.ended_at,
   }
@@ -343,7 +362,22 @@ export function getSession(ctx: TenantCtx, projectKey: string, id: string) {
             .orderBy('last_event_at', 'desc')
             .limit(1)
             .executeTakeFirst()) ?? null)
-    return { ...viewOf(row), instructions, attaches, pullRequest }
+    const commands = await trx
+      .selectFrom('sessions')
+      .select(sql<SessionCommand[] | null>`telemetry->'commands'`.as('commands'))
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow()
+    return {
+      ...viewOf(row),
+      instructions,
+      attaches,
+      pullRequest,
+      // Each subagent (the panel's Subtarefas), the newest last.
+      subagentList: row.telemetry?.subagents ?? [],
+      // The slash commands the checkout, the user and the plugins add, read at the agent's start; the runtime's own
+      // are the job type's (sessionJobTypes commands).
+      slashCommands: commands.commands ?? [],
+    }
   })
 }
 
@@ -475,8 +509,9 @@ async function claim(trx: Trx, instruction: string, via: 'hook' | 'typed'): Prom
   return row?.body ?? null
 }
 
-// start (SessionStart) only reports that the agent is up; the state stays what it was.
-export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop'
+// start (SessionStart) only reports that the agent is up; the state stays what it was. subagent (SubagentStop) only
+// brings telemetry: the main agent goes on working, and its last report stays.
+export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop' | 'subagent'
 
 // The runtime's notification types (hook input `notification_type`): a permission prompt is a question to answer, an
 // idle prompt an agent waiting for its next instruction.
@@ -503,7 +538,7 @@ export async function report(
   vault: Vault,
   caller: RunCaller,
   event: HookEvent,
-  input: { message?: string; notificationType?: string },
+  input: { message?: string; notificationType?: string; telemetry?: Telemetry },
 ): Promise<{ state: SessionState; instruction: string | null }> {
   const ctx = runCtx(db, caller)
   let delivery: Delivery | null = null
@@ -535,8 +570,16 @@ export async function report(
       .updateTable('sessions')
       .set({
         state,
-        last_report: JSON.stringify({ event, ...(message ? { message } : {}), at: new Date().toISOString() }),
+        ...(event === 'subagent'
+          ? {}
+          : {
+              last_report: JSON.stringify({ event, ...(message ? { message } : {}), at: new Date().toISOString() }),
+            }),
         ...(state === row.state ? {} : { state_at: sql<Date>`now()` }),
+        // A field the hook left out keeps its last reading (the commands come only at the start).
+        ...(input.telemetry
+          ? { telemetry: sql<string>`coalesce(telemetry, '{}'::jsonb) || ${JSON.stringify(input.telemetry)}::jsonb` }
+          : {}),
       })
       .where('id', '=', row.id)
       .execute()

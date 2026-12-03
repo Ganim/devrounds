@@ -60,6 +60,7 @@ import type { ImprovementReport } from '../runs/improvement.ts'
 import type { IndicatorRow } from '../runs/indicators.ts'
 import type { RunView } from '../runs/view.ts'
 import type { Unplaced } from '../scheduler/placeable.ts'
+import { readTranscriptTail, scanCommands, type Telemetry, transcriptTelemetry } from '../sessions/telemetry.ts'
 import { parseVisualFile, specLine, targetUrl, visualTargets } from '../visual/file.ts'
 import type { BaselineView, CheckView, TargetView } from '../visual/service.ts'
 import { failYamlIssue, parseYamlFile } from '../yaml-file.ts'
@@ -1329,7 +1330,7 @@ function sessionConnect(inv: Invocation, connect: () => Promise<Api>, deps: Deps
     )
 }
 
-const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop']
+const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop', 'subagent']
 
 // Terminal sessions (sessions/service.ts): an agent CLI running interactively in a run's terminal, which members
 // watch and type into from the web view.
@@ -1508,7 +1509,7 @@ const sessionCommands: Spec[] = [
   {
     path: ['session', 'hook'],
     usage:
-      'session hook <start|prompt|notification|stop>   run by a terminal session agent on its hooks (reads the hook JSON ' +
+      'session hook <start|prompt|notification|stop|subagent>   run by a terminal session agent on its hooks (reads the hook JSON ' +
       'on stdin); at stop it prints the next waiting instruction as the block decision',
     args: 1,
     options: {},
@@ -1519,7 +1520,13 @@ const sessionCommands: Spec[] = [
       }
       // A hook that fails must never stop the agent: it goes on without the report, and nothing is printed.
       try {
-        const input = JSON.parse((await readStdin()) || '{}') as { message?: unknown; notification_type?: unknown }
+        const input = JSON.parse((await readStdin()) || '{}') as {
+          message?: unknown
+          notification_type?: unknown
+          transcript_path?: unknown
+          cwd?: unknown
+        }
+        const telemetry = await hookTelemetry(event, input.transcript_path, input.cwd)
         const api = await sessionConnect(inv, connect, deps)()
         const answer = await api.send<{ instruction: string | null }>(
           'POST',
@@ -1530,6 +1537,7 @@ const sessionCommands: Spec[] = [
             ...(typeof input.notification_type === 'string'
               ? { notificationType: input.notification_type.slice(0, 100) }
               : {}),
+            ...(telemetry ? { telemetry } : {}),
           },
           'application/json',
           { retry: false },
@@ -1549,6 +1557,18 @@ const sessionCommands: Spec[] = [
     },
   },
 ]
+
+// What a hook reports besides its event (sessions/telemetry.ts). Not at prompt: UserPromptSubmit holds the person's
+// prompt until the hook returns, and nothing it would read changed since the last stop. The commands only at start.
+async function hookTelemetry(event: string, transcriptPath: unknown, cwd: unknown): Promise<Telemetry | null> {
+  if (event === 'prompt') return null
+  const text = typeof transcriptPath === 'string' ? await readTranscriptTail(transcriptPath) : null
+  const telemetry: Telemetry = text === null ? {} : transcriptTelemetry(text)
+  if (event === 'start' && typeof cwd === 'string') {
+    telemetry.commands = await scanCommands(cwd, process.env.CLAUDE_CONFIG_DIR)
+  }
+  return Object.keys(telemetry).length > 0 ? telemetry : null
+}
 
 // A file target must be a file under `cwd`, resolved through links (a committed link to a page elsewhere on the
 // machine is refused). Refused here so the error names the target; the camera's server checks every request again.
