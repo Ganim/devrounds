@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
+import { sql } from 'kysely'
 import { WebSocket } from 'ws'
 import { buildServer } from '../api/server.ts'
 import { createToken } from '../auth/tokens.ts'
@@ -214,6 +215,28 @@ test('an idle session parks and an instruction resumes it with that instruction'
   const prompt = () => withTenant(t.db, tenantId, (trx) => launchPrompt(trx, next))
   assert.equal(await prompt(), 'go on')
   assert.equal(await prompt(), 'go on')
+})
+
+// F-0071: a park whose Stop cannot reach the machine (DR350) leaves the session waiting with the idle clock it had, so
+// the next tick tries again instead of waiting another park_after_s.
+test('a park that cannot reach the machine is retried on the next tick', async () => {
+  const { running, open, humanToken, call } = await setup()
+  const opened = await open(humanToken)
+  const runToken = await running(opened.body.run.id)
+  await call(runToken, 'POST', '/sessions/report', { event: 'stop' })
+  const idleSince = new Date(Date.now() - 3 * 3600_000)
+  await t.admin.updateTable('sessions').set({ state_at: idleSince }).where('id', '=', opened.body.id).execute()
+
+  const offline = new Sessions()
+  await parkIdleSessions(t.db, offline, { warn: () => {}, error: () => {} })
+  const row = await t.admin
+    .selectFrom('sessions')
+    .select(['state', 'state_at'])
+    .where('id', '=', opened.body.id)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(row, { state: 'waiting_input', state_at: idleSince })
+  const { rows } = await sql<{ session_id: string }>`select session_id from idle_sessions()`.execute(t.admin)
+  assert.ok(rows.some((r) => r.session_id === opened.body.id))
 })
 
 // A slash command handed to the Stop hook would reach the model as text (P5-T16: the composer's slash list and model

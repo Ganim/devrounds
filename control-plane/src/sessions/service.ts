@@ -803,31 +803,39 @@ export async function resumeSession(caller: SessionCaller, projectKey: string, i
 export async function parkSession(db: Ctx['db'], gateway: Sessions, tenantId: string, sessionId: string) {
   const ctx: TenantCtx = { db, tenantId }
   const parked = await run(ctx, async (trx) => {
+    const before = await trx
+      .selectFrom('sessions')
+      .select('state_at')
+      .where('id', '=', sessionId)
+      .where('state', '=', 'waiting_input')
+      .forNoKeyUpdate()
+      .executeTakeFirst()
+    if (!before) return null
     const row = await trx
       .updateTable('sessions')
       .set({ state: 'parked', state_at: sql<Date>`now()` })
       .where('id', '=', sessionId)
-      .where('state', '=', 'waiting_input')
       .returning('run_id')
-      .executeTakeFirst()
-    return row?.run_id ?? null
+      .executeTakeFirstOrThrow()
+    return { runId: row.run_id, stateAt: before.state_at }
   })
   if (parked === null) return null
   try {
-    await stopRun(ctx, gateway, parked)
+    await stopRun(ctx, gateway, parked.runId)
   } catch (err) {
-    // The machine went away (DR350): the run may still be alive, so the session waits for input again.
+    // The machine went away (DR350): the run may still be alive, so the session waits for input again. It keeps its
+    // old state_at, so idle_sessions() lists it on the next tick instead of after another park_after_s (F-0071).
     await run(ctx, (trx) =>
       trx
         .updateTable('sessions')
-        .set({ state: 'waiting_input' })
+        .set({ state: 'waiting_input', state_at: parked.stateAt })
         .where('id', '=', sessionId)
         .where('state', '=', 'parked')
         .execute(),
     )
     throw err
   }
-  return parked
+  return parked.runId
 }
 
 // --- Steering from the sessions page (P5-T30): the queue of waiting instructions, unsticking, park and reopen. ---
@@ -991,16 +999,17 @@ export async function parkSessionNow(caller: SessionCaller, gateway: Sessions, p
       .set({ state: 'parked', state_at: sql<Date>`now()` })
       .where('id', '=', id)
       .execute()
-    return { runId: row.run_id, before: row.state }
+    return { runId: row.run_id, before: row.state, stateAt: row.state_at }
   })
   try {
     await stopRun(ctx, gateway, parked.runId, projectKey)
   } catch (err) {
-    // The machine went away (DR350): the run may still be alive, so the session goes back to what it was.
+    // The machine went away (DR350): the run may still be alive, so the session goes back to what it was, since when
+    // it was (F-0071).
     await run(ctx, (trx) =>
       trx
         .updateTable('sessions')
-        .set({ state: parked.before })
+        .set({ state: parked.before, state_at: parked.stateAt })
         .where('id', '=', id)
         .where('state', '=', 'parked')
         .execute(),
