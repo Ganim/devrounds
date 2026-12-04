@@ -141,7 +141,7 @@ export function fluxoHomeHtml(
   const queuesFiring = (o.queues ?? []).filter((q) => q.firing > 0 || q.state !== 'active').length
   const killed = (o.agents ?? []).filter((a) => a.killed).length + (o.globalKill ? 1 : 0)
   const alerts = o.alerts as unknown[] | null
-  const sum = `<div class="sum" data-key="fl-sum"><div><span>Precisam de você</span><b style="color:${attention.length > 0 ? '#fbbf24' : 'inherit'}">${n(o.attention?.length)}</b></div><div><span>Rodando</span><b>${n(o.running?.length)}</b></div><div><span>Propostas</span><b>${n(o.proposalsOpen)}</b></div></div>`
+  const sum = `<div class="sum" data-key="fl-sum"><div><span>Precisam de você</span><b style="${attention.length > 0 ? 'color:#fbbf24' : 'color:inherit'}">${n(o.attention?.length)}</b></div><div><span>Rodando</span><b>${n(o.running?.length)}</b></div><div><span>Propostas</span><b>${n(o.proposalsOpen)}</b></div></div>`
   const sum2 = `<div class="sum" data-key="fl-sum2"><div><span>Filas fora do normal</span><b>${o.queues === null ? '–' : queuesFiring}</b></div><div><span>Agentes desligados</span><b>${o.agents === null ? '–' : killed}</b></div><div><span>Alertas abertos</span><b>${n(alerts?.length)}</b></div></div>`
   const paused = o.dispatchPaused
     ? `<div class="rs-box rs-hcard" data-key="fl-paused"><div class="r1">${flowChip({ p: ['despacho pausado', 's-int'] }, 'p')}</div><div class="rs-legend" style="margin:0">${esc(o.dispatchPaused)}</div>${flowButtons('fl-paused-act', [{ label: 'Retomar despacho', path: 'resumeDispatch', ok: 'Despacho retomado.', cls: 'cta' }])}</div>`
