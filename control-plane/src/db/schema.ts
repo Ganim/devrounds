@@ -60,6 +60,8 @@ export interface ProjectsTable {
   // The tenant's default project and a project removed from the list (0074_project_launcher).
   is_default: Generated<boolean>
   archived_at: Generated<Date | null>
+  // The project's first alert tick (0075): what held then was recorded, not pushed.
+  alerts_baselined_at: Generated<Date | null>
 }
 
 export interface PhasesTable {
@@ -1126,6 +1128,8 @@ export interface PushSubscriptionsTable {
   created_at: Timestamp
   last_ok_at: NullableTimestamp
   failures: Generated<number>
+  // What this device wants pushed (alerts/prefs.ts DevicePrefs, 0075); null is everything.
+  prefs: NullableJson
 }
 
 export interface NotificationReadsTable {
@@ -1424,6 +1428,8 @@ export interface Database {
   trigger_fires: TriggerFiresTable
   checkouts: CheckoutsTable
   push_subscriptions: PushSubscriptionsTable
+  alerts: AlertsTable
+  agent_proposals: AgentProposalsTable
   notification_reads: NotificationReadsTable
   pull_request_review_posts: PullRequestReviewPostsTable
   pull_request_review_settings: PullRequestReviewSettingsTable
@@ -1448,3 +1454,53 @@ export interface Database {
 }
 
 export type Member = Selectable<MembersTable>
+
+export type AlertSeverity = 'high' | 'low'
+export type AlertNotify =
+  | 'baseline'
+  | 'digest'
+  | 'pushed'
+  | 'summary'
+  | 'event'
+  | 'muted'
+  | 'capped'
+  | 'failed'
+  | 'quiet'
+
+export interface AlertsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  rule: string
+  key: string
+  severity: AlertSeverity
+  title: string
+  body: string | null
+  url: string | null
+  opened_at: Generated<Date>
+  seen_at: Generated<Date>
+  resolved_at: NullableTimestamp
+  notify: AlertNotify | null
+  notified_at: NullableTimestamp
+}
+
+export type ProposalKind = 'note' | 'definition'
+export type ProposalStatus = 'open' | 'applied' | 'dismissed'
+
+export interface AgentProposalsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  kind: ProposalKind
+  title: string
+  body: Json
+  agent: string
+  created_by: string
+  run_id: string | null
+  flow_run_id: string | null
+  created_at: Generated<Date>
+  status: Generated<ProposalStatus>
+  decided_by: string | null
+  decided_at: NullableTimestamp
+  decision: string | null
+}

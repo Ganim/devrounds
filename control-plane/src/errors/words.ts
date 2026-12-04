@@ -436,6 +436,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['session', 'reason'],
   },
+  DR365: {
+    text: 'Proposal {proposal} is {state}; only an open proposal can be applied or dismissed.',
+    hint: 'Read it again in Fluxo → Propostas: a decided proposal stays as it is; the agent can propose again.',
+    httpStatus: 409,
+    keys: ['proposal', 'state'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

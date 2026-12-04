@@ -85,7 +85,7 @@ export const FLUXO_HREF = {
   agents: '#fluxo/agentes',
   agent: (a: string) => `#fluxo/agentes/${encodeURIComponent(a)}`,
   proposals: '#fluxo/propostas',
-  proposal: (id: number) => `#fluxo/propostas/${id}`,
+  proposal: (id: number | string) => `#fluxo/propostas/${id}`,
   alerts: '#fluxo/alertas',
   triggers: '#gatilhos',
   flow: (flow: string) => `#fluxo/fluxos/${encodeURIComponent(flow)}`,

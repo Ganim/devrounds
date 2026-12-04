@@ -1,4 +1,6 @@
 import { type Kysely, sql } from 'kysely'
+import { deviceDecision, readPrefs } from '../alerts/prefs.ts'
+import { alertTick } from '../alerts/service.ts'
 import type { Database } from '../db/schema.ts'
 import { messagingStatus, readFeed } from '../engines/messaging/service.ts'
 import type { Sessions } from '../executor/gateway.ts'
@@ -38,6 +40,8 @@ export type PushLoopOptions = {
   fetch?: PushFetch
   // Live executor sessions and the web's origin: the same items also go out as system toasts (toast.ts).
   toasts?: { sessions: Sessions; origin: string }
+  // Runs the Fluxo alert rules each tick (alerts/service.ts, F-0058); serve turns it on, the dock tests leave it off.
+  alerts?: boolean
 }
 
 type TenantMemory = { seen: Set<string>; primed: boolean }
@@ -87,6 +91,27 @@ export class PushLoop {
         this.#o.log.warn({ err, tenantId }, 'push tick failed')
       }
     }
+    if (this.#o.alerts) await this.#alerts()
+  }
+
+  async #alerts(): Promise<void> {
+    const { db, vault } = this.#o
+    const fetch = this.#o.fetch ?? platformPushFetch
+    const { rows } = await sql<{ tenant_id: string }>`select tenant_id from alert_tenants()`.execute(db)
+    for (const { tenant_id: tenantId } of rows) {
+      if (this.#stopped) return
+      try {
+        const { errors } = await alertTick(db, tenantId, async (memberIds, deviceIds, message) => {
+          const result = await deliver(db, vault, tenantId, memberIds, message, fetch, new Set(), (d) =>
+            deviceIds.has(d.id),
+          )
+          return result.sent
+        })
+        for (const error of errors) this.#o.log.warn({ tenantId, error }, 'alert rule failed')
+      } catch (err) {
+        this.#o.log.warn({ err, tenantId }, 'alert tick failed')
+      }
+    }
   }
 
   #memoryOf(tenantId: string): TenantMemory {
@@ -108,6 +133,7 @@ export class PushLoop {
       const members = await trx.selectFrom('push_subscriptions').select('member_id').distinct().execute()
       const ids = [...new Set([...members.map((m) => m.member_id), ...machines.keys()])]
       const projects = await trx.selectFrom('projects').select(['id', 'key']).execute()
+      const { timezone } = await trx.selectFrom('tenants').select('timezone').executeTakeFirstOrThrow()
       const prefs =
         ids.length === 0
           ? []
@@ -154,7 +180,7 @@ export class PushLoop {
       }
       // Chat: wanted when a member wants it in any project.
       const chatMembers = ids.filter((memberId) => projects.some((p) => wants(memberId, p.id).has('messages')))
-      return { local, chatMembers }
+      return { local, chatMembers, timezone }
     })
 
     const sends = new Map<string, { message: PushMessage; members: Set<string> }>()
@@ -197,7 +223,26 @@ export class PushLoop {
       const toasted = toasts
         ? sendToasts(toasts.sessions, machines, members, id, message, toasts.origin)
         : new Set<string>()
-      await deliver(db, this.#o.vault, tenantId, [...members], message, this.#o.fetch ?? platformPushFetch, toasted)
+      // A parked run is the alert rule run.attention (alerts/rules.ts): each device's preferences for it apply here.
+      const keep = id.startsWith('flow-runs|')
+        ? (d: { prefs: unknown }) =>
+            deviceDecision(
+              readPrefs(d.prefs),
+              { rule: 'run.attention', severity: 'high' },
+              Date.now(),
+              plan.timezone,
+            ) === 'send'
+        : undefined
+      await deliver(
+        db,
+        this.#o.vault,
+        tenantId,
+        [...members],
+        message,
+        this.#o.fetch ?? platformPushFetch,
+        toasted,
+        keep,
+      )
     }
   }
 }

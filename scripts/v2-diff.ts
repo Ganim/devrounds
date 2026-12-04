@@ -1507,6 +1507,46 @@ const TRIGGERS = (() => {
 // Fluxo (`--hash fluxo`, `fluxo/execucoes`, `fluxo/execucoes/run`; P5-T80, P5-T81): one run parked at the gate, one
 // running, one done. cx-env's run and job ids are numbers and DevRounds' uuids, so a uuid starts with the number's digits
 // and both sides print the same `#1207`. The JSON is the same on both sides apart from the ids and the job states' words.
+// Fluxo Alertas' list (F-0058): one of each state the card draws: open high pushed, open low in the digest, resolved.
+const ALERTS = [
+  {
+    id: '43',
+    rule: 'queue.stall',
+    key: 'stall:executor',
+    severity: 'high',
+    title: 'Fila executor sem andar',
+    body: '3 na fila, nada rodando há 41 min',
+    url: '#fluxo/filas/executor',
+    openedAt: NOW - 41 * MIN,
+    resolvedAt: null,
+    notify: 'pushed',
+  },
+  {
+    id: '42',
+    rule: 'agent.write',
+    key: 'audit:31',
+    severity: 'low',
+    title: 'agente architect transition P5-T86',
+    body: null,
+    url: '#fluxo',
+    openedAt: NOW - 12 * MIN,
+    resolvedAt: null,
+    notify: 'digest',
+  },
+  {
+    id: '41',
+    rule: 'run.attention',
+    key: 'run:1204',
+    severity: 'high',
+    title: 'Execução #1204 parou: voltas demais',
+    body: 'task-to-pr P5-T80 · review reached max_visits 3',
+    url: '#fluxo/execucoes/1204',
+    openedAt: NOW - 180 * MIN,
+    resolvedAt: NOW - 60 * MIN,
+    notify: 'event',
+  },
+]
+
 const FLUXO = (() => {
   const H = 60 * MIN
   const uuid = (n: number) => `${n}0000-0000-4000-8000-000000000000`
@@ -1541,7 +1581,7 @@ const FLUXO = (() => {
     ],
     agents: [{ agent: 'architect', killed: false, tokens24h: 182_000 }],
     globalKill: false,
-    alerts: null,
+    alerts: ALERTS.filter((a) => a.resolvedAt === null).map(({ id, rule, title }) => ({ id, rule, title })),
     alertsPaused: false,
     triggers: { total: 2, paused: 1 },
     dispatchPaused: null,
@@ -1553,7 +1593,7 @@ const FLUXO = (() => {
       agents: [{ agent: 'architect', tokens: 182_000, usd: 1.84 }],
       failures: [{ class: 'check_red', n: 1 }],
       proposalsOpen: 2,
-      alerts: { opened: 0 },
+      alerts: { opened: ALERTS.length },
     },
     sentAt: null,
   }
@@ -1920,8 +1960,18 @@ const FLUXO_AREAS = (() => {
       { id: 4001, at: NOW - 3 * H, tokens: 31_000, costUsd: null, runId: null },
     ],
   }
-  // Propostas (`--hash fluxo/propostas`, `fluxo/propostas/12`; P5-T85): numeric ids on both sides (convention versions).
+  // Propostas (`--hash fluxo/propostas`, `fluxo/propostas/12`, `fluxo/propostas/13`; P5-T85, F-0060): numeric ids on
+  // both sides; 13 is an agent proposal, whose DevRounds id is a uuid the fixture serves under 13 (the hash is shared).
   const proposalCards = [
+    {
+      id: 13,
+      source: 'agent',
+      title: 'Revisar o gate de testes',
+      status: 'open',
+      agent: 'reviewer',
+      kind: 'note',
+      at: NOW - 20 * MIN,
+    },
     { id: 12, title: 'Convenções v12', status: 'open', agent: 'architect', kind: 'definition', at: NOW - 40 * MIN },
     { id: 11, title: 'Convenções v11', status: 'applied', agent: 'architect', kind: 'definition', at: NOW - 26 * H },
   ]
@@ -1929,7 +1979,7 @@ const FLUXO_AREAS = (() => {
     proposals: status === 'all' ? proposalCards : proposalCards.filter((p) => p.status === 'open'),
   })
   const proposal = {
-    ...proposalCards[0],
+    ...proposalCards[1],
     task: 'P5-T85',
     runId: null,
     decidedBy: null,
@@ -1937,11 +1987,22 @@ const FLUXO_AREAS = (() => {
     decision: null,
     body: { targets: [{ path: 'AGENTS.md' }], rules: [{ id: 'no-raw-sql', title: 'Sem SQL cru', globs: ['**/*.ts'] }] },
   }
+  // cx-env's run ids are numbers; DevRounds shows a run uuid's first 4 characters, so it starts with the same 4.
+  const agentProposal = (runId: string | number) => ({
+    ...proposalCards[0],
+    task: null,
+    runId,
+    decidedBy: null,
+    decidedAt: null,
+    decision: null,
+    body: { text: 'O gate de testes passou com 2 testes pulados; vale olhar antes do próximo merge.' },
+  })
   return {
     proposals,
+    agentProposal,
     alerts: {
       paused: null,
-      alerts: [],
+      alerts: ALERTS,
       devices: [
         {
           id: '7',
@@ -1949,7 +2010,12 @@ const FLUXO_AREAS = (() => {
           service: 'fcm.googleapis.com',
           lastError: null,
           lastOkAt: NOW - 2 * H,
-          prefs: null,
+          prefs: {
+            muted: ['queue.stall'],
+            digestOnly: false,
+            quiet: { from: '22:00', to: '07:00' },
+            wakeForHealth: true,
+          },
         },
         {
           id: '8',
@@ -2526,6 +2592,7 @@ const V1_HASHES = [
   'fluxo/agentes/architect',
   'fluxo/propostas',
   'fluxo/propostas/12',
+  'fluxo/propostas/13',
   'fluxo/alertas',
   'fluxo/fluxos/task-to-pr',
   'fluxo/esteira/task-to-pr',
@@ -3708,7 +3775,14 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/flow/agents/architect') json(res, 200, FLUXO_AREAS.cx.agent)
     else if (path === '/api/flow/proposals') json(res, 200, FLUXO_AREAS.proposals(query.get('status')))
     else if (path === '/api/flow/proposals/12') json(res, 200, FLUXO_AREAS.proposal)
-    else if (path === '/api/flow/alerts') json(res, 200, FLUXO_AREAS.alerts)
+    else if (path === '/api/flow/proposals/13') json(res, 200, FLUXO_AREAS.agentProposal(1206))
+    else if (path === '/api/flow/alerts')
+      json(res, 200, {
+        ...FLUXO_AREAS.alerts,
+        // cx-env's ids are numbers: its Preferências dialog finds the device by Number(id).
+        devices: FLUXO_AREAS.alerts.devices.map((d) => ({ ...d, id: Number(d.id) })),
+        alerts: ALERTS.map((a) => ({ ...a, id: Number(a.id) })),
+      })
     else if (path === '/api/flow/activity') json(res, 200, FLUXO_AREAS.activity)
     else if (path === '/api/prs/conflicts')
       json(res, 200, {
@@ -3797,6 +3871,8 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/proposals`)
       return json(res, 200, FLUXO_AREAS.proposals(new URL(req.url ?? '/', 'http://x').searchParams.get('status')))
     if (path === `${P}/fluxo/proposals/12`) return json(res, 200, FLUXO_AREAS.proposal)
+    if (path === `${P}/fluxo/proposals/13`)
+      return json(res, 200, { ...FLUXO_AREAS.agentProposal('1206c0de-0000-4000-8000-000000000013'), id: '13' })
     if (path === `${P}/fluxo/alerts`) return json(res, 200, FLUXO_AREAS.alerts)
     if (path === `${P}/fluxo/activity`) return json(res, 200, FLUXO_AREAS.activity)
     if (path === `${P}/trace/runs`) {
@@ -3869,7 +3945,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
                       ? '.est-node.st-failed'
                       : values.hash === 'fluxo/esteira/task-to-pr'
                         ? '.est-acts ~ * .est-node, .est-app:has(.est-acts) .est-node'
-                        : values.hash === 'fluxo/propostas/12'
+                        : values.hash === 'fluxo/propostas/12' || values.hash === 'fluxo/propostas/13'
                           ? '[data-key="fp-body"]'
                           : values.hash === 'fluxo'
                             ? '.flow-lines'
@@ -3938,6 +4014,12 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     } else if (values.act === 'new') {
       await page.click('.lin-newbtn')
       await page.waitForSelector('.lnew-chips select[name=state]')
+    }
+    // A device's Preferências dialog (F-0059, `--act prefs`): the Windows one, which has a mute and quiet hours set.
+    if (values.hash === 'fluxo/alertas' && values.act === 'prefs') {
+      await page.locator('[data-push-prefs="7"]').click()
+      await page.waitForSelector('dialog[open] [data-prefs-form]')
+      await page.mouse.move(0, 0)
     }
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(400)

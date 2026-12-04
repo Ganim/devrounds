@@ -3573,6 +3573,41 @@ export const COMMANDS: Spec[] = [
     },
   },
   {
+    path: ['proposal', 'record'],
+    usage:
+      'proposal record --title <text> (--note <text> | --flow <file.yaml>) [--run <id>]   propose a note or a flow ' +
+      'definition for a person to apply or dismiss in Fluxo → Propostas; nothing changes until they do. The run is ' +
+      'DEVROUNDS_RUN_ID unless --run names it',
+    args: 0,
+    options: { title: str, note: str, flow: str, run: str },
+    run: async (inv, connect, deps) => {
+      const title = text(inv, 'title') ?? fail('DR101', { path: '--title', reason: 'is required' })
+      const note = text(inv, 'note')
+      const file = text(inv, 'flow')
+      if ((note === undefined) === (file === undefined))
+        fail('DR101', { path: '--note', reason: 'give exactly one of --note and --flow' })
+      let body: unknown = { text: note }
+      if (file !== undefined) {
+        const yaml = await readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) =>
+          fail('DR101', { path: file, reason: `cannot be read (${err.code ?? err.message})` }),
+        )
+        body = { document: parseFlowFile(yaml) }
+      }
+      const api = await connect()
+      const { id } = await api.send<{ id: string }>('POST', '/fluxo/proposals', {
+        kind: file === undefined ? 'note' : 'definition',
+        title,
+        body,
+        runId: text(inv, 'run') ?? deps.env.DEVROUNDS_RUN_ID ?? null,
+      })
+      return {
+        failures: [],
+        body: [fmt`proposal ${id} recorded`],
+        next: 'a person applies or dismisses it in Fluxo → Propostas',
+      }
+    },
+  },
+  {
     path: ['flow', 'set'],
     usage:
       'flow set <file.yaml>   store the flow document as its next version (the same document returns the latest ' +

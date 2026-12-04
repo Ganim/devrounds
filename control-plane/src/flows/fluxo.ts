@@ -11,8 +11,9 @@ import { isUuid } from '../runs/view.ts'
 //   run never awaits approval, and no child runs.
 // - A run's id is its uuid; a job's too. The web shows the first 4 characters.
 // - Agents are the agent job types; one is "desligado" while a person holds its budget (0055_budget_hold). Queues
-//   have no firing alerts here (0), only a person's pause. Proposals are the convention sets waiting for a decision.
-//   DevRounds has no alert rules, so `alerts` is null (the screen shows "–").
+//   have no firing alerts here (0), only a person's pause. Proposals are the convention sets waiting for a decision
+//   and the open agent proposals (F-0060).
+//   `alerts` are the project's open alerts (alerts/service.ts, F-0058).
 // - RAM: DevRounds keeps a run's peak private bytes, not a series, so `samples` is empty and the RAM sparklines read
 //   "sem dados"; the peak, CPU (cpu seconds over the run's wall time) and queue wait are the run's own.
 // - The despacho pause is the project's (0064_dispatch_pause): claim_run, the model batch tick and placeable.ts hold
@@ -159,10 +160,31 @@ export type FluxoOverview = {
   queues: Array<{ key: string; queued: number; firing: number; state: 'active' | 'paused' }>
   agents: Array<{ agent: string; killed: boolean; tokens24h: number }>
   globalKill: boolean
-  alerts: null
+  alerts: Array<{ id: string; rule: string; title: string }>
   alertsPaused: boolean
   triggers: { total: number; paused: number }
   dispatchPaused: string | null
+}
+
+/** Open proposals: convention versions waiting for a decision and open agent proposals (F-0060). */
+async function openProposals(trx: Trx, projectId: string): Promise<number> {
+  const row = await trx
+    .selectNoFrom((eb) => [
+      eb
+        .selectFrom('convention_sets')
+        .select((e) => e.fn.countAll<string>().as('n'))
+        .where('project_id', '=', projectId)
+        .where('state', '=', 'proposed')
+        .as('versions'),
+      eb
+        .selectFrom('agent_proposals')
+        .select((e) => e.fn.countAll<string>().as('n'))
+        .where('project_id', '=', projectId)
+        .where('status', '=', 'open')
+        .as('agents'),
+    ])
+    .executeTakeFirstOrThrow()
+  return Number(row.versions) + Number(row.agents)
 }
 
 /** The Fluxo home's counts (cx-env `GET /api/flow/overview`). */
@@ -170,63 +192,66 @@ export function fluxoOverview(ctx: TenantCtx, projectKey: string): Promise<Fluxo
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     const since = new Date(Date.now() - DAY_MS)
-    const [attention, running, proposals, queues, queued, agents, held, tokens, triggers, paused] = await Promise.all([
-      attentionRows(trx, project.id),
-      runRows(trx, project.id).where('r.state', '=', 'running').orderBy('r.started_at', 'desc').limit(100).execute(),
-      trx
-        .selectFrom('convention_sets')
-        .select((e) => e.fn.countAll<string>().as('n'))
-        .where('project_id', '=', project.id)
-        .where('state', '=', 'proposed')
-        .executeTakeFirstOrThrow(),
-      trx
-        .selectFrom('queues')
-        .select(['id', 'key', 'paused'])
-        .where('project_id', '=', project.id)
-        .orderBy('key')
-        .execute(),
-      trx
-        .selectFrom('runs as r')
-        .innerJoin('jobs as j', 'j.id', 'r.job_id')
-        .select(['j.queue_id', (e) => e.fn.countAll<string>().as('n')])
-        .where('r.project_id', '=', project.id)
-        .where('r.state', '=', 'queued')
-        .groupBy('j.queue_id')
-        .execute(),
-      startOfAgents(trx, project.id).orderBy('jt.key').execute(),
-      trx
-        .selectFrom('agent_budgets')
-        .select('job_type_id')
-        .where('project_id', '=', project.id)
-        .where('held', '=', true)
-        .where('job_type_id', 'is not', null)
-        .execute(),
-      trx
-        .selectFrom('runs')
-        .select([
-          'job_type_id',
-          sql<string>`coalesce(sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0) + coalesce(tokens_cache_read, 0) + coalesce(tokens_cache_write, 0)), 0)`.as(
-            'tokens',
-          ),
-        ])
-        .where('project_id', '=', project.id)
-        .where('queued_at', '>=', since)
-        .groupBy('job_type_id')
-        .execute(),
-      trx.selectFrom('triggers').select('enabled').where('project_id', '=', project.id).execute(),
-      trx
-        .selectFrom('projects')
-        .select('dispatch_paused_reason')
-        .where('id', '=', project.id)
-        .executeTakeFirstOrThrow(),
-    ])
+    const [attention, running, proposals, queues, queued, agents, held, tokens, triggers, paused, alerts] =
+      await Promise.all([
+        attentionRows(trx, project.id),
+        runRows(trx, project.id).where('r.state', '=', 'running').orderBy('r.started_at', 'desc').limit(100).execute(),
+        openProposals(trx, project.id),
+        trx
+          .selectFrom('queues')
+          .select(['id', 'key', 'paused'])
+          .where('project_id', '=', project.id)
+          .orderBy('key')
+          .execute(),
+        trx
+          .selectFrom('runs as r')
+          .innerJoin('jobs as j', 'j.id', 'r.job_id')
+          .select(['j.queue_id', (e) => e.fn.countAll<string>().as('n')])
+          .where('r.project_id', '=', project.id)
+          .where('r.state', '=', 'queued')
+          .groupBy('j.queue_id')
+          .execute(),
+        startOfAgents(trx, project.id).orderBy('jt.key').execute(),
+        trx
+          .selectFrom('agent_budgets')
+          .select('job_type_id')
+          .where('project_id', '=', project.id)
+          .where('held', '=', true)
+          .where('job_type_id', 'is not', null)
+          .execute(),
+        trx
+          .selectFrom('runs')
+          .select([
+            'job_type_id',
+            sql<string>`coalesce(sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0) + coalesce(tokens_cache_read, 0) + coalesce(tokens_cache_write, 0)), 0)`.as(
+              'tokens',
+            ),
+          ])
+          .where('project_id', '=', project.id)
+          .where('queued_at', '>=', since)
+          .groupBy('job_type_id')
+          .execute(),
+        trx.selectFrom('triggers').select('enabled').where('project_id', '=', project.id).execute(),
+        trx
+          .selectFrom('projects')
+          .select('dispatch_paused_reason')
+          .where('id', '=', project.id)
+          .executeTakeFirstOrThrow(),
+        trx
+          .selectFrom('alerts')
+          .select(['id', 'rule', 'title'])
+          .where('project_id', '=', project.id)
+          .where('resolved_at', 'is', null)
+          .orderBy('opened_at', 'desc')
+          .execute(),
+      ])
     const queuedOf = new Map(queued.map((q) => [q.queue_id, Number(q.n)]))
     const heldIds = new Set(held.map((h) => h.job_type_id))
     const tokensOf = new Map(tokens.map((t) => [t.job_type_id, Number(t.tokens)]))
     return {
       attention: await cards(trx, attention),
       running: await cards(trx, running as RunRow[]),
-      proposalsOpen: Number(proposals.n),
+      proposalsOpen: proposals,
       queues: queues.map((q) => ({
         key: q.key,
         queued: queuedOf.get(q.id) ?? 0,
@@ -235,7 +260,7 @@ export function fluxoOverview(ctx: TenantCtx, projectKey: string): Promise<Fluxo
       })),
       agents: agents.map((a) => ({ agent: a.key, killed: heldIds.has(a.id), tokens24h: tokensOf.get(a.id) ?? 0 })),
       globalKill: false,
-      alerts: null,
+      alerts,
       alertsPaused: false,
       triggers: { total: triggers.length, paused: triggers.filter((t) => !t.enabled).length },
       dispatchPaused: paused.dispatch_paused_reason,
@@ -260,7 +285,7 @@ export function fluxoDigest(ctx: TenantCtx, projectKey: string): Promise<{ diges
 async function digestOf(trx: Trx, projectKey: string): Promise<{ digest: FluxoDigest; sentAt: null }> {
   const project = await findProject(trx, projectKey)
   const since = new Date(Date.now() - DAY_MS)
-  const [ended, prs, spend, failures, proposals] = await Promise.all([
+  const [ended, prs, spend, failures, proposals, opened] = await Promise.all([
     trx
       .selectFrom('flow_runs')
       .select(['state', (e) => e.fn.countAll<string>().as('n')])
@@ -299,11 +324,12 @@ async function digestOf(trx: Trx, projectKey: string): Promise<{ digest: FluxoDi
       .where('failure_class', 'is not', null)
       .groupBy('failure_class')
       .execute(),
+    openProposals(trx, project.id),
     trx
-      .selectFrom('convention_sets')
+      .selectFrom('alerts')
       .select((e) => e.fn.countAll<string>().as('n'))
       .where('project_id', '=', project.id)
-      .where('state', '=', 'proposed')
+      .where('opened_at', '>=', since)
       .executeTakeFirstOrThrow(),
   ])
   const count = (state: string) => Number(ended.find((e) => e.state === state)?.n ?? 0)
@@ -315,8 +341,8 @@ async function digestOf(trx: Trx, projectKey: string): Promise<{ digest: FluxoDi
       failures: failures
         .map((f) => ({ class: f.failure_class as string, n: Number(f.n) }))
         .sort((a, b) => b.n - a.n || a.class.localeCompare(b.class)),
-      proposalsOpen: Number(proposals.n),
-      alerts: { opened: 0 },
+      proposalsOpen: proposals,
+      alerts: { opened: Number(opened.n) },
     },
     sentAt: null,
   }

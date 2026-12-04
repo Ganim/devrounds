@@ -319,7 +319,10 @@ export type FluxoActPath =
   | 'liftAgent'
   | 'approveConventions'
   | 'rejectConventions'
+  | 'applyProposal'
+  | 'dismissProposal'
   | 'pauseAlerts'
+  | 'setDevicePrefs'
   | 'testPush'
 export const useFluxoOverview = () => useLiveRead('fluxoOverview')
 export const useFluxoDigest = () => useLiveRead('fluxoDigest')

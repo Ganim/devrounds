@@ -112,6 +112,7 @@ async function serve(): Promise<void> {
   const push = new PushLoop({
     db,
     vault,
+    alerts: true,
     // A toast opens the web at its item: the https proxy when one is configured, else loopback.
     toasts: {
       sessions,

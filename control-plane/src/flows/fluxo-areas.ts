@@ -1,11 +1,13 @@
 import { sql } from 'kysely'
+import { type DevicePrefs, parsePrefs, prefsView } from '../alerts/prefs.ts'
 import { type VersionSummary, versionList, versionView } from '../conventions/service.ts'
-import type { ConventionSetState } from '../db/schema.ts'
+import type { AlertNotify, AlertSeverity, ConventionSetState } from '../db/schema.ts'
 import { setBudget } from '../engines/agent-runtime/budgets.ts'
 import { fail } from '../errors/error.ts'
 import { PUSH_PAUSE_PREF, pushPauseOf } from '../notifications/push.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { getPref, setPref } from '../prefs/service.ts'
+import { isUuid } from '../runs/view.ts'
 import type { FlowDocument } from './document.ts'
 import { type FluxoFlowStats, fluxoFlowStats, quantile, stepStatus } from './fluxo.ts'
 
@@ -397,9 +399,11 @@ export async function setAgentHeld(
   return { held }
 }
 
-// Propostas (P5-T85): cx-env's `proposal_list|show` read off the project's convention versions, the one kind of
-// proposal DevRounds keeps. A version is "open" while proposed, "applied" once active (or later superseded) and
-// "dismissed" once rejected or withdrawn; its id is the version number, its agent the member who proposed it.
+// Propostas (P5-T85, F-0060): cx-env's `proposal_list|show` read off two kinds of proposal, newest first: the project's
+// convention versions and the agent proposals (agent_proposals, flows/proposals.ts). A version is "open" while proposed,
+// "applied" once active (or later superseded) and "dismissed" once rejected or withdrawn; its id is the version number,
+// its agent the member who proposed it. An agent proposal's id is its uuid, `source` tells the web which actions decide
+// it, and `runId` is the flow run it came from.
 export type FluxoProposalStatus = 'open' | 'applied' | 'dismissed'
 const PROPOSAL_STATUS: Record<ConventionSetState, FluxoProposalStatus> = {
   proposed: 'open',
@@ -411,25 +415,50 @@ const PROPOSAL_STATUS: Record<ConventionSetState, FluxoProposalStatus> = {
 const PROPOSALS = 50
 
 export type FluxoProposalCard = {
-  id: number
+  id: number | string
+  source: 'conventions' | 'agent'
   title: string
   status: FluxoProposalStatus
   agent: string
-  kind: 'definition'
+  kind: 'definition' | 'note'
   at: number
 }
 
 export type FluxoProposal = FluxoProposalCard & {
-  task: string
-  runId: null
+  task: string | null
+  runId: string | null
   decidedBy: string | null
   decidedAt: number | null
   decision: string | null
   body: unknown
 }
 
+const agentProposalRows = (trx: Trx, projectId: string) =>
+  trx
+    .selectFrom('agent_proposals as p')
+    .select(['p.id', 'p.title', 'p.status', 'p.agent', 'p.kind', 'p.created_at'])
+    .where('p.project_id', '=', projectId)
+
+const agentCard = (p: {
+  id: string
+  title: string
+  status: FluxoProposalStatus
+  agent: string
+  kind: 'note' | 'definition'
+  created_at: Date
+}): FluxoProposalCard => ({
+  id: p.id,
+  source: 'agent',
+  title: p.title,
+  status: p.status,
+  agent: p.agent,
+  kind: p.kind,
+  at: p.created_at.getTime(),
+})
+
 const proposalCard = (v: VersionSummary): FluxoProposalCard => ({
   id: v.version,
+  source: 'conventions',
   title: `Convenções v${v.version}`,
   status: PROPOSAL_STATUS[v.state],
   agent: v.proposedBy,
@@ -443,12 +472,43 @@ export async function fluxoProposals(
   projectKey: string,
   status: 'open' | 'all',
 ): Promise<{ proposals: FluxoProposalCard[] }> {
-  const cards = (await versionList(ctx, projectKey, PROPOSALS)).map(proposalCard)
+  const [versions, agents] = await Promise.all([
+    versionList(ctx, projectKey, PROPOSALS),
+    run(ctx, async (trx) =>
+      agentProposalRows(trx, (await findProject(trx, projectKey)).id)
+        .orderBy('p.created_at', 'desc')
+        .limit(PROPOSALS)
+        .execute(),
+    ),
+  ])
+  const cards = [...versions.map(proposalCard), ...agents.map(agentCard)]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, PROPOSALS)
   return { proposals: status === 'all' ? cards : cards.filter((p) => p.status === 'open') }
 }
 
-/** One proposal with its document; a version of another project answers DR201 kind `conventions`. */
+/** One proposal with its document: a version by its number, an agent proposal by its uuid; none answers DR201. */
 export async function fluxoProposal(ctx: TenantCtx, projectKey: string, id: string): Promise<FluxoProposal> {
+  if (!/^\d+$/.test(id)) {
+    if (!isUuid(id)) return fail('DR201', { kind: 'proposal', key: id })
+    const p = await run(ctx, async (trx) =>
+      agentProposalRows(trx, (await findProject(trx, projectKey)).id)
+        .leftJoin('members as d', 'd.id', 'p.decided_by')
+        .select(['p.body', 'p.decided_at', 'p.decision', 'p.flow_run_id', 'd.name as decidedBy'])
+        .where('p.id', '=', id)
+        .executeTakeFirst(),
+    )
+    if (!p) return fail('DR201', { kind: 'proposal', key: id })
+    return {
+      ...agentCard(p),
+      task: null,
+      runId: p.flow_run_id,
+      decidedBy: p.decidedBy,
+      decidedAt: ms(p.decided_at),
+      decision: p.decision,
+      body: p.body,
+    }
+  }
   const v = await versionView(ctx, projectKey, id)
   return {
     ...proposalCard(v),
@@ -461,20 +521,37 @@ export async function fluxoProposal(ctx: TenantCtx, projectKey: string, id: stri
   }
 }
 
-// Alertas (P5-T86): cx-env's `GET /api/flow/alerts` and `/api/flow/activity`. DevRounds has no alert rules (the push
-// loop sends the dock's sources, notifications/loop.ts), so `alerts` is empty. The devices are the calling member's
-// web push subscriptions, "Envio" their own pause in the project (push.paused), and the activity what agent members
-// did to the plan.
+// Alertas (P5-T86): cx-env's `GET /api/flow/alerts` and `/api/flow/activity`. `alerts` are the project's newest 50, open
+// or resolved, that the alert loop opened (alerts/service.ts, F-0058). The devices are the calling member's web push
+// subscriptions with their preferences (alerts/prefs.ts, F-0059), "Envio" their own pause in the project (push.paused),
+// and the activity what agent members did to the plan.
 export type FluxoDevice = {
   id: string
   label: string
   service: string
   lastError: string | null
   lastOkAt: number | null
-  prefs: null
+  prefs: DevicePrefs | null
 }
 
-export type FluxoAlerts = { paused: { by: string; reason: string } | null; alerts: never[]; devices: FluxoDevice[] }
+export type FluxoAlert = {
+  id: string
+  rule: string
+  key: string
+  severity: AlertSeverity
+  title: string
+  body: string | null
+  url: string | null
+  openedAt: number
+  resolvedAt: number | null
+  notify: AlertNotify | null
+}
+
+export type FluxoAlerts = {
+  paused: { by: string; reason: string } | null
+  alerts: FluxoAlert[]
+  devices: FluxoDevice[]
+}
 
 const serviceOf = (endpoint: string) => {
   try {
@@ -484,28 +561,80 @@ const serviceOf = (endpoint: string) => {
   }
 }
 
+type DeviceRow = {
+  id: string
+  label: string
+  endpoint: string
+  last_ok_at: Date | null
+  failures: number
+  prefs: unknown
+}
+
+const deviceOf = (d: DeviceRow): FluxoDevice => ({
+  id: d.id,
+  label: d.label,
+  service: serviceOf(d.endpoint),
+  lastError: d.failures > 0 ? `${d.failures} falha(s) seguidas` : null,
+  lastOkAt: ms(d.last_ok_at),
+  prefs: prefsView(d.prefs),
+})
+
 export async function fluxoAlerts(ctx: Ctx, projectKey: string): Promise<FluxoAlerts> {
   const pause = pushPauseOf((await getPref(ctx, projectKey, PUSH_PAUSE_PREF)).value)
-  const rows = await run(ctx, (trx) =>
-    trx
-      .selectFrom('push_subscriptions')
-      .select(['id', 'label', 'endpoint', 'last_ok_at', 'failures'])
-      .where('member_id', '=', ctx.actor.id)
-      .orderBy('created_at')
-      .execute(),
-  )
+  const [rows, alerts] = await run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    return Promise.all([
+      trx
+        .selectFrom('push_subscriptions')
+        .select(['id', 'label', 'endpoint', 'last_ok_at', 'failures', 'prefs'])
+        .where('member_id', '=', ctx.actor.id)
+        .orderBy('created_at')
+        .execute(),
+      trx
+        .selectFrom('alerts')
+        .selectAll()
+        .where('project_id', '=', project.id)
+        .orderBy('opened_at', 'desc')
+        .orderBy('id')
+        .limit(50)
+        .execute(),
+    ])
+  })
   return {
     paused: pause ? { by: pause.by, reason: pause.reason } : null,
-    alerts: [],
-    devices: rows.map((d) => ({
-      id: d.id,
-      label: d.label,
-      service: serviceOf(d.endpoint),
-      lastError: d.failures > 0 ? `${d.failures} falha(s) seguidas` : null,
-      lastOkAt: ms(d.last_ok_at),
-      prefs: null,
+    alerts: alerts.map((a) => ({
+      id: a.id,
+      rule: a.rule,
+      key: a.key,
+      severity: a.severity,
+      title: a.title,
+      body: a.body,
+      url: a.url,
+      openedAt: a.opened_at.getTime(),
+      resolvedAt: ms(a.resolved_at),
+      notify: a.notify,
     })),
+    devices: rows.map(deviceOf),
   }
+}
+
+/**
+ * Preferências of one of the calling member's own devices (F-0059, cx-env `push_prefs`): the whole set is replaced,
+ * never merged; another member's device reads as missing (DR201).
+ */
+export async function setDevicePrefs(ctx: Ctx, deviceId: string, raw: unknown): Promise<{ device: FluxoDevice }> {
+  const prefs = parsePrefs(raw)
+  const row = await run(ctx, (trx) =>
+    trx
+      .updateTable('push_subscriptions')
+      .set({ prefs: JSON.stringify(prefs) })
+      .where('id', '=', deviceId)
+      .where('member_id', '=', ctx.actor.id)
+      .returning(['id', 'label', 'endpoint', 'last_ok_at', 'failures', 'prefs'])
+      .executeTakeFirst(),
+  )
+  if (!row) return fail('DR201', { kind: 'device', key: deviceId })
+  return { device: deviceOf(row) }
 }
 
 /** Pausar / Retomar alertas: the calling member's pause in the project; pausing needs a reason (DR104). */

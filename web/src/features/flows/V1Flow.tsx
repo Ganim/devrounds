@@ -1,4 +1,5 @@
 import { type ReactElement, useEffect, useRef, useState } from 'react'
+import type { FluxoDeviceJson } from '../../data/contract.ts'
 import { setDevicePref, useDevicePref } from '../../data/prefs.ts'
 import {
   fluxoAct,
@@ -31,6 +32,8 @@ import {
   fluxoAgentHtml,
   fluxoAgentsHtml,
   fluxoAlertsHtml,
+  fluxoPrefsForm,
+  fluxoPrefsOf,
   fluxoProposalHtml,
   fluxoProposalsHtml,
   fluxoQueueHtml,
@@ -244,8 +247,9 @@ function Alerts(): ReactElement {
   const publicKey = status.data?.publicKey ?? null
   const { browser, check } = useBrowserPush(publicKey)
   const now = useNow()
-  const live = useRef({ actions, toast, thisDevice, publicKey, check })
-  live.current = { actions, toast, thisDevice, publicKey, check }
+  const [prefsOf, setPrefsOf] = useState<string | null>(null)
+  const live = useRef({ actions, toast, thisDevice, publicKey, check, setPrefsOf })
+  live.current = { actions, toast, thisDevice, publicKey, check, setPrefsOf }
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const t = e.target as Element
@@ -278,17 +282,68 @@ function Alerts(): ReactElement {
             }
             return refreshFluxo()
           }, failed)
-        } else if (t.closest('[data-push-prefs]')) location.hash = '#configuracoes/notificacoes'
+        } else {
+          const prefs = t.closest<HTMLElement>('[data-push-prefs]')?.dataset.pushPrefs
+          if (prefs) live.current.setPrefsOf(prefs)
+        }
       }
     }
     document.addEventListener('click', onClick)
     return () => document.removeEventListener('click', onClick)
   }, [])
   const push = { support: flowPushSupport(pushEnv()), on: browser === 'on' }
+  const device = alerts.data?.devices.find((d) => d.id === prefsOf)
   return (
     <div>
       {htmlOf(fluxoAlertsHtml(alerts.data ?? null, activity.data ?? null, push, alerts.error?.message ?? null, now))}
+      {device ? <PrefsDialog device={device} onClose={() => setPrefsOf(null)} /> : null}
     </div>
+  )
+}
+
+/** cx-env `flowPrefsDialog` (F-0059): what one device receives; Salvar replaces its whole set. */
+function PrefsDialog({ device, onClose }: { device: FluxoDeviceJson; onClose: () => void }): ReactElement {
+  const ref = useRef<HTMLDialogElement>(null)
+  const toast = useV1Toast()
+  const [pending, setPending] = useState(false)
+  // Drawn once when it opens: the 10 s refetch under it must not reset the boxes being ticked.
+  const [form] = useState(() => htmlOf(fluxoPrefsForm(device)))
+  useEffect(() => {
+    const dlg = ref.current
+    if (dlg && !dlg.open) dlg.showModal()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className="dlg"
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) return onClose()
+        const el = e.target instanceof Element ? e.target : null
+        if (el?.closest('[data-dlg-cancel]')) onClose()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
+        if (submitter?.value !== 'go' || pending) return
+        setPending(true)
+        fluxoAct('setDevicePrefs', { id: device.id }, { prefs: fluxoPrefsOf(e.target as HTMLFormElement) }).then(
+          () => {
+            toast('Preferências salvas.', 'ok')
+            onClose()
+          },
+          (err: Error) => {
+            setPending(false)
+            toast(err.message)
+          },
+        )
+      }}
+    >
+      {form}
+    </dialog>
   )
 }
 

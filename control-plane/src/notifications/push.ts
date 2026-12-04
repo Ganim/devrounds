@@ -259,6 +259,8 @@ export async function deliver(
   message: PushMessage,
   fetch: PushFetch,
   toasted: ReadonlySet<string> = new Set(),
+  // Which of those devices take this message: the alert policy's audience, each device's preferences (alerts/prefs.ts).
+  keep: (device: { id: string; prefs: unknown }) => boolean = () => true,
 ): Promise<DeliveryResult> {
   const result: DeliveryResult = { sent: 0, failed: 0, removed: 0 }
   if (memberIds.length === 0) return result
@@ -267,11 +269,13 @@ export async function deliver(
   const rows = await withTenant(db, tenantId, (trx) =>
     trx
       .selectFrom('push_subscriptions')
-      .select(['id', 'member_id', 'label', 'endpoint', 'p256dh', 'auth', 'failures'])
+      .select(['id', 'member_id', 'label', 'endpoint', 'p256dh', 'auth', 'failures', 'prefs'])
       .where('member_id', 'in', memberIds)
       .execute(),
   )
-  const devices = rows.filter((device) => !(toasted.has(device.member_id) && isDesktopDevice(device.label)))
+  const devices = rows.filter(
+    (device) => keep(device) && !(toasted.has(device.member_id) && isDesktopDevice(device.label)),
+  )
   const now = Date.now()
   // One message to a member's handful of devices: sent together, each answer recorded on its own row.
   const outcomes = await Promise.all(

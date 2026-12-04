@@ -72,6 +72,7 @@ export const ERROR_CODES = [
   'DR362',
   'DR363',
   'DR364',
+  'DR365',
   'DR401',
   'DR402',
   'DR403',

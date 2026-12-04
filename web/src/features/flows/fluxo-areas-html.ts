@@ -9,10 +9,14 @@ import type {
   FluxoQueuesJson,
 } from '../../data/contract.ts'
 import { traceWhen } from '../../lib/trace-format.ts'
+import { V1_ICONS } from '../../ui/v1/icons.ts'
 import { dkEsc as esc, TRACE_SVG } from '../../ui/v2/detail-kit.ts'
 import {
+  FLOW_ALERT_NOTIFY,
+  FLOW_ALERT_RULE,
   FLOW_JOB_STATE,
   FLOW_PROPOSAL_STATUS,
+  FLOW_PUSH_RULES,
   FLOW_QUEUE_STATE,
   FLOW_ROLE,
   flowActor,
@@ -193,8 +197,9 @@ export function fluxoAgentHtml(
   return `<div class="rs" data-key="fa-one">${back}${header}<div class="mono rs-count" data-key="fa-days-c">por dia (7 dias)</div><div class="rs-box flow-table" data-key="fa-days">${days || '<div class="flow-row"><span>Nenhum gasto nos últimos 7 dias.</span></div>'}</div><div class="mono rs-count" data-key="fa-use-c">últimas tentativas</div><div class="rs-box flow-table" data-key="fa-use">${usage || '<div class="flow-row"><span>Nenhuma ainda.</span></div>'}</div></div>`
 }
 
-// Propostas (P5-T85): cx-env `flowProposalsScreen` and `flowProposalScreen`. A proposal is a convention version
-// (fluxo-areas.ts); Aplicar approves it and Descartar rejects it with cx-env's default reason, both one click.
+// Propostas (P5-T85, F-0060): cx-env `flowProposalsScreen` and `flowProposalScreen`. A proposal is a convention version
+// or an agent proposal (fluxo-areas.ts); Aplicar approves or applies it and Descartar rejects or dismisses it with
+// cx-env's default reason, both one click. The run link shows a run's first 4 characters, as Execuções does.
 export const FLUXO_PROPOSAL_FILTERS: ReadonlyArray<[string, string]> = [
   ['open', 'Abertas'],
   ['all', 'Todas'],
@@ -230,21 +235,22 @@ export function fluxoProposalHtml(
   const back = flowBack(FLUXO_HREF.proposals, 'Propostas')
   if (gone) return `<div class="rs" data-key="fp-one">${back}${flowGone('fp-gone', 'Essa proposta não existe.')}</div>`
   if (p === null) return `<div class="rs" data-key="fp-one">${back}${flowWait('fp-wait', err)}</div>`
+  const agent = p.source === 'agent'
   const acts =
     p.status === 'open'
       ? flowButtons('fp-act', [
           {
             label: 'Aplicar',
-            path: 'approveConventions',
-            params: { version: id },
+            path: agent ? 'applyProposal' : 'approveConventions',
+            params: agent ? { id } : { version: id },
             body: { reason: 'aplicada no painel' },
             ok: 'Proposta aplicada.',
             cls: 'cta',
           },
           {
             label: 'Descartar',
-            path: 'rejectConventions',
-            params: { version: id },
+            path: agent ? 'dismissProposal' : 'rejectConventions',
+            params: agent ? { id } : { version: id },
             body: { reason: 'descartada no painel' },
             ok: 'Proposta descartada.',
           },
@@ -253,7 +259,7 @@ export function fluxoProposalHtml(
   const decided = p.decidedBy
     ? `<div class="rs-legend" style="margin:0">${esc(FLOW_PROPOSAL_STATUS[p.status]?.[0] ?? p.status)} por ${esc(p.decidedBy)} ${flowWhen(p.decidedAt, now)}${p.decision ? `: ${esc(p.decision)}` : ''}</div>`
     : ''
-  const header = `<header class="rs-box rs-hcard" data-key="fp-head"><div class="r1"><span class="tg">${esc(p.title)}</span>${flowChip(FLOW_PROPOSAL_STATUS, p.status)}</div><div class="meta" style="flex-wrap:wrap"><span>de <b>${esc(p.agent)}</b></span><span>${flowWhen(p.at, now)}</span></div>${decided}${acts}</header>`
+  const header = `<header class="rs-box rs-hcard" data-key="fp-head"><div class="r1"><span class="tg">${esc(p.title)}</span>${flowChip(FLOW_PROPOSAL_STATUS, p.status)}</div><div class="meta" style="flex-wrap:wrap"><span>de <b>${esc(p.agent)}</b></span><span>${flowWhen(p.at, now)}</span>${p.runId ? `<a class="mono" href="${FLUXO_HREF.run(p.runId)}">execução #${esc(p.runId.slice(0, 4))}</a>` : ''}</div>${decided}${acts}</header>`
   return `<div class="rs" data-key="fp-one">${back}${header}<div class="mono rs-count" data-key="fp-body-c">conteúdo</div><pre class="rs-box flow-pre" data-key="fp-body">${esc(flowJson(p.body))}</pre></div>`
 }
 
@@ -302,11 +308,50 @@ export function fluxoAlertsHtml(
         `<div class="flow-row flow-dev" data-key="fad-${d.id}"><span>${esc(d.label)}</span><span class="mono">${esc(d.service)}</span><span>${d.lastError ? `<span style="color:#fca5a5">falhou</span>` : d.lastOkAt ? `ok ${flowWhen(d.lastOkAt, now)}` : 'nunca usado'}</span><span title="${esc(flowPrefsSummary(d.prefs))}">${esc(flowPrefsSummary(d.prefs))}</span><button type="button" class="btn small" data-push-prefs="${d.id}">Preferências</button><button type="button" class="btn small" data-push-remove="${d.id}">Remover</button></div>`,
     )
     .join('')
+  const list = data.alerts
+    .map(
+      (a) =>
+        `<a class="rcard" data-key="fal-${a.id}" href="${esc(a.url?.startsWith('#') ? a.url : '#fluxo/alertas')}"><div class="r1"><span class="tg">${esc(a.title)}</span></div><div class="r2">${a.resolvedAt ? flowChip({ r: ['resolvido', 's-aband'] }, 'r') : flowChip({ o: [a.severity === 'high' ? 'aberto' : 'aberto (resumo)', a.severity === 'high' ? 's-fail' : 's-int'] }, 'o')}<span>${esc(FLOW_ALERT_RULE[a.rule] ?? a.rule)}</span><span>${esc(FLOW_ALERT_NOTIFY[a.notify ?? ''] ?? '')}</span><span>${flowWhen(a.openedAt, now)}</span></div>${a.body ? `<div class="rs-legend" style="margin:0">${esc(a.body)}</div>` : ''}</a>`,
+    )
+    .join('')
   const acts = (activity?.audit ?? [])
     .map(
       (r) =>
         `<div class="flow-row" data-key="fac-${r.id}"><span>${flowWhen(r.at, now)}</span><span class="mono">${esc(flowActor(r.actor))}</span><span class="mono">${esc(r.action)} ${esc(r.kind)}/${esc(r.name)}</span></div>`,
     )
     .join('')
-  return `<div class="rs rs-list" data-key="fal-list">${top}${fluxoPushCardHtml(push)}${pause}<div class="mono rs-count" data-key="fal-dev-c">aparelhos ativados</div><div class="rs-box flow-table" data-key="fal-dev">${devices || '<div class="flow-row"><span>Nenhum: os alertas vão para o aviso do Windows.</span></div>'}</div><div class="mono rs-count" data-key="fal-c">alertas recentes</div>${flowGone('fal-empty', 'Nenhum alerta ainda.')}<div class="mono rs-count" data-key="fac-c">o que os agentes fizeram (recente)</div><div class="rs-box flow-table" data-key="fac">${acts || '<div class="flow-row"><span>Nada.</span></div>'}</div></div>`
+  return `<div class="rs rs-list" data-key="fal-list">${top}${fluxoPushCardHtml(push)}${pause}<div class="mono rs-count" data-key="fal-dev-c">aparelhos ativados</div><div class="rs-box flow-table" data-key="fal-dev">${devices || '<div class="flow-row"><span>Nenhum: os alertas vão para o aviso do Windows.</span></div>'}</div><div class="mono rs-count" data-key="fal-c">alertas recentes</div>${list ? `<div class="rs-cards" data-key="fal-cards">${list}</div>` : flowGone('fal-empty', 'Nenhum alerta ainda.')}<div class="mono rs-count" data-key="fac-c">o que os agentes fizeram (recente)</div><div class="rs-box flow-table" data-key="fac">${acts || '<div class="flow-row"><span>Nada.</span></div>'}</div></div>`
+}
+
+/**
+ * cx-env `flowPrefsDialog`'s form (F-0059), drawn inside `<dialog class="dlg">`: what one device receives. The rules
+ * are FLOW_PUSH_RULES, the same set as control-plane alerts/prefs.ts MUTABLE_RULES; `queue.alert` stays listed as cx-env
+ * lists it, though no DevRounds rule raises it yet.
+ */
+export function fluxoPrefsForm(d: FluxoAlertsJson['devices'][number]): string {
+  const p = d.prefs ?? { muted: [], digestOnly: false, quiet: null, wakeForHealth: false }
+  const box = (name: string, label: string, on: boolean) =>
+    `<label class="dlg-check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''} ><span>${esc(label)}</span></label>`
+  return `<form method="dialog" class="dlg-form" data-prefs-form="${d.id}">
+      <div class="dlg-head"><div style="flex:1;min-width:0"><h3>Preferências de ${esc(d.label)}</h3><div class="sub2">O que este aparelho recebe. O resumo diário e o teste chegam sempre.</div></div><button type="button" class="iconbtn" value="cancel" formnovalidate title="Fechar" data-dlg-cancel>${V1_ICONS.close}</button></div>
+      <div class="dlg-label">Avisar sobre</div>
+      <div class="dlg-grid">${FLOW_PUSH_RULES.map((r) => box(`rule:${r}`, FLOW_ALERT_RULE[r] ?? r, !p.muted.includes(r))).join('')}</div>
+      ${box('digestOnly', 'Só o resumo diário (nenhum alerta avulso)', p.digestOnly)}
+      ${box('quietOn', 'Horário de silêncio', p.quiet !== null)}
+      <div class="dlg-times"><span>das</span><input type="time" name="from" value="${esc(p.quiet?.from ?? '22:00')}" aria-label="Início do silêncio"><span>às</span><input type="time" name="to" value="${esc(p.quiet?.to ?? '07:00')}" aria-label="Fim do silêncio"></div>
+      ${box('wakeForHealth', 'Acordar para a saúde do motor (mesmo no silêncio)', p.wakeForHealth)}
+      <div class="dlg-actions"><button type="button" class="btn" data-dlg-cancel>Cancelar</button><button class="btn cta" value="go">Salvar</button></div>
+    </form>`
+}
+
+/** What the Preferências form sends (cx-env's submit handler): unchecked rules are the muted ones. */
+export function fluxoPrefsOf(form: HTMLFormElement) {
+  const data = new FormData(form)
+  const quiet = data.get('quietOn') ? { from: String(data.get('from') ?? ''), to: String(data.get('to') ?? '') } : null
+  return {
+    muted: FLOW_PUSH_RULES.filter((r) => !data.get(`rule:${r}`)),
+    digestOnly: Boolean(data.get('digestOnly')),
+    quiet,
+    wakeForHealth: Boolean(data.get('wakeForHealth')),
+  }
 }

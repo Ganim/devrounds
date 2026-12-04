@@ -55,6 +55,7 @@ import type {
   FluxoAgent,
   FluxoAgentCard,
   FluxoAlerts,
+  FluxoDevice,
   FluxoFlowDefinition,
   FluxoProposal,
   FluxoProposalCard,
@@ -352,6 +353,7 @@ export type FluxoProposalsJson = { proposals: FluxoProposalCard[] }
 export type FluxoProposalJson = FluxoProposal
 // Fluxo Alertas (P5-T86).
 export type FluxoAlertsJson = FluxoAlerts
+export type FluxoDeviceJson = FluxoDevice
 export type FluxoActivityJson = { audit: FluxoActivityRow[] }
 // Fluxo definição (P5-T82).
 export type FluxoFlowDefinitionJson = FluxoFlowDefinition
@@ -423,6 +425,8 @@ export const endpoints = {
   // Deciding a proposal is a human's (DR453); a rejection needs a reason (DR104). P5-T33.
   approveConventions: act<ConventionsDecidedJson>('/conventions/:version/approve'),
   rejectConventions: act<ConventionsDecidedJson>('/conventions/:version/reject'),
+  applyProposal: act<{ status: 'applied' }>('/fluxo/proposals/:id/apply'),
+  dismissProposal: act<{ status: 'dismissed' }>('/fluxo/proposals/:id/dismiss'),
   // The overview and metrics (P5-T33): setting a budget is a human's (DR453).
   agentBudgets: get<AgentBudgetJson[]>('/agent-budgets'),
   setAgentBudget: put<{ budget: AgentBudgetJson | null }>('/agent-budgets'),
@@ -593,6 +597,7 @@ export const endpoints = {
   fluxoAlerts: get<FluxoAlertsJson>('/fluxo/alerts'),
   fluxoActivity: get<FluxoActivityJson>('/fluxo/activity'),
   pauseAlerts: act<{ paused: boolean }>('/fluxo/alerts/pause'),
+  setDevicePrefs: act<{ device: FluxoDevice }>('/fluxo/alerts/devices/:id/prefs'),
   fluxoFlowDefinition: get<FluxoFlowDefinitionJson>('/fluxo/flows/:flow'),
   esteiraFlows: get<EsteiraFlowsJson>('/fluxo/esteira'),
   esteiraFlow: get<EsteiraFlowJson>('/fluxo/esteira/:flow'),

@@ -44,7 +44,9 @@ import {
   fluxoQueues,
   setAgentHeld,
   setAlertsPaused,
+  setDevicePrefs,
 } from '../flows/fluxo-areas.ts'
+import { decideProposal, recordProposal } from '../flows/proposals.ts'
 import {
   cancelFlowRun,
   type FlowCancelInput,
@@ -67,6 +69,9 @@ import { traceRun, traceRuns, traceStats } from '../flows/trace.ts'
 import { type PreparedStop, prepareStop, runEvents } from '../runs/dispatch.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
+
+// A row id: a device (F-0059), an agent proposal and the run it came from (F-0060).
+const Uuid = Type.String({ pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
 const Headers = Type.Object({ 'idempotency-key': Type.Optional(Key) })
@@ -337,7 +342,20 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
     },
     (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setAlertsPaused(ctx, r.params.key, r.body.on, r.body.reason)),
   )
-  // Aplicar and Descartar post to /conventions/:version/approve|reject (convention-routes.ts).
+  // The Preferências dialog of a device (F-0059); alerts/prefs.ts parsePrefs validates the set.
+  app.post(
+    '/fluxo/alerts/devices/:id/prefs',
+    {
+      schema: {
+        params: Type.Object({ key: Key, id: Uuid }),
+        headers: Headers,
+        body: Type.Object({ prefs: Type.Unknown() }, { additionalProperties: false }),
+      },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => setDevicePrefs(ctx, r.params.id, r.body.prefs)),
+  )
+  // A convention version's Aplicar and Descartar post to /conventions/:version/approve|reject (convention-routes.ts);
+  // an agent proposal's to /fluxo/proposals/:id/apply|dismiss (flows/proposals.ts, F-0060).
   app.get(
     '/fluxo/proposals',
     {
@@ -350,9 +368,51 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
   )
   app.get(
     '/fluxo/proposals/:id',
-    { schema: { params: Type.Object({ key: Key, id: Type.String({ pattern: '^[1-9][0-9]{0,8}$' }) }) } },
+    {
+      schema: {
+        params: Type.Object({ key: Key, id: Type.Union([Type.String({ pattern: '^[1-9][0-9]{0,8}$' }), Uuid]) }),
+      },
+    },
     (r) => fluxoProposal(memberCtx(db, r), r.params.key, r.params.id),
   )
+  app.post(
+    '/fluxo/proposals',
+    {
+      schema: {
+        params: Type.Object({ key: Key }),
+        headers: Headers,
+        body: Type.Object(
+          {
+            kind: Type.Union([Type.Literal('note'), Type.Literal('definition')]),
+            title: Type.String({ minLength: 1, maxLength: 240 }),
+            body: Type.Unknown(),
+            runId: Type.Optional(Type.Union([Uuid, Type.Null()])),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => recordProposal(ctx, r.params.key, r.body)),
+  )
+  for (const decision of ['apply', 'dismiss'] as const) {
+    app.post(
+      `/fluxo/proposals/:id/${decision}`,
+      {
+        schema: {
+          params: Type.Object({ key: Key, id: Uuid }),
+          headers: Headers,
+          body: Type.Object(
+            { reason: Type.Optional(Type.String({ maxLength: 500 })) },
+            { additionalProperties: false },
+          ),
+        },
+      },
+      (r, reply) =>
+        mutateIdempotent(db, r, reply, (ctx) =>
+          decideProposal(ctx, r.params.key, r.params.id, decision, r.body.reason),
+        ),
+    )
+  }
   for (const [verb, held] of [
     ['kill', true],
     ['lift', false],

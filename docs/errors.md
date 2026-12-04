@@ -578,6 +578,14 @@ The question of session {session} cannot take this answer: {reason}.
 
 Read the session again with `devrounds session show {session}`: the agent may have moved on, or someone answered first.
 
+## DR365
+
+Proposal {proposal} is {state}; only an open proposal can be applied or dismissed.
+
+### Fix
+
+Read it again in Fluxo → Propostas: a decided proposal stays as it is; the agent can propose again.
+
 ## DR401
 
 Missing or invalid API token.

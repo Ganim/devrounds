@@ -609,6 +609,21 @@ devrounds secret set slack-token --from-stdin     # the Slack user token (xoxp-)
 devrounds secret grant slack-token --provider slack
 ```
 
+## Fluxo alerts and proposals
+
+The push loop of `serve` also runs the alert rules every 30 s (`control-plane/src/alerts/rules.ts`): parked runs,
+held or nearly spent agent budgets, stalled queues, machine health checks in red, agent writes to the plan and open
+agent proposals. Fluxo → Alertas lists what they opened; `control-plane/src/alerts/service.ts` decides what reaches
+a device (a project's first tick only records, 6 pushes an hour, a burst folds into one summary), and each device's
+Preferências narrow it.
+
+An agent proposes a note or a flow definition from its run; a human applies or dismisses it in Fluxo → Propostas,
+next to the convention versions. Applying a definition stores it as the flow's next version in their name.
+
+```
+devrounds proposal record --title <text> (--note <text> | --flow <file.yaml>) [--run <id>]
+```
+
 ## Conventions
 
 A project's conventions are a versioned document of rules and facts (`control-plane/src/conventions/file.ts`). Any
