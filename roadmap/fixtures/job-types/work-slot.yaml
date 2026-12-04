@@ -3,7 +3,9 @@
 # folder, or the project checkout for a first refresh (the folder does not exist yet) and for delete (Windows does not
 # remove a folder a process runs in). `devrounds slot exec` reads the slot's job, does the verb (slots/machine.ts:
 # git, pnpm, devlanes) and reports what it found. DEVROUNDS_URL, DEVROUNDS_TOKEN (an agent token) and DEVROUNDS_PROJECT
-# are user variables on the machine; git needs HOME. DEVROUNDS_BRANCH_PREFIX names the branch a handoff opens
+# are user variables on the machine; git needs HOME. NODE_OPTIONS carries the machine's preloads: on the Clickmax
+# checkout one makes `cx-envs` spawn vite and wrangler through cmd.exe, without it the lane's units exit 127 (spawn
+# ENOENT) and the first refresh fails. DEVROUNDS_BRANCH_PREFIX names the branch a handoff opens
 # (`<prefix><slug>`), so set it per project with env_set when its branches have one. need_mb covers a first refresh,
 # which installs, builds the dependencies and starts the lane once to seed it.
 key: work-slot
@@ -23,6 +25,7 @@ env:
     TEMP,
     TMP,
     HOME,
+    NODE_OPTIONS,
     DEVROUNDS_URL,
     DEVROUNDS_TOKEN,
     DEVROUNDS_PROJECT,

@@ -261,6 +261,10 @@ export async function runVerb(job: SlotJob): Promise<SlotReport> {
         if (task('seed')) await steps.run('seed', () => devlanes(job.path, ['run', 'seed']))
       } finally {
         await steps.run('warmup-stop', () => devlanes(job.path, ['stop', '--yes'], 5 * 60_000))
+        // Starting the services regenerates tracked files (Clickmax's openapi.yaml, route-tree.gen.ts). The tree was
+        // reset just before, so what changed is the warm-up's and goes back; left there it reads as a dirty worktree
+        // and every later refresh waits on it.
+        await steps.run('restore', () => must('git checkout', git(job.path, 'checkout', '--', '.')))
       }
     } else if (yaml !== '') {
       await steps.run('migrate', async () => {
