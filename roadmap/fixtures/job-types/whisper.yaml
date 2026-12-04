@@ -1,0 +1,32 @@
+# The machine's local Whisper (P5-T61): one long run per machine serving faster-whisper on 127.0.0.1:4988 for the
+# speech provider local-whisper (control-plane/src/providers/local-whisper/speech.ts), the voice picker's "Local".
+# Its cwd is a DevRounds checkout: the command is scripts/whisper/serve.ts there. Setup (venv and model folder under
+# ~/.devrounds/whisper) is in README "Voice input". A service like hub: `devrounds run start whisper --cwd <checkout>
+# --machine <name>` turns it on for that machine and the control plane starts it again whenever a run ends; only
+# `devrounds run stop` turns it off. The server unloads the model after 180 s idle, so most of the time the run is a
+# small Python process; need_mb covers the loaded model.
+key: whisper
+command:
+  program: node
+  args: [scripts/whisper/serve.ts]
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    USERPROFILE,
+    HOME,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    DEVROUNDS_WHISPER_PYTHON,
+    DEVROUNDS_WHISPER_PORT,
+    DEVROUNDS_WHISPER_MODEL,
+    DEVROUNDS_WHISPER_IDLE_SEC,
+    DEVROUNDS_WHISPER_DEVICE,
+  ]
+timeout_s: 604800
+service:
+  restart: always
+need_mb: 4096

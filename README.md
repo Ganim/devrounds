@@ -550,7 +550,7 @@ never sent on its own. Only human members dictate. The providers are engine `spe
 `anthropic-api` polishes with a small Claude model, reading the same `anthropic-api-key` as the runtime. Until
 transcription is set up, the mic says so. `GET /api/speech` lists every transcriber with whether it is ready
 and whether its audio stays local; the composer's pick goes as `POST /api/speech/transcribe?provider=<id>` and is kept
-in the member's prefs (`voice.transcriber`). Only the cloud one exists today:
+in the member's prefs (`voice.transcriber`). The cloud one (picker "Nuvem"):
 
 ```
 devrounds secret set cloudflare-ai-token --from-stdin     # a Cloudflare API token with Workers AI access
@@ -558,6 +558,30 @@ devrounds secret grant cloudflare-ai-token --provider cloudflare-ai
 devrounds provider set speech/cloudflare-ai --config account_id=<id> [--config prompt="worktree, PR, rebase"]
 devrounds secret grant anthropic-api-key --provider anthropic-api   # polish; skipped while not granted
 ```
+
+The local one (picker "Local") is `local-whisper`: faster-whisper with Whisper large-v3, the same model cx-env runs as
+its local sidecar, served on 127.0.0.1:4988 by `scripts/whisper/whisper_server.py`. The audio stays on the machine,
+there is no key and no paid service. Everything it needs lives under `~/.devrounds/whisper`: a Python venv and the
+model folder (~3 GB). Install with [uv](https://docs.astral.sh/uv/); the `nvidia-*` wheels give CUDA, and without a
+usable GPU the server falls back to CPU int8 (slower than real time on long notes):
+
+```
+uv venv --python 3.12 ~/.devrounds/whisper/venv
+uv pip install --python ~/.devrounds/whisper/venv/Scripts/python.exe faster-whisper nvidia-cublas-cu12 nvidia-cudnn-cu12 "av<17" "huggingface-hub<1"
+# the model: download once, or copy the snapshot cx-env already has in ~/.cache/huggingface/hub
+~/.devrounds/whisper/venv/Scripts/huggingface-cli download Systran/faster-whisper-large-v3 --local-dir ~/.devrounds/whisper/models/faster-whisper-large-v3
+devrounds jobtype set roadmap/fixtures/job-types/whisper.yaml
+devrounds run start whisper --cwd <this checkout> --machine <name>   # a service: restarted whenever it ends
+devrounds provider set speech/local-whisper --config url=http://127.0.0.1:4988 [--config prompt="worktree, PR, rebase"] [--config language=pt]
+```
+
+(`bin/python` instead of `Scripts/python.exe` off Windows.) The server loads the model on the first note (a few
+seconds on a GPU) and unloads it after 180 s idle, so the run holds RAM/VRAM only while it is used. It never fetches
+anything (`HF_HUB_OFFLINE`), refuses requests from a browser (any `Origin` header), and never writes the audio to
+disk. Without a language it detects one, leaning to Portuguese as cx-env does. Server env vars, all optional:
+`DEVROUNDS_WHISPER_PORT` (4988), `DEVROUNDS_WHISPER_MODEL` (the model folder), `DEVROUNDS_WHISPER_IDLE_SEC` (180),
+`DEVROUNDS_WHISPER_DEVICE` (`cuda` or `cpu`), and `DEVROUNDS_WHISPER_PYTHON` for the launcher (`scripts/whisper/serve.ts`).
+The provider has no default url, so it shows as not ready until `provider set` names the server.
 
 The Messages screen (`#/messages`) is the team's chat workspace in the app: channels and direct messages, a
 conversation, its threads, and the unread feed. Every member reads it. Only human members send, edit their own

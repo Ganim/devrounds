@@ -9,6 +9,7 @@ import { githubWebhooks } from '../providers/github/webhooks.ts'
 import { googleMailCalendar } from '../providers/google/mail-calendar.ts'
 import { linear } from '../providers/linear/provider.ts'
 import { localFsStorage } from '../providers/local-fs/storage.ts'
+import { localWhisperSpeech } from '../providers/local-whisper/speech.ts'
 import { playwrightBrowser } from '../providers/playwright/provider.ts'
 import { s3Storage } from '../providers/s3/storage.ts'
 import { sentry } from '../providers/sentry/provider.ts'
@@ -176,7 +177,7 @@ export function findWebhookSource(id: string): WebhookSource | undefined {
 // providers table keys settings by id alone, so an id here may not be a hub provider's or a relay's. `anthropic-api`
 // is also an agent runtime: the same vendor and the same granted secret, but a runtime has no providers row, so the
 // row of that id is the speech one.
-const SPEECH_PROVIDERS: SpeechProvider[] = [cloudflareAiSpeech, anthropicPolish]
+const SPEECH_PROVIDERS: SpeechProvider[] = [cloudflareAiSpeech, localWhisperSpeech, anthropicPolish]
 const speechProviders = new Map<string, SpeechProvider>()
 
 for (const provider of SPEECH_PROVIDERS) {
