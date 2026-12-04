@@ -70,7 +70,11 @@ the task again with the input of the turn before, so the next turn reads the ans
 task-to-pr (`--flow` for another) in one write; a flow with `requires_link` refuses an unlinked task (DR322), and
 `--link-*` link it first. The work board shows the kind and plan state on triage cards, and the plan, questions,
 answers, files and promote in the card's modal. A generic triager job type and triage flow are in
-`roadmap/fixtures/job-types/triager.yaml` and `roadmap/fixtures/flows/triage.yaml`.
+`roadmap/fixtures/job-types/triager.yaml` and `roadmap/fixtures/flows/triage.yaml`. A plan that a person builds by
+hand (a project with no task-to-pr, or work that is not a pull request) is promoted to the flow in
+`roadmap/fixtures/flows/manual.yaml` (`devrounds flow set` it once, then `devrounds triage promote <task> --flow
+manual`): its run parks until a person finishes the work and resumes it (`devrounds flow resume <run>`, human members
+only), which finishes the run.
 
 The web view at http://127.0.0.1:4992/ signs in with that email and password (Better Auth, schema `auth`). A session
 cookie writes only from the page itself: a write needs the `x-devrounds-action` header and, when the browser sends

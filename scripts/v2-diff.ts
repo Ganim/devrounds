@@ -3494,6 +3494,21 @@ async function shoot(page: Page, url: string): Promise<PNG> {
               ? MACHINE_READY[values.hash]
               : '.bitem'
     await page.waitForSelector(ready)
+    // The Agentes board's expanded cards (P5-T65, `--act open`): every shown card opened, one per state (the closed
+    // fold stays shut) by its title (line 2 holds buttons), bottom first so the page does not scroll the next head away;
+    // `open-end` shows the bottom of the board (the cards under the fold), every scroller at its end.
+    if (values.hash === 'architect' && (values.act === 'open' || values.act === 'open-end')) {
+      const heads = page.locator('.bitem .bhead')
+      for (let i = (await heads.count()) - 1; i >= 0; i--)
+        if (await heads.nth(i).isVisible()) await heads.nth(i).locator('.ttl').click()
+      await page.waitForSelector('.bitem.open')
+      const end = values.act === 'open-end'
+      await page.evaluate((toEnd) => {
+        for (const el of [document.scrollingElement, ...document.querySelectorAll('*')])
+          if (el && el.scrollHeight > el.clientHeight) el.scrollTop = toEnd ? el.scrollHeight : 0
+      }, end)
+      await page.waitForTimeout(300)
+    }
     // The conflict map comes by its own read, after the list.
     if (values.hash === 'prs') await page.waitForSelector('[data-key="pr-sec-conflicts"] ol')
     if (values.hash === 'prs/ajustes') await page.waitForSelector('.prs-set .cols')

@@ -1,0 +1,15 @@
+# Hand delivery (P5-T65): the flow a triaged plan is promoted to when a person builds it themselves, in a project with
+# no task-to-pr (or for work that is not a pull request). Promote starts it, so the board shows the item as promoted
+# with its run; the run waits for the person, who resumes it once the work is done, and that finishes it. Store it with
+#   devrounds flow set roadmap/fixtures/flows/manual.yaml
+# and promote with
+#   devrounds triage promote T-NNNN --flow manual
+key: manual
+start: build
+nodes:
+  build:
+    kind: park
+    reason: "The plan of {{task.key}} was accepted to be built by hand; resume this run once it is done."
+    next: { resumed: finish }
+  finish:
+    kind: finish
