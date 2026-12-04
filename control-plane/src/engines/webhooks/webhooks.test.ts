@@ -16,7 +16,7 @@ import { kekFromBytes } from '../../secrets/kek.ts'
 import { grantSecret, setSecret } from '../../secrets/service.ts'
 import { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
-import { type TestDb, testDb } from '../../test-support/db.ts'
+import { isolatedTestDb, type TestDb } from '../../test-support/db.ts'
 import { setProvider } from '../hub/settings.ts'
 import { WebhookLoop } from './loop.ts'
 import { linkRepo, webhookStatus } from './service.ts'
@@ -52,7 +52,10 @@ const loop = () =>
   })
 
 before(async () => {
-  t = await testDb()
+  // Its own database: fireDueTriggers and wakeDueFlowWaits read every tenant and lock each row with skip locked. In
+  // the shared database another file's scheduler tick (scheduler.test.ts at now + 31 s) or wake (engine.test.ts at
+  // now + 61 s) started this file's debounced fire early, or held its run while the test's own call skipped it (F-0043).
+  t = await isolatedTestDb('webhooks')
 })
 
 after(() => {
