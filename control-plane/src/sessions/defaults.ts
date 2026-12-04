@@ -28,28 +28,63 @@ export type SessionDefaultsInput = Static<typeof SessionDefaultsInput>
 /** What a launch opens: the project's defaults, or what its newest top-level session ran (`source`). */
 export type LaunchSource = {
   source: 'project' | 'last'
-  jobType: string
+  // Null: the project set its folder from the projects dialog before it had a terminal agent; a launch then takes the
+  // newest session's (P5-T124).
+  jobType: string | null
   cwd: string
   machine: string | null
   model: string | null
   startCommands: string[]
+  // cx-env's --dangerously-skip-permissions box: the launch runs in the runtime's skipPermissionsMode.
+  skipPermissions: boolean
 }
 
 const requireHuman = (ctx: Ctx, action: string) => {
   if (ctx.actor.kind !== 'human') fail('DR453', { action })
 }
 
-async function projectDefaults(trx: Trx, projectId: string): Promise<LaunchSource | null> {
+export async function projectDefaults(trx: Trx, projectId: string): Promise<LaunchSource | null> {
   const row = await trx
     .selectFrom('session_defaults as d')
-    .innerJoin('job_types as t', 't.id', 'd.job_type_id')
+    .leftJoin('job_types as t', 't.id', 'd.job_type_id')
     .leftJoin('machines as m', 'm.id', 'd.machine_id')
-    .select(['t.key as jobType', 'd.cwd', 'm.name as machine', 'd.model', 'd.start_commands'])
+    .select(['t.key as jobType', 'd.cwd', 'm.name as machine', 'd.model', 'd.start_commands', 'd.skip_permissions'])
     .where('d.project_id', '=', projectId)
     .executeTakeFirst()
   if (!row) return null
-  const { start_commands, ...rest } = row
-  return { source: 'project', ...rest, startCommands: start_commands as string[] }
+  const { start_commands, skip_permissions, ...rest } = row
+  return {
+    source: 'project',
+    ...rest,
+    startCommands: start_commands as string[],
+    skipPermissions: skip_permissions,
+  }
+}
+
+/** Cleans start commands as the form sends them: one per line, blanks dropped. */
+export const cleanCommands = (commands: string[]) => commands.map((c) => c.trim()).filter(Boolean)
+
+/**
+ * The projects dialog's launch fields (cx-env openProjectForm): folder, start commands and the skip-permissions box,
+ * kept with the rest of the project's defaults (agent, machine, model stay as they were, or unset for a new project).
+ */
+export async function saveLauncher(
+  trx: Trx,
+  ctx: Ctx,
+  projectId: string,
+  i: { cwd: string; startCommands: string[]; skipPermissions: boolean },
+) {
+  const values = {
+    cwd: i.cwd.trim(),
+    start_commands: JSON.stringify(cleanCommands(i.startCommands)),
+    skip_permissions: i.skipPermissions,
+    updated_by: ctx.actor.id,
+  }
+  await trx
+    .insertInto('session_defaults')
+    .values({ tenant_id: ctx.tenantId, project_id: projectId, job_type_id: null, ...values })
+    .onConflict((oc) => oc.columns(['tenant_id', 'project_id']).doUpdateSet({ ...values, updated_at: sql`now()` }))
+    .execute()
 }
 
 async function lastSession(trx: Trx, projectId: string): Promise<LaunchSource | null> {
@@ -66,7 +101,7 @@ async function lastSession(trx: Trx, projectId: string): Promise<LaunchSource | 
     .orderBy('s.created_at', 'desc')
     .limit(1)
     .executeTakeFirst()
-  return row ? { source: 'last', ...row, model: null, startCommands: [] } : null
+  return row ? { source: 'last', ...row, model: null, startCommands: [], skipPermissions: false } : null
 }
 
 /** The project's defaults (null when it set none) and what a launch would open now. */
@@ -110,7 +145,7 @@ export function setSessionDefaults(ctx: Ctx, projectKey: string, input: SessionD
       cwd: input.cwd.trim(),
       machine_id: machineId,
       model: input.model ?? null,
-      start_commands: JSON.stringify((input.startCommands ?? []).map((c) => c.trim()).filter(Boolean)),
+      start_commands: JSON.stringify(cleanCommands(input.startCommands ?? [])),
       updated_by: ctx.actor.id,
     }
     await trx
@@ -238,24 +273,28 @@ export async function launchSession(
     const project = await findProject(trx, projectKey)
     const play = target === undefined ? null : await playOf(trx, project.id, target)
     if (play?.busy) fail('DR337', { what: play.what, session: play.busy })
-    const source =
-      (await projectDefaults(trx, project.id)) ??
-      (await lastSession(trx, project.id)) ??
-      fail('DR336', { project: projectKey })
+    const saved = await projectDefaults(trx, project.id)
+    const last = saved?.jobType ? null : await lastSession(trx, project.id)
+    const source = saved ?? last ?? fail('DR336', { project: projectKey })
+    // Defaults saved from the projects dialog before the project had an agent take the newest session's.
+    const jobType = source.jobType ?? last?.jobType ?? fail('DR336', { project: projectKey })
     const type = await trx
       .selectFrom('job_types')
       .select('agent')
       .where('project_id', '=', project.id)
-      .where('key', '=', source.jobType)
+      .where('key', '=', jobType)
       .executeTakeFirstOrThrow()
     const agent = type.agent as AgentDef | null
     const runtime = agent ? findAgentRuntime(agent.runtime) : undefined
-    const modelCommand = runtime?.mode === 'cli' ? runtime.terminalCatalog?.modelCommand : undefined
+    const catalog = runtime?.mode === 'cli' ? runtime.terminalCatalog : undefined
+    const modelCommand = catalog?.modelCommand
     const switchModel = source.model && modelCommand && source.model !== agent?.model
+    const skipMode = source.skipPermissions ? catalog?.skipPermissionsMode : null
     const open: OpenInput = {
-      jobTypeKey: source.jobType,
+      jobTypeKey: jobType,
       cwd: source.cwd,
       mode: 'hidden',
+      ...(skipMode ? { permissionMode: skipMode } : {}),
       ...(source.machine ? { machineName: source.machine } : {}),
       ...(agent ? { input: Object.fromEntries(promptInputs(agent.prompt).map((key) => [key, ''])) } : {}),
     }

@@ -592,6 +592,17 @@ terminal: { children: { max: 1, job_types: [term] } }
     '/model claude-opus-5-5',
     '/clear',
   ])
+  // The projects dialog's skip box (P5-T124) opens the job in the runtime's "ask for nothing" mode, over the agent's.
+  await t.admin.updateTable('session_defaults').set({ skip_permissions: true }).execute()
+  const skipping = await call(humanToken, 'POST', '/sessions/launch')
+  const job = await t.admin
+    .selectFrom('sessions as s')
+    .innerJoin('jobs as j', 'j.id', 's.job_id')
+    .select('j.permission_mode')
+    .where('s.id', '=', skipping.body.id)
+    .executeTakeFirstOrThrow()
+  assert.equal(job.permission_mode, 'bypassPermissions')
+  await call(humanToken, 'POST', `/sessions/${skipping.body.id}/close`)
   assert.equal((await call(humanToken, 'DELETE', '/sessions/defaults')).body.launch.cwd, 'C:\b')
 
   // The Projetos ▶ (P5-T66): the card's /work comes last, and a second ▶ on the same card opens no second terminal.

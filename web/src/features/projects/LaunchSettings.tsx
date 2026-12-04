@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { SessionLaunchJson } from '../../data/contract.ts'
 import { useMachines, useSessionDefaults, useSessionJobTypes, useSetSessionDefaults } from '../../data/resources.ts'
 import { useToast } from '../../ui/index.ts'
 import { EmptyState } from '../../ui/v2/EmptyState.tsx'
-import { settingsHref } from '../../ui/v2/settings.tsx'
 import { SettingRow, SettingRows } from '../../ui/v2/settings-rows.tsx'
 
 // The project's advanced setting (P5-T45): what "Novo terminal" opens in one click (sessions/defaults.ts). Never asked
@@ -23,16 +22,6 @@ const draftOf = (start: SessionLaunchJson | null, fallbackJobType: string): Draf
 })
 
 const failText = (err: { code?: string; message: string }) => `${err.code ?? ''} ${err.message}`.trim()
-
-/** The old entry points (the project switcher's "Configuração avançada") open the section instead of a dialog. */
-export function LaunchSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
-  useEffect(() => {
-    if (!open) return
-    location.hash = settingsHref('projeto')
-    onClose()
-  }, [open, onClose])
-  return null
-}
 
 export function LaunchFields() {
   const defaults = useSessionDefaults()

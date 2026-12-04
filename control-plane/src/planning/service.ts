@@ -73,7 +73,7 @@ function phaseConflict(phase: { key: string; state: string }): never {
   return fail('DR306', { phase: phase.key, state: phase.state })
 }
 
-async function record(
+export async function record(
   trx: Trx,
   ctx: Ctx,
   e: {

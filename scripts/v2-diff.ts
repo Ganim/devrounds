@@ -49,6 +49,16 @@ const FIXTURE = { project: 'DevRounds', key: 'devrounds', cpuPct: 23, cpuCount: 
 // nothing in them moves between the two shots.
 const NOW = Date.now()
 const CWD = 'C:/Users/fixture/devrounds'
+
+// The header's project dialogs (P5-T124, `--act projects|projects-create|projects-list|projects-edit|projects-remove`):
+// three projects, the shown one the default with the terminals' folder. Only under those acts, so every other shot
+// keeps cx-env's single-project panel (no project avatars, nothing scoped by folder).
+const PROJECT_ACT = values.act?.startsWith('projects') ?? false
+const LAUNCHER = [
+  { key: FIXTURE.key, name: FIXTURE.project, path: CWD, skipPermissions: false, startCommands: ['/reload-plugins'] },
+  { key: 'clickmax', name: 'Clickmax', path: 'C:/Users/fixture/monorepo', skipPermissions: true, startCommands: [] },
+  { key: 'site', name: 'Site', path: 'C:/Users/fixture/site', skipPermissions: false, startCommands: ['/clear'] },
+]
 const ANSWER =
   'Revisei o **diff** da migração: os índices estão certos e os testes passam.\n\n- `sessions` ok\n- `prefs` ok'
 const QUESTION = 'Posso seguir com a migração no banco de produção?'
@@ -709,6 +719,14 @@ const cxSnapshot = {
   engineTasks: BOARD.map(cxRun),
   linear: Object.fromEntries(BOARD.map((c) => [c.tag, { title: c.title }])),
   project: { name: FIXTURE.project },
+  ...(PROJECT_ACT
+    ? {
+        launcher: {
+          defaultId: FIXTURE.key,
+          projects: LAUNCHER.map(({ key, startCommands, ...p }) => ({ id: key, ...p, startupCommands: startCommands })),
+        },
+      }
+    : {}),
   machine: {
     cpuPct: FIXTURE.cpuPct,
     cpuCount: FIXTURE.cpuCount,
@@ -1986,7 +2004,22 @@ const MACHINE = (() => {
   const CXV = { ok: 'green', warn: 'yellow', bad: 'red' } as Record<string, string>
   // Slots: one running a test run, one with its lane up and idle, one free that ran before.
   const wt = (name: string) => `C:/Users/fixture/WorkTree/${name}`
+  const UNHEALTHY_REASON = 'GET /health 503'
   const unit = (name: string, port: number) => ({ name, state: 'running', urls: [`http://127.0.0.1:${port}`] })
+  const cxService = (name: string, port: number, state: string, reason: string | null) => ({
+    name,
+    label: name,
+    group: 'web',
+    pkgDir: state,
+    port,
+    up: true,
+    pids: [],
+    memoryBytes: 0,
+    cpuPct: null,
+    startable: false,
+    health: reason === null ? null : 'unhealthy',
+    healthDetail: reason,
+  })
   const runs = {
     running: { n: 8120, task: 'P5-T57', jobType: 'devrounds-test', state: 'running', queued: 12, cwd: 'a-lane' },
     queuedUrgent: { n: 8131, task: 'P5-T63', jobType: 'devrounds-lint', state: 'queued', queued: 6, urgent: true },
@@ -2050,7 +2083,8 @@ const MACHINE = (() => {
       branch: 'lane-p5-t57',
       live: [{ id: runId(8120), jobType: 'devrounds-test', state: 'running', at: isoAt(12), failureSummary: null }],
       lastRun: { id: runId(8120), jobType: 'devrounds-test', state: 'running', at: isoAt(12), failureSummary: null },
-      units: [unit('web', 4100), unit('control-plane', 4101)],
+      // control-plane up and failing its check: the slot panel's Reiniciar (`--hash slot/1 --act restart`, P5-T122).
+      units: [unit('web', 4100), { ...unit('control-plane', 4101), state: 'unhealthy', reason: UNHEALTHY_REASON }],
     },
     {
       cwd: wt('b-lane'),
@@ -2098,6 +2132,16 @@ const MACHINE = (() => {
       processes: 14,
       job: cxJob(runs.running, 1),
       lastJob: null,
+      // The lane's two units as cx-env's catalog services: DevRounds' unit state stands in cx-env's package line.
+      worktree: wt('a-lane'),
+      ownerSource: 'job',
+      runtimeState: 'ready',
+      unhealthy: 1,
+      appUrl: 'http://127.0.0.1:4100',
+      services: [
+        cxService('web', 4100, 'running', null),
+        cxService('control-plane', 4101, 'unhealthy', UNHEALTHY_REASON),
+      ],
     },
     { slot: 2, status: 'claimed_idle', tag: 'lane-p5-t63', ports: [4200], memoryBytes: 0, processes: 0, job: null },
     {
@@ -2350,6 +2394,7 @@ const V1_HASHES = [
   'trace/run',
   'system',
   'slots',
+  'slot/1',
   'queue',
   'worktrees',
 ]
@@ -2362,6 +2407,8 @@ const isFluxo = values.hash.startsWith('fluxo')
 const MACHINE_READY: Record<string, string> = {
   system: '[data-key="checks"] .row',
   slots: '.slotc .m',
+  // The slot panel (P5-T122): its Serviços fold; `--act restart` opens it on the unhealthy unit's Reiniciar.
+  'slot/1': '[data-key="up"] details.fold',
   queue: '[data-key="recent"] .job',
   worktrees: '.wtgroup',
 }
@@ -3082,7 +3129,15 @@ const devroundsApi: Record<string, unknown> = {
   '/api/auth/get-session': { user: { email: 'fixture@devrounds.local', name: 'Fixture' } },
   '/api/providers': drProviders,
   '/api/secrets': drSecrets,
-  '/api/projects': { projects: [{ key: FIXTURE.key, name: FIXTURE.project, online: 3, waiting: 2, running: 0 }] },
+  '/api/projects': {
+    projects: (PROJECT_ACT ? LAUNCHER : LAUNCHER.slice(0, 1)).map((p, i) => ({
+      ...p,
+      online: i === 0 ? 3 : 0,
+      waiting: i === 0 ? 2 : 0,
+      running: 0,
+      isDefault: i === 0,
+    })),
+  },
   '/api/system': {
     queued: 0,
     machines: [
@@ -3676,6 +3731,10 @@ async function shoot(page: Page, url: string): Promise<PNG> {
       }, end)
       await page.waitForTimeout(300)
     }
+    if (values.hash === 'slot/1' && values.act === 'restart') {
+      await page.click('[data-key="up"] details.fold summary')
+      await page.waitForSelector('[data-restart="control-plane"]')
+    }
     // The conflict map comes by its own read, after the list.
     if (values.hash === 'prs') await page.waitForSelector('[data-key="pr-sec-conflicts"] ol')
     if (values.hash === 'prs/ajustes') await page.waitForSelector('.prs-set .cols')
@@ -3719,6 +3778,19 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   // The dock and the cards arrive by their own requests after the shell.
   await page.waitForSelector('#v2-inbox .ibub', { state: 'attached' })
   if (values.hash === 'terminals') await page.waitForSelector('.v2card')
+  // The header's project dialogs (P5-T124): the picker, then the one a click in it opens.
+  if (PROJECT_ACT) {
+    await page.click('header.v2-top .proj')
+    await page.waitForSelector('dialog[open] .prow2')
+    if (values.act === 'projects-create') await page.click('dialog[open] .pdlg-foot .btn')
+    if (values.act !== 'projects' && values.act !== 'projects-create') {
+      await page.click('dialog[open] .pdlg-foot .link')
+      await page.waitForSelector('dialog[open] .prow')
+      if (values.act === 'projects-edit') await page.click('dialog[open] .prow .iconbtn[title="Editar"]')
+      if (values.act === 'projects-remove') await page.click('dialog[open] .prow .iconbtn[title="Remover"]')
+    }
+    await page.waitForTimeout(400) // the dialog's entrance
+  }
   if (values.hash === 'tarefas') await page.waitForSelector('.kb-card')
   // The modal: its conversation and its model chip arrive by their own requests.
   if (values.hash.startsWith('terminal/')) {

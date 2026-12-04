@@ -15,6 +15,13 @@ export type ProjectSummary = {
   waiting: number
   // Runs executing on a machine now.
   running: number
+  // The tenant's default project (P5-T124): listed first, and what a device opens before it picked one.
+  isDefault: boolean
+  // What "Novo terminal" opens in it (session_defaults): the folder, the skip-permissions box and the start commands;
+  // null path = never set.
+  path: string | null
+  skipPermissions: boolean
+  startCommands: string[]
 }
 
 const ONLINE: SessionState[] = ['working', 'waiting_input', 'question']
@@ -22,11 +29,15 @@ const WAITING: SessionState[] = ['waiting_input', 'question']
 
 export function listProjects(ctx: TenantCtx): Promise<ProjectSummary[]> {
   return run(ctx, async (trx) => {
+    // A removed project (archived_at) leaves the list only; the default comes first, as in cx-env's.
     const projects = await trx
-      .selectFrom('projects')
-      .select(['id', 'key', 'name'])
-      .orderBy('name')
-      .orderBy('key')
+      .selectFrom('projects as p')
+      .leftJoin('session_defaults as d', 'd.project_id', 'p.id')
+      .select(['p.id', 'p.key', 'p.name', 'p.is_default', 'd.cwd', 'd.skip_permissions', 'd.start_commands'])
+      .where('p.archived_at', 'is', null)
+      .orderBy('p.is_default', 'desc')
+      .orderBy('p.name')
+      .orderBy('p.key')
       .execute()
     // A session row keeps its last reported state after its run ends; only a live run makes it online, as in the
     // sessions list.
@@ -56,6 +67,10 @@ export function listProjects(ctx: TenantCtx): Promise<ProjectSummary[]> {
       online: Number(live.get(p.id)?.online ?? 0),
       waiting: Number(live.get(p.id)?.waiting ?? 0),
       running: running.get(p.id) ?? 0,
+      isDefault: p.is_default,
+      path: p.cwd,
+      skipPermissions: p.skip_permissions ?? false,
+      startCommands: (p.start_commands as string[] | null) ?? [],
     }))
   })
 }

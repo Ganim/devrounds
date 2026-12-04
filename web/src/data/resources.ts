@@ -28,6 +28,8 @@ import {
   type PatrolViewJson,
   type PostedJson,
   type PrefJson,
+  type ProjectInputJson,
+  type ProjectSavedJson,
   type ProviderJson,
   type PublishReviewsJson,
   type PushDeliveryJson,
@@ -148,6 +150,24 @@ export const useSystem = () => useEndpoint('system')
 // projects' counts in the switcher are polled.
 const PROJECTS_POLL_MS = 30_000
 export const useProjects = () => usePolled('projects', PROJECTS_POLL_MS)
+
+/** The header picker's project writes (P5-T124, cx-env V2 `/api/project`): create, edit or make default, remove. */
+export function useProjectActions() {
+  const refresh = [queryKeyOf('projects').slice(0, 2)]
+  const save = useWrite<{ key: string | null; body: ProjectInputJson }, ProjectSavedJson, never>({
+    send: ({ key, body }) =>
+      key === null
+        ? write(urlOf(endpoints.createProject), { method: 'POST', action: 'project.create', body })
+        : write(urlOf(endpoints.saveProject, { project: key }), { method: 'PUT', action: 'project.save', body }),
+    refresh,
+  })
+  const remove = useWrite<{ key: string }, { eventId: string }, never>({
+    send: ({ key }) =>
+      write(urlOf(endpoints.removeProject, { project: key }), { method: 'DELETE', action: 'project.remove' }),
+    refresh,
+  })
+  return { save: save.write, remove: remove.write, pending: save.pending || remove.pending }
+}
 export const useEnvironments = () => useEndpoint('environments')
 export const usePullRequests = (query: URLSearchParams) => useEndpoint('pullRequests', {}, query)
 export const usePullRequest = (id: string) => useEndpoint('pullRequest', { id })

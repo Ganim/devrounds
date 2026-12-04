@@ -71,6 +71,8 @@ const TERMINAL_CATALOG: TerminalCatalog = {
   commands: TERMINAL_COMMANDS.map(([name, description]) => ({ name, description })),
   models: TERMINAL_MODELS.map(([id, name]) => ({ id, name })),
   modelCommand: 'model',
+  // Interactive Claude Code's --dangerously-skip-permissions is this mode (code.claude.com/docs/en/permissions).
+  skipPermissionsMode: 'bypassPermissions',
 }
 
 /**

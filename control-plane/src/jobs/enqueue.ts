@@ -32,6 +32,9 @@ export type EnqueueInput = {
   input?: Record<string, string>
   // The caller's key of the job's inputs; a recent finished run with it answers for the job (cache.ts).
   cacheKey?: string
+  // An agent permission mode over the job type's; set only by the control plane (a launch with the project's
+  // skip-permissions box, sessions/defaults.ts), from the runtime's own catalog, never from a request.
+  permissionMode?: string
 }
 
 export type BatchView = {
@@ -66,6 +69,7 @@ type JobValues = {
   env: string
   input: string
   cache_key: string | null
+  permission_mode: string | null
 }
 
 function cached<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
@@ -151,6 +155,7 @@ export function resolver(trx: Trx, projectId: string, opts: { services?: boolean
       env: JSON.stringify(i.env ?? {}),
       input: JSON.stringify(input),
       cache_key: i.cacheKey ?? null,
+      permission_mode: agent === null ? null : (i.permissionMode ?? null),
     }
   }
 }

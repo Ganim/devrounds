@@ -31,6 +31,8 @@ export type AgentOfferRow = {
   agent: unknown
   job_args: unknown
   input: unknown
+  // The job's permission mode over the agent block's (jobs.permission_mode, 0074); null: the job type's.
+  permission_mode: string | null
   agent_session_id: string | null
   resumed_from_run_id: string | null
   // The job type's hub block (job-types/file.ts JobTypeHub): a client one gives the runtime the hub's MCP server.
@@ -75,12 +77,13 @@ export async function agentCommand(trx: Trx, row: AgentOfferRow): Promise<AgentD
   const terminal = row.terminal !== null && row.terminal !== undefined
   // A resumed terminal session starts with the instruction that woke it, or with none; never the job's prompt again.
   const prompt = terminal && resume ? await launchPrompt(trx, row.id) : renderPrompt(agent.prompt, values)
+  const permissionMode = row.permission_mode ?? agent.permission_mode
   const launch: AgentLaunch = {
     prompt,
     cwd: row.cwd,
     session: { id: sessionId, resume },
     ...(agent.model === undefined ? {} : { model: agent.model }),
-    ...(agent.permission_mode === undefined ? {} : { permissionMode: agent.permission_mode }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(caps.length === 0 ? {} : { maxBudgetUsd: Math.min(...caps) }),
     ...(agent.system_prompt_append === undefined
       ? {}

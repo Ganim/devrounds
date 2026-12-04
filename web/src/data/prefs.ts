@@ -78,5 +78,9 @@ const subscribe = (listener: () => void) => {
 export const useDevicePref = <K extends keyof DevicePrefs>(name: K): DevicePrefs[K] =>
   useSyncExternalStore(subscribe, () => getDevicePref(name))
 
+/** Whether this browser stored `name`, as opposed to reading its fallback. */
+export const hasDevicePref = (name: keyof DevicePrefs): boolean =>
+  localStorage.getItem(DEVICE[name].storageKey) !== null
+
 export const getProject = (): string => getDevicePref('project')
 export const setProject = (key: string): void => setDevicePref('project', key.trim() || 'devrounds')

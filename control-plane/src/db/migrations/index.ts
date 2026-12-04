@@ -72,6 +72,7 @@ import { importedHistory } from './0070_imported_history.ts'
 import { flowPlans } from './0071_flow_plans.ts'
 import { liveOperational } from './0072_live_operational.ts'
 import { esteiraEngine } from './0073_esteira_engine.ts'
+import { projectLauncher } from './0074_project_launcher.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -152,5 +153,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0071_flow_plans': flowPlans,
     '0072_live_operational': liveOperational,
     '0073_esteira_engine': esteiraEngine(options),
+    '0074_project_launcher': projectLauncher,
   }
 }

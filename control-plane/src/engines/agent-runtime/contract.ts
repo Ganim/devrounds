@@ -168,6 +168,9 @@ export type TerminalCatalog = {
   models: { id: string; name: string }[]
   // The command that switches the model of a running session, followed by the model id (`model`).
   modelCommand: string | null
+  // The permission mode in which the runtime asks for nothing (a project's skip-permissions box, sessions/defaults.ts);
+  // null: the runtime has none, and the box is refused.
+  skipPermissionsMode: string | null
 }
 
 /** A vendor CLI that runs the whole loop and its tools itself; the provider reads its output lines. */

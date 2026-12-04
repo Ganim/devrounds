@@ -54,6 +54,7 @@ function offerRows(trx: Trx) {
       'jobs.args as job_args',
       'jobs.env as job_env',
       'jobs.input',
+      'jobs.permission_mode',
       'jobs.task_id',
       'jobs.created_by',
       'job_types.id as job_type_id',

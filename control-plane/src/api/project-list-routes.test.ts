@@ -64,7 +64,7 @@ async function tenantWith(projects: [key: string, name: string][]) {
       })
       .execute()
   }
-  return { list, session }
+  return { list, session, token }
 }
 
 test('a member lists its tenant projects with live sessions, sessions waiting for a person and running runs', async () => {
@@ -81,10 +81,41 @@ test('a member lists its tenant projects with live sessions, sessions waiting fo
   await mine.session('alpha', 'working', 'finished')
   await theirs.session('gamma', 'question', 'running')
 
+  const launcher = { isDefault: false, path: null, skipPermissions: false, startCommands: [] }
   assert.deepEqual(await mine.list(), [
-    { key: 'alpha', name: 'Alpha', online: 3, waiting: 2, running: 2 },
-    { key: 'beta', name: 'Beta', online: 0, waiting: 0, running: 0 },
+    { key: 'alpha', name: 'Alpha', online: 3, waiting: 2, running: 2, ...launcher },
+    { key: 'beta', name: 'Beta', online: 0, waiting: 0, running: 0, ...launcher },
   ])
   // The other tenant sees only its own project.
-  assert.deepEqual(await theirs.list(), [{ key: 'gamma', name: 'Gamma', online: 1, waiting: 1, running: 1 }])
+  assert.deepEqual(await theirs.list(), [
+    { key: 'gamma', name: 'Gamma', online: 1, waiting: 1, running: 1, ...launcher },
+  ])
+})
+
+// The picker's writes (P5-T124): one default per tenant swaps in one call, and "Remover" archives anything but it.
+test('a member creates a project, makes it the default and removes another one', async () => {
+  const mine = await tenantWith([['alpha', 'Alpha']])
+  const call = (method: 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
+    app.inject({ method, url, headers: { authorization: `Bearer ${mine.token}` }, ...(payload ? { payload } : {}) })
+  const body = { name: 'Clickmax Ação', path: 'C:\\work\\cm', skipPermissions: true, startCommands: ['/a', ' ', '/b'] }
+
+  const created = await call('POST', '/api/projects', body)
+  assert.equal(created.statusCode, 200, created.body)
+  assert.equal(created.json().key, 'clickmax-acao')
+  const made = await call('PUT', '/api/projects/clickmax-acao/launcher', { ...body, default: true })
+  assert.equal(made.statusCode, 200, made.body)
+  await call('PUT', '/api/projects/alpha/launcher', { ...body, name: 'Alpha', default: true })
+  assert.deepEqual(
+    (await mine.list()).map((p: { key: string; isDefault: boolean }) => [p.key, p.isDefault]),
+    [
+      ['alpha', true],
+      ['clickmax-acao', false],
+    ],
+  )
+  assert.equal((await call('DELETE', '/api/projects/alpha')).statusCode, 400)
+  assert.equal((await call('DELETE', '/api/projects/clickmax-acao')).statusCode, 200)
+  const [alpha, ...rest] = await mine.list()
+  assert.equal(rest.length, 0)
+  assert.deepEqual(alpha.startCommands, ['/a', '/b'])
+  assert.equal(alpha.skipPermissions, true)
 })

@@ -57,6 +57,9 @@ export interface ProjectsTable {
   dispatch_paused_reason: Generated<string | null>
   dispatch_paused_by: Generated<string | null>
   dispatch_paused_at: Generated<Date | null>
+  // The tenant's default project and a project removed from the list (0074_project_launcher).
+  is_default: Generated<boolean>
+  archived_at: Generated<Date | null>
 }
 
 export interface PhasesTable {
@@ -276,6 +279,8 @@ export interface JobsTable {
   input: OptionalJson
   // Its flow's `priority` (0073), ranked with aging by claim_run.
   priority: Generated<number>
+  // An agent permission mode over the job type's (0074): a launch with the project's skip-permissions box.
+  permission_mode: Generated<string | null>
 }
 
 export interface SchedulesTable {
@@ -1269,11 +1274,13 @@ export interface SessionAttachmentsTable {
 export interface SessionDefaultsTable {
   tenant_id: string
   project_id: string
-  job_type_id: string
+  // Null: the project set its folder before it had a terminal agent (0074_project_launcher).
+  job_type_id: string | null
   cwd: string
   machine_id: string | null
   model: string | null
   start_commands: Json
+  skip_permissions: Generated<boolean>
   updated_by: string
   updated_at: Timestamp
 }

@@ -88,6 +88,7 @@ import type { PatrolVersionView, PatrolView } from '../../../control-plane/src/p
 import type { ArchitectBoard } from '../../../control-plane/src/planning/architect.ts'
 import type { BalanceRow } from '../../../control-plane/src/planning/balance.ts'
 import type { OpenedTask } from '../../../control-plane/src/planning/findings.ts'
+import type { ProjectInput } from '../../../control-plane/src/planning/project-admin.ts'
 import type { ProjectSummary } from '../../../control-plane/src/planning/projects.ts'
 import type {
   AttachmentView,
@@ -158,6 +159,8 @@ export type SystemJson = Omit<Wire<SystemView>, 'machines'> & { machines: System
 // GET /api/projects (planning/projects.ts): the tenant's projects with their live counts, for the header switcher.
 export type ProjectSummaryJson = Wire<ProjectSummary>
 export type ProjectListJson = { projects: ProjectSummaryJson[] }
+export type ProjectInputJson = Omit<ProjectInput, 'key'>
+export type ProjectSavedJson = { eventId: string; key: string }
 export type RunJson = Wire<RunView>
 // GET /runs/:id/logs: the cursor is a line seq.
 export type LogPageJson = { lines: LogLine[]; nextCursor: number | null }
@@ -553,6 +556,10 @@ export const endpoints = {
   createToken: tenant<{ id: string; token: string }>('POST', '/api/account/tokens'),
   revokeToken: tenant<{ id: string }>('DELETE', '/api/account/tokens/:id'),
   projects: get<ProjectListJson>('/api/projects', false),
+  // The header picker's "Criar projeto" / "Gerenciar projetos" (P5-T124): human only (DR453).
+  createProject: tenant<ProjectSavedJson>('POST', '/api/projects'),
+  saveProject: tenant<ProjectSavedJson>('PUT', '/api/projects/:project/launcher'),
+  removeProject: tenant<{ eventId: string }>('DELETE', '/api/projects/:project'),
   // The work board (P5-T18).
   flow: get<FlowJson>('/flows/:flow'),
   flowBoard: get<FlowBoardJson>('/flows/:flow/board'),

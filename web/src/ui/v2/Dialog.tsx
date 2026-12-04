@@ -1,6 +1,23 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { V2Icon } from './svg.tsx'
 
+/** cx-env's `dlg-head`: the title, its line under it, and the X; without `onClose` no X (a confirmation's head). */
+export function V2DialogHead(props: { title: string; sub?: ReactNode; onClose?: () => void }) {
+  return (
+    <div className="dlg-head">
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <h3>{props.title}</h3>
+        {props.sub ? <div className="sub2">{props.sub}</div> : null}
+      </div>
+      {props.onClose ? (
+        <button type="button" className="iconbtn" title="Fechar" data-dlg-cancel="" onClick={props.onClose}>
+          <V2Icon name="close" />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 /**
  * cx-env V2's dialog (page-v2.html @7d69dd2 `openDialog` + the `dlg-form` markup of openRename, openSectionForm and the
  * end-session confirm): a native modal <dialog class="dlg"> with a titled head, the body, and Cancelar + the action.
@@ -52,15 +69,7 @@ export function V2Dialog(props: {
             props.onClose()
           }}
         >
-          <div className="dlg-head">
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <h3>{props.title}</h3>
-              {props.sub ? <div className="sub2">{props.sub}</div> : null}
-            </div>
-            <button type="button" className="iconbtn" title="Fechar" data-dlg-cancel="" onClick={props.onClose}>
-              <V2Icon name="close" />
-            </button>
-          </div>
+          <V2DialogHead title={props.title} sub={props.sub} onClose={props.onClose} />
           {props.note ? (
             <div className="sub2" style={{ padding: '0 16px 12px' }}>
               {props.note}

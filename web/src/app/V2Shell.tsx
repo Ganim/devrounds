@@ -8,7 +8,7 @@ import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { V2Metrics, V2MetricsTitle } from '../features/metrics/V2Metrics.tsx'
 import { PlanScreen, PlanTitle } from '../features/planning/PlanScreen.tsx'
-import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
+import { ProjectSwitcher, useDefaultProject } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
 import { V2Tarefas, V2TarefasTitle } from '../features/work/V2Tarefas.tsx'
@@ -151,6 +151,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
     below.name === null || v1Below ? { name: 'sessions', params: {}, query: below.query, screen: 'terminals' } : below
   const tab = shown.params.tab ?? ''
   const toast = useToast()
+  useDefaultProject()
   useEffect(() => rememberTab(shown.screen), [shown.screen])
   useEffect(() => rememberUnder(route), [route])
   // An old DevRounds list hash (a bookmark, a page's own link) moves to its V2 screen, without a history entry.
