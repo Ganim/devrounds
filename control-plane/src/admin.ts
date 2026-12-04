@@ -17,6 +17,7 @@ import { restrictToOwner } from './owner-only.ts'
 import { createProject } from './planning/service.ts'
 import { exportDpapiKek, importDpapiKek, initDpapiKek } from './secrets/kek.ts'
 import { installService, TASK_NAME, uninstallService } from './service/install.ts'
+import { importCxEnv } from './stats/import-cx-env.ts'
 import { withTenant } from './tenancy/scope.ts'
 
 // devrounds-admin: operator commands. Every command except `init` and `service` connects with the owner URL from the
@@ -40,6 +41,9 @@ const USAGE = `usage: devrounds-admin <command>
                                      give a human member a web login; prints its password once
   login remove --tenant <name> --member <name>
                                      delete the member's web login and its sessions
+  import cx-env --tenant <name> --project <key> --from <cx-env.db>
+                                     add the project's cx-env pr-round and task-to-pr history to the Métricas
+                                     (read-only on cx-env; again later adds only the new runs)
   kek init                           create the vault's key encryption key (DPAPI, this Windows user)
   kek export --to <file>             write a recovery copy of it under a passphrase read from stdin
   kek import --from <file>           restore it from a recovery copy, passphrase from stdin
@@ -359,6 +363,20 @@ export async function main(argv: string[]): Promise<number> {
       }),
     )
     console.log(`project ${required(values, 'key')} created (${added.projectId})`)
+    return 0
+  }
+  if (command === 'import cx-env') {
+    const file = required(values, 'from')
+    const done = await withAdminDb(async (admin) =>
+      importCxEnv(admin, {
+        tenantId: await tenantIdByName(admin, required(values, 'tenant')),
+        projectKey: required(values, 'project'),
+        file,
+      }),
+    )
+    console.log(
+      `read ${done.rounds} rounds and ${done.cardStarts} card starts from ${file}; ${done.added} new rows imported`,
+    )
     return 0
   }
   if (command === 'token create') {

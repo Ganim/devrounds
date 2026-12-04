@@ -279,6 +279,8 @@ type Pr = {
   state: string
   taskId: string | null
   taskKey: string | null
+  // cx-env's correction rounds of this pull request, at their start (imported_history).
+  importedRounds: number[]
   cardStartAt: number | null
   openedAt: number | null
   readyAt: number | null
@@ -348,9 +350,11 @@ async function loadFacts(trx: Trx, projectId: string, from: number, until: numbe
       'p.number',
       'p.state',
       'p.task_id',
+      'p.repo',
       'p.title',
       'p.head_ref',
       'p.review_detail',
+      'p.first_commit_at',
       'p.opened_at',
       'p.ready_at',
       'p.approved_at',
@@ -360,17 +364,37 @@ async function loadFacts(trx: Trx, projectId: string, from: number, until: numbe
     ])
     .where('p.project_id', '=', projectId)
     .execute()
+  // What cx-env recorded before the project moved here (0070_imported_history.ts): its rounds by pull request and its
+  // earliest start of work by TAG count as DevRounds' own do.
+  const imported = await trx
+    .selectFrom('imported_history')
+    .select(['kind', 'tag', 'repo', 'pr', 'at'])
+    .where('project_id', '=', projectId)
+    .execute()
+  const importedRounds = new Map<string, number[]>()
+  const importedStart = new Map<string, number>()
+  for (const h of imported) {
+    const at = new Date(h.at).getTime()
+    if (h.kind === 'round') {
+      const key = `${h.repo}#${h.pr}`
+      importedRounds.set(key, [...(importedRounds.get(key) ?? []), at])
+    } else if (h.tag !== null) importedStart.set(h.tag, Math.min(importedStart.get(h.tag) ?? at, at))
+  }
   const prs = prRows.map((r): Pr => {
     const tag = r.task_id === null ? pullTagOf(r.title, r.head_ref) : null
     const taskId = r.task_id ?? (tag === null ? null : (taskByTag.get(tag) ?? null))
     const task = taskId === null ? undefined : tasks.get(taskId)
-    const firstAt = ms((r.review_detail as ReviewDetail | null)?.firstAt ?? null)
-    const starts = [task?.startAt ?? null, firstAt].filter((t): t is number => t !== null)
+    const taskKey = task?.tag ?? tag
+    // The first commit: from the open pull request's detail, or the backfill of a merged one (engines/webhooks/loop.ts).
+    const firstAt = ms((r.review_detail as ReviewDetail | null)?.firstAt ?? r.first_commit_at)
+    const cxStart = taskKey === null ? null : (importedStart.get(taskKey) ?? null)
+    const starts = [task?.startAt ?? null, firstAt, cxStart].filter((t): t is number => t !== null)
     return {
       number: r.number,
       state: r.state,
       taskId,
-      taskKey: task?.tag ?? tag,
+      taskKey,
+      importedRounds: importedRounds.get(`${r.repo}#${r.number}`) ?? [],
       cardStartAt: starts.length > 0 ? Math.min(...starts) : null,
       openedAt: ms(r.opened_at),
       readyAt: ms(r.ready_at),
@@ -611,7 +635,7 @@ export function deliveryStats(facts: Facts, since: number, until: number, timeZo
       const d = span(p.openedAt, p.readyAt)
       if (d !== null) lead.prToReady.push(d)
     }
-    const rounds = roundsOf(p.taskId)
+    const rounds = [...roundsOf(p.taskId), ...p.importedRounds]
     for (const at of rounds) {
       if (!inP(at)) continue
       bump(at, 'rounds')

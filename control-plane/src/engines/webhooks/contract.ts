@@ -157,6 +157,9 @@ export type WebhookSource = {
   // The events that bring `known` (the engine's open pull requests of `repo`) up to the host's state, each with a
   // delivery id derived from the state it describes. Omitted: the host is never reconciled.
   reconcile?(io: HubIo, repo: string, known: KnownPull[]): Promise<SourceEvent[]>
+  // When each pull request's first commit was written (ISO), by number; a number the host does not answer is left out.
+  // Read-only; the reconciliation backfills merged pull requests with it (P5-T75).
+  firstCommits?(io: HubIo, repo: string, numbers: number[]): Promise<Map<number, string>>
   // The code host's app DevRounds is installed as, when it has one: its manifest (the whole grant, pinned by a test of
   // the provider), and what the host says it registered and installed, for `devrounds vcs app`.
   app?: SourceApp

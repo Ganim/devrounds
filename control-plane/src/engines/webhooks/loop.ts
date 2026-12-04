@@ -306,6 +306,7 @@ export class WebhookLoop {
             )
             if (!result.duplicate) stored++
           }
+          if (source.firstCommits) await backfillFirstCommits(db, tenantId, source, io.io, repo)
         } finally {
           redact = io.redact()
         }
@@ -321,6 +322,53 @@ export class WebhookLoop {
     )
     return stored
   }
+}
+
+// Merged pull requests a pass asks the host for their first commit (P5-T75): a page per pass keeps the request budget
+// for the reconciliation itself, and the window bounds it to what the Métricas screen can show.
+const FIRST_COMMIT_PAGE = 50
+const FIRST_COMMIT_WINDOW_DAYS = 180
+
+/** Fills `first_commit_at` of merged pull requests that lack it, newest first; a number the host leaves out stays null. */
+async function backfillFirstCommits(
+  db: Kysely<Database>,
+  tenantId: string,
+  source: WebhookSource,
+  io: Parameters<NonNullable<WebhookSource['firstCommits']>>[0],
+  repo: string,
+): Promise<void> {
+  const firstCommits = source.firstCommits as NonNullable<WebhookSource['firstCommits']>
+  const pending = await withTenant(db, tenantId, (trx) =>
+    trx
+      .selectFrom('pull_requests')
+      .select('number')
+      .where('provider', '=', source.id)
+      .where('repo', '=', repo)
+      .where('state', '=', 'merged')
+      .where('first_commit_at', 'is', null)
+      .where('merged_at', '>', sql<Date>`now() - make_interval(days => ${FIRST_COMMIT_WINDOW_DAYS})`)
+      .orderBy('merged_at', 'desc')
+      .limit(FIRST_COMMIT_PAGE)
+      .execute(),
+  )
+  if (pending.length === 0) return
+  const found = await firstCommits(
+    io,
+    repo,
+    pending.map((p) => p.number),
+  )
+  if (found.size === 0) return
+  await withTenant(db, tenantId, async (trx) => {
+    for (const [number, at] of found)
+      await trx
+        .updateTable('pull_requests')
+        .set({ first_commit_at: new Date(at) })
+        .where('provider', '=', source.id)
+        .where('repo', '=', repo)
+        .where('number', '=', number)
+        .where('first_commit_at', 'is', null)
+        .execute()
+  })
 }
 
 async function knownPulls(trx: Trx, provider: string, repo: string) {

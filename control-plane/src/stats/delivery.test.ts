@@ -101,7 +101,14 @@ async function setup() {
     }
   }
   /** A pull request no task links, as the code host opened it (P5-T75). */
-  const hostPr = async (o: { title: string; headRef: string; opened: string; merged: string; firstAt?: string }) => {
+  const hostPr = async (o: {
+    title: string
+    headRef: string
+    opened: string
+    merged: string
+    firstAt?: string
+    firstCommitAt?: string
+  }) => {
     number++
     await t.admin
       .insertInto('pull_requests')
@@ -118,6 +125,25 @@ async function setup() {
         opened_at: at(o.opened),
         merged_at: at(o.merged),
         ...(o.firstAt ? { review_detail: JSON.stringify({ firstAt: o.firstAt }) } : {}),
+        ...(o.firstCommitAt ? { first_commit_at: at(o.firstCommitAt) } : {}),
+      })
+      .execute()
+    return number
+  }
+  /** A row the cx-env import wrote (stats/import-cx-env.ts): a round of `o/r#pr` or a start of work on `tag`. */
+  const cxHistory = async (sourceId: string, h: { round?: number; start?: string; at: string }) => {
+    await t.admin
+      .insertInto('imported_history')
+      .values({
+        tenant_id: tenant.tenantId,
+        project_id: project.id,
+        source: 'cx-env',
+        source_id: sourceId,
+        kind: h.round === undefined ? 'card_start' : 'round',
+        tag: h.start ?? null,
+        repo: h.round === undefined ? null : 'o/r',
+        pr: h.round ?? null,
+        at: at(h.at),
       })
       .execute()
   }
@@ -145,7 +171,7 @@ async function setup() {
         .execute()
     }
   }
-  return { ctx, pr, hostPr, linearTask }
+  return { ctx, pr, hostPr, linearTask, cxHistory }
 }
 
 test('a period reads card → merge from the first flow run, rounds after it, spend and the goals', async () => {
@@ -229,4 +255,41 @@ test('a pull request no task links takes its TAG from the title or branch, its c
     ],
   )
   assert.deepEqual(r.bottlenecks.roundsPerPr.top, [{ pr: 1, tag: 'COPS-7', rounds: 1 }])
+})
+
+test('history imported from cx-env adds its rounds and its earlier card start; a backfilled first commit starts a card', async () => {
+  const { ctx, hostPr, cxHistory } = await setup()
+  // cx-env started FLOWS-9 at 08:00Z, before the first commit (10:00Z), and ran two rounds on its pull request; one
+  // more round was recorded the day before the period.
+  const flows = await hostPr({
+    title: 'Fluxo novo FLOWS-9',
+    headRef: 'someone/fluxo-novo',
+    opened: '2026-11-11T12:00:00Z',
+    merged: '2026-11-11T16:00:00Z',
+    firstCommitAt: '2026-11-11T10:00:00Z',
+  })
+  await cxHistory('runs:1', { start: 'FLOWS-9', at: '2026-11-11T08:00:00Z' })
+  await cxHistory('runs:2', { round: flows, at: '2026-11-11T13:00:00Z' })
+  await cxHistory('runs:3', { round: flows, at: '2026-11-11T14:00:00Z' })
+  await cxHistory('runs:4', { round: flows, at: '2026-11-09T14:00:00Z' })
+  // No cx-env history: the backfilled first commit (merged, so no review detail) is its card start, 3 h before the merge.
+  await hostPr({
+    title: 'PLAT-3 ajuste',
+    headRef: 'someone/plat-3',
+    opened: '2026-11-11T12:00:00Z',
+    merged: '2026-11-11T13:00:00Z',
+    firstCommitAt: '2026-11-11T10:00:00Z',
+  })
+
+  const r = await deliveryReport(ctx, projectKey, { since: SINCE, until: UNTIL })
+  assert.deepEqual(r.leadTime.cardToMerge, { n: 2, avg: 5.5 * HOUR, p50: 3 * HOUR, p90: 8 * HOUR })
+  assert.deepEqual(
+    r.prs.byTeam.map((t) => [t.team, t.merged, t.rounds]),
+    [
+      ['FLOWS', 1, 2],
+      ['PLAT', 1, 0],
+    ],
+  )
+  // The team counts the period's rounds; the pull request carries all of its own.
+  assert.deepEqual(r.bottlenecks.roundsPerPr.top, [{ pr: flows, tag: 'FLOWS-9', rounds: 3 }])
 })

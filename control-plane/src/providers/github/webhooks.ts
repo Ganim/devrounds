@@ -345,6 +345,38 @@ async function detailsOf(io: HubIo, repo: string): Promise<Map<number, ReviewDet
   return found
 }
 
+/** The first commit's authored time of each pull request of `numbers`, one GraphQL request (aliases `p<number>`). */
+async function firstCommits(io: HubIo, repo: string, numbers: number[]): Promise<Map<number, string>> {
+  const found = new Map<number, string>()
+  if (numbers.length === 0) return found
+  const [owner, name] = repo.split('/')
+  const fields = numbers
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .map((n) => `p${n}:pullRequest(number:${n}){commits(first:1){nodes{commit{authoredDate}}}}`)
+    .join(' ')
+  // Best effort like detailsOf: a failed read leaves the column empty for the next pass.
+  try {
+    const answer = await io.http({
+      method: 'POST',
+      url: `${apiBase(io).replace(/\/v3$/, '')}/graphql`,
+      headers: apiHeaders(await repoToken(io, repo)),
+      body: {
+        query: `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`,
+        variables: { owner, name },
+      },
+    })
+    if (answer.status >= 400) return found
+    const repository = obj(obj(obj(answer.body).data).repository)
+    for (const n of numbers) {
+      const at = str(obj(nodes(obj(repository[`p${n}`]).commits)[0]?.commit).authoredDate)
+      if (at !== undefined && !Number.isNaN(Date.parse(at))) found.set(n, at)
+    }
+  } catch {
+    return found
+  }
+  return found
+}
+
 // A delivery id for a made-up event, from the state it describes: two passes over one change make one delivery.
 function reconcileId(repo: string, event: string, action: string, pull: PullUpdate): string {
   const digest = createHash('sha256')
@@ -460,6 +492,7 @@ export const githubWebhooks: WebhookSource = {
   deliveryId,
   parse,
   reconcile,
+  firstCommits,
   app: {
     permissions: APP_PERMISSIONS,
     events: APP_EVENTS,

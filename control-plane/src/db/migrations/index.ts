@@ -68,6 +68,7 @@ import { dispatchPause } from './0066_dispatch_pause.ts'
 import { reviewSettings } from './0067_review_settings.ts'
 import { workSlots } from './0068_work_slots.ts'
 import { speechUsage } from './0069_speech_usage.ts'
+import { importedHistory } from './0070_imported_history.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -144,5 +145,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0067_review_settings': reviewSettings,
     '0068_work_slots': workSlots,
     '0069_speech_usage': speechUsage,
+    '0070_imported_history': importedHistory,
   }
 }

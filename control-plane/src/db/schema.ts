@@ -937,6 +937,8 @@ export interface PullRequestsTable {
   // As the code host reported the merge (0050); null when it did not.
   merged_at: NullableTimestamp
   merge_commit_sha: string | null
+  // When its first commit was written, backfilled for merged pull requests (0070_imported_history.ts).
+  first_commit_at: NullableTimestamp
   // Delivery facts of the Métricas screen (0062_delivery.ts): the host's creation time, the first time it was ready to
   // merge, the last approval, and its conflict episodes.
   opened_at: NullableTimestamp
@@ -1283,6 +1285,21 @@ export interface WorkSlotSettingsTable {
   updated_at: Timestamp
 }
 
+// Delivery history imported read-only from the system a project used before DevRounds (0070_imported_history.ts).
+export interface ImportedHistoryTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  source: 'cx-env'
+  source_id: string
+  kind: 'round' | 'card_start'
+  tag: string | null
+  repo: string | null
+  pr: number | null
+  at: Timestamp
+  imported_at: Generated<Date>
+}
+
 // A project's own target of a delivery goal (0062_delivery.ts, stats/goals.ts); no row means the default.
 export interface SpeechUsageTable {
   tenant_id: string
@@ -1381,6 +1398,7 @@ export interface Database {
   delivery_goals: DeliveryGoalsTable
   work_slots: WorkSlotsTable
   work_slot_settings: WorkSlotSettingsTable
+  imported_history: ImportedHistoryTable
   speech_usage: SpeechUsageTable
   measurements: MeasurementsTable
   patrol_versions: PatrolVersionsTable
