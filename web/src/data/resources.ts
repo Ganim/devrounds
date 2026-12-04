@@ -102,6 +102,26 @@ function useEndpoint<N extends keyof Endpoints>(
   return { data: result.data ?? null, error: result.error as ApiError | null }
 }
 
+/**
+ * A read the live stream refreshes (topics.ts), polled only while the stream is down; `refresh` reads it now (a
+ * screen's "Ler de novo"). Nothing is read while `enabled` is false.
+ */
+function useLiveRead<N extends keyof Endpoints>(
+  name: N,
+  params: Record<string, string> = {},
+  enabled = true,
+  query?: URLSearchParams,
+): Remote<ResponseOf<Endpoints[N]>> & { refresh: () => void } {
+  const live = useLiveConnected()
+  const result = useQuery({
+    queryKey: queryKeyOf(name, params, query?.toString()),
+    queryFn: () => request<ResponseOf<Endpoints[N]>>(urlOf(endpoints[name], params, query)),
+    enabled,
+    refetchInterval: live ? false : DISCONNECTED_POLL_MS,
+  })
+  return { data: result.data ?? null, error: result.error as ApiError | null, refresh: () => void result.refetch() }
+}
+
 export const usePlan = () => useEndpoint('plan')
 export const useBalance = (period: string) => useEndpoint('balance', {}, new URLSearchParams({ period }))
 export const useIndicators = (period: string) => useEndpoint('indicators', {}, new URLSearchParams({ period }))
@@ -121,8 +141,9 @@ export const useGateIndicators = (period: string) => useEndpoint('gateIndicators
 export const useBatches = (query: URLSearchParams) => useEndpoint('batches', {}, query)
 export const useBatch = (id: string) => useEndpoint('batch', { id })
 export const useSchedules = () => useEndpoint('schedules')
-// A machine's report does not notify the live stream, so a screen waiting on one (the rescan's "relendo…") polls.
-export const useSystem = (pollMs?: number) => useEndpoint('system', {}, undefined, pollMs)
+// Each machine report rewrites its machine's row, which notifies `machine` (topics.ts): Computador, its rescan's
+// "relendo…" and the header rings follow the reports live.
+export const useSystem = () => useEndpoint('system')
 // The live stream carries only the selected project's events (its `run` topic refreshes this list), so the other
 // projects' counts in the switcher are polled.
 const PROJECTS_POLL_MS = 30_000
@@ -171,13 +192,12 @@ export const startPullRequestRoundOf = (id: string) =>
     body: {},
   })
 export const useRepos = () => useEndpoint('repos')
-// Webhook triggers (P5-T41). Triggers and their fires are not watched tables (0040_webhooks.ts), so a fire shows within
-// TRIGGERS_POLL_MS; a fire's flow run changing state notifies `flow` (topics.ts).
-const TRIGGERS_POLL_MS = 15_000
-export const useTriggers = () => usePolled('triggers', TRIGGERS_POLL_MS)
+// Webhook triggers (P5-T41). A trigger or a fire notifies `trigger` (0072_live_operational.ts) and a fire's flow run
+// changing state `flow` (topics.ts).
+export const useTriggers = () => useLiveRead('triggers')
 // The detail's numbers are over the period the screen shows (7, 14 or 30 days).
 export const useTrigger = (trigger: string, days = 14) =>
-  usePolled('trigger', TRIGGERS_POLL_MS, { trigger }, true, new URLSearchParams({ days: String(days) }))
+  useLiveRead('trigger', { trigger }, true, new URLSearchParams({ days: String(days) }))
 // The work board (P5-T18, P5-T28): a flow's latest version (or `version`), each task's newest run of it or its pull
 // request flow (one server query, its first page: the board's cap), one task's runs, one run with its node runs.
 const FLOW_BOARD_LIMIT = 500
@@ -215,7 +235,8 @@ export const useRefreshTrace = () => () =>
       queryClient.invalidateQueries({ queryKey: projectKeyOf(n) }),
     ),
   )
-// Fluxo (P5-T80, P5-T81): cx-env reads its flow screens every 15 s (FLOW_REFRESH_MS); the writes are one click each.
+// Fluxo (P5-T80, P5-T81): cx-env reads its flow screens every 15 s (FLOW_REFRESH_MS); here the live stream refreshes
+// them (topics.ts), except the reads with no server event, which keep cx-env's 15 s. The writes are one click each.
 const FLUXO_POLL_MS = 15_000
 const FLUXO_READS = [
   'fluxoOverview',
@@ -240,20 +261,22 @@ const FLUXO_READS = [
   'esteiraFlow',
 ] as const
 // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes).
-export const useFluxoQueues = () => usePolled('fluxoQueues', FLUXO_POLL_MS)
-export const useFluxoQueue = (queue: string) => usePolled('fluxoQueue', FLUXO_POLL_MS, { queue }, queue !== '')
-export const useFluxoAgents = () => usePolled('fluxoAgents', FLUXO_POLL_MS)
-export const useFluxoAgent = (agent: string) => usePolled('fluxoAgent', FLUXO_POLL_MS, { agent }, agent !== '')
+export const useFluxoQueues = () => useLiveRead('fluxoQueues')
+export const useFluxoQueue = (queue: string) => useLiveRead('fluxoQueue', { queue }, queue !== '')
+export const useFluxoAgents = () => useLiveRead('fluxoAgents')
+export const useFluxoAgent = (agent: string) => useLiveRead('fluxoAgent', { agent }, agent !== '')
 // Propostas (P5-T85): `status` is open or all, as cx-env's segment.
 export const useFluxoProposals = (status: string) =>
-  usePolled('fluxoProposals', FLUXO_POLL_MS, {}, true, new URLSearchParams({ status }))
-export const useFluxoProposal = (id: string) => usePolled('fluxoProposal', FLUXO_POLL_MS, { id }, id !== '')
-// Alertas (P5-T86).
+  useLiveRead('fluxoProposals', {}, true, new URLSearchParams({ status }))
+export const useFluxoProposal = (id: string) => useLiveRead('fluxoProposal', { id }, id !== '')
+// Alertas (P5-T86). The devices and the pause are the calling member's push subscriptions and pref, which no table
+// trigger reports (and a device's last delivery moves with every push sent), so they keep cx-env's 15 s; the member's
+// own writes refresh it at once. The agent activity is plan events, live.
 export const useFluxoAlerts = () => usePolled('fluxoAlerts', FLUXO_POLL_MS)
-export const useFluxoActivity = () => usePolled('fluxoActivity', FLUXO_POLL_MS)
+export const useFluxoActivity = () => useLiveRead('fluxoActivity')
 // Definição (P5-T82): one flow over `days` (cx-env's 7/14/30 window).
 export const useFluxoFlowDefinition = (flow: string, days: number) =>
-  usePolled('fluxoFlowDefinition', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
+  useLiveRead('fluxoFlowDefinition', { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
 // Esteira (P5-T114): the flows, and one with a run lit on it when `run` is set.
 export const useEsteiraFlows = () => usePolled('esteiraFlows', FLUXO_POLL_MS)
 export const useEsteiraFlow = (flow: string, run: string | null) =>
@@ -276,14 +299,14 @@ export type FluxoActPath =
   | 'rejectConventions'
   | 'pauseAlerts'
   | 'testPush'
-export const useFluxoOverview = () => usePolled('fluxoOverview', FLUXO_POLL_MS)
-export const useFluxoDigest = () => usePolled('fluxoDigest', FLUXO_POLL_MS)
+export const useFluxoOverview = () => useLiveRead('fluxoOverview')
+export const useFluxoDigest = () => useLiveRead('fluxoDigest')
 export const useFluxoRuns = (status: string) =>
-  usePolled('fluxoRuns', FLUXO_POLL_MS, {}, true, new URLSearchParams(status ? { status } : {}))
-export const useFluxoRun = (id: string) => usePolled('fluxoRun', FLUXO_POLL_MS, { id }, id !== '')
-export const useFluxoRunStats = (id: string) => usePolled('fluxoRunStats', FLUXO_POLL_MS, { id }, id !== '')
+  useLiveRead('fluxoRuns', {}, true, new URLSearchParams(status ? { status } : {}))
+export const useFluxoRun = (id: string) => useLiveRead('fluxoRun', { id }, id !== '')
+export const useFluxoRunStats = (id: string) => useLiveRead('fluxoRunStats', { id }, id !== '')
 export const useFluxoFlowStats = (flow: string, days = 14) =>
-  usePolled('fluxoFlowStats', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
+  useLiveRead('fluxoFlowStats', { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
 /** "Ler de novo" and the end of every Fluxo write: every Fluxo read again. */
 export const refreshFluxo = (): Promise<unknown> =>
   Promise.all(FLUXO_READS.map((n) => queryClient.invalidateQueries({ queryKey: projectKeyOf(n) })))
@@ -488,28 +511,28 @@ export function useSubmitBatch() {
   return { submit: action.write, pending: action.pending, error: action.error }
 }
 
-// A cleanup's jobs end one folder at a time; polled while any is open, so the bar moves without a live topic for it.
-const CLEANUP_POLL_MS = 4_000
 const WORKTREE_RUNS = new URLSearchParams({ jobType: 'worktree-delete', limit: '200' })
 
 /**
  * The batches of one worktree cleanup (POST /batches takes 200 jobs, so a bigger group is several) and the
- * worktree-delete runs, whose failure summary says why a check kept a folder. Nothing is read without `ids`.
+ * worktree-delete runs, whose failure summary says why a check kept a folder. Nothing is read without `ids`. Each
+ * folder's job and run ending notify `job` and `run`, which refresh both (topics.ts), so the bar moves live.
  */
 export function useCleanupBatches(ids: string[]): { batches: (BatchJson | null)[]; runs: RunListJson | null } {
+  const live = useLiveConnected()
+  const refetchInterval = live ? false : DISCONNECTED_POLL_MS
   const results = useQueries({
     queries: ids.map((id) => ({
       queryKey: queryKeyOf('batch', { id }),
       queryFn: () => request<BatchJson>(urlOf(endpoints.batch, { id })),
-      refetchInterval: (q: { state: { data?: BatchJson } }) =>
-        q.state.data?.jobs.some((j) => j.state === 'open') === false ? false : CLEANUP_POLL_MS,
+      refetchInterval,
     })),
   })
   const runs = useQuery({
     queryKey: queryKeyOf('runs', {}, WORKTREE_RUNS.toString()),
     queryFn: () => request<RunListJson>(urlOf(endpoints.runs, {}, WORKTREE_RUNS)),
     enabled: ids.length > 0,
-    refetchInterval: results.some((r) => r.data?.jobs.some((j) => j.state === 'open')) ? CLEANUP_POLL_MS : false,
+    refetchInterval,
   })
   return { batches: results.map((r) => r.data ?? null), runs: runs.data ?? null }
 }

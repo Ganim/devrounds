@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { endpoints, type SlotJson, type SlotsJson } from './contract.ts'
 import { type ApiError, request, urlOf, write } from './http.ts'
+import { useLiveConnected } from './live.ts'
 import { queryClient, queryKeyOf } from './query.tsx'
 
-// Configurações › Slots de trabalho (P5-T63). The screen polls as cx-env's does (page-v2.html @7d69dd2 slLoad): fast
-// while a slot works, so a refresh's steps land as they finish, then slow. The live stream refreshes it too when a
-// verb's run changes state (topics.ts `run`).
-const FAST_MS = 2_500
-const SLOW_MS = 15_000
+// Configurações › Slots de trabalho (P5-T63). cx-env polls it (page-v2.html @7d69dd2 slLoad); here the live stream
+// refreshes it when a slot or its settings change (`slot`, 0072_live_operational.ts), so a refresh's steps land as
+// they are written, and when a verb's run changes state (`run`). Polled only while the stream is down.
+const DISCONNECTED_POLL_MS = 30_000
 
 /** cx-env `slBusy`: a verb is running, or a refresh is. */
 export const slotBusy = (s: SlotJson) => s.busy !== null || s.action?.finishedAt === null || s.state === 'refreshing'
@@ -15,10 +15,11 @@ export const slotBusy = (s: SlotJson) => s.busy !== null || s.action?.finishedAt
 const key = () => queryKeyOf('slots')
 
 export function useSlots() {
+  const live = useLiveConnected()
   const result = useQuery({
     queryKey: key(),
     queryFn: () => request<SlotsJson>(urlOf(endpoints.slots)),
-    refetchInterval: (q) => ((q.state.data?.slots ?? []).some(slotBusy) ? FAST_MS : SLOW_MS),
+    refetchInterval: live ? false : DISCONNECTED_POLL_MS,
   })
   return { data: result.data ?? null, error: result.error as ApiError | null, loading: result.isFetching }
 }

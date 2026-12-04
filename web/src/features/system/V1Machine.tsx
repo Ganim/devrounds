@@ -625,8 +625,7 @@ function groupOf(branch: string | null, inUse: boolean, pr: PullRequestJson | un
   return branch === null ? 'detached' : 'no-pr'
 }
 const PULLS = new URLSearchParams({ state: 'all', limit: '200' })
-// A scan stops at its one-minute budget (serve.rs DISK_TIME) and the next report, 5 s later, carries it.
-const RESCAN_POLL_MS = 5_000
+// A scan stops at its one-minute budget (serve.rs DISK_TIME); the next report carries it and arrives over `machine`.
 const RESCAN_WAIT_MS = 180_000
 // An open pull request names the branch before a merged one, and a merged before a closed one.
 const PR_RANK: Record<string, number> = { open: 0, merged: 1, closed: 2 }
@@ -637,7 +636,7 @@ export function V1WorktreesScreen({ machine: wanted }: { machine: string }) {
   const connected = useLiveConnected()
   // The scan a rescan was asked over: "relendo…" lasts until the executor reports a newer one or RESCAN_WAIT_MS pass.
   const [scanFrom, setScanFrom] = useState<number | null | undefined>(undefined)
-  const system = useSystem(scanFrom === undefined ? undefined : RESCAN_POLL_MS).data
+  const system = useSystem().data
   const env = useEnvironments().data
   const pulls = usePullRequests(PULLS).data
   const machines = system?.machines ?? []

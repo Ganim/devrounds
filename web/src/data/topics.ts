@@ -5,8 +5,8 @@ import type { endpoints } from './contract.ts'
 type QueryName = keyof typeof endpoints
 
 /**
- * The queries each live topic refreshes (topics: control-plane migrations/0035_live_notify.ts and the gateway's
- * `machine`). `reset` (events may have been lost) refreshes everything; `log` feeds the run log tail (live.ts
+ * The queries each live topic refreshes (topics: control-plane migrations/0035_live_notify.ts, the later migrations
+ * that add watched tables, and the gateway's `machine`). `reset` (events may have been lost) refreshes everything; `log` feeds the run log tail (live.ts
  * onRunLog); a topic no page shows yet maps to [].
  */
 export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
@@ -27,11 +27,29 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'architectBoard',
     'patrolMonitor',
     'patrolReview',
+    // Fluxo: a project's dispatch pause on the overview; the agents' activity is plan events (P5-T86).
+    'fluxoOverview',
+    'fluxoActivity',
   ],
   // A job's state feeds the job counts of the batch and gate lists.
   // A job type's terminal block and agent feed the sessions page's launch dialog and composer.
   // The flow editor's node catalog offers a job node per job type.
-  job: ['jobs', 'queues', 'batches', 'batch', 'gates', 'sessionJobTypes', 'flowCatalog'],
+  // Agent budgets and their hold notify as `job` (0072_live_operational.ts): Fluxo › Agentes and its kill switch.
+  job: [
+    'jobs',
+    'queues',
+    'batches',
+    'batch',
+    'gates',
+    'sessionJobTypes',
+    'flowCatalog',
+    'agentBudgets',
+    'fluxoOverview',
+    'fluxoQueues',
+    'fluxoQueue',
+    'fluxoAgents',
+    'fluxoAgent',
+  ],
   // A check's run is listed in its gate and batch.
   // A run's state and its environment reading feed the worktrees of the environments view. A verdict on a run
   // (run_feedback, 0037_run_feedback.ts) notifies as its run: the run page and the indicators show it.
@@ -64,16 +82,34 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     // A run's recorded cost: today's spend of each agent budget, and a merged pull request's spend (P5-T33).
     'agentBudgets',
     'deliveryIndicators',
-    // A work slot's card reads its verb's run (busy, outcome); work_slots itself is not a watched table (P5-T63).
+    // A work slot's card reads its verb's run (busy, outcome) (P5-T63).
     'slots',
+    // Fluxo's run, queue and agent screens count runs and their spend.
+    'fluxoOverview',
+    'fluxoDigest',
+    'fluxoRun',
+    'fluxoRunStats',
+    'fluxoQueues',
+    'fluxoQueue',
+    'fluxoAgents',
+    'fluxoAgent',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
-  queue: ['queues', 'jobs', 'schedules', 'patrolMonitor', 'patrolReview'],
+  queue: ['queues', 'jobs', 'schedules', 'patrolMonitor', 'patrolReview', 'fluxoOverview', 'fluxoQueues', 'fluxoQueue'],
   // A machine report rewrites its row: the System page and the header's CPU/RAM rings read it (P5-T32).
   machine: ['machines', 'indicatorsNow', 'system'],
   gate: ['indicators', 'indicatorsNow', 'gates', 'gate', 'gateIndicators', 'environments'],
-  conventions: ['conventions', 'conventionsVersion', 'conventionsDiff'],
+  // Fluxo's proposals are convention sets awaiting a decision.
+  conventions: [
+    'conventions',
+    'conventionsVersion',
+    'conventionsDiff',
+    'fluxoOverview',
+    'fluxoDigest',
+    'fluxoProposals',
+    'fluxoProposal',
+  ],
   // A pull request lists its flow runs.
   // The work board places each task by its latest flow run (P5-T18).
   // A parked flow run is a bubble of the notification dock (P5-T23).
@@ -103,7 +139,19 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'deliveryIndicators',
     // A trigger's fires show the state of the flow run each started (P5-T41).
     'trigger',
+    // Fluxo reads flows and flow runs on every screen but Alertas.
+    'fluxoOverview',
+    'fluxoDigest',
+    'fluxoRuns',
+    'fluxoRun',
+    'fluxoRunStats',
+    'fluxoFlowStats',
+    'fluxoFlowDefinition',
   ],
+  // Webhook triggers and their fires (0072_live_operational.ts); Fluxo › Definição lists a flow's triggers.
+  trigger: ['triggers', 'trigger', 'fluxoOverview', 'fluxoFlowDefinition'],
+  // Work slots and their settings (0072_live_operational.ts): a verb or a refresh moves a slot's state.
+  slot: ['slots'],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted
   // (0047_notifications.ts) notifies as its pull request.
   // The conflict map re-reads a pull request's files only when its head moved (engines/webhooks/merge.ts).
@@ -119,6 +167,7 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'deliveryIndicators',
     // An item's PR chip on the Agentes board (P5-T53).
     'architectBoard',
+    'fluxoDigest',
   ],
   // The vault and the hub (0039_hub_member_reads.ts): secrets, grants and provider settings as `vault`; secret uses and
   // hub calls as `hub`, throttled by the server. Never `hubRead`: each refetch would be a new audited provider call.

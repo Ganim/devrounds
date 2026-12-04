@@ -70,6 +70,7 @@ import { workSlots } from './0068_work_slots.ts'
 import { speechUsage } from './0069_speech_usage.ts'
 import { importedHistory } from './0070_imported_history.ts'
 import { flowPlans } from './0071_flow_plans.ts'
+import { liveOperational } from './0072_live_operational.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -148,5 +149,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0069_speech_usage': speechUsage,
     '0070_imported_history': importedHistory,
     '0071_flow_plans': flowPlans,
+    '0072_live_operational': liveOperational,
   }
 }
