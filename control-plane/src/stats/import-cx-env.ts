@@ -1,4 +1,6 @@
-import { DatabaseSync } from 'node:sqlite'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import type { Insertable, Kysely } from 'kysely'
 import type { Database, ImportedHistoryTable } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
@@ -17,6 +19,9 @@ export type CxImport = { rounds: number; cardStarts: number; added: number }
 
 type CxRun = { id: number; flow: string; input: string; created_at: number }
 
+const run = promisify(execFile)
+// node:sqlite only reads synchronously, so a child process does the read (engine.no-sync).
+const READER = fileURLToPath(new URL('../../../scripts/read-cx-env-runs.ts', import.meta.url))
 const PR_URL = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/
 
 function parse(input: string): Record<string, unknown> | null {
@@ -39,18 +44,8 @@ export async function importCxEnv(
     .where('key', '=', o.projectKey)
     .executeTakeFirst()
   if (!project) return fail('DR201', { kind: 'project', key: o.projectKey })
-  const cx = new DatabaseSync(o.file, { readOnly: true })
-  let runs: CxRun[]
-  try {
-    runs = cx
-      .prepare(
-        `SELECT id, flow, input, created_at FROM runs
-         WHERE parent_run_id IS NULL AND flow IN ('pr-round', 'task-to-pr') ORDER BY id`,
-      )
-      .all() as CxRun[]
-  } finally {
-    cx.close()
-  }
+  const { stdout } = await run(process.execPath, [READER, o.file], { maxBuffer: 256 * 1024 * 1024 })
+  const runs = JSON.parse(stdout) as CxRun[]
   const rows = runs.flatMap((r): Insertable<ImportedHistoryTable>[] => {
     const input = parse(r.input)
     const tag = typeof input?.tag === 'string' && input.tag !== '' ? input.tag : null
