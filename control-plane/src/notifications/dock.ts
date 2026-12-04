@@ -93,7 +93,8 @@ async function parkedRuns(trx: Trx, projectId: string): Promise<DockItem[]> {
       title: `${r.flow_key} parked on ${r.task}: ${r.title}`,
       subtitle: r.reason,
       at: at.toISOString(),
-      url: `#/work?${new URLSearchParams({ flow: r.flow_key, task: r.task })}`,
+      // The run itself (Fluxo › Execuções), where Retomar is: the dock, the push and the executor's toast open it.
+      url: `#fluxo/execucoes/${r.id}`,
       callUrl: null,
       author: null,
       image: null,

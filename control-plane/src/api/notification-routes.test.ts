@@ -372,7 +372,11 @@ test('a member at a machine gets the toast there, and the web push only on their
     mine.map((f) => [f.type, f.title]),
     [['Notify', 'Flow run waiting']],
   )
-  assert.ok(mine[0].url?.startsWith(`${origin}/#/`), mine[0].url)
+  assert.match(
+    mine[0].url ?? '',
+    new RegExp(`^${origin}/#fluxo/execucoes/[0-9a-f-]{36}$`),
+    'the toast opens the parked run',
+  )
   assert.deepEqual(theirs, [], 'not on a machine paired by a member who does not want it')
   assert.deepEqual(sent, [phone])
 })
