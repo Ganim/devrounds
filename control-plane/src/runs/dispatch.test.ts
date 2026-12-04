@@ -309,7 +309,7 @@ test("a job type in environment mode with runs its command, job args included, i
       branch: 'main',
       path: 'C:\\work',
       state: 'running',
-      units: [{ name: 'api', state: 'ready', urls: ['https://api.work1.localhost'] }],
+      units: [{ name: 'api', state: 'ready', urls: ['https://api.work1.localhost'], reason: null }],
     },
     probeExitCode: 0,
     error: null,

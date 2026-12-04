@@ -1,6 +1,7 @@
-# Slots › Serviços (P5-T92): a slot's service switch, run in the slot's worktree. Its job args are `start <unit>` or
-# `stop <unit>`; `devlanes start` waits until the unit is ready or failed, so the run ends with it. devlanes finds the
-# lane by the cwd and its daemon by the user's profile.
+# Slots › Serviços (P5-T92): a slot's service switch, run in the slot's worktree. Its job args are `start <unit>`,
+# `stop <unit>` or `restart <unit>` (the panel's Reiniciar on an unhealthy unit, P5-T122); `devlanes start` and
+# `restart` wait until the unit is ready or failed, so the run ends with it. devlanes finds the lane by the cwd and its
+# daemon by the user's profile.
 key: devlanes-unit
 command:
   program: devlanes

@@ -28,7 +28,12 @@ function laneOf(item: Record<string, unknown>, reference: string): Lane {
         const urls = list(u.urls)
           .map(text)
           .filter((url) => url !== null)
-        return { name: text(u.name) ?? '', state: text(u.state) ?? 'unknown', urls: urls.slice(0, MAX_URLS) }
+        return {
+          name: text(u.name) ?? '',
+          state: text(u.state) ?? 'unknown',
+          urls: urls.slice(0, MAX_URLS),
+          reason: text(u.reason),
+        }
       }),
   }
 }

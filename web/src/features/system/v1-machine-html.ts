@@ -46,6 +46,8 @@ export const SLOT_STATUS: Record<SlotStatus, [string, string]> = {
   unowned: ['Ocupado sem TAG', 'bad'],
   free: ['Livre', ''],
 }
+/** cx-env `HEALTH.unhealthy`'s label: the unit is up and fails its check. */
+const HEALTH_UNHEALTHY = 'de pé, sem resposta'
 /** A run as cx-env's job card reads it. `state` is DevRounds' run state. */
 export type V1Job = {
   id: string
@@ -99,8 +101,18 @@ export type V1Slot = {
   cwd: string
   machine: string
   laneState: string | null
-  /** The lane's units (cx-env's services): up = a state the provider calls running. */
-  services: { name: string; state: string; up: boolean; port: number | null }[]
+  /**
+   * The lane's units (cx-env's services): up = a state the provider calls running; `health` 'unhealthy' = up but failing
+   * its check (cx-env's bound-but-not-answering), with the provider's reason in `healthDetail`.
+   */
+  services: {
+    name: string
+    state: string
+    up: boolean
+    port: number | null
+    health: 'unhealthy' | null
+    healthDetail: string | null
+  }[]
   /** Job type a "Regenerar ambiente" runs again here: the last one. */
   regenJobType: string | null
   live: number
@@ -228,12 +240,18 @@ export function slotPanelHtml(
       ? `Confirmar: derruba e roda ${regen} de novo`
       : 'Regenerar ambiente'
     : `Rodar ${regen} de novo`
-  // Each switch runs `devlanes start|stop <unit>` in the slot's worktree, as the devlanes-unit job (P5-T92).
+  // Each switch runs `devlanes start|stop <unit>` in the slot's worktree, as the devlanes-unit job (P5-T92); Reiniciar
+  // (P5-T122) runs `devlanes restart <unit>` there, shown as cx-env shows it: only on an up unit failing its check.
   const svcRow = (x: V1Slot['services'][number]) => {
     const busy = st.pending.has(`${s.slot}/${x.name}`)
+    const unhealthy = x.up && x.health === 'unhealthy'
+    const health = unhealthy
+      ? `<span class="c-bad">${HEALTH_UNHEALTHY}${x.healthDetail ? ` (${esc(x.healthDetail)})` : ''}</span>`
+      : ''
     return `<div class="svc" data-key="svc-${esc(x.name)}">
-        <div class="l"><div class="n"><span class="dot ${x.up ? 'live' : ''}"></span>${esc(x.name)}</div><div class="m">${esc(x.state)}${x.port !== null ? ` · :${x.port}` : ''}</div></div>
+        <div class="l"><div class="n"><span class="dot ${x.up ? (unhealthy ? 'down' : 'live') : ''}"></span>${esc(x.name)}</div><div class="m">${esc(x.state)}${x.port !== null ? ` · :${x.port}` : ''}${health ? ` · ${health}` : ''}</div></div>
         <div class="mem"></div>
+        ${unhealthy ? `<button class="btn small" data-restart="${esc(x.name)}" data-slot="${s.slot}" ${busy ? 'disabled' : ''} title="Mata e sobe de novo ${esc(x.name)}">${busy ? 'Reiniciando…' : 'Reiniciar'}</button>` : ''}
         <button class="sw${busy ? ' busy' : ''}" role="switch" aria-checked="${x.up ? 'true' : 'false'}" data-service="${esc(x.name)}" data-slot="${s.slot}" data-up="${x.up ? 1 : 0}" ${busy ? 'disabled' : ''} title="${x.up ? 'Parar' : 'Subir'} ${esc(x.name)}"></button>
       </div>`
   }
@@ -241,15 +259,15 @@ export function slotPanelHtml(
     s.services.length === 0
       ? `<div class="empty">${s.processes > 0 ? 'A lane não informou serviços.' : 'Nenhum serviço de pé.'}</div>`
       : `<details class="fold" data-key="svc-group-${s.slot}"><summary>Serviços <span class="${up.length > 0 ? 'c-ok' : 'dim'}">· ${up.length} de ${s.services.length} ${up.length === 1 ? 'ativo' : 'ativos'}</span><span class="chev">${ICONS.chevron}</span></summary><div class="rows">${s.services.map(svcRow).join('')}</div></details>`
-  const body = `<div class="chips" data-key="chips">${chip(label, cls, true)}${s.laneState ? chip(s.laneState, 'mono') : ''}${s.job ? jobChip(s.job) : ''}</div>
+  const unhealthyCount = s.services.filter((x) => x.up && x.health === 'unhealthy').length
+  const body = `<div class="chips" data-key="chips">${chip(label, cls, true)}${s.laneState ? chip(s.laneState, 'mono') : ''}${s.job ? jobChip(s.job) : ''}${unhealthyCount ? chip(`${unhealthyCount} sem resposta`, 'bad', true) : ''}</div>
       <div class="card" style="margin-top:12px;padding:4px 14px" data-key="facts">
         ${s.appUrl ? `<div class="kv"><span class="l">App</span><span class="r"><a href="${esc(s.appUrl)}" target="_blank" rel="noreferrer">${esc(s.appUrl.replace(/^https?:\/\//, ''))}</a></span></div>` : ''}
         ${s.job ? `<div class="kv"><span class="l">Job</span><span class="r"><a href="#/runs/${esc(s.job.id)}">${runNo(s.job.id)}</a> · ${esc(s.job.kind)}</span></div>` : ''}
         ${history}
         <div class="kv"><span class="l">Worktree</span><span class="r" title="${esc(s.cwd)}">${esc(baseName(s.cwd))}</span></div>
-        <div class="kv"><span class="l">Máquina</span><span class="r">${esc(s.machine)}</span></div>
         <div class="kv"><span class="l">Memória</span><span class="r">${mb(s.memoryBytes)} · ${pct(totalBytes > 0 ? (s.memoryBytes / totalBytes) * 100 : null)} da máquina</span></div>
-        <div class="kv"><span class="l">Processos</span><span class="r">${s.processes}</span></div>
+        <div class="kv"><span class="l">CPU · processos</span><span class="r">${pct(null)} · ${s.processes}</span></div>
         ${s.ports.length ? `<div class="kv"><span class="l">Portas</span><span class="r">${s.ports.join(' ')}</span></div>` : ''}
       </div>
       <div class="actions" data-key="actions">
@@ -260,7 +278,9 @@ export function slotPanelHtml(
       ${!regen && idle ? '<div class="sub2" style="margin-top:8px">Nada rodou aqui ainda. Um `run start --cwd` nesta pasta ocupa o slot.</div>' : ''}
       <div class="sect"><h2>Serviços</h2><span class="spacer"></span><span class="sub2">${up.length} de pé</span></div>
       <div data-key="up">${services}</div>`
-  return { kicker: `wt${s.slot}`, title: s.tag ?? 'Slot livre', body }
+  // The machine sits where cx-env's kicker names the slot's owner (cx-env has one machine; its facts card has no row
+  // for it, and the panel keeps cx-env's rows).
+  return { kicker: `wt${s.slot} · ${s.machine}`, title: s.tag ?? 'Slot livre', body }
 }
 
 /* ---------- Fila ---------- */

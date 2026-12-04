@@ -121,8 +121,10 @@ function memoryOf(m: SystemMachineJson) {
   return { totalBytes: f.totalBytes, usedBytes: f.totalBytes - f.availableBytes, groups }
 }
 
-/** How a lane unit reads as up: the states devlanes reports for a unit that is serving. */
-const UP = /^(running|ready|up|healthy|started)$/i
+/** How a lane unit reads as up: the states devlanes reports for a unit that is serving, answering its check or not. */
+const UP = /^(running|ready|up|healthy|unhealthy|started)$/i
+/** A unit that is up but fails its health check: cx-env's `health: 'unhealthy'` (bound, not answering). */
+const UNHEALTHY = /^unhealthy$/i
 const portOf = (url: string) => {
   try {
     const u = new URL(url)
@@ -203,6 +205,8 @@ export function slotsOf(env: EnvironmentsJson | null, machines: SystemMachineJso
           state: u.state,
           up: UP.test(u.state),
           port: u.urls.map(portOf).find((p) => p !== null) ?? null,
+          health: UNHEALTHY.test(u.state) ? 'unhealthy' : null,
+          healthDetail: u.reason ?? null,
         })),
         regenJobType: last?.jobType ?? w.live[0]?.jobType ?? null,
         live: w.live.length,
@@ -300,6 +304,7 @@ export function V1SlotsScreen({ selected }: { selected: number | null }) {
 }
 
 const UNIT_PENDING_MS = 120_000
+const RESTART_PENDING_MS = 30_000
 
 /** One slot's panel (cx-env `slotPanel` with its kill, regenerate, open and service switch handlers). */
 export function useSlotPanel(n: number | null): { kicker: string; title: string; body: React.ReactNode } | null {
@@ -360,6 +365,30 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
         try {
           await start({ jobType: 'devlanes-unit', cwd: s.cwd, machine: s.machine, args: [up ? 'stop' : 'start', name] })
           toast(up ? `${name}: parando em wt${s.slot}.` : `${name}: subindo em wt${s.slot}; o log fica no run.`, 'ok')
+        } catch (err) {
+          unmark()
+          toast(`${name}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        return
+      }
+      // Reiniciar (P5-T122, cx-env `[data-restart]`): `devlanes restart <unit>` in the slot's worktree. The unit stays up,
+      // so its "Reiniciando…" lasts cx-env's 30 s mark instead of waiting for a state change.
+      const restart = e.target.closest<HTMLButtonElement>('button[data-restart]')
+      if (restart) {
+        if (restart.disabled) return
+        const name = restart.dataset.restart ?? ''
+        const key = `${s.slot}/${name}`
+        const unmark = () =>
+          setPending((p) => {
+            const next = new Map(p)
+            next.delete(key)
+            return next
+          })
+        setPending((p) => new Map(p).set(key, true))
+        setTimeout(unmark, RESTART_PENDING_MS)
+        try {
+          await start({ jobType: 'devlanes-unit', cwd: s.cwd, machine: s.machine, args: ['restart', name] })
+          toast(`${name}: derrubado e subindo de novo em wt${s.slot}; o log fica no run.`, 'ok')
         } catch (err) {
           unmark()
           toast(`${name}: ${err instanceof Error ? err.message : String(err)}`)
