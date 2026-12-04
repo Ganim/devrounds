@@ -236,6 +236,8 @@ const FLUXO_READS = [
   'fluxoActivity',
   'pushStatus',
   'fluxoFlowDefinition',
+  'esteiraFlows',
+  'esteiraFlow',
 ] as const
 // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes).
 export const useFluxoQueues = () => usePolled('fluxoQueues', FLUXO_POLL_MS)
@@ -252,6 +254,10 @@ export const useFluxoActivity = () => usePolled('fluxoActivity', FLUXO_POLL_MS)
 // Definição (P5-T82): one flow over `days` (cx-env's 7/14/30 window).
 export const useFluxoFlowDefinition = (flow: string, days: number) =>
   usePolled('fluxoFlowDefinition', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
+// Esteira (P5-T114): the flows, and one with a run lit on it when `run` is set.
+export const useEsteiraFlows = () => usePolled('esteiraFlows', FLUXO_POLL_MS)
+export const useEsteiraFlow = (flow: string, run: string | null) =>
+  usePolled('esteiraFlow', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams(run ? { run } : {}))
 /** The endpoints a Fluxo button may call (cx-env `flowAct` paths). */
 export type FluxoActPath =
   | 'pauseDispatch'

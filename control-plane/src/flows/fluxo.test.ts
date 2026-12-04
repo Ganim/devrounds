@@ -5,6 +5,7 @@ import { addTask, createProject } from '../planning/service.ts'
 import { putQueue, setQueuePaused } from '../queues/service.ts'
 import { testDb } from '../test-support/db.ts'
 import type { FlowDocument } from './document.ts'
+import { esteiraFlow, esteiraFlows } from './esteira.ts'
 import { fluxoDigest, fluxoFlowStats, fluxoOverview, fluxoRun, fluxoRunStats, fluxoRuns } from './fluxo.ts'
 import {
   fluxoActivity,
@@ -100,4 +101,17 @@ test('Fluxo lists the parked runs still waiting on a person, newest of their tas
   assert.deepEqual(def.byActor, { human: 3 })
   assert.equal(def.definition?.start !== undefined, true)
   await assert.rejects(fluxoFlowDefinition(ctx, 'alpha', 'nobody'), { code: 'DR201' })
+  // The Esteira (P5-T114): the graph of the latest version, this project's runs, a run's park lit on its node.
+  const esteira = await esteiraFlow(ctx, 'alpha', 'deliver', newer.id)
+  assert.deepEqual(
+    esteira.graph.nodes.map((n) => [n.id, n.family, n.start]),
+    [['hold', 'park', true]],
+  )
+  assert.equal(esteira.runs.length, 3)
+  assert.equal(esteira.run?.overlay.nodes.hold?.status, 'failed')
+  assert.deepEqual(
+    (await esteiraFlows(ctx, 'alpha')).flows.map((f) => [f.name, f.nodes]),
+    [['deliver', 1]],
+  )
+  await assert.rejects(esteiraFlow(ctx, 'alpha', 'nobody', null), { code: 'DR201' })
 })

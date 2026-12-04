@@ -363,6 +363,8 @@ export type FluxoStep = {
   node: string
   type: string
   status: string
+  // The label the node left with (null while open): the Esteira overlay follows the edge of it.
+  outcome: string | null
   attempt: number
   failureClass: string | null
   jobId: string | null
@@ -477,6 +479,7 @@ export function fluxoRun(ctx: TenantCtx, projectKey: string, id: string): Promis
         node: n.node,
         type: n.kind === 'job' ? (n.agent ? 'agent' : 'shell') : n.kind,
         status: stepStatus(n.kind, n.outcome, n.ended_at !== null, n.job_state),
+        outcome: n.outcome,
         attempt: last ? Number(last.attempt) : 1,
         failureClass: last?.failure_class ?? null,
         jobId: n.job_id,

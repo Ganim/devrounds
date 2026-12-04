@@ -13,6 +13,7 @@ import {
   planFlow,
   rollbackFlow,
 } from '../flows/editor.ts'
+import { esteiraFlow, esteiraFlows } from '../flows/esteira.ts'
 import {
   fluxoDigest,
   fluxoFlowStats,
@@ -231,6 +232,20 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       },
     },
     (r) => fluxoFlowDefinition(memberCtx(db, r), r.params.key, r.params.flow, r.query.days),
+  )
+  // The Esteira (P5-T114, cx-env esteira-routes.ts esteiraGet): the flows, one as a graph, a run lit on it.
+  app.get('/fluxo/esteira', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
+    esteiraFlows(memberCtx(db, r), r.params.key),
+  )
+  app.get(
+    '/fluxo/esteira/:flow',
+    {
+      schema: {
+        params: Type.Object({ key: Key, flow: Key }),
+        querystring: Type.Object({ run: Type.Optional(Type.String({ maxLength: 64 })) }),
+      },
+    },
+    (r) => esteiraFlow(memberCtx(db, r), r.params.key, r.params.flow, r.query.run ?? null),
   )
   const DispatchBody = Type.Object(
     { reason: Type.Optional(Type.String({ maxLength: 300 })) },

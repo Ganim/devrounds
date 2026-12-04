@@ -40,6 +40,7 @@ import type { EnvironmentsView } from '../../../control-plane/src/environments/i
 import type { FlowCatalog } from '../../../control-plane/src/flows/catalog.ts'
 import type { MeasurementView } from '../../../control-plane/src/flows/correction.ts'
 import type { FlowPlan, FlowVersionSummary } from '../../../control-plane/src/flows/editor.ts'
+import type { EsteiraFlow, EsteiraFlowItem } from '../../../control-plane/src/flows/esteira.ts'
 import type {
   FluxoDigest,
   FluxoFlowStats,
@@ -350,6 +351,9 @@ export type FluxoAlertsJson = FluxoAlerts
 export type FluxoActivityJson = { audit: FluxoActivityRow[] }
 // Fluxo definição (P5-T82).
 export type FluxoFlowDefinitionJson = FluxoFlowDefinition
+// The Esteira (P5-T114): plain JSON already (epoch ms), so the server types are the wire types.
+export type EsteiraFlowsJson = { flows: EsteiraFlowItem[] }
+export type EsteiraFlowJson = EsteiraFlow
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 // The PRs screen's Slack settings (#prs/ajustes, P5-T111) and its composer's answer (P5-T112).
@@ -577,6 +581,8 @@ export const endpoints = {
   fluxoActivity: get<FluxoActivityJson>('/fluxo/activity'),
   pauseAlerts: act<{ paused: boolean }>('/fluxo/alerts/pause'),
   fluxoFlowDefinition: get<FluxoFlowDefinitionJson>('/fluxo/flows/:flow'),
+  esteiraFlows: get<EsteiraFlowsJson>('/fluxo/esteira'),
+  esteiraFlow: get<EsteiraFlowJson>('/fluxo/esteira/:flow'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),
