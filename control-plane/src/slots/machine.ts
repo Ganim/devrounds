@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, copyFile, lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { access, copyFile, lstat, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { SlotHealth, SlotOptions, SlotReport, SlotVerb } from './contract.ts'
@@ -50,7 +50,8 @@ export type SlotJob = {
   branchPrefix: string
 }
 
-type Out = { code: number; stdout: string }
+// `stderr` keeps only its tail: git writes the reason of a failure there (the 03/12 delete reported a bare "exit 255").
+type Out = { code: number; stdout: string; stderr: string }
 
 // pnpm and devlanes are .cmd shims on Windows, which only a shell runs; every argument here is a validated name.
 function exec(
@@ -75,9 +76,13 @@ function exec(
       if (opts.echo) process.stdout.write(chunk)
     }
     child.stdout.on('data', keep)
-    child.stderr.on('data', (chunk: Buffer) => (opts.echo ? process.stderr.write(chunk) : undefined))
-    child.on('error', (err) => resolve({ code: -1, stdout: String(err.message) }))
-    child.on('close', (code) => resolve({ code: code ?? -1, stdout }))
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-(1 << 14))
+      if (opts.echo) process.stderr.write(chunk)
+    })
+    child.on('error', (err) => resolve({ code: -1, stdout: String(err.message), stderr }))
+    child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }))
   })
 }
 
@@ -90,7 +95,7 @@ const exists = (path: string) =>
 
 async function must(what: string, out: Promise<Out>): Promise<string> {
   const r = await out
-  if (r.code !== 0) throw new SlotFailure(`${what} exit ${r.code}: ${lastLine(r.stdout)}`)
+  if (r.code !== 0) throw new SlotFailure(`${what} exit ${r.code}: ${lastLine(r.stderr) || lastLine(r.stdout)}`)
   return r.stdout
 }
 
@@ -560,11 +565,19 @@ export async function runVerb(job: SlotJob): Promise<SlotReport> {
       }
     }
     if (job.templateDb !== null) await drop([templateDbName(laneDbOfTemplate(job.templateDb))])
-    if (health.worktree.exists)
-      await must(
-        'git worktree remove',
-        git(job.checkout, 'worktree', 'remove', ...(job.force ? ['--force'] : []), job.path),
-      )
+    if (health.worktree.exists) {
+      const removed = await git(job.checkout, 'worktree', 'remove', ...(job.force ? ['--force'] : []), job.path)
+      if (removed.code !== 0 && !job.force)
+        throw new SlotFailure(`git worktree remove exit ${removed.code}: ${lastLine(removed.stderr)}`)
+    }
+    // On Windows a forced `git worktree remove` can stop halfway (03/12: exit 255 on a file under node_modules) after
+    // git already let go of the worktree, leaving the row and a folder of leftovers that a later delete no longer sees
+    // as a worktree. Here the folder is either that or what a forced remove left, so it goes: it is the slot's own
+    // path, and Node's rm unlinks pnpm's junctions without following them.
+    if (await exists(job.path)) {
+      await rm(job.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+      await git(job.checkout, 'worktree', 'prune')
+    }
     return { verb: job.verb, deleted: true, detail: dropped.length > 0 ? `apagou ${dropped.join(', ')}` : null }
   }
   throw new SlotFailure(`unknown verb ${job.verb}`)

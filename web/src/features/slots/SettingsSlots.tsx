@@ -18,6 +18,7 @@ const SL_ERRORS: Record<string, string> = {
   DR340: 'O slot já está executando outra ação.',
   DR201: 'Esse slot não existe mais.',
   DR341: 'O projeto ainda não tem a pasta do repositório: escolha-a em Configurações › Projeto.',
+  DR342: 'O slot tem mudanças não salvas.',
 }
 const failText = (e: unknown) => {
   const err = e as ApiError
