@@ -17,7 +17,7 @@ import { notifyScheduler } from '../scheduler/notify.ts'
 import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import type { AskedQuestion, QuestionAnswersInput, StoredQuestion } from './questions.ts'
-import { contextPercent, type SessionCommand, type Subagent, type Telemetry } from './telemetry.ts'
+import { contextPercent, type OpenCommand, type SessionCommand, type Subagent, type Telemetry } from './telemetry.ts'
 import { recordTurn } from './turns.ts'
 
 // Terminal sessions (P4-T08, the cx-env model): an agent CLI running interactively in a run's pseudo console. A
@@ -70,6 +70,8 @@ export type SessionView = {
   // The AskUserQuestion dialog the agent waits on (sessions/questions.ts), for the panel's question card; answered
   // once a member sent the answers and the agent has not taken them yet.
   question: { id: string; questions: AskedQuestion[]; answered: boolean } | null
+  // The slash command running in the terminal (a dialog such as /mcp while it stays open); null for none.
+  openCommand: OpenCommand | null
   // The conversation's last exchange, from its stored turns (sessions/turns.ts): the card's preview, as cx-env's
   // terminalPreview shows `você: <prompt>` over the answer. answer is null while the last prompt has none yet; both
   // are cut (PREVIEW_PROMPT, PREVIEW_ANSWER), as the card shows one line of the prompt and the answer's end.
@@ -220,6 +222,12 @@ function subagentCounts(list: Subagent[]): SessionView['subagents'] {
   return { running: running.length, background: running.filter((a) => a.background).length, total: list.length }
 }
 
+// The dialog open in the terminal, only while its run is live: an agent that exited mid-dialog left its last reading.
+function openCommandOf(row: SessionRow): OpenCommand | null {
+  const state = effectiveState(row)
+  return state === 'ended' || state === 'parked' ? null : (row.telemetry?.openCommand ?? null)
+}
+
 function viewOf(row: SessionRow): SessionView {
   return {
     id: row.id,
@@ -247,6 +255,7 @@ function viewOf(row: SessionRow): SessionView {
       : null,
     subagents: subagentCounts(row.telemetry?.subagents ?? []),
     question: questionOf(row.telemetry),
+    openCommand: openCommandOf(row),
     lastExchange: exchangeOf(row.last_prompt, row.last_answer),
     createdAt: row.created_at,
     endedAt: row.ended_at,
@@ -509,8 +518,10 @@ export async function instruct(
     if (state === 'parked') await resumeRow(trx, ctx.tenantId, row)
     // An answer goes to the question in front of the agent; a prompt to an idle agent is the oldest one waiting, so a
     // prompt whose typing found the machine offline is not overtaken.
+    // A dialog open in the terminal (/mcp) holds the prompt: it is typed when the dialog closes (report()).
     const answering = input.kind === 'answer' && state === 'question'
-    if ((answering || (input.kind === 'prompt' && state === 'waiting_input')) && row.machine_id !== null) {
+    const idle = input.kind === 'prompt' && state === 'waiting_input' && !row.telemetry?.openCommand
+    if ((answering || idle) && row.machine_id !== null) {
       const next = answering
         ? { id: instruction, kind: input.kind, body }
         : await trx
@@ -567,8 +578,9 @@ async function claim(trx: Trx, instruction: string, via: 'hook' | 'typed'): Prom
 // start (SessionStart) only reports that the agent is up; the state stays what it was. subagent (SubagentStop) only
 // brings telemetry: the main agent goes on working, and its last report stays.
 // ask (PreToolUse on AskUserQuestion) records the questions and makes the state question; asked (its PostToolUse), a
-// prompt, a stop or a start clear them: the dialog is over either way.
-export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop' | 'subagent' | 'ask' | 'asked'
+// prompt, a stop or a start clear them: the dialog is over either way. command comes from the session mod
+// (control-plane/mods/session), not a hook: the slash command open in the terminal (telemetry.openCommand), or none.
+export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop' | 'subagent' | 'ask' | 'asked' | 'command'
 
 const CLEARS_QUESTION: HookEvent[] = ['asked', 'prompt', 'stop', 'start']
 
@@ -622,6 +634,16 @@ export async function report(
       .executeTakeFirst()
     let instruction: string | null = null
     let state: SessionState = row.state
+    // The dialog open in the terminal after this report. A start, prompt or stop means none is (the dialog takes the
+    // input box), so a reading a mod never cleared (it crashed mid-dialog) does not hold the queue forever.
+    const wasOpen = row.telemetry?.openCommand ?? null
+    const endsDialog = event === 'start' || event === 'prompt' || event === 'stop'
+    const dialog = event === 'command' ? (input.telemetry?.openCommand ?? null) : endsDialog ? null : wasOpen
+    const telemetry = endsDialog && wasOpen !== null ? { ...input.telemetry, openCommand: null } : input.telemetry
+    if (event === 'command' && dialog === null && state === 'waiting_input' && next && row.machine_id !== null) {
+      // The dialog closed: what waited behind it is typed now, as for an agent that just went idle.
+      delivery = deliveryOf(row, row.machine_id, next)
+    }
     if (event === 'prompt' || event === 'asked') state = 'working'
     if (event === 'ask') state = 'question'
     // A started, resumed or cleared agent sits at its input box (a launch's first prompt comes right after as its own
@@ -633,7 +655,9 @@ export async function report(
     }
     if (event === 'notification') {
       state = NOTIFICATION_STATES[input.notificationType ?? ''] ?? row.state
-      if (state === 'waiting_input' && next && row.machine_id !== null) delivery = deliveryOf(row, row.machine_id, next)
+      if (state === 'waiting_input' && dialog === null && next && row.machine_id !== null) {
+        delivery = deliveryOf(row, row.machine_id, next)
+      }
     }
     // The conversation (sessions/turns.ts): the prompt the person typed at prompt, the agent's answer at stop. An
     // instruction the Stop hook hands out never passes UserPromptSubmit, so it is recorded here, after the answer.
@@ -649,14 +673,14 @@ export async function report(
     const question: StoredQuestion | null =
       event === 'ask' && input.question ? { ...input.question, askedAt: new Date().toISOString(), answers: null } : null
     // A field the hook left out keeps its last reading (the commands come only at the start).
-    const merged = { ...(input.telemetry ?? {}), ...(question ? { question } : {}) }
+    const merged = { ...(telemetry ?? {}), ...(question ? { question } : {}) }
     const clears = CLEARS_QUESTION.includes(event)
     const base = clears ? sql`(coalesce(telemetry, '{}'::jsonb) - 'question')` : sql`coalesce(telemetry, '{}'::jsonb)`
     await trx
       .updateTable('sessions')
       .set({
         state,
-        ...(event === 'subagent'
+        ...(event === 'subagent' || event === 'command'
           ? {}
           : {
               last_report: JSON.stringify({ event, ...(message ? { message } : {}), at: new Date().toISOString() }),
@@ -947,6 +971,9 @@ export async function sendInstructionNow(
     await requireSteer(trx, caller, row, 'instruct')
     const next = await pendingInstruction(trx, id, instruction)
     if (isCommand(next.body)) fail('DR333', { instruction, reason: 'a slash command waits until the agent is idle' })
+    if (row.telemetry?.openCommand) {
+      fail('DR333', { instruction, reason: `/${row.telemetry.openCommand.command} is open in the terminal` })
+    }
     const { machineId } = liveTerminal(row)
     return { delivery: deliveryOf(row, machineId, next), machine: row.machine ?? machineId }
   })
@@ -978,6 +1005,42 @@ export async function interruptSession(
   if (!gateway.terminals.type(target.machineId, target.runId, size, redact, Buffer.from('\x1b', 'utf8'))) {
     fail('DR350', { machine: target.machine })
   }
+  return getSession(ctx, projectKey, id)
+}
+
+// A dialog that takes Esc as "back" (a submenu of /mcp) needs a second press (cx-env cockpit closeDialog).
+const CLOSE_DIALOG_RECHECK_MS = 700
+
+/**
+ * Closes the dialog open in session `id`'s terminal (cx-env "Fechar /mcp"): Esc into its console, as a person closes
+ * it, and once more if the mod still reports the same dialog open a moment later. DR350 when the machine is not
+ * connected. The card goes with the mod's next report.
+ */
+export async function closeSessionDialog(
+  caller: SessionCaller,
+  gateway: Sessions,
+  vault: Vault,
+  projectKey: string,
+  id: string,
+) {
+  const { ctx } = caller
+  const openNow = async () =>
+    run(ctx, async (trx) => {
+      const project = await findProject(trx, projectKey)
+      return findSession(trx, project.id, id)
+    })
+  const row = await openNow()
+  await run(ctx, (trx) => requireSteer(trx, caller, row, 'close-dialog'))
+  const open = openCommandOf(row)
+  // Closed on its own since the card was drawn: nothing to press.
+  if (open === null) return getSession(ctx, projectKey, id)
+  const { machineId } = liveTerminal(row)
+  const redact = await runRedactor(ctx, vault, row.run_id)
+  const size = { cols: (row.terminal as JobTypeTerminal).cols, rows: (row.terminal as JobTypeTerminal).rows }
+  const esc = () => gateway.terminals.type(machineId, row.run_id, size, redact, Buffer.from('\x1b', 'utf8'))
+  if (!esc()) fail('DR350', { machine: row.machine ?? machineId })
+  await new Promise((resolve) => setTimeout(resolve, CLOSE_DIALOG_RECHECK_MS))
+  if (openCommandOf(await openNow())?.since === open.since) esc()
   return getSession(ctx, projectKey, id)
 }
 

@@ -30,6 +30,7 @@ import {
   cancelInstruction,
   canSteer,
   closeSession,
+  closeSessionDialog,
   getSession,
   instruct,
   interruptSession,
@@ -162,6 +163,7 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
               Type.Literal('subagent'),
               Type.Literal('ask'),
               Type.Literal('asked'),
+              Type.Literal('command'),
             ]),
             message: Type.Optional(Type.String({ maxLength: 20000 })),
             notificationType: Type.Optional(Type.String({ maxLength: 100 })),
@@ -344,6 +346,13 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
   app.post('/sessions/:id/interrupt', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
     mutateIdempotent(db, request, reply, (ctx) =>
       interruptSession(callerOf(request, ctx), gateway, vault, request.params.key, request.params.id),
+    ),
+  )
+
+  // The card of a dialog open in the terminal (/mcp): "Fechar" presses Esc there (P5-T126).
+  app.post('/sessions/:id/close-dialog', { schema: { params: SessionParams, headers: Headers } }, (request, reply) =>
+    mutateIdempotent(db, request, reply, (ctx) =>
+      closeSessionDialog(callerOf(request, ctx), gateway, vault, request.params.key, request.params.id),
     ),
   )
 

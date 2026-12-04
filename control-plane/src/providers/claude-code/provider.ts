@@ -1,4 +1,5 @@
 import { win32 } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   AGENT_RUNTIME_CONTRACT,
   AGENT_RUNTIME_ENGINE,
@@ -99,6 +100,13 @@ function trustCwd(cwd: string): JsonSet {
   }
 }
 
+/**
+ * The session mod (control-plane/mods/session): reports the slash command open in the terminal, which no settings hook
+ * sees (P5-T126). Its path is this install's: a DevRounds machine runs the executor beside the control plane, from the
+ * same checkout the `devrounds` CLI links to.
+ */
+export const SESSION_MOD_DIR = fileURLToPath(new URL('../../../mods/session', import.meta.url))
+
 function terminalSettings(hook: string): string {
   const hooks: Record<string, unknown[]> = Object.fromEntries(
     Object.entries(TERMINAL_HOOKS).map(([event, name]) => [
@@ -125,6 +133,8 @@ function command(launch: AgentLaunch): AgentCommand {
         ...(launch.prompt === '' ? [] : [launch.prompt]),
         '--settings',
         terminalSettings(launch.terminal.hook),
+        '--plugin-dir',
+        SESSION_MOD_DIR,
         '--no-chrome',
       ]
     : ['-p', launch.prompt, '--output-format', 'stream-json', '--verbose']

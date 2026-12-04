@@ -9,6 +9,7 @@
       "!**/dist",
       "!executor/target",
       "!.shots",
+      "!control-plane/mods/*/.claude-plugin/types",
       "!web/src/ui/v1/*.css",
       "!web/src/ui/v2/*.css",
       "!web/src/features/flows/esteira/esteira.css"

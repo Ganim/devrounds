@@ -845,6 +845,8 @@ const SESSION_VERBS = {
   resume: endpoints.resumeSession,
   // P5-T30: Esc in its terminal, park now (keeps the conversation), reopen an ended one.
   interrupt: endpoints.interruptSession,
+  // P5-T126: Esc for the dialog open in its terminal (/mcp), pressed again if it only went back a level.
+  closeDialog: endpoints.closeSessionDialog,
   park: endpoints.parkSession,
   reopen: endpoints.reopenSession,
   // A fresh session with the same inputs (a routine section, "Open again").

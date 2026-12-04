@@ -1356,7 +1356,8 @@ function sessionConnect(inv: Invocation, connect: () => Promise<Api>, deps: Deps
     )
 }
 
-const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop', 'subagent', 'ask', 'asked']
+// `command` is the session mod's (control-plane/mods/session), not a Claude Code hook: stdin is `{ "openCommand": ... }`.
+const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop', 'subagent', 'ask', 'asked', 'command']
 
 // How often the ask hook looks for the question card's answers.
 const ANSWER_POLL_MS = 1500
@@ -1590,9 +1591,10 @@ const sessionCommands: Spec[] = [
   {
     path: ['session', 'hook'],
     usage:
-      'session hook <start|prompt|notification|stop|subagent|ask|asked>   run by a terminal session agent on its hooks (reads the ' +
-      'hook JSON on stdin); at stop it prints the next waiting instruction as the block decision; at ask (PreToolUse on ' +
-      'AskUserQuestion) it waits for the answers given in the web panel and prints them as the tool input',
+      'session hook <start|prompt|notification|stop|subagent|ask|asked|command>   run by a terminal session agent on its hooks ' +
+      '(reads the hook JSON on stdin); at stop it prints the next waiting instruction as the block decision; at ask ' +
+      '(PreToolUse on AskUserQuestion) it waits for the answers given in the web panel and prints them as the tool input; ' +
+      'command is the session mod reporting the slash command open in the terminal',
     args: 1,
     options: {},
     run: async (inv, connect, deps) => {
@@ -1611,6 +1613,18 @@ const sessionCommands: Spec[] = [
           source?: unknown
           tool_use_id?: unknown
           tool_input?: { questions?: unknown }
+          openCommand?: unknown
+        }
+        if (event === 'command') {
+          const api = await sessionConnect(inv, connect, deps)()
+          await api.send(
+            'POST',
+            '/sessions/report',
+            { event, telemetry: { openCommand: input.openCommand ?? null } },
+            'application/json',
+            { retry: false },
+          )
+          return { failures: [], body: [], next: '', raw: '' }
         }
         if (event === 'ask') return await askHook(await sessionConnect(inv, connect, deps)(), input, deps)
         const transcript =

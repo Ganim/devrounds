@@ -1,0 +1,5 @@
+{
+  "name": "devrounds-session",
+  "version": "0.1.0",
+  "description": "Reports the slash command open in a DevRounds terminal session (a dialog such as /mcp) to the control plane."
+}

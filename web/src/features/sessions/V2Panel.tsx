@@ -480,6 +480,19 @@ function Session({
       }
       return
     }
+    const closeCmd = hit('[data-close-dialog]') as HTMLButtonElement | null
+    if (closeCmd && !closeCmd.disabled) {
+      // Esc in the session's terminal; the card goes when the mod reports the dialog closed.
+      closeCmd.disabled = true
+      try {
+        await action.run({ id: s.id, verb: 'closeDialog' })
+        toast({ text: 'Fechando o diálogo no terminal…', tone: 'ok' })
+      } catch (err) {
+        closeCmd.disabled = false
+        toast({ text: `Fechar: ${errorText(err)}`, tone: 'danger' })
+      }
+      return
+    }
     if (hit('[data-focus]')) {
       location.hash = `#/terminal/${s.id}`
       return

@@ -46,6 +46,32 @@ export const CommandSchema = Type.Object(
 )
 export type SessionCommand = Static<typeof CommandSchema>
 
+export const MAX_OPEN_COMMAND_SERVERS = 40
+
+/**
+ * The slash command running in the terminal now (P5-T126, cx-env 44fc265 `openCommand`), reported by the session mod
+ * (providers/claude-code/mod): a dialog one (/mcp) stays here until it closes, and the prompt takes no instruction
+ * meanwhile. `since` is epoch ms on the machine; `servers` the MCP servers as /mcp lists them, only while /mcp is open.
+ */
+export const OpenCommandSchema = Type.Object(
+  {
+    command: Type.String({ minLength: 1, maxLength: 40 }),
+    since: Count,
+    servers: Type.Union([
+      Type.Array(
+        Type.Object(
+          { name: Type.String({ minLength: 1, maxLength: 120 }), scope: Short(20), state: Short(20) },
+          { additionalProperties: false },
+        ),
+        { maxItems: MAX_OPEN_COMMAND_SERVERS },
+      ),
+      Type.Null(),
+    ]),
+  },
+  { additionalProperties: false },
+)
+export type OpenCommand = Static<typeof OpenCommandSchema>
+
 /** One hook's reading. A field left out keeps what the session last stored (the commands, read only at the start). */
 export const TelemetrySchema = Type.Object(
   {
@@ -55,6 +81,7 @@ export const TelemetrySchema = Type.Object(
     ),
     subagents: Type.Optional(Type.Array(SubagentSchema, { maxItems: MAX_SUBAGENTS })),
     commands: Type.Optional(Type.Array(CommandSchema, { maxItems: MAX_COMMANDS })),
+    openCommand: Type.Optional(Type.Union([OpenCommandSchema, Type.Null()])),
   },
   { additionalProperties: false },
 )

@@ -316,6 +316,24 @@ test('a slash command is typed when the agent is idle, never handed to the Stop 
     assert.deepEqual(detail.subagents, { running: 1, background: 1, total: 1 })
     assert.equal(detail.subagentList[0].description, 'Map')
     assert.deepEqual(detail.slashCommands, [{ name: 'ship', description: '', source: 'project' }])
+
+    // A dialog open in the terminal (/mcp, P5-T126) holds what the panel sends: typed into it, the prompt would be
+    // lost in the dialog. Fechar presses Esc; the mod's "closed" types what waited.
+    const mcp = {
+      command: 'mcp',
+      since: Date.now() - 5_000,
+      servers: [{ name: 'hub', scope: 'user', state: 'connected' }],
+    }
+    const before = typed.length
+    await report('command', { telemetry: { openCommand: mcp } })
+    await send('behind the dialog')
+    assert.equal(typed.length, before)
+    assert.deepEqual((await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body.openCommand, mcp)
+    await call(humanToken, 'POST', `/sessions/${opened.body.id}/close-dialog`)
+    assert.equal(typed.at(-1), '\x1b')
+    await report('command', { telemetry: { openCommand: null } })
+    assert.equal(typed.at(-1), '\x1b[200~behind the dialog\x1b[201~\r')
+    assert.equal((await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body.openCommand, null)
   } finally {
     await own.close()
   }

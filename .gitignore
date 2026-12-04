@@ -6,3 +6,5 @@ dist/
 executor/target/
 executor/.devlanes-cache/
 .shots/
+# Claude Code writes the plugin API types beside a mod it loads.
+control-plane/mods/*/.claude-plugin/types/

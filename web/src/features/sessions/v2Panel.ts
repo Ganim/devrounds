@@ -210,7 +210,7 @@ export function panelBody(s: SessionJson, threadHtml: string, awaiting: boolean,
       ${s.state === 'ended' ? `<div class="banner warn" style="margin-top:10px">Terminal offline · visto ${since(s.endedAt ?? s.stateAt)}. Instruções só são aceitas com ele online.</div>` : ''}
 
       <div class="groupname">Conversa</div>
-      <div data-key="thread" class="${awaiting ? 'awaiting' : ''}">${threadHtml || '<div class="empty">Nada trocado por aqui ainda. Escreva abaixo: vira um prompt nessa sessão.</div>'}</div>${askHtml}`
+      <div data-key="thread" class="${awaiting ? 'awaiting' : ''}">${threadHtml || '<div class="empty">Nada trocado por aqui ainda. Escreva abaixo: vira um prompt nessa sessão.</div>'}</div>${openCommandCard(s)}${askHtml}`
 }
 
 /** One question's pick in the card (cx-env askSlot): the labels chosen and the "Outra resposta" text. */
@@ -269,6 +269,33 @@ export function stuckReason(s: SessionDetailJson, now = Date.now()): StuckReason
 export const STUCK_COPY: Record<StuckReason, string> = {
   queue: 'A fila do terminal parou de andar: há pedidos entregues sem resposta e a sessão está ociosa.',
   turn: 'O terminal está há muito tempo na mesma atividade.',
+}
+
+/* ---------- A dialog command open in the terminal (/mcp, /config...): the session mod reports it as `s.openCommand` ---------- */
+const CMD_SERVER_STATE: Record<string, [string, string]> = {
+  connected: ['live', 'conectado'],
+  pending: ['warn', 'conectando'],
+  failed: ['down', 'falhou'],
+  'needs-auth': ['warn', 'precisa autenticar'],
+  disabled: ['', 'desligado'],
+}
+/**
+ * cx-env `openCommandCard` (44fc265): the terminal is inside a dialog and takes no prompt until it closes. For /mcp the
+ * servers come from the engine's own state. "Fechar" presses Esc in the session's terminal. A command shorter than
+ * 1.5 s is a plain one finishing, not a dialog: the mod never reports it.
+ */
+export function openCommandCard(s: SessionJson, now = Date.now()): string {
+  const open = s.openCommand
+  if (!open || s.state === 'ended' || now - open.since < 1_500) return ''
+  const rows = (open.servers ?? [])
+    .map((sv) => {
+      const [tone, label] = CMD_SERVER_STATE[sv.state] ?? ['', sv.state]
+      return `<div class="cmdsrv"><span class="dot ${tone}"></span><span class="cmdsrv-name">${esc(sv.name)}</span><span class="dim">${esc(sv.scope)}</span><span class="cmdsrv-state ${tone}">${esc(label)}</span></div>`
+    })
+    .join('')
+  return `<div class="card ask cmdopen" data-key="cmd-${esc(open.command)}-${open.since}"><div class="k"><span class="dot warn"></span>/${esc(open.command)} aberto no terminal · há ${esc(ago(open.since, now))}</div>
+      <div class="sub2">O terminal só volta a receber mensagens quando ele fechar.</div>${rows ? `<div class="cmdsrvs">${rows}</div>` : ''}
+      <div class="actions"><button type="button" class="btn" data-focus="${esc(s.id)}">${ICONS.target}Ir para o terminal</button><button type="button" class="btn cta" data-close-dialog="${esc(s.id)}">Fechar /${esc(open.command)}</button></div></div>`
 }
 
 /** The model chip: the reported model (or the one asked for, until it reports), switched by the picker. */

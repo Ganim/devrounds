@@ -513,6 +513,7 @@ export const endpoints = {
   interruptSession: act<SessionDetailJson>('/sessions/:id/interrupt'),
   // The question card (P5-T119, sessions/questions.ts): the answers to the AskUserQuestion dialog the agent waits on.
   answerSession: act<SessionJson>('/sessions/:id/answer'),
+  closeSessionDialog: act<SessionDetailJson>('/sessions/:id/close-dialog'),
   parkSession: act<SessionDetailJson>('/sessions/:id/park'),
   reopenSession: act<SessionJson>('/sessions/:id/reopen'),
   openSessionAgain: act<SessionJson>('/sessions/:id/again'),

@@ -54,6 +54,21 @@ const CWD = 'C:/Users/fixture/devrounds'
 // three projects, the shown one the default with the terminals' folder. Only under those acts, so every other shot
 // keeps cx-env's single-project panel (no project avatars, nothing scoped by folder).
 const PROJECT_ACT = values.act?.startsWith('projects') ?? false
+// The modal's open-dialog card (P5-T126, `--act mcp` on terminal/<MODAL>): /mcp open for 3 min with one server in
+// each state the card colours. Only under that act: every other shot keeps a terminal at its input box.
+const OPEN_COMMAND =
+  values.act === 'mcp'
+    ? {
+        command: 'mcp',
+        since: NOW - 3 * 60_000,
+        servers: [
+          { name: 'devrounds-hub', scope: 'user', state: 'connected' },
+          { name: 'linear', scope: 'plugin', state: 'needs-auth' },
+          { name: 'sentry', scope: 'plugin', state: 'failed' },
+          { name: 'playwright', scope: 'project', state: 'pending' },
+        ],
+      }
+    : null
 const LAUNCHER = [
   { key: FIXTURE.key, name: FIXTURE.project, path: CWD, skipPermissions: false, startCommands: ['/reload-plugins'] },
   { key: 'clickmax', name: 'Clickmax', path: 'C:/Users/fixture/monorepo', skipPermissions: true, startCommands: [] },
@@ -265,6 +280,7 @@ const cxTerminal = (t: (typeof TERMINALS)[number], i: number) => ({
   lastPrompt: t.prompt,
   lastAnswer: t.answer,
   liveTurn: null,
+  openCommand: t.id === MODAL ? OPEN_COMMAND : null,
   launchId: null,
   // The waiting one answered an empty instruction: "Aguardando" with no "você:" line, as a hook question reads here.
   instructions:
@@ -304,6 +320,7 @@ const drSession = (t: (typeof TERMINALS)[number], i: number) => ({
   model: t.id === MODAL ? MODEL : null,
   context: t.ctx === null ? null : { tokens: t.ctx * 2000, window: 200_000, percent: t.ctx },
   subagents: t.id === MODAL ? { running: 1, background: 0, total: 3 } : { running: 0, background: 0, total: 0 },
+  openCommand: t.id === MODAL ? OPEN_COMMAND : null,
   // Stored turns hold ended turns only: the running one has its prompt and no answer yet.
   lastExchange: { prompt: t.prompt, answer: t.prompt === null ? null : t.answer },
   createdAt: new Date(NOW - (i + 1) * 60_000).toISOString(),
@@ -4075,6 +4092,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
       await page.waitForSelector('dialog[open] .dlg-actions')
       await page.waitForTimeout(400) // the dialog's entrance
     }
+    if (values.act === 'mcp') await page.waitForSelector('#aside-body .cmdopen .cmdsrv')
   }
   if (values.hash.startsWith('slack/')) await page.waitForSelector('.slk-msg')
   if (values.hash.startsWith('slack/') && values.hash.split('/').length > 2)
