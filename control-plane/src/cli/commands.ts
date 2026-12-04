@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -36,6 +36,7 @@ import type {
   WebhookStatusView,
 } from '../engines/webhooks/service.ts'
 import { parseTriggerFile, type TriggerView } from '../engines/webhooks/triggers.ts'
+import { withHealth } from '../environments/devlanes.ts'
 import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
@@ -2931,6 +2932,39 @@ export const COMMANDS: Spec[] = [
     },
   },
   {
+    // Local to the machine, no API: provider devlanes' environment probe (environments/devlanes.ts), which the executor
+    // runs in the run's cwd and reads as JSON. devlanes' own exit code passes through (1 while a lane has failed).
+    path: ['environment', 'probe'],
+    usage:
+      'environment probe   prints devlanes status --json for this directory with each serving unit asked over HTTP; one that answers nothing or 5xx reads unhealthy',
+    args: 0,
+    options: {},
+    run: async () => {
+      const r = await new Promise<{ code: number; stdout: string }>((done) =>
+        execFile(
+          'devlanes',
+          ['status', '--json'],
+          { windowsHide: true, maxBuffer: 8 << 20, env: { ...process.env, DEVLANES_NO_UI: '1' } },
+          (err, stdout) => done({ code: err === null ? 0 : typeof err.code === 'number' ? err.code : 1, stdout }),
+        ),
+      )
+      let status: unknown
+      try {
+        status = JSON.parse(r.stdout)
+      } catch {
+        // Not JSON: the executor's reading says so, from devlanes' own words.
+        return { failures: [], body: [], next: '', raw: r.stdout, exitCode: r.code }
+      }
+      return {
+        failures: [],
+        body: [],
+        next: '',
+        raw: `${JSON.stringify(await withHealth(status))}\n`,
+        exitCode: r.code,
+      }
+    },
+  },
+  {
     path: ['machine', 'pair-code'],
     usage: 'machine pair-code --name <machine>   human members only; the code works once, within 10 minutes',
     args: 0,
@@ -4710,7 +4744,7 @@ export async function runCli(
       return connected
     }
     const result = await spec.run(inv, connect, deps)
-    if (result.raw !== undefined) return { exitCode: 0, stdout: result.raw, stderr: '' }
+    if (result.raw !== undefined) return { exitCode: result.exitCode ?? 0, stdout: result.raw, stderr: '' }
     // Other commands print bounded bodies (a summary line, or import's capped samples), so they are never cut and
     // never offer a `more:` that would run a mutation again.
     const budget = spec.pages ? BODY_BUDGET : Number.POSITIVE_INFINITY

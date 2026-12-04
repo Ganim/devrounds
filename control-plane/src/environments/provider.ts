@@ -5,13 +5,22 @@ export type Command = { program: string; args: string[] }
 
 // The cwd's environment as a provider reads it, bounded so a run row stays small: a reference to it, its state and the
 // URLs of its units. A unit's `reason` is the provider's word on why it is unhealthy or failed (the slot panel shows it
-// next to Reiniciar, P5-T122); readings stored before it have none.
+// next to Reiniciar, P5-T122); `pid`, `memoryBytes` and `cpuPct` are its process as the provider measured it (the
+// panel's "N proc · MB · CPU", cx-env's service row). Readings stored before them have none.
 export type Lane = {
   reference: string
   branch: string | null
   path: string | null
   state: string
-  units: { name: string; state: string; urls: string[]; reason?: string | null }[]
+  units: {
+    name: string
+    state: string
+    urls: string[]
+    reason?: string | null
+    pid?: number | null
+    memoryBytes?: number | null
+    cpuPct?: number | null
+  }[]
 }
 
 export type EnvironmentProvider = {

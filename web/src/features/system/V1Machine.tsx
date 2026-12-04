@@ -27,6 +27,7 @@ import {
 import { useV1Toast } from '../../ui/v1/kit.tsx'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import {
+  adminUnitsOf,
   cleanupBarHtml,
   cleanupReportHtml,
   isActiveJob,
@@ -205,6 +206,11 @@ export function slotsOf(env: EnvironmentsJson | null, machines: SystemMachineJso
           state: u.state,
           up: UP.test(u.state),
           port: u.urls.map(portOf).find((p) => p !== null) ?? null,
+          url: u.urls[0] ?? null,
+          // devlanes measures one process per unit (its pid); a reading from before these fields shows none.
+          procs: u.pid === undefined ? null : u.pid === null ? 0 : 1,
+          memoryBytes: u.memoryBytes ?? null,
+          cpuPct: u.cpuPct ?? null,
           health: UNHEALTHY.test(u.state) ? 'unhealthy' : null,
           healthDetail: u.reason ?? null,
         })),
@@ -395,6 +401,30 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
         }
         return
       }
+      // Subir admin (cx-env `[data-admin]`): `devlanes start` of the lane's admin units, API first; "Subindo admin…"
+      // lasts until the admin web unit reads up, as a switch does.
+      const adminButton = e.target.closest<HTMLButtonElement>('button[data-admin]')
+      const admin = adminUnitsOf(s)
+      if (adminButton && admin) {
+        if (adminButton.disabled) return
+        const key = `${s.slot}/${admin.web.name}`
+        const unmark = () =>
+          setPending((p) => {
+            const next = new Map(p)
+            next.delete(key)
+            return next
+          })
+        setPending((p) => new Map(p).set(key, false))
+        setTimeout(unmark, UNIT_PENDING_MS)
+        try {
+          await start({ jobType: 'devlanes-unit', cwd: s.cwd, machine: s.machine, args: ['start', ...admin.names] })
+          toast(`wt${s.slot}: admin subindo (${admin.names.join(' e ')}); o log fica no run.`, 'ok')
+        } catch (err) {
+          unmark()
+          toast(`Subir admin: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        return
+      }
       const kill = e.target.closest('[data-kill]')
       const regen = e.target.closest('[data-regen]')
       if (!kill && !regen) return
@@ -427,6 +457,7 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
         machine?.figures?.totalBytes ?? 0,
         { killArmed: armed.kill > now, regenArmed: armed.regen > now, busy, pending: new Set(pending.keys()) },
         now,
+        slots,
       )
     : null
   const markup = page?.body ?? null

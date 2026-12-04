@@ -67,7 +67,8 @@ const JOB_STATE: Record<string, [string, string]> = {
   queued: ['na fila', ''],
   offered: ['atribuído', 'info'],
   admitted: ['subindo ambiente', 'info'],
-  running: ['rodando', 'info'],
+  // cx-env's word verbatim (its jobs are smoke and test runs; a DevRounds job runs a command, its kind beside it).
+  running: ['rodando testes', 'info'],
   finished: ['ok', 'ok'],
   failed: ['falhou (código)', 'bad'],
   orphaned: ['desistiu', 'bad'],
@@ -110,6 +111,12 @@ export type V1Slot = {
     state: string
     up: boolean
     port: number | null
+    /** The unit's first URL (Abrir admin opens the admin web unit's). */
+    url: string | null
+    /** Processes, memory and CPU of the unit as the provider measured them; null on a reading without them. */
+    procs: number | null
+    memoryBytes: number | null
+    cpuPct: number | null
     health: 'unhealthy' | null
     healthDetail: string | null
   }[]
@@ -185,8 +192,10 @@ export function slotsHtml(v: SlotsView): string {
           : 'vazio'
         : `${s.ports.length ? `:${s.ports[0]}` : 'sem porta'} · ${mb(s.memoryBytes)} · ${s.processes} proc`
       const title = s.tag ?? 'Disponível'
+      // cx-env's card: units up but not answering take the status chip's place.
+      const unhealthy = s.services.filter((x) => x.up && x.health === 'unhealthy').length
       return `<div class="card click slotc ${s.status}${v.selected === s.slot ? ' sel' : ''}" data-key="s-${s.slot}" data-go="#slot/${s.slot}">
-        <div class="n">${String(s.slot).padStart(2, '0')}${chip(label, cls, true)}</div>
+        <div class="n">${String(s.slot).padStart(2, '0')}${unhealthy ? chip(`${unhealthy} sem resposta`, 'bad', true) : chip(label, cls, true)}</div>
         <div class="t">${esc(title)}</div>
         <div class="m">${esc(meta)}${s.job ? ` · job ${runNo(s.job.id)}` : ''}</div>
       </div>`
@@ -210,15 +219,37 @@ export function slotsHtml(v: SlotsView): string {
 /** `pending`: the `<slot>/<unit>` switches whose start or stop is on its way. */
 export type SlotPanelState = { killArmed: boolean; regenArmed: boolean; busy: boolean; pending: Set<string> }
 
+/** A lane unit that belongs to the project's admin app (cx-env's `admin-api`/`admin-web`; devlanes `api-admin`). */
+const ADMIN_UNIT = /(^|-)admin(-|$)/
+
+/**
+ * cx-env's "Subir admin" units: the lane's admin units, the API first, and the web one whose being up means the admin
+ * is up (cx-env's `admin-web`). A lane without admin units has neither button.
+ */
+export function adminUnitsOf(s: V1Slot): { names: string[]; web: V1Slot['services'][number] } | null {
+  const units = s.services.filter((x) => ADMIN_UNIT.test(x.name))
+  const web = units.find((x) => /web/.test(x.name)) ?? units.at(-1)
+  if (!web) return null
+  return { names: [...units.filter((x) => x !== web).map((x) => x.name), web.name], web }
+}
+
 /** The slot's side panel (cx-env `slotPanel`): its head kicker and title, and the body. */
 export function slotPanelHtml(
   s: V1Slot,
   totalBytes: number,
   st: SlotPanelState,
   now: number,
+  slots: V1Slot[],
 ): { kicker: string; title: string; body: string } {
   const [label, cls] = SLOT_STATUS[s.status]
   const up = s.services.filter((x) => x.up)
+  // cx-env runs one admin per machine (pages/admin pins the inspector's port), so another slot's blocks this one's.
+  const admin = adminUnitsOf(s)
+  const adminUp = admin?.web.up === true
+  const adminElsewhere = slots.find(
+    (o) => o.slot !== s.slot && o.machine === s.machine && adminUnitsOf(o)?.web.up === true,
+  )
+  const adminBusy = admin !== null && st.pending.has(`${s.slot}/${admin.web.name}`)
   const idle = s.status === 'free' && s.processes === 0
   const h = s.lastJob
   const history =
@@ -249,8 +280,8 @@ export function slotPanelHtml(
       ? `<span class="c-bad">${HEALTH_UNHEALTHY}${x.healthDetail ? ` (${esc(x.healthDetail)})` : ''}</span>`
       : ''
     return `<div class="svc" data-key="svc-${esc(x.name)}">
-        <div class="l"><div class="n"><span class="dot ${x.up ? (unhealthy ? 'down' : 'live') : ''}"></span>${esc(x.name)}</div><div class="m">${esc(x.state)}${x.port !== null ? ` · :${x.port}` : ''}${health ? ` · ${health}` : ''}</div></div>
-        <div class="mem"></div>
+        <div class="l"><div class="n"><span class="dot ${x.up ? (unhealthy ? 'down' : 'live') : ''}"></span>${esc(x.name)}</div><div class="m">${esc(x.state)}${x.port !== null ? ` · :${x.port}` : ''}${x.up && x.procs !== null ? ` · ${x.procs} proc${x.cpuPct !== null ? ` · CPU ${pct(x.cpuPct)}` : ''}` : ''}${health ? ` · ${health}` : ''}</div></div>
+        <div class="mem">${x.up && x.memoryBytes !== null ? mb(x.memoryBytes) : ''}</div>
         ${unhealthy ? `<button class="btn small" data-restart="${esc(x.name)}" data-slot="${s.slot}" ${busy ? 'disabled' : ''} title="Mata e sobe de novo ${esc(x.name)}">${busy ? 'Reiniciando…' : 'Reiniciar'}</button>` : ''}
         <button class="sw${busy ? ' busy' : ''}" role="switch" aria-checked="${x.up ? 'true' : 'false'}" data-service="${esc(x.name)}" data-slot="${s.slot}" data-up="${x.up ? 1 : 0}" ${busy ? 'disabled' : ''} title="${x.up ? 'Parar' : 'Subir'} ${esc(x.name)}"></button>
       </div>`
@@ -271,11 +302,14 @@ export function slotPanelHtml(
         ${s.ports.length ? `<div class="kv"><span class="l">Portas</span><span class="r">${s.ports.join(' ')}</span></div>` : ''}
       </div>
       <div class="actions" data-key="actions">
+        ${admin && !adminUp ? `<button class="btn primary" data-admin="${s.slot}" ${adminBusy || adminElsewhere ? 'disabled' : ''} title="${adminElsewhere ? `O admin já está de pé em wt${adminElsewhere.slot}` : `Sobe ${esc(admin.names.join(' e '))} neste slot`}">${adminBusy ? 'Subindo admin…' : 'Subir admin'}</button>` : ''}
         ${s.appUrl ? `<button class="btn" data-open-browser="${esc(s.appUrl)}" title="Abre o app deste slot no navegador da máquina, dentro do painel">Abrir no painel</button>` : ''}
+        ${admin && adminUp && admin.web.url ? `<a class="btn" href="${esc(admin.web.url)}" target="_blank" rel="noreferrer">${ICONS.ext} Abrir admin</a>` : ''}
         ${regen ? `<button class="btn${killable ? (st.regenArmed ? ' danger armed' : '') : ' primary'}" data-regen="${s.slot}" ${st.busy ? 'disabled' : ''} title="${killable ? `Para o que está rodando aqui e roda ${esc(regen)} de novo nesta worktree` : `Roda ${esc(regen)} de novo nesta worktree`}">${esc(regenLabel)}</button>` : ''}
         ${killable ? `<button class="btn danger${st.killArmed ? ' armed' : ''}" data-kill="${s.slot}" ${st.busy ? 'disabled' : ''}>${esc(killLabel)}</button>` : ''}
       </div>
       ${!regen && idle ? '<div class="sub2" style="margin-top:8px">Nada rodou aqui ainda. Um `run start --cwd` nesta pasta ocupa o slot.</div>' : ''}
+      ${adminElsewhere && admin && !adminUp ? `<div class="sub2" style="margin-top:8px">O admin já está em wt${adminElsewhere.slot}${adminElsewhere.tag ? ` (${esc(adminElsewhere.tag)})` : ''}: uma instância por máquina.</div>` : ''}
       <div class="sect"><h2>Serviços</h2><span class="spacer"></span><span class="sub2">${up.length} de pé</span></div>
       <div data-key="up">${services}</div>`
   // The machine sits where cx-env's kicker names the slot's owner (cx-env has one machine; its facts card has no row

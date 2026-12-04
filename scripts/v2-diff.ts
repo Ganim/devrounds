@@ -2228,7 +2228,17 @@ const MACHINE = (() => {
   // Slots: one running a test run, one with its lane up and idle, one free that ran before.
   const wt = (name: string) => `C:/Users/fixture/WorkTree/${name}`
   const UNHEALTHY_REASON = 'GET /health 503'
-  const unit = (name: string, port: number) => ({ name, state: 'running', urls: [`http://127.0.0.1:${port}`] })
+  // cx-env's catalog names (adminServices), which DevRounds reads as lane units of the same names.
+  const ADMIN_UNITS = ['admin-api', 'admin-web']
+  // No pid and 0 bytes: cx-env's services below with no pids, "0 proc · 0 MB".
+  const unit = (name: string, port: number) => ({
+    name,
+    state: 'running',
+    urls: [`http://127.0.0.1:${port}`],
+    pid: null,
+    memoryBytes: 0,
+    cpuPct: null,
+  })
   const cxService = (name: string, port: number, state: string, reason: string | null) => ({
     name,
     label: name,
@@ -2307,7 +2317,12 @@ const MACHINE = (() => {
       live: [{ id: runId(8120), jobType: 'devrounds-test', state: 'running', at: isoAt(12), failureSummary: null }],
       lastRun: { id: runId(8120), jobType: 'devrounds-test', state: 'running', at: isoAt(12), failureSummary: null },
       // control-plane up and failing its check: the slot panel's Reiniciar (`--hash slot/1 --act restart`, P5-T122).
-      units: [unit('web', 4100), { ...unit('control-plane', 4101), state: 'unhealthy', reason: UNHEALTHY_REASON }],
+      // Its admin units down: cx-env's "Subir admin" (P5-T122).
+      units: [
+        unit('web', 4100),
+        { ...unit('control-plane', 4101), state: 'unhealthy', reason: UNHEALTHY_REASON },
+        ...ADMIN_UNITS.map((name) => ({ name, state: 'stopped', urls: [] })),
+      ],
     },
     {
       cwd: wt('b-lane'),
@@ -2350,7 +2365,7 @@ const MACHINE = (() => {
       slot: 1,
       status: 'running',
       tag: 'lane-p5-t57',
-      ports: [4100],
+      ports: [4100, 4101],
       memoryBytes: 1.2 * GIB,
       processes: 14,
       job: cxJob(runs.running, 1),
@@ -2364,6 +2379,12 @@ const MACHINE = (() => {
       services: [
         cxService('web', 4100, 'running', null),
         cxService('control-plane', 4101, 'unhealthy', UNHEALTHY_REASON),
+        ...ADMIN_UNITS.map((name) => ({
+          ...cxService(name, 0, 'stopped', null),
+          port: null,
+          up: false,
+          startable: true,
+        })),
       ],
     },
     { slot: 2, status: 'claimed_idle', tag: 'lane-p5-t63', ports: [4200], memoryBytes: 0, processes: 0, job: null },

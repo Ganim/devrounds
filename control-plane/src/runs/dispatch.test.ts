@@ -272,7 +272,7 @@ test("a job type in environment mode with runs its command, job args included, i
   const offer = await exec.next()
   const job = offer.job as Record<string, unknown>
   assert.deepEqual([job.program, job.args], ['devlanes', ['with', '--', 'pnpm', 'test', '--shard', '2']])
-  assert.deepEqual(job.environment_probe, { program: 'devlanes', args: ['status', '--json'] })
+  assert.deepEqual(job.environment_probe, { program: 'devrounds', args: ['environment', 'probe'] })
 
   await exec.event({ kind: 'Admitted', run: view.id })
   // Trimmed from a real `devlanes status --json`: two lanes, `here` names the cwd's.
@@ -309,7 +309,17 @@ test("a job type in environment mode with runs its command, job args included, i
       branch: 'main',
       path: 'C:\\work',
       state: 'running',
-      units: [{ name: 'api', state: 'ready', urls: ['https://api.work1.localhost'], reason: null }],
+      units: [
+        {
+          name: 'api',
+          state: 'ready',
+          urls: ['https://api.work1.localhost'],
+          reason: null,
+          pid: null,
+          memoryBytes: null,
+          cpuPct: null,
+        },
+      ],
     },
     probeExitCode: 0,
     error: null,
