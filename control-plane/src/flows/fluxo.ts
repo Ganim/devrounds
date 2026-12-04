@@ -24,7 +24,7 @@ const ms = (d: Date | string | null | undefined): number | null =>
 const MIB = 1024 * 1024
 
 /** Nearest-rank quantile (cx-env detail-stats.ts): with tens of rows an interpolated p90 invents a duration. */
-function quantile(values: readonly number[], q: number): number | null {
+export function quantile(values: readonly number[], q: number): number | null {
   if (values.length === 0) return null
   const sorted = [...values].sort((a, b) => a - b)
   return sorted[Math.min(sorted.length, Math.max(1, Math.ceil(q * sorted.length))) - 1] as number
@@ -397,7 +397,7 @@ export type FluxoRunDetail = {
 const BLOCK_KINDS = ['join', 'race'] as const
 
 /** A node run as cx-env's step status: open → running; else done, failed or cancelled from its outcome and job. */
-function stepStatus(kind: string, outcome: string | null, ended: boolean, jobState: string | null): string {
+export function stepStatus(kind: string, outcome: string | null, ended: boolean, jobState: string | null): string {
   if (!ended) return 'running'
   if (outcome === 'cancelled' || outcome === 'stopped' || outcome === 'skipped') return 'cancelled'
   if (jobState === 'stopped' || jobState === 'skipped') return 'cancelled'

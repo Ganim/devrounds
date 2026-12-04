@@ -235,6 +235,7 @@ const FLUXO_READS = [
   'fluxoAlerts',
   'fluxoActivity',
   'pushStatus',
+  'fluxoFlowDefinition',
 ] as const
 // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes).
 export const useFluxoQueues = () => usePolled('fluxoQueues', FLUXO_POLL_MS)
@@ -248,6 +249,9 @@ export const useFluxoProposal = (id: string) => usePolled('fluxoProposal', FLUXO
 // Alertas (P5-T86).
 export const useFluxoAlerts = () => usePolled('fluxoAlerts', FLUXO_POLL_MS)
 export const useFluxoActivity = () => usePolled('fluxoActivity', FLUXO_POLL_MS)
+// Definição (P5-T82): one flow over `days` (cx-env's 7/14/30 window).
+export const useFluxoFlowDefinition = (flow: string, days: number) =>
+  usePolled('fluxoFlowDefinition', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
 /** The endpoints a Fluxo button may call (cx-env `flowAct` paths). */
 export type FluxoActPath =
   | 'pauseDispatch'

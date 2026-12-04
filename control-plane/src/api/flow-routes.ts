@@ -27,6 +27,7 @@ import {
   fluxoAgent,
   fluxoAgents,
   fluxoAlerts,
+  fluxoFlowDefinition,
   fluxoProposal,
   fluxoProposals,
   fluxoQueue,
@@ -219,6 +220,17 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       },
     },
     (r) => fluxoFlowStats(memberCtx(db, r), r.params.key, r.params.flow, r.query.days),
+  )
+  // The definition screen (P5-T82): the same stats plus the definition, steps, recent runs, starters and changes.
+  app.get(
+    '/fluxo/flows/:flow',
+    {
+      schema: {
+        params: Type.Object({ key: Key, flow: Key }),
+        querystring: Type.Object({ days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })) }),
+      },
+    },
+    (r) => fluxoFlowDefinition(memberCtx(db, r), r.params.key, r.params.flow, r.query.days),
   )
   const DispatchBody = Type.Object(
     { reason: Type.Optional(Type.String({ maxLength: 300 })) },

@@ -8,6 +8,7 @@ import {
   useFluxoAgents,
   useFluxoAlerts,
   useFluxoDigest,
+  useFluxoFlowDefinition,
   useFluxoFlowStats,
   useFluxoOverview,
   useFluxoProposal,
@@ -35,6 +36,7 @@ import {
   fluxoQueueHtml,
   fluxoQueuesHtml,
 } from './fluxo-areas-html.ts'
+import { fluxoDefHtml } from './fluxo-def-html.ts'
 import {
   FLUXO_RUN_FILTERS,
   type FluxoAct,
@@ -52,6 +54,8 @@ import {
 let runsFilter = 'attention'
 /** cx-env's `flowProposalFilter`, kept the same way. */
 let proposalsFilter = 'open'
+/** cx-env's `dkDays`: the definition screen's window, kept across flows. */
+let defDays = 14
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now())
@@ -95,6 +99,11 @@ function useFlowEvents(redraw: () => void) {
       const props = at('[data-flow-props]')
       if (props) {
         proposalsFilter = props.dataset.flowProps ?? 'open'
+        return live.current.redraw()
+      }
+      const days = at('[data-dk-days]')
+      if (days) {
+        defDays = Number(days.dataset.dkDays) || 14
         return live.current.redraw()
       }
       if (at('[data-flow-refresh]')) return void refreshFluxo()
@@ -191,6 +200,22 @@ function Proposal({ id }: { id: string }): ReactElement {
   )
 }
 
+function useDefHtml(name: string) {
+  const def = useFluxoFlowDefinition(name, defDays)
+  const now = useNow()
+  const o = { gone: def.error?.code === 'DR201', error: def.error?.message ?? null, days: defDays }
+  return fluxoDefHtml(name, def.data ?? null, o, now)
+}
+
+/** A flow definition (P5-T82, cx-env `flowDefScreen`): stats only, the graph lives in the Esteira. */
+function Definition({ name, wide }: { name: string; wide: boolean }): ReactElement {
+  const [, setTick] = useState(0)
+  useFlowEvents(() => setTick((t) => t + 1))
+  const html = useDefHtml(name)
+  if (!html.ready) return <div>{htmlOf(html.main)}</div>
+  return <div>{htmlOf(dkPage('fd-one', html.main, html.side, wide))}</div>
+}
+
 /** cx-env `flowPushEnv`: what this browser can do for web push. */
 function pushEnv() {
   const ua = navigator.userAgent
@@ -267,7 +292,7 @@ function Alerts(): ReactElement {
   )
 }
 
-export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents', 'proposals', 'alerts'] as const
+export const FLOW_VIEWS = ['home', 'runs', 'queues', 'agents', 'proposals', 'alerts', 'definition'] as const
 export type FlowView = (typeof FLOW_VIEWS)[number]
 
 export function V1Flow({
@@ -286,6 +311,7 @@ export function V1Flow({
   if (view === 'agents') return item ? <Agent name={item} /> : <Agents />
   if (view === 'proposals') return item ? <Proposal id={item} /> : <Proposals />
   if (view === 'alerts') return <Alerts />
+  if (view === 'definition' && item) return <Definition name={item} wide={wide} />
   return view === 'runs' ? <Runs /> : <Home />
 }
 
@@ -294,4 +320,11 @@ export function useFlowRunPanel(id: string | null): V1Panel | null {
   const { html } = useRunHtml(id ?? '')
   if (!id || !html) return null
   return { head: <V1PanelTitle kicker="Detalhes" title={html.title} />, body: htmlOf(dkSide('fr-one', html.side)) }
+}
+
+/** The right panel of an open flow definition: properties, who starts it, triggers, why runs stopped, changes. */
+export function useFlowDefPanel(name: string | null): V1Panel | null {
+  const html = useDefHtml(name ?? '')
+  if (!name || !html.ready) return null
+  return { head: <V1PanelTitle kicker="Detalhes" title={html.title} />, body: htmlOf(dkSide('fd-one', html.side)) }
 }

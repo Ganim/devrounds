@@ -6,6 +6,8 @@ import { fail } from '../errors/error.ts'
 import { PUSH_PAUSE_PREF, pushPauseOf } from '../notifications/push.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { getPref, setPref } from '../prefs/service.ts'
+import type { FlowDocument } from './document.ts'
+import { type FluxoFlowStats, fluxoFlowStats, quantile, stepStatus } from './fluxo.ts'
 
 // The Fluxo areas of the V1 page (P5-T110 Filas, P5-T84 Agentes): cx-env's `GET /api/flow/queues[/<q>]` and
 // `/api/flow/agents[/<a>]` (src/ui/flow-routes.ts @7d69dd2) read off DevRounds' queues, runs and agent job types, in
@@ -513,6 +515,165 @@ export function fluxoActivity(ctx: TenantCtx, projectKey: string): Promise<{ aud
         action: r.kind,
         kind: r.task ? 'task' : r.phase ? 'phase' : 'project',
         name: r.task ?? r.phase ?? projectKey,
+      })),
+    }
+  })
+}
+
+// Definição (P5-T82): cx-env's `GET /api/stats/flow/:flow` for its definition screen, fluxoFlowStats plus the parts
+// only that screen reads. The definition is the flow's newest version; a step fails as on the run detail (stepStatus);
+// retentativas are a node's later visits and reruns. DevRounds keeps no run outcome codes, so `outcomes` is empty and
+// "Por que não concluíram" groups the parked and cancelled runs by their reason. Changes are the flow's versions.
+const RECENT = 10
+const CHANGES = 20
+
+export type FluxoFlowDefinition = FluxoFlowStats & {
+  definition: { version: string; source: string; start: string; nodes: Array<{ name: string }> } | null
+  byStatus: Record<string, number>
+  nodes: Array<{
+    node: string
+    type: string
+    n: number
+    failed: number
+    retries: number
+    p50Ms: number | null
+    p90Ms: number | null
+  }>
+  recent: Array<{
+    id: string
+    status: string
+    pr: null
+    tag: string | null
+    createdAt: number
+    durationMs: number | null
+  }>
+  byActor: Record<string, number>
+  triggers: Array<{ name: string; type: 'event'; status: 'active' | 'disabled' }>
+  outcomes: Record<string, number>
+  failureClasses: Record<string, number>
+  changes: Array<{ action: string; version: string; at: number; actor: string; reason: null }>
+}
+
+const actorKey = (kind: string, name: string) => (kind === 'human' ? 'human' : `agent:${name}`)
+
+function countBy(keys: string[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const k of keys) out[k] = (out[k] ?? 0) + 1
+  return out
+}
+
+const spanMs = (start: Date | string, end: Date | string | null) =>
+  end === null ? null : (ms(end) as number) - (ms(start) as number)
+
+/** One flow's definition screen; a flow with no version and no run in the window answers DR201. */
+export async function fluxoFlowDefinition(
+  ctx: TenantCtx,
+  projectKey: string,
+  flow: string,
+  days = 14,
+): Promise<FluxoFlowDefinition> {
+  const stats = await fluxoFlowStats(ctx, projectKey, flow, days)
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const since = new Date(Date.now() - stats.days * DAY_MS)
+    const versions = await trx
+      .selectFrom('flows as f')
+      .innerJoin('members as m', 'm.id', 'f.created_by')
+      .select(['f.version', 'f.document', 'f.created_at', 'm.kind', 'm.name'])
+      .where('f.project_id', '=', project.id)
+      .where('f.key', '=', flow)
+      .orderBy('f.version', 'desc')
+      .limit(CHANGES)
+      .execute()
+    if (versions.length === 0 && stats.total === 0) fail('DR201', { kind: 'flow', key: flow })
+    const runs = await trx
+      .selectFrom('flow_runs as r')
+      .innerJoin('members as m', 'm.id', 'r.created_by')
+      .innerJoin('tasks as t', 't.id', 'r.task_id')
+      .select(['r.id', 'r.state', 'r.reason', 'r.started_at', 'r.ended_at', 'm.kind', 'm.name', 't.key as task'])
+      .where('r.project_id', '=', project.id)
+      .where('r.flow_key', '=', flow)
+      .where('r.started_at', '>=', since)
+      .orderBy('r.started_at', 'desc')
+      .execute()
+    const steps =
+      runs.length === 0
+        ? []
+        : await trx
+            .selectFrom('flow_node_runs as n')
+            .leftJoin('jobs as j', 'j.id', 'n.job_id')
+            .select(['n.node', 'n.kind', 'n.outcome', 'n.started_at', 'n.ended_at', 'n.visit', 'n.rerun', 'j.state'])
+            .where(
+              'n.flow_run_id',
+              'in',
+              runs.map((r) => r.id),
+            )
+            .where('n.kind', 'not in', ['join', 'race'])
+            .execute()
+    const triggers = await trx
+      .selectFrom('triggers')
+      .select(['key', 'enabled'])
+      .where('project_id', '=', project.id)
+      .where('flow_key', '=', flow)
+      .orderBy('key')
+      .execute()
+    const byNode = new Map<string, typeof steps>()
+    for (const s of steps) byNode.set(s.node, [...(byNode.get(s.node) ?? []), s])
+    const newest = versions[0]
+    const doc = newest?.document as FlowDocument | undefined
+    return {
+      ...stats,
+      definition:
+        newest && doc
+          ? {
+              version: String(newest.version),
+              source: 'DevRounds',
+              start: doc.start,
+              nodes: Object.keys(doc.nodes).map((name) => ({ name })),
+            }
+          : null,
+      byStatus: countBy(runs.map((r) => r.state)),
+      nodes: [...byNode].map(([node, list]) => {
+        const durations = list.flatMap((s) => {
+          const d = spanMs(s.started_at, s.ended_at)
+          return d === null ? [] : [d]
+        })
+        return {
+          node,
+          type: list[0]?.kind ?? '',
+          n: list.length,
+          failed: list.filter((s) => stepStatus(s.kind, s.outcome, s.ended_at !== null, s.state) === 'failed').length,
+          retries: list.filter((s) => s.visit > 1 || s.rerun > 0).length,
+          p50Ms: quantile(durations, 0.5),
+          p90Ms: quantile(durations, 0.9),
+        }
+      }),
+      recent: runs.slice(0, RECENT).map((r) => ({
+        id: r.id,
+        status: r.state,
+        pr: null,
+        tag: r.task,
+        createdAt: ms(r.started_at) as number,
+        durationMs: spanMs(r.started_at, r.ended_at),
+      })),
+      byActor: countBy(runs.map((r) => actorKey(r.kind, r.name))),
+      triggers: triggers.map((t) => ({
+        name: t.key,
+        type: 'event' as const,
+        status: t.enabled ? ('active' as const) : ('disabled' as const),
+      })),
+      outcomes: {},
+      failureClasses: countBy(
+        runs
+          .filter((r) => r.state === 'parked' || r.state === 'cancelled')
+          .map((r) => (r.reason ?? r.state).slice(0, 80)),
+      ),
+      changes: versions.map((v) => ({
+        action: 'nova versão',
+        version: String(v.version),
+        at: ms(v.created_at) as number,
+        actor: actorKey(v.kind, v.name),
+        reason: null,
       })),
     }
   })

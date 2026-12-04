@@ -88,7 +88,7 @@ export const FLUXO_HREF = {
   proposal: (id: number) => `#fluxo/propostas/${id}`,
   alerts: '#fluxo/alertas',
   triggers: '#gatilhos',
-  flow: (flow: string) => `#flow?flow=${encodeURIComponent(flow)}`,
+  flow: (flow: string) => `#fluxo/fluxos/${encodeURIComponent(flow)}`,
   task: (tag: string) => `#plano/quadro/${encodeURIComponent(tag)}`,
 }
 

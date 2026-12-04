@@ -10,6 +10,7 @@ import {
   fluxoActivity,
   fluxoAgents,
   fluxoAlerts,
+  fluxoFlowDefinition,
   fluxoProposal,
   fluxoProposals,
   fluxoQueue,
@@ -93,4 +94,10 @@ test('Fluxo lists the parked runs still waiting on a person, newest of their tas
   await setAlertsPaused(ctx, 'alpha', false, undefined)
   assert.equal((await fluxoAlerts(ctx, 'alpha')).paused, null)
   assert.deepEqual((await fluxoActivity(ctx, 'alpha')).audit, [])
+  // The definition (P5-T82): the flow's runs of this project only, who started them; an unknown flow is DR201.
+  const def = await fluxoFlowDefinition(ctx, 'alpha', 'deliver')
+  assert.equal(def.recent.length, 3)
+  assert.deepEqual(def.byActor, { human: 3 })
+  assert.equal(def.definition?.start !== undefined, true)
+  await assert.rejects(fluxoFlowDefinition(ctx, 'alpha', 'nobody'), { code: 'DR201' })
 })

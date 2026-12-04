@@ -184,6 +184,7 @@ const AREA_VIEW: Record<string, string> = {
   agentes: 'agents',
   propostas: 'proposals',
   alertas: 'alerts',
+  fluxos: 'definition',
 }
 
 // Paths older links still use: bookmarks and P1-era notes say #/run/<id>; pages link #/runs/<id> since P5-T12.
@@ -370,7 +371,7 @@ export function matchRoute(hash: string): Route {
       return { name: 'flows', params, query, screen: 'flow' }
     }
     // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes, P5-T85 Propostas): the list, or one queue, agent or proposal.
-    const area = /^fluxo\/(filas|agentes|propostas|alertas)(?:\/([A-Za-z0-9._-]{1,200}))?$/.exec(path)
+    const area = /^fluxo\/(filas|agentes|propostas|alertas|fluxos)(?:\/([A-Za-z0-9._-]{1,200}))?$/.exec(path)
     if (area) {
       const params = { view: AREA_VIEW[area[1]] ?? 'home', item: area[2] ?? '' }
       return { name: 'flows', params, query, screen: 'flow' }

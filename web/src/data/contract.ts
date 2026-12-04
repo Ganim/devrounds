@@ -53,6 +53,7 @@ import type {
   FluxoAgent,
   FluxoAgentCard,
   FluxoAlerts,
+  FluxoFlowDefinition,
   FluxoProposal,
   FluxoProposalCard,
   FluxoQueue,
@@ -347,6 +348,8 @@ export type FluxoProposalJson = FluxoProposal
 // Fluxo Alertas (P5-T86).
 export type FluxoAlertsJson = FluxoAlerts
 export type FluxoActivityJson = { audit: FluxoActivityRow[] }
+// Fluxo definição (P5-T82).
+export type FluxoFlowDefinitionJson = FluxoFlowDefinition
 export type ReviewRequestJson = ReviewRequestView
 export type ReviewRequestResultJson = ReviewRequestResult
 // The PRs screen's Slack settings (#prs/ajustes, P5-T111) and its composer's answer (P5-T112).
@@ -573,6 +576,7 @@ export const endpoints = {
   fluxoAlerts: get<FluxoAlertsJson>('/fluxo/alerts'),
   fluxoActivity: get<FluxoActivityJson>('/fluxo/activity'),
   pauseAlerts: act<{ paused: boolean }>('/fluxo/alerts/pause'),
+  fluxoFlowDefinition: get<FluxoFlowDefinitionJson>('/fluxo/flows/:flow'),
   startFlowRun: act<FlowRunJson>('/flows/:flow/runs'),
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),

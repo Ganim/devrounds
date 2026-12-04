@@ -1464,6 +1464,31 @@ const FLUXO = (() => {
     perDay,
     durationPerDay: perDay.map((d, i) => (Object.keys(d.counts).length > 0 ? (40 + i * 3) * MIN : null)),
   }
+  // `--hash fluxo/fluxos/task-to-pr` (P5-T82): the definition screen reads the flow's stats plus its definition fields.
+  const flowDef = (id: (n: number) => number | string) => ({
+    ...flowStats,
+    definition: {
+      version: '3',
+      source: 'DevRounds',
+      start: 'implement',
+      nodes: [{ name: 'implement' }, { name: 'gate' }, { name: 'ship' }],
+    },
+    byStatus: { done: 6, parked: 1 },
+    nodes: [
+      { node: 'ship', type: 'shell', n: 6, failed: 0, retries: 0, p50Ms: 4 * MIN, p90Ms: 6 * MIN },
+      { node: 'gate', type: 'shell', n: 7, failed: 1, retries: 2, p50Ms: 12 * MIN, p90Ms: 25 * MIN },
+      { node: 'implement', type: 'agent', n: 7, failed: 0, retries: 1, p50Ms: 30 * MIN, p90Ms: 55 * MIN },
+    ],
+    recent: [
+      { id: id(1207), status: 'parked', pr: null, tag: 'P5-T80', createdAt: NOW - 3 * H, durationMs: H },
+      { id: id(1206), status: 'done', pr: null, tag: 'P5-T79', createdAt: NOW - 26 * H, durationMs: 52 * MIN },
+    ],
+    byActor: { 'agent:architect': 5, human: 2 },
+    triggers: [{ name: 'task-ready', type: 'event', status: 'active' }],
+    outcomes: {},
+    failureClasses: { 'gate vermelho': 1 },
+    changes: [{ action: 'nova versão', version: '3', at: NOW - 5 * 24 * H, actor: 'agent:architect', reason: null }],
+  })
   const drCard = <T extends { id: number }>(x: T) => ({ ...x, id: uuid(x.id) })
   const drSteps = steps.map((s) => ({ ...s, id: `step-${s.seq}`, jobId: uuid(s.jobId) }))
   return {
@@ -1477,6 +1502,7 @@ const FLUXO = (() => {
       detail,
       stats: { jobs: [job(3001, 'done', 'executor', 42_000, 812, 37), job(3002, 'failed', 'gate', 15_000, 1430, 61)] },
       flowStats,
+      flowDef: flowDef((n) => n),
     },
     dr: {
       overview: { ...overview, attention: [drCard(parked)], running: [drCard(running)] },
@@ -1495,6 +1521,7 @@ const FLUXO = (() => {
         ],
       },
       flowStats,
+      flowDef: flowDef(uuid),
     },
   }
 })()
@@ -2142,6 +2169,7 @@ const V1_HASHES = [
   'fluxo/propostas',
   'fluxo/propostas/12',
   'fluxo/alertas',
+  'fluxo/fluxos/task-to-pr',
   'trace',
   'trace/run',
   'system',
@@ -3268,7 +3296,8 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/flow/runs') json(res, 200, { runs: FLUXO.cx.runs(query.get('status')) })
     else if (path === `/api/flow/runs/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.detail)
     else if (path === `/api/stats/run/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.stats)
-    else if (path === '/api/stats/flow/task-to-pr') json(res, 200, FLUXO.cx.flowStats)
+    else if (path === '/api/stats/flow/task-to-pr')
+      json(res, 200, values.hash === 'fluxo/fluxos/task-to-pr' ? FLUXO.cx.flowDef : FLUXO.cx.flowStats)
     else if (path === '/api/flow/queues') json(res, 200, FLUXO_AREAS.cx.queues)
     else if (path === '/api/flow/queues/executor') json(res, 200, FLUXO_AREAS.cx.queue)
     else if (path === '/api/flow/agents') json(res, 200, FLUXO_AREAS.cx.agents)
@@ -3348,6 +3377,7 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/runs/${FLUXO.dr.id}`) return json(res, 200, FLUXO.dr.detail)
     if (path === `${P}/fluxo/runs/${FLUXO.dr.id}/stats`) return json(res, 200, FLUXO.dr.stats)
     if (path === `${P}/fluxo/flows/task-to-pr/stats`) return json(res, 200, FLUXO.dr.flowStats)
+    if (path === `${P}/fluxo/flows/task-to-pr`) return json(res, 200, FLUXO.dr.flowDef)
     if (path === `${P}/fluxo/queues`) return json(res, 200, FLUXO_AREAS.dr.queues)
     if (path === `${P}/fluxo/queues/executor`) return json(res, 200, FLUXO_AREAS.dr.queue)
     if (path === `${P}/fluxo/agents`) return json(res, 200, FLUXO_AREAS.dr.agents)
@@ -3403,11 +3433,13 @@ async function shoot(page: Page, url: string): Promise<PNG> {
               ? '[data-key="fa-use"]'
               : values.hash === 'fluxo/alertas'
                 ? '[data-key="fac"] [data-key^="fac-"]'
-                : values.hash === 'fluxo/propostas/12'
-                  ? '[data-key="fp-body"]'
-                  : values.hash === 'fluxo'
-                    ? '.flow-lines'
-                    : '[data-key="fr-res"]'
+                : values.hash === 'fluxo/fluxos/task-to-pr'
+                  ? '[data-key="fd-changes"]'
+                  : values.hash === 'fluxo/propostas/12'
+                    ? '[data-key="fp-body"]'
+                    : values.hash === 'fluxo'
+                      ? '.flow-lines'
+                      : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'
