@@ -81,7 +81,8 @@ let underHash = (() => {
   }
 })()
 function rememberUnder(route: Route) {
-  if (route.settings) return
+  // An old hash that moves on (`#/queues` to `#configuracoes/filas`) draws nothing of its own to sit under the modal.
+  if (route.settings || v2Redirect(route) !== null) return
   underHash = location.hash || V2_SCREENS.terminals.hash
   try {
     sessionStorage.setItem(UNDER_KEY, underHash)
@@ -143,7 +144,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
       below.screen === 'linear' ||
       below.screen === 'prs' ||
       below.screen === 'triggers' ||
-      below.settings)
+      below.settings ||
+      v2Redirect(below) !== null)
   // An unknown hash lands on Terminais, as in cx-env.
   const shown: Route =
     below.name === null || v1Below ? { name: 'sessions', params: {}, query: below.query, screen: 'terminals' } : below
