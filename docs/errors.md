@@ -857,3 +857,11 @@ Browser {binary} at {path} failed its check: {reason}.
 ### Fix
 
 On that machine, run `devrounds-hub browser install`: it downloads the pinned build again and checks it. A binary that changed after install is refused until then.
+
+## DR561
+
+The worktree sweep could not read {what}: {reason}.
+
+### Fix
+
+Nothing was removed in this pass. Check that git, devlanes and Docker answer on that machine from the repository of the job (`git worktree list`, `devlanes lane ls`, `docker ps`); the next scheduled pass runs again.

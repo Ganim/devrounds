@@ -40,11 +40,12 @@ import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { parseFlowFile } from '../flows/document.ts'
-import { parseGateFile } from '../gates/file.ts'
+import { normalizeCwd, parseGateFile } from '../gates/file.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../gates/indicators.ts'
 import { parseJobTypeFile } from '../job-types/file.ts'
 import { parseBatchFile } from '../jobs/batch-file.ts'
 import { removeWorktree, SKIPPED_EXIT } from '../machines/worktree-remove.ts'
+import { SWEEP_OPT_IN, sweepWorktrees } from '../machines/worktree-sweep.ts'
 import { restrictToOwner } from '../owner-only.ts'
 import {
   DEFAULT_MAX_DISPATCHES,
@@ -63,7 +64,7 @@ import type { RunView } from '../runs/view.ts'
 import type { Unplaced } from '../scheduler/placeable.ts'
 import { readTranscriptTail, scanCommands, type Telemetry, transcriptTelemetry } from '../sessions/telemetry.ts'
 import { lastAnswer, MAX_TURN_TEXT } from '../sessions/turns.ts'
-import { SLOT_VERBS, type SlotVerb } from '../slots/contract.ts'
+import { SLOT_VERBS, type SlotsView, type SlotVerb } from '../slots/contract.ts'
 import { runVerb, type SlotJob } from '../slots/machine.ts'
 import { parseVisualFile, specLine, targetUrl, visualTargets } from '../visual/file.ts'
 import type { BaselineView, CheckView, TargetView } from '../visual/service.ts'
@@ -2869,6 +2870,60 @@ export const COMMANDS: Spec[] = [
         body: [`apagada: ${path}${result.branch ? ` e a branch ${result.branch}` : ''}`],
         next: '',
       }
+    },
+  },
+  {
+    // The worktree-sweep job's command (machines/worktree-sweep.ts): runs on the machine, from the repository, and reads
+    // the project's pull requests, live runs and slots from the control plane.
+    path: ['worktree', 'sweep'],
+    usage:
+      'worktree sweep [--under <dir>] [--lane-db <prefix> --postgres-container <name> [--db-user <user>]] [--dry-run]   ' +
+      'cleans the lane, then removes the folder, of each worktree of this repository whose branch has a merged pull ' +
+      'request, then drops lane databases no lane owns; only while ~/.devrounds/worktree-sweep-on exists, else it ' +
+      'prints what it would do',
+    args: 0,
+    options: {
+      under: str,
+      'lane-db': str,
+      'postgres-container': str,
+      'db-user': str,
+      'dry-run': { type: 'boolean' },
+    },
+    run: async (inv, connect) => {
+      const prefix = text(inv, 'lane-db')
+      const container = text(inv, 'postgres-container')
+      if ((prefix === undefined) !== (container === undefined))
+        fail('DR101', { path: '--lane-db', reason: 'goes with --postgres-container' })
+      const api = await connect()
+      // Open ones too: an open pull request of the branch keeps its worktree (worktree-sweep.ts PR_RANK).
+      const pulls = (
+        await Promise.all(
+          ['open', 'merged'].map((state) =>
+            api.get<{ pullRequests: PullRequestView[] }>('/pull-requests', { state, limit: '200' }),
+          ),
+        )
+      ).flatMap((r) => r.pullRequests)
+      const env = await api.get<{ worktrees: { cwd: string; live: unknown[] }[] }>('/environments')
+      const slots = await api.get<SlotsView>('/slots')
+      const report = await sweepWorktrees({
+        cwd: resolve('.'),
+        under: text(inv, 'under') ?? null,
+        db: prefix && container ? { prefix, container, user: text(inv, 'db-user') ?? 'postgres' } : null,
+        pulls,
+        inUse: new Set(env.worktrees.filter((w) => w.live.length > 0).map((w) => normalizeCwd(w.cwd))),
+        slots: new Set(slots.slots.map((s) => normalizeCwd(s.path))),
+        dryRun: inv.values['dry-run'] === true,
+      })
+      const mode = report.apply ? '' : 'prévia: '
+      const body = [
+        ...report.candidates.map(
+          (c) =>
+            `${mode}${c.name} (PR #${c.pr}${c.lane ? `, lane ${c.lane}` : ''}): ${c.outcome ?? (c.skip === null ? 'sairia' : `pulada: ${c.skip}`)}`,
+        ),
+        ...report.orphanDbs.map((d) => `${mode}banco ${d.name} (${d.why}): ${d.outcome ?? 'sairia'}`),
+        `${report.candidates.length} worktree(s) mergeada(s), ${report.orphanDbs.length} banco(s) órfão(s)${report.apply ? '' : `; sem ~/.devrounds/${SWEEP_OPT_IN} nada foi apagado`}`,
+      ]
+      return { failures: [], body, next: '' }
     },
   },
   {

@@ -646,4 +646,10 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 500,
     keys: ['binary', 'path', 'reason'],
   },
+  DR561: {
+    text: 'The worktree sweep could not read {what}: {reason}.',
+    hint: 'Nothing was removed in this pass. Check that git, devlanes and Docker answer on that machine from the repository of the job (`git worktree list`, `devlanes lane ls`, `docker ps`); the next scheduled pass runs again.',
+    httpStatus: 500,
+    keys: ['what', 'reason'],
+  },
 }

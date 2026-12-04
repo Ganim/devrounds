@@ -1,0 +1,35 @@
+# Post-merge sweep (P5-T123, cx-env's 20-minute worktree sweep): each worktree of the repository whose branch has a
+# merged pull request loses its devlanes lane, then its folder and local branch, then lane databases no lane owns are
+# dropped (control-plane/src/machines/worktree-sweep.ts). It deletes only while ~/.devrounds/worktree-sweep-on exists
+# on the machine; without it each run prints what it would remove. Run from the repository's main checkout:
+#   devrounds jobtype set roadmap/fixtures/job-types/worktree-sweep.yaml
+#   devrounds schedule set worktree-sweep --job-type worktree-sweep --cwd <main checkout> --machine <name> --every 1200
+# The arguments are the Clickmax monorepo's (its lane databases are clickmax_v2_lane<N>, _test and _tpl, in the
+# clickmax-postgres container); another repository drops --lane-db and --postgres-container, or names its own.
+key: worktree-sweep
+command:
+  program: devrounds
+  args: [worktree, sweep, --lane-db, clickmax_v2_, --postgres-container, clickmax-postgres]
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    HOME,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+  ]
+timeout_s: 3600
+# Exit 6: DR561, git, devlanes or Docker did not answer on the machine, so the pass removed nothing.
+classify:
+  - class: infra
+    exit_codes: [4]
+  - class: environment
+    exit_codes: [6]

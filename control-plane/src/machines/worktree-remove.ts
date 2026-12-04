@@ -27,32 +27,52 @@ const git = async (cwd: string, ...args: string[]) =>
 
 const skip = (reason: string): RemoveResult => ({ removed: false, reason })
 
-/** Removes the linked worktree or orphan lane folder at `path` unless a check keeps it (see RemoveResult). */
-export async function removeWorktree(path: string, o: RemoveOptions = {}): Promise<RemoveResult> {
-  const dir = resolve(path)
+// What the checks found: a reason to keep the folder, an orphan (git no longer knows it), or a linked worktree that may go.
+type Inspection = { keep: string } | { orphan: true } | { keep: null; branch: string | null }
+
+async function inspect(dir: string, o: RemoveOptions): Promise<Inspection> {
   const info = await stat(dir).catch(() => null)
-  if (!info?.isDirectory()) return skip('a pasta não existe mais')
+  if (!info?.isDirectory()) return { keep: 'a pasta não existe mais' }
   const dotGit = join(dir, '.git')
   const dotGitInfo = await stat(dotGit).catch(() => null)
   // A main repository holds a .git directory; only linked worktrees (a .git file) or their leftovers ever go.
-  if (dotGitInfo?.isDirectory()) return skip('é a worktree principal do repositório')
-  if (!dotGitInfo) return skip('não é uma worktree: a pasta não tem .git')
+  if (dotGitInfo?.isDirectory()) return { keep: 'é a worktree principal do repositório' }
+  if (!dotGitInfo) return { keep: 'não é uma worktree: a pasta não tem .git' }
   const gitdir = (await readFile(dotGit, 'utf8')).match(/^gitdir:\s*(.+)$/m)?.[1]?.trim()
-  if (!gitdir) return skip('o .git da pasta não aponta para um repositório')
+  if (!gitdir) return { keep: 'o .git da pasta não aponta para um repositório' }
   // Órfã: git no longer knows the folder (its gitdir is gone), so there is no status to protect; the folder goes.
-  if (!(await stat(resolve(dir, gitdir)).catch(() => null))) {
-    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
-    return { removed: true, branch: null }
-  }
-  if ((await git(dir, 'status', '--porcelain')) !== '') return skip('tem mudança não commitada')
+  if (!(await stat(resolve(dir, gitdir)).catch(() => null))) return { orphan: true }
+  if ((await git(dir, 'status', '--porcelain')) !== '') return { keep: 'tem mudança não commitada' }
   const branch = (await git(dir, 'branch', '--show-current')) || null
   if (o.prHead) {
     const after = await git(dir, 'rev-list', '--count', `${o.prHead}..HEAD`).catch(() => null)
-    if (after === null) return skip(`o commit da PR ${o.prHead.slice(0, 7)} não está nesta worktree`)
-    if (after !== '0') return skip(`tem ${after} commit${after === '1' ? '' : 's'} depois da PR`)
+    if (after === null) return { keep: `o commit da PR ${o.prHead.slice(0, 7)} não está nesta worktree` }
+    if (after !== '0') return { keep: `tem ${after} commit${after === '1' ? '' : 's'} depois da PR` }
   } else if ((await git(dir, 'log', '--oneline', '-n', '1', 'HEAD', '--not', '--remotes')) !== '') {
-    return skip('tem commit só local')
+    return { keep: 'tem commit só local' }
   }
+  return { keep: null, branch }
+}
+
+/**
+ * The checks removeWorktree runs, without removing anything: why the folder stays, or null when it may go. The
+ * post-merge sweep (worktree-sweep.ts) reads them before it cleans the lane, which must not happen for a kept folder.
+ */
+export async function keepReason(path: string, o: RemoveOptions = {}): Promise<string | null> {
+  const found = await inspect(resolve(path), o)
+  return 'orphan' in found ? null : found.keep
+}
+
+/** Removes the linked worktree or orphan lane folder at `path` unless a check keeps it (see RemoveResult). */
+export async function removeWorktree(path: string, o: RemoveOptions = {}): Promise<RemoveResult> {
+  const dir = resolve(path)
+  const found = await inspect(dir, o)
+  if ('orphan' in found) {
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+    return { removed: true, branch: null }
+  }
+  if (found.keep !== null) return skip(found.keep)
+  const { branch } = found
   const common = resolve(dir, await git(dir, 'rev-parse', '--git-common-dir'))
   // The main worktree is the common dir's parent; git runs from there, never from the folder it removes.
   const main = resolve(common, '..')
