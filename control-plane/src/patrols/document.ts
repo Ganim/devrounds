@@ -63,7 +63,21 @@ const ReviewCommentsSource = Type.Object(
   { additionalProperties: false },
 )
 
-export const SOURCE_KINDS = ['metrics', 'review_comments'] as const
+// Yesterday's pushes to `branch` of `repo` that touch `paths`: one finding per commit. Read from the push deliveries
+// the webhook intake stores for every repository the code host's app is installed on, linked to a project or not,
+// so an upstream the project only copies from (cx-env's V2 panel for the web shell, P5-T59) needs no link. A push the
+// relay missed is not reconciled: the patrol misses its commits too.
+const CommitsSource = Type.Object(
+  {
+    kind: Type.Literal('commits'),
+    repo: Type.String({ pattern: '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$', description: 'owner/name' }),
+    branch: Type.String({ pattern: '^[A-Za-z0-9._/-]{1,200}$' }),
+    paths: Type.Array(Glob, { minItems: 1, maxItems: 50 }),
+  },
+  { additionalProperties: false },
+)
+
+export const SOURCE_KINDS = ['metrics', 'review_comments', 'commits'] as const
 
 export const PatrolDocument = Type.Object(
   {
@@ -86,7 +100,7 @@ export const PatrolDocument = Type.Object(
         { additionalProperties: false },
       ),
     ),
-    source: Type.Union([MetricsSource, ReviewCommentsSource]),
+    source: Type.Union([MetricsSource, ReviewCommentsSource, CommitsSource]),
     // Exactly one: a wall clock of the tenant time zone, or seconds between runs.
     cadence: Type.Object(
       {
@@ -148,7 +162,9 @@ export function findPatrolIssue(value: unknown): Issue | null {
   // The source against its own kind first: a union's first error names no branch.
   const source = (value as { source?: { kind?: unknown } } | null)?.source
   if (source && typeof source === 'object') {
-    const schema = { metrics: MetricsSource, review_comments: ReviewCommentsSource }[String(source.kind)]
+    const schema = { metrics: MetricsSource, review_comments: ReviewCommentsSource, commits: CommitsSource }[
+      String(source.kind)
+    ]
     if (schema === undefined) return { path: '/source/kind', reason: `must be one of ${SOURCE_KINDS.join(', ')}` }
     const issue = errorOf(schema, source, '/source')
     if (issue) return issue
@@ -203,12 +219,18 @@ function globRegex(glob: string): RegExp {
 export function heldClasses(doc: PatrolDocument, paths: readonly string[]): string[] {
   const inForce = holdsInForce(doc)
   if (paths.length === 0) return inForce
-  const normal = paths.map((p) => p.replace(/\\/g, '/').replace(/^\.\//, ''))
   return inForce.filter((name) => {
     const globs = doc.holds?.[name] ?? []
-    if (globs.length === 0) return true
-    const regexes = globs.map(globRegex)
-    return normal.some((p) => regexes.some((r) => r.test(p)))
+    return globs.length === 0 || matchingPaths(globs, paths).length > 0
+  })
+}
+
+/** The paths one of `globs` matches, compared with forward slashes and without case. */
+export function matchingPaths(globs: readonly string[], paths: readonly string[]): string[] {
+  const regexes = globs.map(globRegex)
+  return paths.filter((p) => {
+    const normal = p.replace(/\\/g, '/').replace(/^\.\//, '')
+    return regexes.some((r) => r.test(normal))
   })
 }
 

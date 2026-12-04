@@ -417,7 +417,8 @@ devrounds flow run correction --task F-NNNN --input repo=<owner/name> --input re
 
 A patrol is a versioned document (`control-plane/src/patrols/document.ts`; examples in `roadmap/fixtures/patrols/`):
 a source (`metrics`: yesterday's improvement report; `review_comments`: yesterday's pull request review comments of
-some authors on a linked repository, stored from the GitHub webhook), a cadence (`daily_at` or `every_s`), a level
+some authors on a linked repository, stored from the GitHub webhook; `commits`: yesterday's pushed commits of a
+repository the GitHub app is installed on that touch some paths, one finding each), a cadence (`daily_at` or `every_s`), a level
 (`observe` reports, `propose` opens findings, `fix` also starts `act.flow` on each new finding, `fix-and-merge` lets
 that flow merge a change no held class applies to), held classes (`migrations`, `authz` and `payments` always, mapped to paths by `holds`, unless
 `lift`ed) and a budget (`max_findings` per sweep, `max_dispatches_per_day`). `patrol set` stores a version with the

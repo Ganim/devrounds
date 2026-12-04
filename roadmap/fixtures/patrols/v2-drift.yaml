@@ -1,0 +1,21 @@
+# The V2 drift patrol of project devrounds (P5 V2 shell spec, decision 9; armed by P5-T59): the web shell is a copy of
+# cx-env's panel (src/ui/page-v2.html and page.html, vendored at the sha web/src/ui/v2/ records), and cx-env stays the
+# design workbench until P5-T01 passes. Every morning it reports yesterday's cx-env commits on main that touch either
+# file; each becomes a sync task. Observe only: it opens nothing and dispatches nothing. The commits come from the
+# GitHub push deliveries, so Ganim/cx-env must be in the repositories the DevRounds GitHub App is installed on (no
+# project link needed). Store and arm it with
+#   devrounds patrol set roadmap/fixtures/patrols/v2-drift.yaml --request "every day report the cx-env commits that change the V2 panel"
+#   devrounds patrol show v2-drift   # then a person arms the version, sha and flow version it prints:
+#   devrounds patrol arm v2-drift --version <n> --sha <sha> --flow-version <n>
+key: v2-drift
+title: cx-env V2 panel changes to bring over
+source:
+  kind: commits
+  repo: Ganim/cx-env
+  branch: main
+  paths: ["src/ui/page-v2.html", "src/ui/page.html"]
+scope:
+  paths: ["web/src/**"]
+cadence:
+  daily_at: "07:30"
+level: observe

@@ -4293,7 +4293,9 @@ const patrolDocLines = (p: PatrolVersionJson): string[] => {
   const source =
     d.source.kind === 'metrics'
       ? `yesterday's indicators${d.source.kinds ? ` (${d.source.kinds.join(', ')})` : ''}`
-      : `yesterday's review comments by ${d.source.authors.join(', ')} on ${d.source.repo}`
+      : d.source.kind === 'review_comments'
+        ? `yesterday's review comments by ${d.source.authors.join(', ')} on ${d.source.repo}`
+        : `yesterday's commits to ${d.source.repo} ${d.source.branch} touching ${d.source.paths.join(', ')}`
   return [
     fmt`title: ${d.title}`,
     fmt`source: ${source}`,

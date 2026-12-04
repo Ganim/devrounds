@@ -23,7 +23,7 @@ import { type IsolatedTestDb, isolatedTestDb, type TestTenant } from '../test-su
 import { heldClasses, type PatrolDocument, parsePatrolFile } from './document.ts'
 import { patrolMonitor, patrolReview } from './monitor.ts'
 import { armPatrol, findingKeys, getPatrol, listPatrols, putPatrol, runPatrol } from './service.ts'
-import { UNTRUSTED_COMMENTS } from './sweep.ts'
+import { UNTRUSTED_COMMENTS, UNTRUSTED_COMMIT } from './sweep.ts'
 
 // Why: a patrol acts on its own every day. A missed slot fired twice, a regression opened twice, a level that lets an
 // observe patrol dispatch fixes, or one tenant's comments read by another would each go unnoticed until the damage is
@@ -567,6 +567,69 @@ test("the Kody patrol turns yesterday's bot comments into one finding whose cura
   const quiet = await sweep(other.ctx, 'clickmax', (await runPatrol(other.ctx, 'clickmax', 'kody-curation')).flowRun)
   assert.equal(quiet.outcome, 'quiet')
   assert.deepEqual(await findingsOf(other.tenant.tenantId), [])
+})
+
+// A push delivery of `commits` to `ref` of `repo`, received at `at`, as the relay hands it over.
+const deliverPush = (
+  tenant: TestTenant,
+  repo: string,
+  ref: string,
+  at: Date,
+  commits: { id: string; message: string; modified: string[]; added?: string[] }[],
+) =>
+  withTenant(t.db, tenant.tenantId, (trx) => {
+    const raw = { ref, after: commits.at(-1)?.id ?? '', repository: { full_name: repo }, commits }
+    return ingest(t.db, trx, tenant.tenantId, {
+      provider: 'github',
+      origin: 'relay',
+      deliveryId: `delivery-${++delivery}-${tenant.tenantId}`,
+      receivedAt: at.toISOString(),
+      event: githubWebhooks.parse({ 'x-github-event': 'push' }, raw),
+      eventName: 'push',
+      body: raw,
+    })
+  })
+
+test("the V2 drift patrol reports yesterday's cx-env commits on the watched files once each, from an unlinked repo", async () => {
+  const repo = 'Ganim/cx-env'
+  const { tenant, ctx } = await tenantWith('devrounds')
+  const sha = (c: string) => c.repeat(40)
+  const v2 = 'src/ui/page-v2.html'
+  await deliverPush(tenant, repo, 'refs/heads/main', noon(1), [
+    { id: sha('a'), message: 'Tabs on the V2 bar\n\nlonger body', modified: [v2, 'src/ui/x.ts'] },
+    { id: sha('b'), message: 'Unrelated', modified: ['src/daemon.ts'] },
+  ])
+  // The same commit delivered again (a replay), another branch, a page.html add, and a push today.
+  await deliverPush(tenant, repo, 'refs/heads/main', noon(1), [
+    { id: sha('a'), message: 'Tabs on the V2 bar', modified: [v2] },
+    { id: sha('c'), message: 'V1 rail', modified: [], added: ['src/ui/page.html'] },
+  ])
+  await deliverPush(tenant, repo, 'refs/heads/wip', noon(1), [{ id: sha('d'), message: 'WIP', modified: [v2] }])
+  await deliverPush(tenant, repo, 'refs/heads/main', noon(0), [{ id: sha('e'), message: 'Today', modified: [v2] }])
+
+  const doc = await patrolFixture('v2-drift')
+  await putAndArm(ctx, 'devrounds', doc)
+  const observed = await sweep(ctx, 'devrounds', (await runPatrol(ctx, 'devrounds', 'v2-drift')).flowRun)
+  assert.equal(observed.outcome, 'observed')
+  assert.deepEqual(
+    (observed.data.items as { source_key: string }[]).map((i) => i.source_key),
+    [`patrol:v2-drift:${sha('a')}`, `patrol:v2-drift:${sha('c')}`],
+  )
+  assert.deepEqual(await findingsOf(tenant.tenantId), [])
+
+  // At propose each commit is a finding whose code-host text is quoted under the untrusted-data line.
+  await putAndArm(ctx, 'devrounds', { ...doc, level: 'propose' })
+  await runPatrol(ctx, 'devrounds', 'v2-drift')
+  const finding = await t.admin
+    .selectFrom('tasks')
+    .select(['title', 'description'])
+    .where('tenant_id', '=', tenant.tenantId)
+    .where('source_key', '=', `patrol:v2-drift:${sha('a')}`)
+    .executeTakeFirstOrThrow()
+  assert.equal(finding.title, `Sync "Ganim/cx-env" commit aaaaaaa ("${v2}")`)
+  const description = finding.description ?? ''
+  assert.ok(description.indexOf(UNTRUSTED_COMMIT) < description.indexOf('- message: "Tabs on the V2 bar"'), description)
+  assert.ok(description.includes(`- file: ${JSON.stringify(v2)}`) && !description.includes('src/ui/x.ts'), description)
 })
 
 // Ends agent run `runId` with exit 0 after it reported pr_opened with `pr`, as `devrounds run result` stores it.
