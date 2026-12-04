@@ -16,7 +16,7 @@ import { V2Icon } from '../../ui/v2/svg.tsx'
 import { NotConnected } from './Connect.tsx'
 import './google.css'
 
-// cx-env V2's Google screen (page-v2.html @7d69dd2 `googleScreen`, `ggTitle`, `ggSideHtml`, `ggMailListHtml`,
+// cx-env V2's Google screen (page-v2.html @44fc265 `googleScreen`, `ggTitle`, `ggSideHtml`, `ggMailListHtml`,
 // `ggReaderHtml`, `ggComposeOpen`, `ggAgendaHtml`) over DevRounds' mail-calendar engine: the same markup and classes,
 // so v2.css draws it as the panel does. E-mail (folders | list | reader) and Agenda (the week). Every change is one
 // click (archive, unread, star); reply and forward open the V2 compose dialog. Opening a conversation reads it.

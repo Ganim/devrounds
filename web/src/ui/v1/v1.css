@@ -1,4 +1,4 @@
-/* Vendored verbatim from cx-env src/ui/page.html @7d69dd2 (the <style> block).
+/* Vendored verbatim from cx-env src/ui/page.html @44fc265 (the <style> block).
    Screens the V2 still links to /v1/ use these rules (spec decision 5). */
   /* Harmony tokens (docs/design/harmony): dark, one accent gradient, surfaces as white at low alpha. */
   :root {
@@ -481,7 +481,6 @@
   .rs .wk .g span { font-size: 10.5px; color: #8b93a3; }
   .rs .wk .g b { font: 500 12.5px/16px var(--mono); color: #e6e8ee; }
   .rs .wk .g b.amber { color: #fbbf24; }
-  .rs .sum b.amber { color: #fbbf24; }
   /* Detail screens (detail-kit.ts, 04/11/2026): Fluxo run and definition, Gatilho, PR, Rastro run. One column on a phone
      (header, KPI tiles, sections, then the context sections); on a desktop the main column grows to the space it has
      and the context (properties, related, activity) moves to the right-hand panel (.dk-side in #aside-body), like
