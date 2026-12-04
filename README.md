@@ -338,7 +338,7 @@ DevRounds's own checks are `roadmap/fixtures/gates/devrounds.yaml`, with job typ
 devrounds gate run roadmap/fixtures/gates/devrounds.yaml --cwd <repo> --wait
 ```
 
-`devrounds-test` reads `DEVROUNDS_TEST_DATABASE_URL` and `DEVROUNDS_TEST_ADMIN_DATABASE_URL` from the machine env allowlist, so a private test database is set on the executor machine, never as a job value. Without them each checkout uses its own database, `devrounds_test_<directory>` (`devrounds_test` for a checkout in `devrounds`), created on first use, so a branch's migration never reaches another checkout's tests. The gate job types never run `pnpm install`: they test the worktree as it is installed.
+`devrounds-test` reads `DEVROUNDS_TEST_DATABASE_URL` and `DEVROUNDS_TEST_ADMIN_DATABASE_URL` from the machine env allowlist, so a private test database is set on the executor machine, never as a job value. Without them each checkout uses its own database, `devrounds_test_<directory>` (`devrounds_test` for a checkout in `devrounds`), created on first use, so a branch's migration never reaches another checkout's tests. A checkout's own test database that ran a migration the checkout no longer has at that place (a rebase renumbered it) is dropped and created again by the tests. The gate job types never run `pnpm install`: they test the worktree as it is installed.
 
 A schedule queues a job of a job type on a clock:
 
