@@ -48,7 +48,7 @@ import './legacy.css'
 
 // The cx-env V2 shell (page-v2.html @7d69dd2: `.app`, `v2Header`, `v2Title`, `v2NavHtml`, `v2ProjectsHtml`), drawn as
 // the same DOM and classes so ui/v2/v2.css styles it exactly as in the panel; only the data comes from DevRounds. A
-// screen not ported yet draws its DevRounds page in `#screen`, with its detail beside it (legacy.css). The menu and
+// DevRounds-only page (routes.ts LINKED_FROM) draws alone in `#screen` (legacy.css). The menu and
 // the Configurações modal follow the P5 IA spec (docs/superpowers/specs/2026-12-03-p5-ia-redesign.md).
 
 const METRICS_TABS = ['fluxo', 'qualidade', 'volume', 'custo'] as const
