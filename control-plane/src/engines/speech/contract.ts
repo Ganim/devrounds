@@ -32,6 +32,10 @@ export type SpeechProvider = {
   // Whether the audio stays on the member's own machines (a Whisper the tenant runs) instead of a vendor's cloud: the
   // composer's voice picker names a transcriber "nuvem" or "local" by it. Absent is cloud.
   local?: boolean
+  // A metered free tier the vendor resets at 00:00 UTC (Workers AI: 10,000 neurons a day): the engine adds each
+  // transcription's cost to speech_usage, and the voice picker shows "N de M hoje" as cx-env did. The engine never
+  // refuses a call on it; the vendor does, and the member then picks the local transcriber.
+  dailyLimit?: { units: number; perAudioMinute: number }
   // What the tenant's settings still lack (DR315), e.g. an account id.
   notReady?(config: Record<string, unknown>): string | null
   // Present exactly when the manifest lists the capability of the same name (the registry checks).

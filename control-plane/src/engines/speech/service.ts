@@ -33,7 +33,21 @@ export type StepStatus = { provider: string; ready: boolean; reason: string | nu
 export type SpeechStatus = {
   transcribe: StepStatus
   polish: StepStatus
-  transcribers: Array<StepStatus & { local: boolean }>
+  transcribers: Array<StepStatus & { local: boolean; usage: { used: number; limit: number } | null }>
+}
+
+/** `2026-12-03` for the UTC day of `now`: the day a vendor's daily free tier resets on. */
+export const utcDay = (now: Date): string => now.toISOString().slice(0, 10)
+
+async function usedToday(trx: Trx, provider: SpeechProvider): Promise<{ used: number; limit: number } | null> {
+  if (!provider.dailyLimit) return null
+  const row = await trx
+    .selectFrom('speech_usage')
+    .select('units')
+    .where('provider', '=', provider.manifest.id)
+    .where('day', '=', utcDay(new Date()))
+    .executeTakeFirst()
+  return { used: Math.round(row?.units ?? 0), limit: provider.dailyLimit.units }
 }
 
 /** The duration of `wav`, or DR101 when it is not the 16 kHz mono 16-bit PCM WAV the contract promises a provider. */
@@ -100,7 +114,7 @@ export function speechStatus(ctx: TenantCtx): Promise<SpeechStatus> {
     const transcribers = []
     for (const provider of speechProvidersFor('transcribe')) {
       const picked = await pick(trx, 'transcribe', provider.manifest.id)
-      transcribers.push({ ...view(picked), local: provider.local === true })
+      transcribers.push({ ...view(picked), local: provider.local === true, usage: await usedToday(trx, provider) })
     }
     return {
       transcribe: view(await pick(trx, 'transcribe')),
@@ -184,10 +198,25 @@ export async function transcribe(
     vault,
     ctx,
     'transcribe',
-    async (provider, io) => ({
-      text: await (provider.transcribe as NonNullable<SpeechProvider['transcribe']>)({ wav, seconds }, io),
-      provider: provider.manifest.id,
-    }),
+    async (provider, io) => {
+      const text = await (provider.transcribe as NonNullable<SpeechProvider['transcribe']>)({ wav, seconds }, io)
+      const limit = provider.dailyLimit
+      if (limit) {
+        const units = (seconds / 60) * limit.perAudioMinute
+        await run(ctx, (trx) =>
+          trx
+            .insertInto('speech_usage')
+            .values({ tenant_id: ctx.tenantId, provider: provider.manifest.id, day: utcDay(new Date()), units })
+            .onConflict((oc) =>
+              oc
+                .columns(['tenant_id', 'provider', 'day'])
+                .doUpdateSet((eb) => ({ units: eb('speech_usage.units', '+', units) })),
+            )
+            .execute(),
+        )
+      }
+      return { text, provider: provider.manifest.id }
+    },
     provider,
   )
 }

@@ -67,6 +67,7 @@ import { ramGate } from './0065_ram_gate.ts'
 import { dispatchPause } from './0066_dispatch_pause.ts'
 import { reviewSettings } from './0067_review_settings.ts'
 import { workSlots } from './0068_work_slots.ts'
+import { speechUsage } from './0069_speech_usage.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -142,5 +143,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0066_dispatch_pause': dispatchPause,
     '0067_review_settings': reviewSettings,
     '0068_work_slots': workSlots,
+    '0069_speech_usage': speechUsage,
   }
 }

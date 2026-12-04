@@ -5,6 +5,7 @@ import { V2Icon } from './svg.tsx'
  * cx-env V2's dialog (page-v2.html @7d69dd2 `openDialog` + the `dlg-form` markup of openRename, openSectionForm and the
  * end-session confirm): a native modal <dialog class="dlg"> with a titled head, the body, and Cancelar + the action.
  * Esc, the X, Cancelar and a click on the backdrop all close it; the action button submits the form.
+ * Without `action` it is a pick list (openModelPicker, openVoicePicker): no action row, a click on an option picks.
  */
 export function V2Dialog(props: {
   open: boolean
@@ -14,9 +15,9 @@ export function V2Dialog(props: {
   /** A paragraph under the head (the end-session confirm's explanation). */
   note?: ReactNode
   children?: ReactNode
-  action: string
+  action?: string
   danger?: boolean
-  onSubmit: (form: HTMLFormElement) => void
+  onSubmit?: (form: HTMLFormElement) => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -24,7 +25,7 @@ export function V2Dialog(props: {
     if (!dlg) return
     if (props.open && !dlg.open) {
       dlg.showModal()
-      const field = dlg.querySelector<HTMLInputElement>('input[name=name]')
+      const field = dlg.querySelector<HTMLInputElement>('input[name=name], .dlg-search')
       field?.focus()
       field?.select()
     } else if (!props.open && dlg.open) dlg.close()
@@ -47,7 +48,7 @@ export function V2Dialog(props: {
           className="dlg-form"
           onSubmit={(e) => {
             e.preventDefault()
-            props.onSubmit(e.currentTarget)
+            props.onSubmit?.(e.currentTarget)
             props.onClose()
           }}
         >
@@ -66,14 +67,16 @@ export function V2Dialog(props: {
             </div>
           ) : null}
           {props.children}
-          <div className="dlg-actions">
-            <button type="button" className="btn" data-dlg-cancel="" onClick={props.onClose}>
-              Cancelar
-            </button>
-            <button type="submit" className={`btn ${props.danger ? 'danger' : 'cta'}`} value="save">
-              {props.action}
-            </button>
-          </div>
+          {props.action === undefined ? null : (
+            <div className="dlg-actions">
+              <button type="button" className="btn" data-dlg-cancel="" onClick={props.onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className={`btn ${props.danger ? 'danger' : 'cta'}`} value="save">
+                {props.action}
+              </button>
+            </div>
+          )}
         </form>
       ) : null}
     </dialog>

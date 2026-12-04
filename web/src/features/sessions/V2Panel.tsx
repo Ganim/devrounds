@@ -34,6 +34,7 @@ import { type SeenAnswers, v2State, v2Title } from './v2.ts'
 import {
   type Bubbles,
   contextMini,
+  modelList,
   modelName,
   modelPick,
   panelBody,
@@ -41,6 +42,7 @@ import {
   queueChip,
   subtasksFold,
   thread,
+  voiceOptions,
   voicePick,
 } from './v2Panel.ts'
 
@@ -244,6 +246,9 @@ function Session({
   if (queueOpen && s.instructions.every((i) => i.delivered_at !== null)) setQueueOpen(false)
   const [wantedModel, setWantedModel] = useState<string | null>(null)
   if (wantedModel !== null && s.model === wantedModel) setWantedModel(null)
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelTab, setModelTab] = useState<string | null>(null)
+  const models = modelList(jobType?.models ?? [], wantedModel ?? s.model, modelQuery, modelTab)
 
   const children = all.filter((c) => c.parent === s.id)
   const state = v2State(s, children, seen.value)
@@ -325,8 +330,40 @@ function Session({
     }
     if (hit('[data-end-session]')) return setAsk('end')
     if (hit('[data-title-edit]')) return setAsk('rename')
-    if (hit('[data-pick-model]')) return setAsk('model')
+    if (hit('[data-pick-model]')) {
+      setModelQuery('')
+      setModelTab(null)
+      return setAsk('model')
+    }
     if (hit('[data-pick-voice]')) return setAsk('voice')
+    const tab = hit('[data-model-tab]')
+    if (tab) return setModelTab(tab.dataset.modelTab ?? null)
+    const picked = hit('[data-model-pick]')
+    if (picked) {
+      setAsk(null)
+      const model = picked.dataset.modelPick ?? ''
+      const command = modelInstruction(jobType, model)
+      if (!command) return toast({ text: 'O runtime desta sessão não troca de modelo.', tone: 'warn' })
+      setWantedModel(model)
+      try {
+        await send(command)
+        toast({ text: `${command} enviado; a sessão troca assim que estiver ociosa.`, tone: 'ok' })
+      } catch (err) {
+        setWantedModel(null)
+        toast({ text: `Modelo não trocado: ${errorText(err)}`, tone: 'danger' })
+      }
+      return
+    }
+    const voiceOpt = hit('[data-voice-pick]')
+    if (voiceOpt && !(voiceOpt as HTMLButtonElement).disabled) {
+      setAsk(null)
+      try {
+        await speech.setTranscriber(voiceOpt.dataset.voicePick ?? null)
+      } catch (err) {
+        toast({ text: `Não consegui trocar o Whisper: ${errorText(err)}`, tone: 'danger' })
+      }
+      return
+    }
     if (hit('[data-focus]')) {
       location.hash = `#/terminal/${s.id}`
       return
@@ -420,46 +457,45 @@ function Session({
       <V2Dialog
         open={ask === 'model'}
         onClose={() => setAsk(null)}
-        title="Modelo"
-        sub={`Agora: ${modelName(wantedModel ?? s.model)}`}
-        action="Trocar"
-        onSubmit={(form) => {
-          const model = String(new FormData(form).get('model') ?? '')
-          const command = modelInstruction(jobType, model)
-          if (!command) return toast({ text: 'O runtime desta sessão não troca de modelo.', tone: 'warn' })
-          setWantedModel(model)
-          void send(command).catch((err: unknown) => {
-            setWantedModel(null)
-            toast({ text: `Modelo: ${errorText(err)}`, tone: 'danger' })
-          })
-        }}
+        title="Modelo da sessão"
+        sub={`${title} · agora em ${modelName(wantedModel ?? s.model)}`}
       >
-        <div className="dlg-body">
-          <select name="model" defaultValue={s.model ?? undefined}>
-            {(jobType?.models ?? []).map((m) => (
-              <option key={m.id} value={m.id}>
-                {modelName(m.id) === m.id ? m.name : modelName(m.id)}
-              </option>
-            ))}
-          </select>
+        <input
+          className="dlg-search"
+          placeholder="Buscar modelo…"
+          autoComplete="off"
+          spellCheck={false}
+          value={modelQuery}
+          onChange={(e) => setModelQuery(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            // cx-env: Enter picks the first (or highlighted) model; arrows move the highlight.
+            const opts = [...(e.currentTarget.form?.querySelectorAll<HTMLElement>('[data-model-pick]') ?? [])]
+            if (opts.length === 0) return
+            let i = opts.findIndex((o) => o.classList.contains('on'))
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              i = e.key === 'ArrowDown' ? (i + 1) % opts.length : (i - 1 + opts.length) % opts.length
+              for (const [n, o] of opts.entries()) o.classList.toggle('on', n === i)
+              opts[i].scrollIntoView({ block: 'nearest' })
+            } else if (e.key === 'Enter') {
+              e.preventDefault()
+              opts[i === -1 ? 0 : i].click()
+            }
+          }}
+        />
+        <div className="mtabs" role="tablist" aria-label="Provedor">
+          {htmlOf(models.tabs)}
         </div>
+        <div className="dlg-list scroll">{htmlOf(models.list)}</div>
       </V2Dialog>
       <V2Dialog
         open={ask === 'voice'}
         onClose={() => setAsk(null)}
         title="Whisper"
-        sub="Quem transcreve o áudio do microfone"
-        action="Usar"
-        onSubmit={(form) => void speech.setTranscriber(String(new FormData(form).get('provider') ?? ''))}
+        sub="Quem transcreve a próxima gravação"
       >
-        <div className="dlg-body">
-          <select name="provider" defaultValue={speech.transcriber ?? undefined}>
-            {(speech.status?.transcribers ?? []).map((t) => (
-              <option key={t.provider} value={t.provider} disabled={!t.ready}>
-                {`${t.local ? 'local' : 'nuvem'} · ${t.provider}${t.ready ? '' : ` (${t.reason ?? 'indisponível'})`}`}
-              </option>
-            ))}
-          </select>
+        <div className="dlg-list scroll">
+          {htmlOf(voiceOptions(speech.status?.transcribers ?? [], speech.transcriber))}
         </div>
       </V2Dialog>
       <V2Dialog

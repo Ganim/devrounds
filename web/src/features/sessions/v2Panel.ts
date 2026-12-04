@@ -209,12 +209,170 @@ export function modelPick(s: SessionDetailJson, wanted: string | null): string {
   return `<button type="button" class="pick" data-key="model" data-pick-model="${esc(s.id)}" ${s.state !== 'ended' ? '' : 'disabled'} title="Trocar o modelo desta sessão (envia /model)">${esc(modelName(current)).replace(/^Claude /, '<span class="pfx">Claude </span>')}${ICONS.chevron}</button>${wanted ? '<span class="dim" data-key="model-wait" style="font-size:12px">trocando…</span>' : ''}`
 }
 
-/** The transcriber chip: the member's pick, else the first ready one ("Whisper nuvem" or "Whisper local"). */
+/** The transcriber the next recording uses: the member's pick, else the first ready one. */
+export const voiceNow = (transcribers: SpeechTranscriberJson[], chosen: string | null) =>
+  transcribers.find((t) => t.provider === chosen) ?? transcribers.find((t) => t.ready)
+
+const thousands = (n: number) => n.toLocaleString('pt-BR')
+// cx-env VOICE_REASONS in DevRounds' terms: the engine's DR315 reasons (engines/speech/service.ts `pick`).
+const voiceReason = (reason: string | null) =>
+  reason === null
+    ? 'indisponível'
+    : reason === 'it is disabled'
+      ? 'desligado'
+      : /secret|account_id/.test(reason)
+        ? 'sem credenciais'
+        : 'indisponível'
+const usageLine = (t: SpeechTranscriberJson) =>
+  t.usage ? `${thousands(t.usage.used)} de ${thousands(t.usage.limit)} hoje` : t.provider
+
+/** The transcriber chip ("Whisper nuvem" or "Whisper local"), its tip with today's use of a metered one. */
 export function voicePick(transcribers: SpeechTranscriberJson[], chosen: string | null): string {
-  const now = transcribers.find((t) => t.provider === chosen) ?? transcribers.find((t) => t.ready)
+  const now = voiceNow(transcribers, chosen)
   if (!now) return ''
-  const tip = `${now.local ? 'Whisper local' : 'Whisper na nuvem'} (${now.provider}). Trocar de Whisper`
+  const tip = now.local
+    ? `Whisper local${now.ready ? '' : ` (${voiceReason(now.reason)})`}. Trocar de Whisper`
+    : `Whisper na nuvem (${usageLine(now)}). Trocar de Whisper`
   return `<button type="button" class="pick" data-key="voice" data-pick-voice title="${esc(tip)}"><span class="pfx">Whisper </span>${now.local ? 'local' : 'nuvem'}${ICONS.chevron}</button>`
+}
+
+// The vendor behind a cloud transcriber, as cx-env names its one ("Nuvem (Cloudflare)").
+const VENDORS: Record<string, string> = { 'cloudflare-ai': 'Cloudflare' }
+
+/** cx-env `openVoicePicker`'s options: each transcriber, the one in use ticked, one not ready disabled with why. */
+export function voiceOptions(transcribers: SpeechTranscriberJson[], chosen: string | null): string {
+  const now = voiceNow(transcribers, chosen)
+  return transcribers
+    .map((t) => {
+      const on = t.provider === now?.provider
+      const name = t.local ? 'Local (esta máquina)' : `Nuvem (${VENDORS[t.provider] ?? t.provider})`
+      const sub = !t.ready ? voiceReason(t.reason) : t.local ? 'o áudio não sai daqui' : usageLine(t)
+      return `<button type="button" class="opt${on ? ' on' : ''}" data-voice-pick="${esc(t.provider)}" ${t.ready ? '' : 'disabled'}><span>${esc(name)}</span><span class="id">${esc(sub)}</span>${on ? `<span class="tick">${ICONS.tick}</span>` : ''}</button>`
+    })
+    .join('')
+}
+
+// cx-env's model picker (`modelInfo`, `modelSections`, `renderModelList`): the gateway mixes naming schemes, so the
+// provider, family and version are read off the id for Claude and off the name for the others.
+const CLAUDE_FAMILY_RANK: Record<string, number> = { fable: 0, opus: 1, sonnet: 2, haiku: 3 }
+export const MODEL_PROVIDERS: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', other: 'Outros' }
+type ModelInfo = {
+  id: string
+  provider: string
+  family: string
+  rank: number
+  version: [number, number]
+  kind: 'chat' | 'image'
+  name: string
+}
+function modelInfo(m: { id: string; name: string }): ModelInfo {
+  const id = m.id.toLowerCase()
+  const title = (f: string) => f.charAt(0).toUpperCase() + f.slice(1)
+  let r = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id)
+  if (r)
+    return {
+      id: m.id,
+      provider: 'anthropic',
+      family: r[1],
+      rank: CLAUDE_FAMILY_RANK[r[1]],
+      version: [Number(r[2]), Number(r[3] ?? 0)],
+      kind: 'chat',
+      name: `Claude ${title(r[1])} ${r[2]}${r[3] ? `.${r[3]}` : ''}`,
+    }
+  r = /^claude-(\d+)-(\d+)-(opus|sonnet|haiku)(?:-\d{8})?$/.exec(id)
+  if (r)
+    return {
+      id: m.id,
+      provider: 'anthropic',
+      family: r[3],
+      rank: CLAUDE_FAMILY_RANK[r[3]],
+      version: [Number(r[1]), Number(r[2])],
+      kind: 'chat',
+      name: `Claude ${title(r[3])} ${r[1]}.${r[2]}`,
+    }
+  const provider = /^claude\b/i.test(m.name)
+    ? 'anthropic'
+    : /^(gpt|codex|o\d)\b|openai/i.test(m.name)
+      ? 'openai'
+      : 'other'
+  const v = /(\d+)(?:\.(\d+))?/.exec(m.name)
+  const family = m.name
+    .replace(/[\s-]*\d+(?:\.\d+)?/, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+  return {
+    id: m.id,
+    provider,
+    family: `${provider}:${family}`,
+    rank: 9,
+    version: v ? [Number(v[1]), Number(v[2] ?? 0)] : [0, 0],
+    kind: /\bimage\b/i.test(m.name) ? 'image' : 'chat',
+    name: m.name,
+  }
+}
+function modelSections(list: ModelInfo[]): [string, ModelInfo[]][] {
+  const byVersion = (a: ModelInfo, b: ModelInfo) => b.version[0] - a.version[0] || b.version[1] - a.version[1]
+  const order = (a: ModelInfo, b: ModelInfo) => a.rank - b.rank || byVersion(a, b) || a.name.localeCompare(b.name)
+  const families = new Map<string, ModelInfo[]>()
+  for (const m of list) families.set(m.family, [...(families.get(m.family) ?? []), m])
+  const latest: ModelInfo[] = []
+  const older: ModelInfo[] = []
+  const image: ModelInfo[] = []
+  for (const group of families.values()) {
+    group.sort(byVersion)
+    group.forEach((m, i) => {
+      ;(m.kind === 'image' ? image : i === 0 ? latest : older).push(m)
+    })
+  }
+  const sections: [string, ModelInfo[]][] = [
+    ['Mais recentes', latest.sort(order)],
+    ['Versões anteriores', older.sort(order)],
+    ['Imagem', image.sort(byVersion)],
+  ]
+  return sections.filter(([, l]) => l.length > 0)
+}
+
+/**
+ * The open model picker: provider tabs (none with one provider) and the chosen tab's sections. `tab` null opens on the
+ * current model's provider; a search with nothing in the tab moves to the first tab that has a match.
+ */
+export function modelList(
+  models: { id: string; name: string }[],
+  current: string | null,
+  query: string,
+  tab: string | null,
+): { tab: string | null; tabs: string; list: string } {
+  const q = query.trim().toLowerCase()
+  const all = models.map(modelInfo)
+  const list = all.filter((m) => q === '' || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q))
+  const providers = Object.keys(MODEL_PROVIDERS).filter((p) => all.some((m) => m.provider === p))
+  const count = (p: string | null) => list.filter((m) => m.provider === p).length
+  let open =
+    tab !== null && providers.includes(tab)
+      ? tab
+      : (all.find((m) => m.id === current)?.provider ?? providers[0] ?? null)
+  if (q !== '' && count(open) === 0) open = providers.find((p) => count(p) > 0) ?? open
+  const tabs =
+    providers.length < 2
+      ? ''
+      : providers
+          .map(
+            (p) =>
+              `<button type="button" role="tab" class="mtab${p === open ? ' on' : ''}" aria-selected="${p === open}" data-model-tab="${p}">${MODEL_PROVIDERS[p]}<span class="n">${count(p)}</span></button>`,
+          )
+          .join('')
+  const sections = modelSections(list.filter((m) => m.provider === open))
+  const row = (m: ModelInfo) =>
+    `<button type="button" class="opt${m.id === current ? ' on' : ''}" data-model-pick="${esc(m.id)}"><span>${esc(m.name)}</span><span class="id">${esc(m.id)}</span>${m.id === current ? `<span class="tick">${ICONS.tick}</span>` : ''}</button>`
+  return {
+    tab: open,
+    tabs,
+    list:
+      sections.length === 0
+        ? '<div class="none">Nenhum modelo com esse nome.</div>'
+        : sections.map(([title, items]) => `<div class="msect">${title}</div>${items.map(row).join('')}`).join(''),
+  }
 }
 
 /**

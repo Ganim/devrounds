@@ -1284,6 +1284,13 @@ export interface WorkSlotSettingsTable {
 }
 
 // A project's own target of a delivery goal (0062_delivery.ts, stats/goals.ts); no row means the default.
+export interface SpeechUsageTable {
+  tenant_id: string
+  provider: string
+  day: string
+  units: number
+}
+
 export interface DeliveryGoalsTable {
   tenant_id: string
   project_id: string
@@ -1374,6 +1381,7 @@ export interface Database {
   delivery_goals: DeliveryGoalsTable
   work_slots: WorkSlotsTable
   work_slot_settings: WorkSlotSettingsTable
+  speech_usage: SpeechUsageTable
   measurements: MeasurementsTable
   patrol_versions: PatrolVersionsTable
   patrols: PatrolsTable

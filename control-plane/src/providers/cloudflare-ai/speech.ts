@@ -40,6 +40,9 @@ export const cloudflareAiSpeech: SpeechProvider = {
     { additionalProperties: false },
   ),
   defaults: { url: DEFAULT_URL, model: DEFAULT_MODEL },
+  // The free allocation and Whisper large-v3-turbo's price per audio minute, as cx-env src/voice/cloud.ts and
+  // quota.ts read them off https://developers.cloudflare.com/workers-ai/platform/pricing/.
+  dailyLimit: { units: 10_000, perAudioMinute: 46.63 },
   notReady: (config) => (typeof config.account_id === 'string' ? null : 'no account_id is set'),
   transcribe: async (audio, io) => {
     const { account_id: account, model, prompt, language } = io.config

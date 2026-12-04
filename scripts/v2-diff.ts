@@ -89,6 +89,29 @@ const TERMINALS = [
 // block, two subagents done and one still running (the "Subtarefas" fold), on the Claude model, as both sides draw it.
 const MODAL = 'ses-idle-002'
 const MODEL = 'claude-opus-5-5'
+// The model picker's list (P5-T47, `--act model`): cx-env reads the gateway's `/api/models`, DevRounds the job type's
+// catalog; two providers so the tabs draw, and an older Opus for "Versões anteriores".
+const MODELS = [
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
+  { id: 'claude-opus-4-7', name: 'Claude Opus 4.7' },
+  { id: 'gpt-6', name: 'GPT-6' },
+]
+// The "/" list (`--act slash`): the checkout's, the member's and a plugin's commands, then the runtime's own. cx-env
+// gets them in one `/api/commands` answer; DevRounds splits them into the session's slashCommands and the job type's.
+const SLASH = [
+  { name: 'ship', description: 'Gate antes da PR: lint, tipos, build e testes', source: 'project' },
+  { name: 'work', description: 'Começa uma task do Linear', source: 'project' },
+  { name: 'note', description: 'Quadro para ajustes rápidos', source: 'user' },
+  { name: 'review', description: 'Revisa a camada atual', source: 'plugin' },
+]
+const BUILTINS = [
+  { name: 'compact', description: 'Resume a conversa para liberar contexto' },
+  { name: 'model', description: 'Troca o modelo da sessão' },
+  { name: 'clear', description: 'Começa uma conversa nova' },
+]
 const MIN = 60_000
 const CONVERSATION: { prompt: string; answer: string; at: number }[] = [
   {
@@ -2946,13 +2969,30 @@ const devroundsApi: Record<string, unknown> = {
       startedAt: iso(a.start),
       endedAt: iso(a.end),
     })),
-    slashCommands: [],
+    slashCommands: SLASH,
   },
   [`/api/projects/${FIXTURE.key}/sessions/${MODAL}/turns`]: { turns: drTurns, more: false },
+  [`/api/projects/${FIXTURE.key}/sessions/job-types`]: {
+    jobTypes: [
+      {
+        key: 'claude',
+        runtime: 'claude-code',
+        model: MODEL,
+        inputs: [],
+        commands: BUILTINS,
+        models: MODELS,
+        modelCommand: 'model',
+      },
+    ],
+  },
+  // cx-env always offers its cloud and local Whisper; DevRounds offers what the registry has, a local one with P5-T61.
   '/api/speech': {
-    transcribe: { provider: 'cloudflare', ready: true, reason: null },
+    transcribe: { provider: 'cloudflare-ai', ready: true, reason: null },
     polish: { provider: 'anthropic', ready: true, reason: null },
-    transcribers: [{ provider: 'cloudflare', ready: true, reason: null, local: false }],
+    transcribers: [
+      { provider: 'cloudflare-ai', ready: true, reason: null, local: false, usage: { used: 120, limit: 10_000 } },
+      { provider: 'whisper-local', ready: true, reason: null, local: true, usage: null },
+    ],
   },
   [`/api/projects/${FIXTURE.key}/notifications`]: { sources: DR_INBOX },
   [`/api/projects/${FIXTURE.key}/prefs/sessions.names`]: { name: 'sessions.names', value: NAMES, updatedAt: null },
@@ -3315,7 +3355,9 @@ async function cxEnvServer(): Promise<Server> {
         at: NOW,
       })
     else if (path === '/api/prs') json(res, 200, { rows: [] })
-    else if (path === '/api/models') json(res, 200, { models: [{ id: MODEL, name: 'Claude Opus 5.5' }] })
+    else if (path === '/api/models') json(res, 200, { models: MODELS })
+    else if (path === '/api/commands')
+      json(res, 200, { commands: [...SLASH, ...BUILTINS.map((c) => ({ ...c, source: 'builtin' }))] })
     else if (path === `/api/terminals/${MODAL}/turns`) json(res, 200, { turns: cxTurns })
     else json(res, 404, {})
   })
@@ -3500,6 +3542,16 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   if (values.hash.startsWith('terminal/')) {
     await page.waitForSelector('#aside-body .msg')
     await page.waitForSelector('#compose-bar .pick')
+    // The session's open controls (P5-T47): `model` the model picker, `voice` the Whisper picker, `slash` the "/" list.
+    if (values.act === 'model' || values.act === 'voice') {
+      await page.locator(`#compose-bar [data-pick-${values.act}]`).click()
+      await page.waitForSelector(`dialog[open] .dlg-list .opt`)
+      await page.waitForTimeout(400) // the dialog's entrance
+    }
+    if (values.act === 'slash') {
+      await page.locator('#composer-text').fill('/')
+      await page.waitForSelector('#suggest .opt')
+    }
   }
   if (values.hash.startsWith('slack/')) await page.waitForSelector('.slk-msg')
   if (values.hash.startsWith('slack/') && values.hash.split('/').length > 2)

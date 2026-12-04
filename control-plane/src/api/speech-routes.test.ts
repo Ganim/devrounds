@@ -165,6 +165,10 @@ test('a configured tenant gets the text back; the key goes to the provider and n
   assert.equal(call.path, '/client/v4/accounts/acct-1234/ai/run/@cf/openai/whisper-large-v3-turbo')
   assert.equal(call.auth, `Bearer ${CANARY}`)
   assert.equal(Buffer.from(String(call.body.audio), 'base64').length, 44 + 1.5 * 32_000)
+  // The voice picker's "N de M hoje": 1.5 s at 46.63 neurons a minute, rounded.
+  const status = await app.inject({ method: 'GET', url: '/api/speech', headers: { authorization: member } })
+  const cloud = status.json().transcribers.find((x: { provider: string }) => x.provider === 'cloudflare-ai')
+  assert.deepEqual(cloud.usage, { used: 1, limit: 10_000 })
 
   const polished = await app.inject({
     method: 'POST',
