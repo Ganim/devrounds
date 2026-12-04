@@ -9,9 +9,10 @@ import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
 import { V2Metrics, V2MetricsTitle } from '../features/metrics/V2Metrics.tsx'
 import { PlanScreen, PlanTitle } from '../features/planning/PlanScreen.tsx'
 import { ProjectSwitcher, useDefaultProject } from '../features/projects/ProjectSwitcher.tsx'
+import { TaskComposer, TaskTerminals, TaskThread } from '../features/sessions/TaskConversation.tsx'
 import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
-import { V2Tarefas, V2TarefasTitle } from '../features/work/V2Tarefas.tsx'
+import { type TaskSlots, V2Tarefas, V2TarefasTitle } from '../features/work/V2Tarefas.tsx'
 import { formatBytes } from '../lib/format.ts'
 import { useToast } from '../ui/index.ts'
 import type { V2IconName } from '../ui/v2/icons.ts'
@@ -136,6 +137,9 @@ export type V2ShellProps = {
   onSignOut: () => void
 }
 
+// The Tarefas modal's terminal pieces come from features/sessions; features/work may not import another feature.
+const TASK_SLOTS: TaskSlots = { Terminals: TaskTerminals, Thread: TaskThread, Composer: TaskComposer }
+
 export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   const settings = route.settings
   // The Configurações modal sits over the screen it was opened from. A V1 screen swaps the whole stylesheet, so under
@@ -212,7 +216,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
             ) : shown.screen === 'metrics' ? (
               <V2Metrics tab={METRICS_TABS.find((t) => t === shown.params.tab) ?? 'geral'} />
             ) : shown.screen === 'tarefas' ? (
-              <V2Tarefas panelId={shown.params.id ?? null} />
+              <V2Tarefas panelId={shown.params.id ?? null} slots={TASK_SLOTS} />
             ) : shown.screen === 'plano' ? (
               <PlanScreen tab={tab} />
             ) : shown.screen === 'execucao' ? (

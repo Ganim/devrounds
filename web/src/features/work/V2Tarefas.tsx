@@ -1,8 +1,21 @@
-import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { FlowRunSummaryJson, PlanView, PullRequestJson, TaskView } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
+import { usePlanWrites } from '../../data/planning.ts'
 import {
+  mergePullRequestOf,
+  requestReviewOf,
+  startPullRequestRoundOf,
   useFlow,
   useFlowBoard,
   useMemberPref,
@@ -10,17 +23,25 @@ import {
   usePullRequestConflicts,
   usePullRequests,
   useReviewRequest,
+  useSessions,
   useTaskFlowRuns,
+  useTraceRun,
+  useTraceTagRuns,
 } from '../../data/resources.ts'
 import { useWorkWrites } from '../../data/work.ts'
+import { MERGE_METHOD_PREF, methodOf } from '../../lib/merge.ts'
 import { taskStateWord } from '../../lib/tones.ts'
+import { traceCount, traceDur } from '../../lib/trace-format.ts'
 import { useToast } from '../../ui/index.ts'
 import { BOARD_COLORS } from '../../ui/v2/board-colors.ts'
 import { cssVar } from '../../ui/v2/css-var.ts'
 import { V2Dialog } from '../../ui/v2/Dialog.tsx'
-import { ago, dur, plural } from '../../ui/v2/format.ts'
+import { dkCard, dkStats } from '../../ui/v2/detail-kit.ts'
+import { ago, plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
-import { md } from '../../ui/v2/md.ts'
+import { V2_ICONS } from '../../ui/v2/icons.ts'
+import { esc, md } from '../../ui/v2/md.ts'
+import { prStrip, useMergeBox } from '../../ui/v2/merge-box.ts'
 import { V2Icon } from '../../ui/v2/svg.tsx'
 import {
   type BoardColumn,
@@ -38,7 +59,6 @@ import {
   type DrawerSort,
   drawerMatch,
   drawerOrder,
-  headState,
   isFixable,
   isLive,
   NO_COLUMN,
@@ -48,9 +68,19 @@ import {
   ciOf as prCi,
   prStateOf,
   splitTitle,
-  stopText,
   visibleItems,
 } from './board.ts'
+import {
+  presenceHtml,
+  runRowHtml,
+  runSummary,
+  type TraceDetail,
+  type TraceTry,
+  taskTextHtml,
+  timelineHtml,
+  triesHtml,
+} from './board-task.ts'
+import { TaskProps, TaskTitle } from './TaskProps.tsx'
 import { DEFAULT_FLOW, inputNamesOf, roundFlowOf, shipNodes } from './work.ts'
 import './tarefas.css'
 
@@ -62,12 +92,6 @@ import './tarefas.css'
 const PULLS = new URLSearchParams({ state: 'all', limit: '200' })
 const PR_STATE: Record<string, string> = { open: 'aberta', draft: 'rascunho', merged: 'mergeada', closed: 'fechada' }
 const CI_LABEL: Record<string, string> = { pass: 'CI verde', fail: 'CI vermelho', pending: 'CI rodando' }
-const RUN_STATE: Record<string, [label: string, dot: string]> = {
-  running: ['em andamento', 'live'],
-  done: ['concluída', 'ok'],
-  parked: ['parada', 'down'],
-  cancelled: ['cancelada', ''],
-}
 
 const errorText = (err: unknown) => {
   const e = err as ApiError
@@ -402,7 +426,7 @@ function ConflictBar({ items, conflicts }: { items: BoardItem[]; conflicts: Conf
   )
 }
 
-export function V2Tarefas({ panelId }: { panelId: string | null }) {
+export function V2Tarefas({ panelId, slots }: { panelId: string | null; slots?: TaskSlots }) {
   const board = useBoard()
   const { visible: items, columns } = board
   const conflictRead = usePullRequestConflicts(null)
@@ -708,7 +732,13 @@ export function V2Tarefas({ panelId }: { panelId: string | null }) {
         />
       ) : null}
       {panelId ? (
-        <TaskPanel id={panelId} item={board.items.find((x) => x.id === panelId) ?? null} columns={columns} />
+        <TaskPanel
+          id={panelId}
+          item={board.items.find((x) => x.id === panelId) ?? null}
+          columns={columns}
+          conflicts={conflicts}
+          slots={slots}
+        />
       ) : null}
     </>
   )
@@ -1103,57 +1133,85 @@ function HeadStatus({ label, cls }: { label: string; cls: string }) {
   )
 }
 
-function DkCard({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="dk-card" aria-label={title}>
-      <header>
-        <h2>{title}</h2>
-        {meta ? <span className="dk-meta">{meta}</span> : null}
-      </header>
-      {children}
-    </section>
-  )
+/**
+ * The terminal pieces of the modal (features/sessions/TaskConversation.tsx), handed in by app/V2Shell.tsx: a feature
+ * never imports another one. Without them (a test render) the modal draws no terminal card, thread or composer.
+ */
+export type TaskSlots = {
+  Terminals: ComponentType<{ tag: string }>
+  Thread: ComponentType<{ tag: string; presence: string; ran: boolean }>
+  /** `fill`: joins a text to the draft ("Resolver no terminal" in the merge box). */
+  Composer: ComponentType<{ tag: string; fill: RefObject<(text: string) => void> }>
 }
 
-/** One flow run of the task (cx-env runTaskRow): what it is, when, why it stopped. */
-function RunRow({ run }: { run: FlowRunSummaryJson }) {
-  const [label, dot] = RUN_STATE[run.state] ?? [run.state, '']
-  const when =
-    run.state === 'running' ? `há ${ago(run.startedAt)}` : run.endedAt ? `${label} há ${ago(run.endedAt)}` : label
-  const why = run.state === 'parked' || run.state === 'cancelled' ? stopText(run.reason ?? 'parked') : null
-  return (
-    <a className="rtask click" href={runHref(run)}>
-      <span className={`dot ${dot}`} />
-      <div className="rt-main">
-        <div className="rt-ttl">
-          <span className="mono">{run.flow}</span>
-          <span className="rt-name"> · v{run.version}</span>
-        </div>
-        <div className="rt-sub">{[run.node, when].filter(Boolean).join(' · ')}</div>
-        {why ? (
-          <div className="rt-why" title={run.reason ?? ''}>
-            {why}
-          </div>
-        ) : null}
-      </div>
-    </a>
-  )
+/** The newest Atividade run of the task, read once its id is known (cx-env loadTraceRun). */
+function Timeline({ tries }: { tries: TraceTry[] | null }) {
+  const id = tries?.[0]?.id ?? null
+  return id ? <TimelineOf tries={tries} id={id} /> : htmlOf(timelineHtml(tries, null))
+}
+function TimelineOf({ tries, id }: { tries: TraceTry[] | null; id: string }) {
+  const detail = useTraceRun(id).data as TraceDetail | null
+  return htmlOf(timelineHtml(tries, detail))
 }
 
 /**
  * One card as a modal over the board (`#tarefas/<id>`, cx-env boardTaskPanel): the task, how the work went, what to
  * do next. Wide: three columns; narrower: the same three as slides under a segmented control.
  */
-function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; columns: BoardColumn[] }) {
+function TaskPanel({
+  id,
+  item,
+  columns,
+  conflicts,
+  slots,
+}: {
+  id: string
+  item: BoardItem | null
+  columns: BoardColumn[]
+  conflicts: Conflicts | null
+  slots?: TaskSlots
+}) {
   const plan = usePlan()
   const runsRead = useTaskFlowRuns(id)
   const task = allTasks(plan.data).find((t) => t.key === id) ?? item?.task ?? null
-  const runs = runsRead.data ?? []
+  // Newest first, as cx-env sorts the task's runs.
+  const runs = [...(runsRead.data ?? [])].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
   const pr = item?.pr ?? null
   const [slide, setSlide] = useState(0)
   const colsRef = useRef<HTMLDivElement>(null)
   const writes = useWorkWrites()
   const toast = useToast()
+  const triesRead = useTraceTagRuns(id).data
+  const tries = triesRead ? ([...triesRead.runs] as TraceTry[]).sort((a, b) => b.startedAt - a.startedAt) : null
+  // The merge box (cx-env prStrip in bt-prbox): every PR of the task, merged ones too for the stage line.
+  const pulls = (usePullRequests(PULLS).data?.pullRequests ?? []).filter((p) => p.task === id)
+  const mergedPr = pulls.find((p) => p.state === 'merged') ?? null
+  const methodPref = useMemberPref<string>(MERGE_METHOD_PREF, 'squash')
+  const fill = useRef<(text: string) => void>(() => undefined)
+  const box = useMergeBox(pulls, {
+    merge: async (p) => {
+      if (!p.headSha) throw new Error('a PR ainda não tem head lido')
+      const out = await mergePullRequestOf(p.id, { method: methodOf(methodPref.value), sha: p.headSha })
+      if (!out.merged) throw new Error('o GitHub não mergeou')
+      return `PR #${p.number} mergeada.`
+    },
+    fix: async (p) => {
+      await startPullRequestRoundOf(p.id)
+      return `#${p.number}: rodada aberta`
+    },
+    publish: async (p) => {
+      await requestReviewOf(p.id)
+      return `Review da #${p.number} pedida no Slack.`
+    },
+    copy: (text) =>
+      navigator.clipboard.writeText(text).then(
+        () => true,
+        () => false,
+      ),
+    // "Resolver no terminal": the request joins the composer's draft below.
+    resolve: (text) => fill.current(text),
+    toast: (text, ok) => toast({ text, tone: ok ? 'ok' : 'danger' }),
+  })
 
   useEffect(() => {
     document.body.classList.add('v2-expanded', 'v2-board')
@@ -1190,10 +1248,80 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
   const criteria = task?.criteria ?? []
   const met = criteria.filter((c) => c.checked).length
   const at = item ? columns.findIndex((c) => c.id === item.col) : -1
-  const head = pr ? headState(pr) : null
+  // The task's open session: the merge box's "Resolver no terminal" and "Terminal da execução" need one.
+  const terminal = (useSessions().data?.sessions ?? []).find((s) => s.task === id && s.state !== 'ended') ?? null
+  const online = terminal !== null
+  const output = tries ? tries.reduce((sum, x) => sum + (x.total?.output ?? 0), 0) : 0
+  const tiles = dkStats('bt-tiles', [
+    {
+      label: 'Tempo',
+      value: firstAt ? traceDur(lastEnd - firstAt) : '–',
+      sub: firstAt ? (allEnded ? 'da primeira à última execução' : 'desde a primeira execução') : 'sem execução',
+      tone: allEnded ? undefined : 'run',
+    },
+    {
+      label: 'Execuções',
+      value: String(runs.length),
+      sub: rounds > 0 ? `<b>${rounds}</b> de correção` : 'nenhuma correção',
+    },
+    {
+      label: 'Saída',
+      value: tries ? traceCount(output) : '–',
+      sub: tries ? `tokens em ${plural(tries.length, 'execução', 'execuções')} na Atividade` : 'lendo…',
+    },
+  ])
+  // The delivery and round runs carry the task's PR, as cx-env's engine runs carry theirs.
+  const runsCard = dkCard({
+    key: 'bt-runs',
+    title: 'Execuções',
+    meta: runs.length > 0 ? `<span>${runSummary(runs)}</span>` : '',
+    body:
+      runs.length > 0
+        ? `<div class="bt-runs">${runs.map((r) => runRowHtml(r, task?.title ?? null, pr, runHref(r))).join('')}</div>`
+        : `<div class="dk-empty">${item?.outside ? 'Iniciada à mão (devrounds task start): nenhum fluxo rodou nela.' : 'Nenhuma execução de fluxo nesta task.'}</div>`,
+  })
+  const merged = new Set(mergedPr && !pulls.some((p) => p.state === 'open') ? [id] : [])
+  const strip = prStrip(pulls, { ...box.ui, peers: (n) => conflictPeers(n, conflicts) }, online, {
+    stage: task ? taskStateWord(task.state) : null,
+    progress: criteria.length > 0 ? (met / criteria.length) * 100 : null,
+    merged: mergedPr,
+  })
+  const prBlock =
+    strip ||
+    (pr?.state === 'merged'
+      ? `<div class="bt-merged"><span class="dot ok"></span>PR #${pr.number} mergeada</div>`
+      : '<div class="bt-nopr">Sem PR aberta ainda. Quando a execução abrir uma, o status dela (checks, comentários, aprovações) aparece aqui.</div>')
+  const traceId = tries?.[0]?.id ?? null
+  const acts = [
+    pr?.url
+      ? `<a class="btn sm" href="${esc(pr.url)}" target="_blank" rel="noreferrer">${V2_ICONS.ext}<span>PR #${pr.number} no GitHub</span></a>`
+      : '',
+    terminal
+      ? `<a class="btn sm" href="#terminal/${esc(terminal.id)}">${V2_ICONS.terminal ?? ''}<span>Terminal da execução</span></a>`
+      : '',
+    traceId !== null ? `<a class="btn sm" href="#trace/${esc(traceId)}"><span>Atividade</span></a>` : '',
+    `<a class="btn sm" href="${taskHref(id)}"><span>Task no plano</span></a>`,
+  ].join('')
+
+  // The markup's controls (merge box, rows with data-go) by delegation, as cx-env's panel handles them.
+  const asideRef = useRef<HTMLElement>(null)
+  const clickRef = useRef(box.click)
+  clickRef.current = box.click
+  useEffect(() => {
+    const el = asideRef.current
+    if (!el) return
+    const onClick = (e: globalThis.MouseEvent) => {
+      const t = e.target as HTMLElement
+      if (t.closest('dialog, #composer') || clickRef.current(t)) return
+      const to = t.closest<HTMLElement>('[data-go]')?.dataset.go
+      if (to) go(to)
+    }
+    el.addEventListener('click', onClick)
+    return () => el.removeEventListener('click', onClick)
+  }, [])
 
   const panel = (
-    <aside className="panel" id="aside">
+    <aside className="panel" id="aside" ref={asideRef}>
       <div className="panel-head" id="aside-head">
         <div className="head-id">
           <h2>
@@ -1223,6 +1351,26 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
               }
             >
               <V2Icon name="stop" />
+            </button>
+            <span className="head-sep" aria-hidden="true" />
+          </>
+        ) : task && task.state !== 'done' && task.state !== 'cancelled' ? (
+          // cx-env linearPlayTask: nothing runs on the task, so ▶ starts the delivery flow on it.
+          <>
+            <button
+              type="button"
+              className="iconbtn playbtn"
+              title={`Executar ${id}: inicia o fluxo ${DEFAULT_FLOW} nesta task`}
+              aria-label={`Executar ${id}`}
+              disabled={writes.start.pending}
+              onClick={() =>
+                writes.start
+                  .write({ flow: DEFAULT_FLOW, task: id, input: {} })
+                  .then(() => toast({ text: `${id} em execução.`, tone: 'ok' }))
+                  .catch((err) => toast({ text: `Executar: ${errorText(err)}`, tone: 'danger' }))
+              }
+            >
+              <V2Icon name="play" />
             </button>
             <span className="head-sep" aria-hidden="true" />
           </>
@@ -1258,38 +1406,16 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
           }}
         >
           <section className="bt-col bt-c1 scroll" aria-label="Task">
-            <div className="bt-h">
-              <span>Task</span>
-            </div>
+            {htmlOf(
+              `<div class="bt-h has-link"><span>Task</span><a class="bt-hlink" href="${taskHref(id)}">Abrir no plano${V2_ICONS.ext}</a></div>`,
+            )}
             <div className="bt-linear">
               {task ? (
                 <>
-                  <div className="ltitle">{task.title}</div>
-                  <div className="lmeta">
-                    <span className="chip">{taskStateWord(task.state)}</span>
-                    {task.assignee ? <span className="chip">{task.assignee}</span> : null}
-                  </div>
-                  <div className="groupname">Descrição</div>
-                  {task.description ? (
-                    <div className="lmd">{htmlOf(md(task.description))}</div>
-                  ) : (
-                    <div className="dim">Sem descrição.</div>
-                  )}
-                  <div className="groupname">Critérios{criteria.length > 0 ? ` · ${met}/${criteria.length}` : ''}</div>
-                  {criteria.length > 0 ? (
-                    <div className="rows">
-                      {criteria.map((c) => (
-                        <div key={c.position} className="rtask">
-                          <span className={`dot ${c.checked ? 'ok' : ''}`} />
-                          <div className="rt-main">
-                            <div className="rt-ttl">{c.text}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="dim">Nenhum critério.</div>
-                  )}
+                  <TaskTitle task={task} />
+                  <TaskProps task={task} plan={plan.data} />
+                  {htmlOf(taskTextHtml(task))}
+                  <CriterionBox task={task.key} />
                 </>
               ) : (
                 <div className="dk-empty">{plan.data ? 'O plano não tem esta task.' : 'Lendo o plano…'}</div>
@@ -1322,102 +1448,89 @@ function TaskPanel({ id, item, columns }: { id: string; item: BoardItem | null; 
                   .join(' · ')}
               </div>
             ) : null}
-            <div className="dk-stats">
-              <div className={`dk-stat ${allEnded ? 't-idle' : 't-run'}`}>
-                <span className="l">Tempo</span>
-                <b className="v">{firstAt ? dur(lastEnd - firstAt) : '–'}</b>
-                <span className="s">
-                  {firstAt ? (allEnded ? 'da primeira à última execução' : 'desde o começo') : 'sem execução'}
-                </span>
-              </div>
-              <div className="dk-stat t-idle">
-                <span className="l">Execuções</span>
-                <b className="v">{String(runs.length)}</b>
-                <span className="s">
-                  {rounds > 0 ? (
-                    <>
-                      <b>{rounds}</b> de correção
-                    </>
-                  ) : (
-                    'nenhuma correção'
-                  )}
-                </span>
-              </div>
-              <div className="dk-stat t-idle">
-                <span className="l">Critérios</span>
-                <b className="v">{criteria.length > 0 ? `${met}/${criteria.length}` : '–'}</b>
-                <span className="s">{criteria.length > 0 ? 'cumpridos' : 'sem critérios'}</span>
-              </div>
-            </div>
-            <DkCard
-              title="Execuções"
-              meta={runs.length > 0 ? <span>{plural(runs.length, 'execução', 'execuções')}</span> : null}
-            >
-              {runs.length > 0 ? (
-                <div className="bt-runs">
-                  {runs.map((r) => (
-                    <RunRow key={r.id} run={r} />
-                  ))}
-                </div>
-              ) : (
-                <div className="dk-empty">
-                  {item?.outside
-                    ? 'Iniciada à mão (devrounds task start): nenhum fluxo rodou nela.'
-                    : 'Nenhuma execução de fluxo nesta task.'}
-                </div>
-              )}
-            </DkCard>
+            {htmlOf(tiles)}
+            <Timeline tries={tries} />
+            {htmlOf(runsCard + triesHtml(tries, merged))}
+            {slots ? <slots.Terminals tag={id} /> : null}
           </section>
           <section className="bt-col bt-c3" aria-label="Ações">
             <div className="bt-h">
               <span>Ações</span>
             </div>
-            <div className="bt-prbox scroll">
-              {pr && head ? (
-                pr.state === 'merged' ? (
-                  <div className="bt-merged">
-                    <span className="dot ok" />
-                    PR #{pr.number} mergeada
-                  </div>
-                ) : (
-                  <div className="pr-strip stage">
-                    <div className="line">
-                      <span className={`pst ${head.cls}`}>{head.title}</span>
-                      {head.why ? <span className="dim">&nbsp;· {head.why}</span> : null}
-                    </div>
-                  </div>
-                )
-              ) : (
-                <div className="bt-nopr">
-                  Sem PR aberta ainda. Quando a execução abrir uma, o status dela (checks, review, conflitos) aparece
-                  aqui.
-                </div>
-              )}
-              <div className="bt-acts">
-                {pr?.url ? (
-                  <a className="btn sm" href={pr.url} target="_blank" rel="noreferrer">
-                    <V2Icon name="ext" />
-                    <span>PR #{pr.number} no GitHub</span>
-                  </a>
-                ) : null}
-                {runs[0] ? (
-                  <a className="btn sm" href={runHref(runs[0])}>
-                    <span>Execução no Fluxo</span>
-                  </a>
-                ) : null}
-                <a className="btn sm" href={`#/board/${encodeURIComponent(id)}`}>
-                  <span>Task no plano</span>
-                </a>
-              </div>
-            </div>
+            <div className="bt-prbox scroll">{htmlOf(`${prBlock}<div class="bt-acts">${acts}</div>`)}</div>
+            {slots ? (
+              <slots.Thread tag={id} presence={presenceHtml(runs, pr, DEFAULT_FLOW)} ran={runs.length > 0} />
+            ) : null}
           </section>
         </div>
       </div>
-      <div className="panel-foot" id="aside-foot" hidden />
+      <div className="panel-foot" id="aside-foot" hidden={!slots}>
+        {slots ? <slots.Composer tag={id} fill={fill} /> : null}
+      </div>
     </aside>
   )
   return createPortal(panel, document.querySelector('.app') ?? document.body)
 }
+
+/** The task on the plan's board (Plano › Quadro). */
+const taskHref = (key: string) => `#plano/quadro/${encodeURIComponent(key)}`
+
+/**
+ * cx-env linearCommentBox under column 1: the plan task has criteria where the Linear card has comments, so the box adds
+ * one (`devrounds criterion add`). The text stays in the field until the write succeeds.
+ */
+function CriterionBox({ task }: { task: string }) {
+  const writes = usePlanWrites()
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const add = async () => {
+    const body = text.trim()
+    if (body === '' || sending) return
+    setSending(true)
+    try {
+      await writes.addCriterion.write({ task, text: body })
+      setText('')
+      toast({ text: 'Critério adicionado.', tone: 'ok' })
+    } catch (err) {
+      toast({ text: `Critério não adicionado: ${errorText(err)}`, tone: 'danger' })
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <div className="lcompose">
+      <textarea
+        rows={3}
+        maxLength={CRITERION_MAX}
+        placeholder="Critério em markdown… (Enter quebra a linha; envie com o botão)"
+        aria-label="Novo critério"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {preview
+        ? htmlOf(
+            `<div class="lpreview lmd">${text.trim() === '' ? '<span class="dim">Nada para mostrar.</span>' : md(text)}</div>`,
+          )
+        : null}
+      <div className="lcrow">
+        <span className="dim">
+          {text.length}/{CRITERION_MAX}
+        </span>
+        <span className="spacer" />
+        <button type="button" className="btn sm" onClick={() => setPreview((on) => !on)}>
+          Prévia
+        </button>
+        <button type="button" className="btn sm primary" disabled={text.trim() === '' || sending} onClick={add}>
+          Adicionar
+        </button>
+      </div>
+    </div>
+  )
+}
+// cx-env's comment box cap; the plan takes longer text, a field this size does not need it.
+const CRITERION_MAX = 10_000
 
 /** A flow run observed on its flow's graph (FlowsPage `?flow=&mode=observe&run=`). */
 const runHref = (run: FlowRunSummaryJson) =>

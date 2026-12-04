@@ -1010,6 +1010,8 @@
   .lpop-empty { padding: 10px; font-size: 12.5px; color: var(--dim); }
   .ltitle.edit { cursor: text; border-radius: 8px; margin-left: -6px; padding: 2px 6px; }
   .ltitle.edit:hover { background: var(--surface); }
+  /* DevRounds: the editable title is a <button> (a11y lint), drawn as the panel's div. */
+  button.ltitle { display: block; width: calc(100% + 6px); text-align: left; }
   .ltitle-in { display: block; width: calc(100% + 12px); box-sizing: border-box; margin: 6px -6px 10px; padding: 2px 6px; border-radius: 8px; background: var(--surface); border: 0.8px solid var(--border2); outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text); font: inherit; font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
   .bt-linear .ltitle-in { margin-top: 0; }
   .lcomment { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 0.8px solid var(--border); }

@@ -105,6 +105,11 @@ const MODEL = 'claude-opus-5-5'
 const SESSION_ACT = values.hash === `terminal/${MODAL}` ? values.act : undefined
 const PANEL_PR = SESSION_ACT === 'pr' || SESSION_ACT === 'pr-checks'
 const PANEL_TASK = { key: 'P5-T119', title: 'Terminais session panel at V2 parity', n: 52 }
+// The Tarefas modal (`--hash tarefas/P5-T45`, P5-T120): the modal session works on the card's task, which has the two
+// Atividade tries of DR-198 (the newer one with steps). cx-env's TASK_TAG takes `P5-T45` here, as DevRounds keys go.
+const BOARD_TASK = 'P5-T45'
+const IS_BOARD_TASK = values.hash === `tarefas/${BOARD_TASK}`
+const BOARD_TASK_TRACE = 'DR-198'
 const PANEL_QUESTION = {
   id: 'toolu_01AskFixture',
   questions: [
@@ -307,6 +312,7 @@ const drSession = (t: (typeof TERMINALS)[number], i: number) => ({
   ...(t.id === MODAL && PANEL_PR
     ? { task: PANEL_TASK.key, taskTitle: PANEL_TASK.title, taskState: 'in_progress' }
     : {}),
+  ...(t.id === MODAL && IS_BOARD_TASK ? { task: BOARD_TASK, taskTitle: null, taskState: 'in_progress' } : {}),
 })
 const NAMES = Object.fromEntries(TERMINALS.map((t) => [t.id, t.name]))
 
@@ -503,6 +509,19 @@ const drPr = (c: BoardCard & { pr: BoardPr }) => {
     lastEvent: null,
     sourceUpdatedAt: at,
     lastEventAt: at,
+    lastReviewPost: null,
+    reviewPosts: [],
+    // The Tarefas modal's merge box reads the reconciliation cx-env's run carries (no threads, one approval missing).
+    detail:
+      IS_BOARD_TASK && c.tag === BOARD_TASK
+        ? {
+            kody: null,
+            threads: { kody: 0, human: 0 },
+            reviewers: { approved: [], changes: [] },
+            failing: c.pr.ci === 'fail' ? ['test'] : [],
+            headAt: null,
+          }
+        : null,
   }
 }
 // The modal's PR (P5-T119 `--act pr`): what cx-env's daemon reads off GitHub, and DevRounds' reconciliation of the same
@@ -535,6 +554,7 @@ const cxPanelPr = () => ({
   mergedAt: null,
 })
 const CX_PANEL_ROW = { pr: PANEL_TASK.n, state: 'open', tag: PANEL_TASK.key, title: PANEL_TASK.title, posts: [] }
+const CX_BOARD_ROW = { pr: 41, state: 'open', tag: BOARD_TASK, title: 'Terminais screen copied from the V2', posts: [] }
 const drPanelPr = () => ({
   ...drPr({
     tag: PANEL_TASK.key,
@@ -795,7 +815,18 @@ const cxSnapshot = {
     })),
   },
   slots: [],
-  tasks: [],
+  tasks: IS_BOARD_TASK
+    ? [
+        {
+          tag: BOARD_TASK,
+          title: null,
+          terminals: [{ terminalId: MODAL, isOnline: true, isWorking: false, isCurrent: true }],
+          turns: CONVERSATION.length,
+          lastAt: NOW - MIN,
+          pullRequests: [],
+        },
+      ]
+    : [],
   engineTasks: BOARD.map(cxRun),
   linear: Object.fromEntries(BOARD.map((c) => [c.tag, { title: c.title }])),
   project: { name: FIXTURE.project },
@@ -1061,6 +1092,23 @@ const LINEAR = (() => {
     } as Record<string, unknown>,
   }
 })()
+// The Tarefas modal's card on the cx-env side: the plan task as a Linear issue (same title and state, nobody on it, no
+// description or comments), so column 1 compares the same values.
+const BOARD_ISSUE = {
+  ...LINEAR.detail,
+  tag: BOARD_TASK,
+  title: 'Terminais screen copied from the V2',
+  state: 'Em andamento',
+  stateColor: null,
+  stateId: null,
+  assignee: null,
+  assigneeId: null,
+  priority: 0,
+  project: null,
+  labels: [],
+  description: '',
+  comments: [],
+}
 // The PRs settings (`--hash prs/ajustes`; P5-T111), the same on both sides: two prefixes routed, Ana's id known on
 // save and Bia's not yet, one channel with its own mentions.
 const SETTINGS = {
@@ -2039,9 +2087,15 @@ const TRACE = (() => {
   ]
   const cxRows = rows.map(({ n, ...r }) => ({ ...r, id: n }))
   const drRows = rows.map(({ n, ...r }) => ({ ...r, id: uuid(n) }))
+  // The Tarefas modal's task reads DR-198's tries as its own (`?tag=P5-T45`).
+  const tries = <T extends { tag: string }>(all: T[]) =>
+    all.filter((r) => r.tag === BOARD_TASK_TRACE).map((r) => ({ ...r, tag: BOARD_TASK }))
+  const byTag = <T extends { tag: string }>(all: T[], tag: string | null) =>
+    tag === null ? all : IS_BOARD_TASK && tag === BOARD_TASK ? tries(all) : all.filter((r) => r.tag === tag)
   return {
     cxRows,
     drRows,
+    byTag,
     cxRun: trace(runRow.n),
     drRun: trace(uuid(runRow.n)),
     stats,
@@ -3548,7 +3602,10 @@ async function cxEnvServer(): Promise<Server> {
   const { buildPage } = (await import(pathToFileURL(join(CX_UI, 'page-source.ts')).href)) as {
     buildPage: (dir: string, file: 'page-v2.html') => string
   }
-  const page = buildPage(CX_UI, 'page-v2.html')
+  const built = buildPage(CX_UI, 'page-v2.html')
+  const page = IS_BOARD_TASK
+    ? built.replace('const TASK_TAG = /^[A-Z][A-Z0-9]+-\\d{1,6}$/', 'const TASK_TAG = /^[A-Z][A-Z0-9]+-T?\\d{1,6}$/')
+    : built
   // The V1 panel the V2 dock's "Agentes" opens (`/v1/#architect`).
   const v1Page = (buildPage as (dir: string, file: 'page.html') => string)(CX_UI, 'page.html')
   const snapshot = isMachine
@@ -3595,7 +3652,7 @@ async function cxEnvServer(): Promise<Server> {
       res.end(v1Page)
     } else if (path === '/api/trace/runs') {
       const tag = query.get('tag')
-      json(res, 200, { runs: tag ? TRACE.cxRows.filter((r) => r.tag === tag) : TRACE.cxRows })
+      json(res, 200, { runs: TRACE.byTag(TRACE.cxRows, tag) })
     } else if (path === '/api/trace/stats') json(res, 200, { stats: TRACE.stats })
     else if (path.startsWith('/api/trace/runs/')) json(res, 200, TRACE.cxRun)
     else if (path === '/api/worktrees') json(res, 200, MACHINE.cx.inventory)
@@ -3603,6 +3660,11 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === '/api/linear/projects')
       json(res, 200, { ...LINEAR.overview, scope: query.get('scope') ?? 'relevant' })
     else if (path === '/api/linear/loose') json(res, 200, LINEAR.loose)
+    else if (IS_BOARD_TASK && path === `/api/linear/issue/${BOARD_TASK}`) json(res, 200, { issue: BOARD_ISSUE })
+    else if (IS_BOARD_TASK && path === `/api/flow/tasks/${BOARD_TASK}/agents`) {
+      const done = BOARD.find((c) => c.tag === BOARD_TASK)?.endedAgo ?? 0
+      json(res, 200, { agents: [], asks: [], presence: { state: 'ended', flow: 'task-to-pr', since: NOW - done } })
+    } else if (IS_BOARD_TASK && path === `/api/tasks/${BOARD_TASK}/turns`) json(res, 200, { turns: cxTurns })
     else if (path.startsWith('/api/linear/issue/')) json(res, 200, { issue: LINEAR.detail })
     else if (path.startsWith('/api/linear/team-options/')) json(res, 200, LINEAR.options)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
@@ -3650,12 +3712,16 @@ async function cxEnvServer(): Promise<Server> {
         order: [39, 40, 41],
         at: NOW,
       })
-    else if (path === '/api/prs') json(res, 200, { rows: PANEL_PR ? [CX_PANEL_ROW] : [] })
+    else if (path === '/api/prs')
+      json(res, 200, { rows: PANEL_PR ? [CX_PANEL_ROW] : IS_BOARD_TASK ? [CX_BOARD_ROW] : [] })
     else if (path === '/api/models') json(res, 200, { models: MODELS })
     else if (path === '/api/commands')
       json(res, 200, { commands: [...SLASH, ...BUILTINS.map((c) => ({ ...c, source: 'builtin' }))] })
     else if (path === `/api/terminals/${MODAL}/turns`) json(res, 200, { turns: cxTurns })
-    else json(res, 404, {})
+    else {
+      if (process.env.V2_ERRORS) console.error('[cx 404]', path)
+      json(res, 404, {})
+    }
   })
 }
 
@@ -3729,13 +3795,23 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/activity`) return json(res, 200, FLUXO_AREAS.activity)
     if (path === `${P}/trace/runs`) {
       const tag = new URL(req.url ?? '/', 'http://x').searchParams.get('tag')
-      return json(res, 200, { runs: tag ? TRACE.drRows.filter((r) => r.tag === tag) : TRACE.drRows })
+      return json(res, 200, { runs: TRACE.byTag(TRACE.drRows, tag) })
+    }
+    if (path === `${P}/flow-runs`) {
+      const task = new URL(req.url ?? '/', 'http://x').searchParams.get('task')
+      if (task !== null)
+        return json(
+          res,
+          200,
+          BOARD.map(drRun).filter((r) => r.task === task),
+        )
     }
     if (path === `${P}/trace/stats`) return json(res, 200, { stats: TRACE.stats })
     if (path === `${P}/trace/runs/${TRACE.drId}`) return json(res, 200, TRACE.drRun)
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
     // Anything else the shell does not need (the plan included: the header falls back to the project's name).
+    if (path.startsWith('/api/') && process.env.V2_ERRORS) console.error('[dr 404]', path)
     if (path.startsWith('/api/')) return json(res, 404, { code: 'DR404', text: 'not in the fixture', hint: '' })
     const file = join(DIST, path === '/' ? 'index.html' : path)
     try {
@@ -3754,7 +3830,13 @@ const listen = (server: Server) =>
     server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)),
   )
 
+// V2_ERRORS=1 prints each page's uncaught errors and the API paths either fixture server lacks: why a side never draws.
+const watched = new WeakSet<Page>()
 async function shoot(page: Page, url: string): Promise<PNG> {
+  if (process.env.V2_ERRORS && !watched.has(page)) {
+    watched.add(page)
+    page.on('pageerror', (e) => console.error(`[pageerror ${page.url()}]`, e.stack))
+  }
   await page.goto(url)
   if (isV1) {
     // The V1 page: its rail, then the board's own request.

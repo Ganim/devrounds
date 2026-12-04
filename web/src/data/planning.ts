@@ -10,6 +10,14 @@ import { useWrite } from './resources.ts'
 
 type TaskTransition = { task: string; to: TaskView['state']; reason?: string }
 type TaskRename = { task: string; title: string; reason: string }
+// `null` clears the field; an omitted one stays (PATCH /tasks/:task).
+type TaskEdit = {
+  task: string
+  phaseKey?: string | null
+  assigneeName?: string | null
+  estimateHours?: number | null
+  reason: string
+}
 type CriterionCheck = { task: string; position: number; evidence: string }
 type LinkAdd = { task: string; kind: string; ref: string; title?: string }
 type TaskCreate = { key: string; title: string; phaseKey?: string }
@@ -47,6 +55,20 @@ export function usePlanWrites() {
   const rename = useWrite<TaskRename, MutationJson, PlanView | undefined>({
     send: send('editTask', 'task.edit', ({ title, reason }) => ({ title, reason })),
     optimistic: { key: planKey(), apply: (plan, v) => withTask(plan, v.task, (t) => ({ ...t, title: v.title })) },
+    refresh: refreshed(),
+  })
+  // A phase change moves the task between lists, so only the server's plan shows it; owner and estimate change in place.
+  const edit = useWrite<TaskEdit, MutationJson, PlanView | undefined>({
+    send: send('editTask', 'task.edit', ({ task: _task, ...body }) => body),
+    optimistic: {
+      key: planKey(),
+      apply: (plan, v) =>
+        withTask(plan, v.task, (t) => ({
+          ...t,
+          ...(v.assigneeName !== undefined ? { assignee: v.assigneeName } : {}),
+          ...(v.estimateHours !== undefined ? { estimateHours: v.estimateHours } : {}),
+        })),
+    },
     refresh: refreshed(),
   })
   const check = useWrite<CriterionCheck, MutationJson, PlanView | undefined>({
@@ -149,6 +171,7 @@ export function usePlanWrites() {
   return {
     transition,
     rename,
+    edit,
     check,
     checkPhase,
     addLink,

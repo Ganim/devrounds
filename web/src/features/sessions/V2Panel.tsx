@@ -93,7 +93,7 @@ function autosize(el: HTMLTextAreaElement) {
 }
 
 /** cx-env `copyPlain`: the clipboard API, or a hidden textarea over plain http (the panel opened by LAN IP). */
-async function copyPlain(text: string): Promise<boolean> {
+export async function copyPlain(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
     return true
@@ -115,7 +115,7 @@ async function copyPlain(text: string): Promise<boolean> {
   }
 }
 
-const errorText = (err: unknown) => {
+export const errorText = (err: unknown) => {
   const e = err as ApiError
   return e.code ? `${e.code} ${e.message}` : String(e.message ?? err)
 }
@@ -684,30 +684,36 @@ function Session({
   )
 }
 
-const MIC_ICON =
+export const MIC_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>'
 const STOP_ICON =
   '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>'
 const SPINNER =
   '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg>'
-const ATTACH_ICON =
+export const ATTACH_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.1-9.2 9.2a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg>'
-const SEND_ICON =
+export const SEND_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>'
 
 const SOURCE: Record<string, string> = { plugin: 'plugin', user: 'seu', builtin: 'claude' }
 
 /** cx-env's `#composer` form: slash list, voice bar, attachments, attach, the field, mic and send. */
-function Composer({
+export function Composer({
   s,
   builtins,
   send,
   fill,
+  clear,
+  placeholder,
 }: {
   s: SessionDetailJson
   builtins: { name: string; description: string }[]
-  send: (body: string) => Promise<void>
+  /** false: not sent and not an error (a busy agent held it), so the text goes back to the field without a toast. */
+  send: (body: string) => Promise<unknown>
   fill: RefObject<(text: string) => void>
+  /** Empties the field once a held text went out, unless something else was typed meanwhile (cx-env clearComposerAfterAsk). */
+  clear?: RefObject<(sent: string) => void>
+  placeholder?: string
 }) {
   const toast = useToast()
   const speech = useSpeech()
@@ -734,6 +740,10 @@ ${request}`,
     )
     ref.current?.focus()
   }
+  if (clear)
+    clear.current = (sent: string) => {
+      if (text.trim() === sent) setText('')
+    }
   // Every render, so a draft restored, a pick or a dictation resizes it as typing does.
   useLayoutEffect(() => {
     if (ref.current) autosize(ref.current)
@@ -754,7 +764,7 @@ ${request}`,
     if (body === '' || ended) return
     setText('')
     try {
-      await send(body)
+      if ((await send(body)) === false) setText(body)
     } catch (err) {
       setText(body)
       toast({ text: `Não enviado: ${errorText(err)}`, tone: 'danger' })
@@ -962,7 +972,7 @@ ${request}`,
         id="composer-text"
         className="scroll"
         rows={1}
-        placeholder={ended ? 'Terminal offline' : 'Envie textos e comandos'}
+        placeholder={ended ? 'Terminal offline' : (placeholder ?? 'Envie textos e comandos')}
         autoComplete="off"
         disabled={ended}
         value={text}

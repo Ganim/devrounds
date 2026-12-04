@@ -41,6 +41,8 @@ export type MergeBoxUi = {
   open: Map<number, MergeBoxColumn>
   armed: number | null
   merging: Set<number>
+  /** The open PRs PR `n` conflicts with (cx-env prConflictPeers): the "conflita com #X" badge after the title. */
+  peers?: (n: number) => { pr: number; files: string[] }[]
 }
 export type MergeBoxColumn = 'checks' | 'comments' | 'approvals'
 const MB_COLUMNS: MergeBoxColumn[] = ['checks', 'comments', 'approvals']
@@ -351,9 +353,13 @@ export function prCard(pr: MergeBoxPull, ui: MergeBoxUi, online: boolean, now = 
         : open === 'approvals'
           ? approvalsPanel(pr)
           : ''
+  const peers = ui.peers?.(pr.number) ?? []
+  const badge = peers.length
+    ? `<span class="pcf-badge" title="${esc(peers.map((p) => `#${p.pr}: ${p.files.join(', ')}`).join('\n'))}">conflita com ${peers.map((p) => `#${Number(p.pr)}`).join(', ')}</span>`
+    : ''
   return `<div class="pr-strip mbox" data-key="pr-card-${pr.number}">
       <div class="mb-head"><span class="mb-ico ${head.cls}">${icon}</span><div class="mb-ttl"><b>${esc(head.title)}</b><span class="mb-why">${esc(head.why)}</span></div><div class="mb-act">${pub}${resolve}${fixReq}${copyLink}${publish}${merge}</div></div>
-      <div class="mb-pr"><b>${link}</b>${pr.title ? ` <span class="ttl2">${esc(pr.title)}</span>` : ''}</div>
+      <div class="mb-pr"><b>${link}</b>${pr.title ? ` <span class="ttl2">${esc(pr.title)}</span>` : ''}${badge}</div>
       <div class="mb-cols">${cols}</div>${panel ? `<div class="mb-panel" data-key="mb-panel-${open}">${panel}</div>` : ''}</div>`
 }
 

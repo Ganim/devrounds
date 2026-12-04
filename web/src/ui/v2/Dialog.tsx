@@ -33,6 +33,8 @@ export function V2Dialog(props: {
   note?: ReactNode
   children?: ReactNode
   action?: string
+  /** The close button beside the action (cx-env's busy-agent dialog says "Esperar"). */
+  cancel?: string
   danger?: boolean
   onSubmit?: (form: HTMLFormElement) => void
 }) {
@@ -79,7 +81,7 @@ export function V2Dialog(props: {
           {props.action === undefined ? null : (
             <div className="dlg-actions">
               <button type="button" className="btn" data-dlg-cancel="" onClick={props.onClose}>
-                Cancelar
+                {props.cancel ?? 'Cancelar'}
               </button>
               <button type="submit" className={`btn ${props.danger ? 'danger' : 'cta'}`} value="save">
                 {props.action}

@@ -162,6 +162,7 @@ export function pairTurns(rows: SessionTurnJson[]): Turn[] {
 /**
  * The conversation: each turn's prompt ("você pelo painel" when the panel sent it, "você no terminal" otherwise) and
  * answer, the typing dots while the agent works, or the empty line. `older`: turns before the first one shown.
+ * `where` (" · <terminal>") follows each who in a task's thread, as cx-env's turnBubbles with showTerminal.
  */
 export function thread(
   bubbles: Bubbles,
@@ -169,6 +170,7 @@ export function thread(
   fromPanel: Set<string>,
   working: boolean,
   more: boolean,
+  where = '',
 ): string {
   const turns = pairTurns(rows)
   const html = turns
@@ -177,12 +179,14 @@ export function thread(
         ? bubble(
             bubbles,
             `turn:${t.id}:q`,
-            `${fromPanel.has(t.prompt.text.trim()) ? 'você pelo painel' : 'você no terminal'} · ${since(t.prompt.at)} `,
+            `${fromPanel.has(t.prompt.text.trim()) ? 'você pelo painel' : 'você no terminal'} · ${since(t.prompt.at)}${where} `,
             t.prompt.text,
             'sent',
           )
         : ''
-      const a = t.answer ? bubble(bubbles, `turn:${t.id}:a`, `terminal · ${since(t.answer.at)}`, t.answer.text) : ''
+      const a = t.answer
+        ? bubble(bubbles, `turn:${t.id}:a`, `terminal${where} · ${since(t.answer.at)}`, t.answer.text)
+        : ''
       return `<div data-key="turn-${esc(t.id)}">
       ${q}
       ${a}
