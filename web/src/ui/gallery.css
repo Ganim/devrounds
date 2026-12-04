@@ -45,10 +45,6 @@
   padding: var(--space-4);
   font-size: var(--text-md);
 }
-.g-combo {
-  width: 100%;
-  max-width: 420px;
-}
 .g-chat .dr-thread {
   max-height: 320px;
 }

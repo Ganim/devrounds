@@ -21,7 +21,6 @@
   --gray-6: #8c94bd;
   --gray-7: #5e6478;
   --gray-8: #2e3342;
-  --gray-9: #1a1c30;
   --gray-10: #121320;
   --gray-11: #11121e;
   --gray-12: #0b0c14;
@@ -65,7 +64,6 @@
   --text-md: 13.5px;
   --text-base: 15px;
   --text-lg: 17px;
-  --text-xl: 19px;
   --text-2xl: 26px;
   --leading: 1.45;
   --space-1: 4px;
@@ -86,8 +84,6 @@
   /* 44px is the touch-target floor on phones (cx-env, WCAG 2.5.5). */
   --touch: 44px;
   --z-sticky: 10;
-  --z-nav: 20;
-  --z-sheet: 30;
   --z-popover: 40;
   --z-toast: 50;
   --ease: cubic-bezier(0.2, 0, 0, 1);

@@ -12,18 +12,15 @@ import { ProjectSwitcher } from '../features/projects/ProjectSwitcher.tsx'
 import { V2Panel } from '../features/sessions/V2Panel.tsx'
 import { V2Terminals } from '../features/sessions/V2Terminals.tsx'
 import { V2Tarefas, V2TarefasTitle } from '../features/work/V2Tarefas.tsx'
-import { formatBytes, shortId } from '../lib/format.ts'
-import { Icon, useToast } from '../ui/index.ts'
+import { formatBytes } from '../lib/format.ts'
+import { useToast } from '../ui/index.ts'
 import type { V2IconName } from '../ui/v2/icons.ts'
 import { V2Defs, V2Icon } from '../ui/v2/svg.tsx'
-import { ASIDE_DEFAULT, clampAside, saveAside, savedAside } from './aside.ts'
 import { useEscapeLayer } from './layers.ts'
 import {
-  hrefOf,
   matchRoute,
   ROUTES,
   type Route,
-  type RouteName,
   SCREEN_TABS,
   V2_DEVROUNDS,
   V2_MORE,
@@ -150,12 +147,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   // An unknown hash lands on Terminais, as in cx-env.
   const shown: Route =
     below.name === null || v1Below ? { name: 'sessions', params: {}, query: below.query, screen: 'terminals' } : below
-  const name = shown.name ?? 'sessions'
-  // Plano and Execução open an item beside its tab's list, as the old pages did, until their redraw (P5-T73, P5-T74).
-  const tabs = shown.screen ? SCREEN_TABS[shown.screen] : undefined
-  const master = !shown.screen || tabs ? ROUTES[name].master : undefined
   const tab = shown.params.tab ?? ''
-  const [aside, setAside] = useState(savedAside)
   const toast = useToast()
   useEffect(() => rememberTab(shown.screen), [shown.screen])
   useEffect(() => rememberUnder(route), [route])
@@ -181,26 +173,13 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   if (shown.screen === 'slots') return <V1SlotsPage project={project} params={shown.params} />
   if (shown.screen === 'system') return <V1SystemPage project={project} params={shown.params} />
 
-  const main: Route = master ? { name: master, params: {}, query: shown.query } : shown
-  const closeHref = master
-    ? tabs && shown.screen
-      ? `${V2_SCREENS[shown.screen].hash}/${tab}${shown.query.size > 0 ? `?${shown.query}` : ''}`
-      : hrefOf(master, {}, main.query)
-    : ''
-  const legacy = (
-    <div className={`v2-legacy${master ? ' has-detail' : ''}`} style={{ ['--aside' as string]: `${aside}px` }}>
-      <div className="v2-legacy-main">{render(main)}</div>
-      {master ? (
-        <Detail title={detailTitle(name, shown.params)} closeHref={closeHref} onWidth={setAside}>
-          {render(shown)}
-        </Detail>
-      ) : null}
-    </div>
-  )
+  // A DevRounds-only page with no V2 screen (routes.ts LINKED_FROM: a run, a terminal, artifacts, the browser), the
+  // flow editor and Execução › Indicadores fill the screen on their own: the lists they opened beside moved to V2
+  // screens (P5-T59).
+  const legacy = <div className="v2-legacy">{render(shown)}</div>
   const switchProject = (to: ProjectSummaryJson) => {
     setProject(to.key)
-    if (master) go(hrefOf(master, {}, main.query))
-    else if (Object.keys(shown.params).length > 0) go(V2_SCREENS.terminals.hash)
+    if (Object.keys(shown.params).length > 0) go(V2_SCREENS.terminals.hash)
     toast({ text: `Projeto: ${to.name}.`, tone: 'ok' })
   }
 
@@ -232,7 +211,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
             ) : shown.screen === 'tarefas' ? (
               <V2Tarefas panelId={shown.params.id ?? null} />
             ) : shown.screen === 'plano' ? (
-              <PlanScreen tab={tab}>{legacy}</PlanScreen>
+              <PlanScreen tab={tab} />
             ) : shown.screen === 'execucao' ? (
               <ExecutionScreen tab={tab} item={shown.params.id || null} query={shown.query}>
                 {legacy}
@@ -403,8 +382,7 @@ function V2Title({ route }: { route: Route }) {
   }
   if (route.screen === 'google') return <V2GoogleTitle tab={route.params.tab === 'agenda' ? 'agenda' : 'mail'} />
   if (route.screen) return <h1>{V2_SCREENS[route.screen].label}</h1>
-  const name = route.name ?? 'sessions'
-  return <h1>{ROUTES[ROUTES[name].master ?? name].title}</h1>
+  return <h1>{ROUTES[route.name ?? 'sessions'].title}</h1>
 }
 
 /** The floating pill bar and its "…" menu (cx-env `v2NavHtml`). */
@@ -597,69 +575,5 @@ function V2Projects({ onSwitch }: { onSwitch: (to: ProjectSummaryJson) => void }
         )
       })}
     </nav>
-  )
-}
-
-function detailTitle(name: RouteName, params: Record<string, string>): string {
-  if (name === 'run') return `Run ${shortId(params.id ?? '')}`
-  if (name === 'gate' || name === 'batch' || name === 'session' || name === 'terminal')
-    return `${ROUTES[name].title} ${shortId(params.id ?? '')}`
-  return [ROUTES[name].title, ...Object.values(params)].join(' ')
-}
-
-/** The open item of a DevRounds list: beside it from 900 px (drag its edge, double-click resets), a sheet below. */
-function Detail(props: { title: string; closeHref: string; onWidth: (width: number) => void; children: ReactNode }) {
-  const close = () => go(props.closeHref)
-  useEscapeLayer(close)
-  return (
-    <>
-      <button type="button" className="app-backdrop" aria-label="Fechar" tabIndex={-1} onClick={close} />
-      <aside className="app-aside" aria-label={props.title}>
-        <Resizer onWidth={props.onWidth} />
-        <div className="app-handle" />
-        <header className="app-aside-head">
-          <h2>{props.title}</h2>
-          <a className="app-iconbtn" href={props.closeHref} aria-label="Fechar" title="Fechar (Esc)">
-            <Icon name="x" />
-          </a>
-        </header>
-        <div className="app-aside-body">{props.children}</div>
-      </aside>
-    </>
-  )
-}
-
-function Resizer({ onWidth }: { onWidth: (width: number) => void }) {
-  return (
-    <button
-      type="button"
-      className="app-resizer"
-      aria-label="Ajustar a largura"
-      title="Arraste para ajustar a largura · duplo clique restaura"
-      tabIndex={-1}
-      onPointerDown={(e) => {
-        e.preventDefault()
-        const handle = e.currentTarget
-        handle.setPointerCapture(e.pointerId)
-        handle.classList.add('on')
-        let width = 0
-        const move = (ev: PointerEvent) => {
-          width = clampAside(innerWidth - ev.clientX, innerWidth)
-          onWidth(width)
-        }
-        const stop = () => {
-          handle.removeEventListener('pointermove', move)
-          handle.classList.remove('on')
-          if (width > 0) saveAside(width)
-        }
-        handle.addEventListener('pointermove', move)
-        handle.addEventListener('pointerup', stop, { once: true })
-        handle.addEventListener('pointercancel', stop, { once: true })
-      }}
-      onDoubleClick={() => {
-        saveAside(null)
-        onWidth(ASIDE_DEFAULT)
-      }}
-    />
   )
 }

@@ -1,50 +1,17 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { PlanView } from '../data/contract.ts'
 import { useLive } from '../data/live.ts'
 import { DataProvider } from '../data/query.tsx'
-import { getSession, type Remote, signOut, usePlan } from '../data/resources.ts'
+import { getSession, signOut, usePlan } from '../data/resources.ts'
 import { ArtifactsPage } from '../features/artifacts/ArtifactsPage.tsx'
 import { BrowserPage } from '../features/browser/BrowserPage.tsx'
-import { ConventionsPage } from '../features/conventions/ConventionsPage.tsx'
-import { EnvironmentsPage } from '../features/environments/EnvironmentsPage.tsx'
-import { WorktreePanel } from '../features/environments/WorktreePanel.tsx'
-import { FindingsPage } from '../features/findings/FindingsPage.tsx'
 import { FlowsPage } from '../features/flows/FlowsPage.tsx'
-import { HistoryPage } from '../features/history/HistoryPage.tsx'
-import { HubCallsPage } from '../features/integrations/HubCallsPage.tsx'
-import { IntegrationsPage } from '../features/integrations/IntegrationsPage.tsx'
-import { IssuePanel } from '../features/integrations/IssuePanel.tsx'
-import { IssuesPage } from '../features/integrations/IssuesPage.tsx'
-import { ProviderPanel } from '../features/integrations/ProviderPanel.tsx'
-import { SecretPanel } from '../features/integrations/SecretPanel.tsx'
-import { VaultPage } from '../features/integrations/VaultPage.tsx'
-import { MachinesPage } from '../features/machines/MachinesPage.tsx'
-import { CalendarPage } from '../features/mail-calendar/CalendarPage.tsx'
-import { MailPage } from '../features/mail-calendar/MailPage.tsx'
-import { MessagesPage } from '../features/messaging/MessagesPage.tsx'
 import { MetricsPage } from '../features/metrics/MetricsPage.tsx'
-import { MonitorPanel } from '../features/monitors/MonitorPanel.tsx'
-import { MonitorsPage } from '../features/monitors/MonitorsPage.tsx'
-import { NotificationsPage } from '../features/notifications/NotificationsPage.tsx'
-import { BoardPage } from '../features/planning/BoardPage.tsx'
-import { PhasePage } from '../features/planning/PhasePage.tsx'
-import { RoadmapPage } from '../features/planning/RoadmapPage.tsx'
-import { TaskPanel } from '../features/planning/TaskPanel.tsx'
-import { PullRequestPanel } from '../features/pulls/PullRequestPanel.tsx'
-import { PullRequestsPage } from '../features/pulls/PullRequestsPage.tsx'
-import { QueuesPage } from '../features/queues/QueuesPage.tsx'
 import { RunPage } from '../features/runs/RunPage.tsx'
-import { RunsPage } from '../features/runs/RunsPage.tsx'
-import { SchedulesPage } from '../features/schedules/SchedulesPage.tsx'
-import { SessionPanel } from '../features/sessions/SessionPanel.tsx'
-import { SystemPage } from '../features/system/SystemPage.tsx'
 import { TerminalPanel } from '../features/terminal/TerminalPanel.tsx'
-import { TriggerPanel } from '../features/triggers/TriggerPanel.tsx'
-import { TriggersPage } from '../features/triggers/TriggersPage.tsx'
-import { WorkBoardPage } from '../features/work/WorkBoardPage.tsx'
 import { Spinner, ToastProvider } from '../ui/index.ts'
 import { Login } from './Login.tsx'
+import { PullRedirect } from './PullRedirect.tsx'
 import { hrefOf, matchRoute, type Route, type RouteName } from './routes.ts'
 import { useTheme } from './theme.ts'
 import { V2Shell } from './V2Shell.tsx'
@@ -63,35 +30,13 @@ const useHash = (): string => {
   return hash
 }
 
-const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNode> = {
-  roadmap: (_, plan) => <RoadmapPage plan={plan} />,
-  phase: ({ params }, plan) => <PhasePage phaseKey={params.key} plan={plan} />,
-  // The board is drawn as the master of an open task too, with no params; the hash names the selected card.
-  board: ({ query }, plan) => (
-    <BoardPage plan={plan} filters={query} selected={matchRoute(location.hash).params.task} />
-  ),
-  task: ({ params }, plan) => <TaskPanel taskKey={params.task} plan={plan} />,
-  work: ({ query }, plan) => <WorkBoardPage plan={plan} filters={query} />,
+// The pages the shell still draws in `#screen` (P5-T59): the DevRounds-only ones (routes.ts LINKED_FROM), the flow
+// editor under Fluxo and Execução › Indicadores. Every other route is a V2 screen, the Configurações modal or a
+// redirect, all drawn by V2Shell itself.
+const PAGES: Partial<Record<RouteName, (route: Route) => ReactNode>> = {
   flows: ({ query }) => <FlowsPage filters={query} />,
-  pulls: ({ query }) => <PullRequestsPage filters={query} selected={selectedId('pull')} />,
-  pull: ({ params }) => <PullRequestPanel pullId={params.id} />,
-  // Execução draws these itself (features/execution/ExecutionScreen.tsx); their old hashes redirect there (routes.ts).
-  balance: () => null,
-  history: () => <HistoryPage />,
-  conventions: () => <ConventionsPage />,
-  overview: () => null,
-  machines: () => <MachinesPage />,
-  system: () => <SystemPage />,
-  environments: () => <EnvironmentsPage selected={selectedId('environment')} />,
-  environment: ({ params }) => <WorktreePanel worktreeId={params.id} />,
-  queues: () => <QueuesPage />,
-  jobs: () => null,
-  runs: ({ query }) => <RunsPage filters={query} />,
+  pull: ({ params }) => <PullRedirect pullId={params.id} />,
   run: ({ params }) => <RunPage runId={params.id} />,
-  // Never drawn: V2Shell redirects the sessions list to the Terminais screen (app/routes.ts v2Redirect), which it
-  // renders itself (features/sessions/V2Terminals.tsx).
-  sessions: () => null,
-  session: ({ params }) => <SessionPanel sessionId={params.id} />,
   terminal: ({ params }) => (
     <TerminalPanel
       sessionId={params.id}
@@ -101,39 +46,9 @@ const PAGES: Record<RouteName, (route: Route, plan: Remote<PlanView>) => ReactNo
     />
   ),
   artifacts: ({ query }) => <ArtifactsPage filters={query} />,
-  visual: () => null,
   browser: ({ query }) => <BrowserPage query={query} />,
-  findings: (_, plan) => <FindingsPage plan={plan} />,
-  // A list beside its open detail gets the route of the list only; the selected id comes from the hash.
-  gates: () => null,
-  gate: () => null,
-  batches: () => null,
-  batch: () => null,
-  schedules: () => <SchedulesPage />,
-  triggers: ({ query }) => <TriggersPage filters={query} selected={selectedId('trigger')} />,
-  trigger: ({ params }) => <TriggerPanel triggerKey={params.id} />,
-  monitors: ({ query }) => <MonitorsPage filters={query} selected={selectedId('monitor')} />,
-  monitor: ({ params }) => <MonitorPanel patrol={params.id} />,
-  // The V2 screen draws `metrics` (V2Shell); the run indicators are Execução › Indicadores.
-  metrics: () => <MetricsPage />,
   // Execução › Indicadores (features/execution/ExecutionScreen.tsx draws it as its tab).
   runMetrics: () => <MetricsPage />,
-  messages: ({ query }) => <MessagesPage query={query} />,
-  mail: ({ query }) => <MailPage query={query} />,
-  calendar: ({ query }) => <CalendarPage query={query} />,
-  notifications: () => <NotificationsPage />,
-  integrations: () => <IntegrationsPage selected={selectedId('integration')} />,
-  integration: ({ params }) => <ProviderPanel providerId={params.id} />,
-  vault: () => <VaultPage selected={selectedId('secret')} />,
-  secret: ({ params }) => <SecretPanel secretId={params.id} />,
-  hubCalls: ({ query }) => <HubCallsPage filters={query} />,
-  issues: ({ query }) => <IssuesPage filters={query} selected={selectedId('issue')} />,
-  issue: ({ params }) => <IssuePanel issueId={params.id} />,
-}
-
-function selectedId(detail: RouteName): string | undefined {
-  const shown = matchRoute(location.hash)
-  return shown.name === detail ? shown.params.id : undefined
 }
 
 function App({ onSignedOut }: { onSignedOut: () => void }) {
@@ -148,7 +63,7 @@ function App({ onSignedOut }: { onSignedOut: () => void }) {
   return (
     <V2Shell
       route={route}
-      render={(shown) => PAGES[shown.name ?? 'sessions'](shown, plan)}
+      render={(shown) => (shown.name ? PAGES[shown.name]?.(shown) : null)}
       project={plan.data?.project.name ?? 'DevRounds'}
       onSignOut={() => signOut().finally(onSignedOut)}
     />

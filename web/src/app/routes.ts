@@ -53,129 +53,68 @@ export type RouteName =
   | 'issues'
   | 'issue'
 
-/** Rail section on a wide screen; the rail draws a divider between groups. */
-export type NavGroup = 'plan' | 'operate' | 'connect'
-/** On a phone, `bar` entries sit in the bottom bar and `more` entries in its "More" sheet (cx-env `TOOL_SCREENS`). */
-export type PhonePlacement = 'bar' | 'more'
+type RouteSpec = { pattern: string; title: string }
 
-type RouteSpec = {
-  pattern: string
-  title: string
-  /** A detail route renders its `master` list in the main column and itself in the aside (a bottom sheet on a phone). */
-  master?: RouteName
-  nav?: { label: string; group: NavGroup; phone: PhonePlacement }
-}
-
-// Order is the nav order. The selected run lives in the path (#/runs/<id>) and the list filters in the query, so a
-// detail beside a filtered list is one link (§3 call 7).
+// The DevRounds paths from before the V2 shell. Bookmarks, notes and the control plane's own links (notifications,
+// Slack, run summaries) still carry them, so each keeps working: v2Redirect sends it to its V2 home, and the few with
+// no V2 screen (LINKED_FROM) draw on their own in `#screen`. The old rail that listed them is gone (P5-T59).
 export const ROUTES: Record<RouteName, RouteSpec> = {
-  roadmap: { pattern: '/', title: 'Roadmap', nav: { label: 'Roadmap', group: 'plan', phone: 'bar' } },
-  phase: { pattern: '/phase/:key', title: 'Phase', master: 'roadmap' },
-  // The board's filters (`?phase=`) stay in the query, so a task open beside it keeps them.
-  board: { pattern: '/board', title: 'Board', nav: { label: 'Board', group: 'plan', phone: 'more' } },
-  task: { pattern: '/board/:task', title: 'Task', master: 'board' },
-  // P5-T18: tasks by where their task-to-pr run is. The open task is a modal (`?task=<key>`), not the aside: the
-  // board-task view needs three columns (P5 design §3 call 9, desktop details never in a drawer).
-  work: { pattern: '/work', title: 'Work', nav: { label: 'Work', group: 'plan', phone: 'more' } },
-  // P5-T03: the open flow (`?flow=`), its mode and run stay in the query; the editor needs the whole main column.
-  flows: { pattern: '/flows', title: 'Flows', nav: { label: 'Flows', group: 'plan', phone: 'more' } },
-  // P5-T19. A pull request's id is its row id; the state and repository filters stay in the query.
-  pulls: {
-    pattern: '/pulls',
-    title: 'Pull requests',
-    nav: { label: 'Pull requests', group: 'plan', phone: 'more' },
-  },
-  pull: { pattern: '/pulls/:id', title: 'Pull request', master: 'pulls' },
-  balance: { pattern: '/balance', title: 'Balance', nav: { label: 'Balance', group: 'plan', phone: 'more' } },
-  history: { pattern: '/history', title: 'History', nav: { label: 'History', group: 'plan', phone: 'more' } },
-  conventions: {
-    pattern: '/conventions',
-    title: 'Conventions',
-    nav: { label: 'Conventions', group: 'plan', phone: 'more' },
-  },
-  // Here, not with the other P5-T13 pages below: the rail draws a group's entries together, in this order.
-  findings: { pattern: '/findings', title: 'Findings', nav: { label: 'Findings', group: 'plan', phone: 'more' } },
-  // P5-T33: the flow home, what waits for a person, what got worse, measured fixes and agent budgets.
-  overview: { pattern: '/overview', title: 'Overview', nav: { label: 'Overview', group: 'operate', phone: 'more' } },
-  machines: { pattern: '/machines', title: 'Machines', nav: { label: 'Machines', group: 'operate', phone: 'bar' } },
-  system: { pattern: '/system', title: 'System', nav: { label: 'System', group: 'operate', phone: 'more' } },
-  // A worktree's id is `<machine id>:<cwd key>` (environments/inventory.ts); hrefOf encodes its backslashes.
-  environments: {
-    pattern: '/environments',
-    title: 'Environments',
-    nav: { label: 'Environments', group: 'operate', phone: 'more' },
-  },
-  environment: { pattern: '/environments/:id', title: 'Worktree', master: 'environments' },
-  queues: { pattern: '/queues', title: 'Queues', nav: { label: 'Queues', group: 'operate', phone: 'more' } },
-  jobs: { pattern: '/jobs', title: 'Jobs', nav: { label: 'Jobs', group: 'operate', phone: 'bar' } },
-  runs: { pattern: '/runs', title: 'Runs', nav: { label: 'Runs', group: 'operate', phone: 'bar' } },
-  run: { pattern: '/runs/:id', title: 'Run', master: 'runs' },
-  // Terminal sessions (P5-T16): agents in hidden terminals, with the composer that steers them.
-  sessions: { pattern: '/sessions', title: 'Sessions', nav: { label: 'Sessions', group: 'operate', phone: 'more' } },
-  session: { pattern: '/sessions/:id', title: 'Session', master: 'sessions' },
-  // A terminal session's console, by session id (P5-T17), beside the sessions list.
-  terminal: { pattern: '/terminal/:id', title: 'Terminal', master: 'sessions' },
-  // P4-T07: what runs uploaded (artifact_put), one strip per run; the run and task filters stay in the query.
-  artifacts: {
-    pattern: '/artifacts',
-    title: 'Artifacts',
-    nav: { label: 'Artifacts', group: 'operate', phone: 'more' },
-  },
-  // P5-T22: the visual gate's proposals beside their baselines, approved or rejected by a person (`?show=all`).
-  visual: { pattern: '/visual', title: 'Visual baselines', nav: { label: 'Visual', group: 'operate', phone: 'more' } },
-  // P5-T22: the person's own browser on a machine's hub; the machine stays in the query (`?machine=`).
-  browser: { pattern: '/browser', title: 'Browser', nav: { label: 'Browser', group: 'operate', phone: 'more' } },
-  // P5-T13 ops pages; on a phone they sit in "More".
-  gates: { pattern: '/gates', title: 'Gates', nav: { label: 'Gates', group: 'operate', phone: 'more' } },
-  gate: { pattern: '/gates/:id', title: 'Gate', master: 'gates' },
-  batches: { pattern: '/batches', title: 'Batches', nav: { label: 'Batches', group: 'operate', phone: 'more' } },
-  batch: { pattern: '/batches/:id', title: 'Batch', master: 'batches' },
-  schedules: {
-    pattern: '/schedules',
-    title: 'Schedules',
-    nav: { label: 'Schedules', group: 'operate', phone: 'more' },
-  },
-  // P5-T41: webhook triggers, a trigger (its key) open beside the list; the list filters stay in the query.
-  triggers: { pattern: '/triggers', title: 'Triggers', nav: { label: 'Triggers', group: 'operate', phone: 'more' } },
-  trigger: { pattern: '/triggers/:id', title: 'Trigger', master: 'triggers' },
-  // P5-T27: patrols armed in natural language. The compile run being confirmed stays in the query (`?compile=<run>`),
-  // and an open patrol (its key) beside the list keeps it.
-  monitors: { pattern: '/monitors', title: 'Monitors', nav: { label: 'Monitors', group: 'operate', phone: 'more' } },
-  monitor: { pattern: '/monitors/:id', title: 'Patrol', master: 'monitors' },
-  metrics: { pattern: '/metrics', title: 'Metrics', nav: { label: 'Metrics', group: 'operate', phone: 'more' } },
-  // P5-T64: the run indicators the old Metrics page showed (spend, failures, gates by period), kept beside the V2
-  // Métricas screen, which reads delivery instead.
-  runMetrics: {
-    pattern: '/metrics/runs',
-    title: 'Run metrics',
-    nav: { label: 'Run metrics', group: 'operate', phone: 'more' },
-  },
-  // P5-T05: the chat workspace. The open conversation and thread live in the query (`?c=<id>&t=<thread>`), so a
-  // phone shows one pane at a time and Back goes from the thread to the conversation to the list.
-  messages: { pattern: '/messages', title: 'Messages', nav: { label: 'Messages', group: 'connect', phone: 'more' } },
-  // P5-T25: the connected mailbox and calendar. The folder, search and open conversation (`?box=&q=&t=`), and the week
-  // and open event (`?at=&e=`), live in the query, so the dock links to one item.
-  mail: { pattern: '/mail', title: 'Mail', nav: { label: 'Mail', group: 'connect', phone: 'more' } },
-  calendar: { pattern: '/calendar', title: 'Calendar', nav: { label: 'Calendar', group: 'connect', phone: 'more' } },
-  // P5-T23: web push on this browser and what it pushes; the dock itself floats over every page (Shell).
-  notifications: {
-    pattern: '/notifications',
-    title: 'Notifications',
-    nav: { label: 'Notifications', group: 'connect', phone: 'more' },
-  },
-  // The hub and the vault (P5-T21). A provider's id is its manifest id; a secret's is `<environment>:<name>:<project>`
-  // and an issue's `<provider>:<identifier>` (features/integrations/integrations.ts).
-  integrations: {
-    pattern: '/integrations',
-    title: 'Integrations',
-    nav: { label: 'Integrations', group: 'connect', phone: 'more' },
-  },
-  integration: { pattern: '/integrations/:id', title: 'Provider', master: 'integrations' },
-  vault: { pattern: '/vault', title: 'Vault', nav: { label: 'Vault', group: 'connect', phone: 'more' } },
-  secret: { pattern: '/vault/:id', title: 'Secret', master: 'vault' },
-  hubCalls: { pattern: '/hub-calls', title: 'Hub calls', nav: { label: 'Hub calls', group: 'connect', phone: 'more' } },
-  issues: { pattern: '/issues', title: 'Issues', nav: { label: 'Issues', group: 'connect', phone: 'more' } },
-  issue: { pattern: '/issues/:id', title: 'Issue', master: 'issues' },
+  roadmap: { pattern: '/', title: 'Roadmap' },
+  phase: { pattern: '/phase/:key', title: 'Phase' },
+  board: { pattern: '/board', title: 'Board' },
+  task: { pattern: '/board/:task', title: 'Task' },
+  work: { pattern: '/work', title: 'Work' },
+  // The open flow (`?flow=`), its mode and run stay in the query; the flow editor still draws here (P5-T115 ports it).
+  flows: { pattern: '/flows', title: 'Flows' },
+  pulls: { pattern: '/pulls', title: 'Pull requests' },
+  // A pull request's row id: the shell looks its number up and lands on `#prs/<number>` (app/PullRedirect.tsx).
+  pull: { pattern: '/pulls/:id', title: 'Pull request' },
+  balance: { pattern: '/balance', title: 'Balance' },
+  history: { pattern: '/history', title: 'History' },
+  conventions: { pattern: '/conventions', title: 'Conventions' },
+  findings: { pattern: '/findings', title: 'Findings' },
+  overview: { pattern: '/overview', title: 'Overview' },
+  machines: { pattern: '/machines', title: 'Machines' },
+  system: { pattern: '/system', title: 'System' },
+  environments: { pattern: '/environments', title: 'Environments' },
+  // A worktree's id is `<machine id>:<cwd key>` (environments/inventory.ts).
+  environment: { pattern: '/environments/:id', title: 'Worktree' },
+  queues: { pattern: '/queues', title: 'Queues' },
+  jobs: { pattern: '/jobs', title: 'Jobs' },
+  runs: { pattern: '/runs', title: 'Runs' },
+  run: { pattern: '/runs/:id', title: 'Run' },
+  sessions: { pattern: '/sessions', title: 'Sessions' },
+  session: { pattern: '/sessions/:id', title: 'Session' },
+  terminal: { pattern: '/terminal/:id', title: 'Terminal' },
+  // What runs uploaded (artifact_put), one strip per run; the run and task filters stay in the query.
+  artifacts: { pattern: '/artifacts', title: 'Artifacts' },
+  visual: { pattern: '/visual', title: 'Visual baselines' },
+  // The person's own browser on a machine's hub; the machine stays in the query (`?machine=`).
+  browser: { pattern: '/browser', title: 'Browser' },
+  gates: { pattern: '/gates', title: 'Gates' },
+  gate: { pattern: '/gates/:id', title: 'Gate' },
+  batches: { pattern: '/batches', title: 'Batches' },
+  batch: { pattern: '/batches/:id', title: 'Batch' },
+  schedules: { pattern: '/schedules', title: 'Schedules' },
+  triggers: { pattern: '/triggers', title: 'Triggers' },
+  trigger: { pattern: '/triggers/:id', title: 'Trigger' },
+  monitors: { pattern: '/monitors', title: 'Monitors' },
+  monitor: { pattern: '/monitors/:id', title: 'Patrol' },
+  metrics: { pattern: '/metrics', title: 'Metrics' },
+  // The run indicators (spend, failures, gates by period): Execução › Indicadores draws this page.
+  runMetrics: { pattern: '/metrics/runs', title: 'Run metrics' },
+  messages: { pattern: '/messages', title: 'Messages' },
+  mail: { pattern: '/mail', title: 'Mail' },
+  calendar: { pattern: '/calendar', title: 'Calendar' },
+  notifications: { pattern: '/notifications', title: 'Notifications' },
+  integrations: { pattern: '/integrations', title: 'Integrations' },
+  integration: { pattern: '/integrations/:id', title: 'Provider' },
+  vault: { pattern: '/vault', title: 'Vault' },
+  secret: { pattern: '/vault/:id', title: 'Secret' },
+  hubCalls: { pattern: '/hub-calls', title: 'Hub calls' },
+  issues: { pattern: '/issues', title: 'Issues' },
+  // An issue's id is `<provider>:<identifier>` (features/integrations/integrations.ts).
+  issue: { pattern: '/issues/:id', title: 'Issue' },
 }
 
 // The `#fluxo/<area>` path words and the Fluxo view each opens (V1Flow.tsx FLOW_VIEWS).
@@ -189,12 +128,6 @@ const AREA_VIEW: Record<string, string> = {
 
 // Paths older links still use: bookmarks and P1-era notes say #/run/<id>; pages link #/runs/<id> since P5-T12.
 const ALIASES: [pattern: string, name: RouteName][] = [['/run/:id', 'run']]
-
-export type NavEntry = { name: RouteName; href: string; label: string; group: NavGroup; phone: PhonePlacement }
-
-export const NAV: NavEntry[] = (Object.entries(ROUTES) as [RouteName, RouteSpec][]).flatMap(([name, spec]) =>
-  spec.nav ? [{ name, href: spec.pattern, ...spec.nav }] : [],
-)
 
 /**
  * The cx-env V2 screens (page-v2.html @7d69dd2 `V2_TABS`, `V2_MORE`), under the panel's own hashes (`#terminals`, no
@@ -296,14 +229,17 @@ export const SCREEN_TABS: Partial<Record<V2Screen, Record<string, ScreenTab>>> =
 }
 
 /**
- * Pages with no place in the bar, the menu or the modal, and the screen that links to each (P5 IA spec, decision 9).
- * routes.test.ts holds every nav route to a home: a menu entry, a section, a tab, or one of these.
+ * DevRounds-only pages with no V2 screen of their own, drawn alone in `#screen`, and the screens that link to each (P5
+ * IA spec, decision 9). routes.test.ts holds every route to a home: a menu entry, a section, a tab, or one of these.
  */
 export const LINKED_FROM: Partial<Record<RouteName, string>> = {
+  run: 'Execução (gates, jobs, lotes, visual), a task, a slot, Computador and the notifications: one job run',
+  terminal: "a session's modal (features/sessions/V2Panel.tsx) and a run with a terminal (features/runs/RunPage.tsx)",
   artifacts:
     'a run, from its artifacts strip (features/runs/RunPage.tsx), and a gate check (features/execution/ExecGates.tsx)',
-  browser: 'Integrações, from the hub card (features/integrations/V2Integrations.tsx)',
-  machines: 'Computador, from its header (features/system/SystemPage.tsx); moves inside it with P5-T57',
+  browser: 'Integrações, from the hub card (features/integrations/V2Integrations.tsx), and Computador',
+  // Never drawn: app/PullRedirect.tsx replaces the hash with `#prs/<number>` once the row is read.
+  pull: 'Tarefas, Atividade, Computador and a session: one pull request by row id, shown as #prs/<number>',
 }
 
 // `name` null: no route matches, or a hand-typed param is not valid percent-encoding (#/phase/%); the app shows the
@@ -451,21 +387,14 @@ function safeDecode(value: string | undefined): string | null {
   }
 }
 
-/** The nav entry a route lights up: its own, or its master's for a detail route. */
-export function navOf(name: RouteName | null): RouteName | null {
-  if (name === null) return null
-  const master = ROUTES[name].master
-  return ROUTES[name].nav ? name : (master ?? null)
-}
-
 /** The hash of a route with its params and query filled in (`hrefOf('run', {id}, q)` = `#/runs/<id>?<q>`). */
 export function hrefOf(name: RouteName, params: Record<string, string> = {}, query?: URLSearchParams): string {
   const path = ROUTES[name].pattern.replace(/:(\w+)/g, (_, param: string) => encodeURIComponent(params[param] ?? ''))
   return `#${path}${query && query.size > 0 ? `?${query}` : ''}`
 }
 
-// The old DevRounds list hashes a V2 screen now draws (spec decision 4). Details (`#/runs/<id>`) keep their path: they
-// open beside the list until their screen's port gives them a V2 home.
+// The old DevRounds list hashes a V2 screen now draws (spec decision 4). A detail with no V2 home (`#/runs/<id>`,
+// LINKED_FROM) keeps its path and draws alone.
 const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
   sessions: 'terminals',
   work: 'tarefas',
@@ -523,6 +452,15 @@ export function v2Redirect(route: Route): string | null {
   }
   // A session's page is its modal over Terminais now (P5-T46).
   if (!route.screen && route.name === 'session') return `#terminal/${route.params.id}`
+  // Details whose lists moved to a V1 screen (P5-T59): a trigger by key, a Linear issue by identifier, and the
+  // Machines page and a worktree, both read on Computador (P5-T57).
+  if (!route.screen && route.name === 'trigger') return `#gatilhos/${encodeURIComponent(route.params.id ?? '')}`
+  if (!route.screen && route.name === 'issue') {
+    const [provider, identifier] = (route.params.id ?? '').split(/:(.*)/s, 2)
+    return provider === 'linear' && identifier ? `#linear/issue/${identifier}` : V2_SCREENS.linear.hash
+  }
+  if (!route.screen && route.name === 'machines') return V2_SCREENS.system.hash
+  if (!route.screen && route.name === 'environment') return '#worktrees'
   // The Messages and Mail pages kept the open conversation in the query (`?c=&t=`, `?box=&t=`); the V2 hash has it in
   // the path. The Calendar page is the Google screen's Agenda tab.
   const q = route.query

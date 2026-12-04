@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clampAside } from './aside.ts'
 import {
   hrefOf,
   LINKED_FROM,
   matchRoute,
-  NAV,
-  navOf,
   ROUTES,
   type RouteName,
   SCREEN_TABS,
@@ -70,24 +67,29 @@ test('an old hash moves to its new home with its filters; a V2 hash stays', () =
   assert.equal(v2Redirect(matchRoute('#trace')), null)
   assert.equal(v2Redirect(matchRoute('#configuracoes/filas')), null)
   assert.equal(v2Redirect(matchRoute('#plano/quadro')), null)
+  // Details whose lists moved to a V1 screen (P5-T59).
+  assert.equal(v2Redirect(matchRoute('#/triggers/ci%20red')), '#gatilhos/ci%20red')
+  assert.equal(v2Redirect(matchRoute('#/issues/linear%3AFLOWS-12')), '#linear/issue/FLOWS-12')
+  assert.equal(matchRoute('#linear/issue/FLOWS-12').params.issue, 'FLOWS-12')
+  assert.equal(v2Redirect(matchRoute('#/issues/github%3Ax')), '#linear')
+  assert.equal(v2Redirect(matchRoute('#/machines')), '#system')
+  assert.equal(v2Redirect(matchRoute('#/environments/m%3Ak')), '#worktrees')
 })
 
-test('every nav route has a home: the bar, the ⋯ menu, the Configurações modal or a link from a screen', () => {
+test('every route has a home: the bar, the ⋯ menu, the Configurações modal or a link from a screen', () => {
   const menu = new Set([...V2_TABS.map((t) => t.id), ...V2_PINNED, ...V2_MORE.map((t) => t.id), ...V2_DEVROUNDS])
   const sections = new Set(SETTINGS_SECTIONS.map((s) => s.id))
-  const placeholders = { id: 'x', key: 'x', task: 'x' }
+  const placeholders = { id: 'abc', key: 'P5', task: 'P5-T1' }
   for (const name of Object.keys(ROUTES) as RouteName[]) {
-    const lit = navOf(name)
-    assert.ok(lit !== null && NAV.some((e) => e.name === lit), `${name} lights no nav entry`)
-    const master = ROUTES[name].master
-    if (master) assert.equal(ROUTES[master].master, undefined, `${name}: a detail opens beside a list, not a detail`)
-    if (!ROUTES[name].nav) continue
-    const hash = v2Redirect(matchRoute(hrefOf(name, placeholders))) ?? hrefOf(name)
+    const hash = v2Redirect(matchRoute(hrefOf(name, placeholders))) ?? hrefOf(name, placeholders)
     const home = matchRoute(hash)
     if (home.settings) assert.ok(sections.has(home.settings.section as never), `${name}: no section ${hash}`)
     else if (home.screen) assert.ok(menu.has(home.screen), `${name}: ${home.screen} is in no menu`)
     else assert.ok(LINKED_FROM[name], `${name} (${hash}) has no home`)
   }
+  // A page drawn alone is one no V2 screen draws: it never redirects.
+  for (const name of Object.keys(LINKED_FROM) as RouteName[])
+    assert.equal(v2Redirect(matchRoute(hrefOf(name, placeholders))), null, `${name} redirects but is in LINKED_FROM`)
   // Each own screen's tabs point at real routes.
   for (const tabs of Object.values(SCREEN_TABS)) for (const t of Object.values(tabs)) assert.ok(ROUTES[t.list])
 })
@@ -106,11 +108,4 @@ test('hrefOf builds the hash matchRoute reads back', () => {
   assert.equal(href, '#/runs/a%2Fb?state=failed')
   assert.deepEqual(matchRoute(href).params, { id: 'a/b' })
   assert.equal(hrefOf('runs'), '#/runs')
-})
-
-test('the aside stays between 320 and 720 px and leaves the list its room', () => {
-  assert.equal(clampAside(100, 1600), 320)
-  assert.equal(clampAside(2000, 1600), 720)
-  assert.equal(clampAside(700, 1000), 520)
-  assert.equal(clampAside(450.4, 1600), 450)
 })

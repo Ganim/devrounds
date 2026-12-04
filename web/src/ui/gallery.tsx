@@ -9,8 +9,6 @@ import {
   Button,
   Card,
   CodeBlock,
-  Combobox,
-  ComposerShell,
   Dialog,
   Dot,
   EmptyState,
@@ -21,29 +19,24 @@ import {
   Icon,
   IconButton,
   Input,
-  Kanban,
-  type KanbanColumn,
   KeyValues,
   ListCard,
   Loading,
   LogView,
   Menu,
   Mono,
-  Pager,
   Section as PageSection,
   Popover,
   ProgressBar,
   Ring,
   Segmented,
   Select,
-  SortableList,
   Spinner,
   Stack,
   StatStrip,
   Table,
   Text,
   Textarea,
-  ThemeToggle,
   Thread,
   Time,
   ToastProvider,
@@ -63,12 +56,6 @@ import './gallery.css'
 const params = new URLSearchParams(location.search)
 const OPEN = params.get('open')
 const TONES = ['ok', 'info', 'warn', 'danger', 'idle', 'neutral'] as const
-const MODELS = [
-  { value: 'model-small-1', label: 'Small 1', hint: 'model-small-1' },
-  { value: 'model-medium-4', label: 'Medium 4', hint: 'model-medium-4' },
-  { value: 'model-large-5', label: 'Large 5', hint: 'model-large-5' },
-  { value: 'model-large-5-1', label: 'Large 5.1', hint: 'model-large-5-1' },
-]
 const LOG = Array.from({ length: 400 }, (_, i) => `[${String(i).padStart(3, '0')}] step ${i % 7} ok in ${i * 3} ms`)
 type Task = { key: string; title: string; state: string }
 const TASKS: Task[] = [
@@ -92,13 +79,6 @@ function Samples() {
   const [on, setOn] = useState(true)
   const [dialog, setDialog] = useState(OPEN === 'dialog')
   const [popover, setPopover] = useState(true)
-  const [draft, setDraft] = useState('Ship the tokens and')
-  const [order, setOrder] = useState(TASKS)
-  const [columns, setColumns] = useState<KanbanColumn<Task>[]>([
-    { key: 'todo', title: 'To do', items: TASKS.filter((t) => t.state === 'todo' || t.state === 'blocked') },
-    { key: 'doing', title: 'Doing', tone: 'info', items: TASKS.filter((t) => t.state === 'in_progress') },
-    { key: 'done', title: 'Done', tone: 'ok', items: TASKS.filter((t) => t.state === 'done') },
-  ])
   const toast = useToast()
   const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
 
@@ -123,7 +103,6 @@ function Samples() {
         <IconButton icon="copy" label="Copy" size="sm" />
         <IconButton icon="x" label="Close" variant="ghost" />
         <IconButton icon="arrow-up" label="Send" variant="primary" />
-        <SampleThemeToggle />
       </Section>
       <Section title="Badge and Dot">
         {TONES.map((tone) => (
@@ -233,7 +212,7 @@ function Samples() {
           </tbody>
         </Table>
       </Section>
-      <Section title="Popover, Menu, Tooltip, Combobox">
+      <Section title="Popover, Menu, Tooltip">
         <Popover
           open={popover}
           onClose={() => setPopover(false)}
@@ -258,9 +237,6 @@ function Samples() {
         <Tooltip text="Context used by the session">
           <Badge mono>ctx 23%</Badge>
         </Tooltip>
-        <div className="g-combo">
-          <Combobox label="Model" items={MODELS} selected="model-large-5" onSelect={() => {}} />
-        </div>
       </Section>
       <Section title="Dialog and Toast">
         <Button onClick={() => setDialog(true)}>Open dialog</Button>
@@ -285,7 +261,7 @@ function Samples() {
             </>
           }
         >
-          <Combobox label="Model" items={MODELS} selected="model-large-5" onSelect={() => setDialog(false)} />
+          <Text>Pick the model this session runs on.</Text>
         </Dialog>
       </Section>
       <Section title="Spinner, EmptyState, Banner, ErrorBox, Loading">
@@ -336,55 +312,27 @@ function Samples() {
           />
         </div>
       </Section>
-      <Section title="ListCard in a SortableList">
+      <Section title="ListCard">
         <div className="g-stack">
-          <SortableList
-            label="Sessions"
-            items={order}
-            keyOf={(t) => t.key}
-            onReorder={setOrder}
-            renderItem={(t, grip) => (
-              <ListCard
-                grip={grip}
-                title={t.key}
-                meta={
-                  <>
-                    <b>{t.state}</b> · <Mono>ctx 17%</Mono> · {t.title}
-                  </>
-                }
-                status={{ tone: taskTone(t.state), live: t.state === 'in_progress', label: t.state }}
-                trailing={t.state === 'in_progress' ? '75%' : undefined}
-                progress={t.state === 'in_progress' ? { value: 0.75 } : undefined}
-                selected={t.key === 'P5-T08'}
-                onOpen={() => toast({ text: `Open ${t.key}` })}
-              />
-            )}
-          />
+          {TASKS.map((t) => (
+            <ListCard
+              key={t.key}
+              title={t.key}
+              meta={
+                <>
+                  <b>{t.state}</b> · <Mono>ctx 17%</Mono> · {t.title}
+                </>
+              }
+              status={{ tone: taskTone(t.state), live: t.state === 'in_progress', label: t.state }}
+              trailing={t.state === 'in_progress' ? '75%' : undefined}
+              progress={t.state === 'in_progress' ? { value: 0.75 } : undefined}
+              selected={t.key === 'P5-T08'}
+              onOpen={() => toast({ text: `Open ${t.key}` })}
+            />
+          ))}
         </div>
       </Section>
-      <Section title="Kanban">
-        <div className="g-stack">
-          <Kanban
-            label="Tasks"
-            columns={columns}
-            keyOf={(t) => t.key}
-            onMove={({ key, from, to, index }) =>
-              setColumns((all) => {
-                const item = all.find((c) => c.key === from)?.items.find((t) => t.key === key)
-                if (!item) return all
-                const without = all.map((c) => ({ ...c, items: c.items.filter((t) => t.key !== key) }))
-                return without.map((c) =>
-                  c.key === to ? { ...c, items: [...c.items.slice(0, index), item, ...c.items.slice(index)] } : c,
-                )
-              })
-            }
-            renderCard={(t, grip) => (
-              <ListCard grip={grip} title={t.key} meta={t.title} status={{ tone: taskTone(t.state), label: t.state }} />
-            )}
-          />
-        </div>
-      </Section>
-      <Section title="Thread and ComposerShell">
+      <Section title="Thread">
         <div className="g-stack g-chat">
           <Thread label="Conversation">
             <Bubble from="system">Session started</Bubble>
@@ -401,20 +349,12 @@ function Samples() {
               And open the PR.
             </Bubble>
           </Thread>
-          <ComposerShell
-            value={draft}
-            onChange={setDraft}
-            onSend={() => setDraft('')}
-            onAttach={() => {}}
-            placeholder="Reply or send a command (/ lists commands)"
-          />
         </div>
       </Section>
-      <Section title="LogView and Pager">
+      <Section title="LogView">
         <div className="g-stack">
           <LogView label="Run output" lines={LOG} height={180} />
           <LogView label="Empty output" lines={[]} />
-          <Pager page={2} next="cursor" onNewer={() => {}} onOlder={() => {}} />
         </div>
       </Section>
       <Section title="Page layout: Section, Toolbar, Stack, Text, CodeBlock, KeyValues">
@@ -503,12 +443,6 @@ function Samples() {
 }
 
 const SAMPLE_STATES = ['queued', 'running', 'failed'].map((s) => ({ value: s, label: s }))
-
-// The page shows both themes anyway, so the sample only flips its own icon.
-function SampleThemeToggle() {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
-  return <ThemeToggle theme={theme} onChange={setTheme} />
-}
 
 function Themed({ theme }: { theme: 'dark' | 'light' }) {
   return (
