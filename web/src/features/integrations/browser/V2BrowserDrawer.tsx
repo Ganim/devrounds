@@ -1002,7 +1002,8 @@ function DrawerBody(props: {
         >
           <V2Icon name="star" />
         </button>
-        <span className="bdlg-gear">
+        {/* Hidden with its button: an empty wrapper would still take the bar's gap. */}
+        <span className="bdlg-gear" hidden={logins.length === 0}>
           <button
             type="button"
             className="iconbtn"

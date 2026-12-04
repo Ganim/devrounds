@@ -3780,6 +3780,7 @@ async function cxEnvServer(): Promise<Server> {
     else if (path.startsWith('/api/linear/team-options/')) json(res, 200, LINEAR.options)
     else if (path === '/events') stream(res, `event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
     else if (path === '/api/integrations') json(res, 200, cxIntegrations)
+    else if (isBrowser && path === '/api/browser/bookmarks') json(res, 200, { bookmarks: BROWSER.bookmarks })
     else if (path === '/api/slots') json(res, 200, SLOTS)
     else if (path === '/api/stats/delivery') json(res, 200, metricsReport)
     else if (path === '/api/inbox') json(res, 200, { sources: CX_INBOX })
@@ -3849,6 +3850,284 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json',
+}
+
+// The browser drawer (`--hash browser`, P5-T39; acts `console`, `net`, `elements`, `quality`). DevRounds opens it on
+// #browser, cx-env from its Integrações page (a `data-open-browser` button, as its hub card's menu item). Both sockets
+// are answered in the page (Playwright's routeWebSocket) from one fixture: the page's state, the stream's report, one
+// lossless picture (format 3, the still of a page at rest) and, once DevTools is on, its console and network rows.
+// Only the dialog is compared (clipped to its box, as the Integrações cards): what lies under its backdrop is each
+// side's own page. cx-env is patched where DevRounds made a recorded call (P5-T39 ledger): no "Logins e sessão" in the
+// quality menu, the session line naming the machine, and the Elementos tab (DevRounds-only) drawn with the same rows.
+const isBrowser = values.hash === 'browser'
+const BROWSER_MACHINE = 'fixture-pc'
+function browserPicture(): Buffer {
+  const width = 1280
+  const height = 800
+  const png = new PNG({ width, height })
+  const fill = (x: number, y: number, w: number, h: number, [r, g, b]: [number, number, number]) => {
+    for (let j = y; j < y + h; j++)
+      for (let i = x; i < x + w; i++) {
+        const at = (j * width + i) * 4
+        png.data[at] = r
+        png.data[at + 1] = g
+        png.data[at + 2] = b
+        png.data[at + 3] = 255
+      }
+  }
+  // A page: its header, a hero, a column of text lines and two cards.
+  fill(0, 0, width, height, [250, 250, 252])
+  fill(0, 0, width, 64, [31, 58, 147])
+  fill(40, 20, 160, 24, [255, 255, 255])
+  fill(80, 120, 640, 40, [34, 38, 52])
+  for (let line = 0; line < 6; line++) fill(80, 190 + line * 30, 560 - (line % 3) * 90, 12, [150, 156, 172])
+  fill(80, 400, 200, 48, [47, 91, 234])
+  fill(760, 120, 440, 260, [228, 233, 246])
+  fill(760, 410, 440, 260, [236, 228, 246])
+  const image = PNG.sync.write(png)
+  const head = Buffer.alloc(9)
+  head.writeUInt8(3, 0)
+  head.writeUInt32BE(1, 1)
+  head.writeUInt16BE(width, 5)
+  head.writeUInt16BE(height, 7)
+  return Buffer.concat([head, image])
+}
+const BROWSER = {
+  view: { machines: [{ name: BROWSER_MACHINE, drawer: true }], logins: [] },
+  // http:// so each favorite shows its initial (a https site would load its favicon from the internet).
+  bookmarks: [
+    { url: 'http://exemplo.test/', title: 'Exemplo' },
+    { url: 'http://painel.exemplo.test/contas', title: 'Contas' },
+  ],
+  state: { t: 'state', url: 'http://exemplo.test/', title: 'Exemplo', loading: false },
+  stats: {
+    t: 'stats',
+    fps: 0,
+    kbps: 0,
+    rttMs: 24,
+    dropped: 0,
+    quality: 82,
+    maxWidth: 1280,
+    fpsCap: 30,
+    window: 3,
+    mode: 'auto',
+    vw: 1280,
+    vh: 800,
+    dpr: 1,
+    refined: true,
+  },
+  console: [
+    { t: 'dt', k: 'console', level: 'log', text: 'Exemplo carregado em 412 ms', at: NOW },
+    { t: 'dt', k: 'console', level: 'warning', text: 'O cookie "sessao" não tem SameSite', at: NOW },
+    { t: 'dt', k: 'error', text: 'TypeError: conta is undefined (app.js:88)', at: NOW },
+    { t: 'dt', k: 'console', level: 'log', text: 'login: [secret:login]', at: NOW },
+  ],
+  net: [
+    ['1', 'GET', 'http://exemplo.test/', 'Document', 200, 'text/html', 120, 14_336, null],
+    ['2', 'GET', 'http://exemplo.test/app.css', 'Stylesheet', 200, 'text/css', 38, 6_144, null],
+    ['3', 'GET', 'http://exemplo.test/app.js', 'Script', 200, 'text/javascript', 64, 48_128, null],
+    ['4', 'GET', 'http://exemplo.test/api/conta', 'Fetch', 401, 'application/json', 22, 96, null],
+    ['5', 'POST', 'http://exemplo.test/api/eventos', 'Fetch', null, '', null, null, 'net::ERR_CONNECTION_REFUSED'],
+  ].map(([id, method, url, type, status, mime, ms, bytes, failed]) => ({
+    t: 'dt',
+    k: 'net',
+    id,
+    method,
+    url,
+    type,
+    status,
+    mime,
+    ms,
+    bytes,
+    failed,
+    requestHeaders: [
+      { name: 'accept', value: '*/*' },
+      { name: 'cookie', value: '[redacted]' },
+    ],
+    responseHeaders: status === null ? [] : [{ name: 'content-type', value: mime }],
+  })),
+  elements: {
+    t: 'dt',
+    k: 'elements',
+    truncated: false,
+    nodes: [
+      { id: 1, depth: 0, kind: 'doctype', name: 'html', attrs: [], text: null, children: 0 },
+      {
+        id: 2,
+        depth: 0,
+        kind: 'element',
+        name: 'html',
+        attrs: [{ name: 'lang', value: 'pt-BR' }],
+        text: null,
+        children: 2,
+      },
+      { id: 3, depth: 1, kind: 'element', name: 'head', attrs: [], text: null, children: 1 },
+      { id: 4, depth: 2, kind: 'element', name: 'title', attrs: [], text: null, children: 1 },
+      { id: 5, depth: 3, kind: 'text', name: '#text', attrs: [], text: 'Exemplo', children: 0 },
+      {
+        id: 6,
+        depth: 1,
+        kind: 'element',
+        name: 'body',
+        attrs: [{ name: 'class', value: 'home' }],
+        text: null,
+        children: 2,
+      },
+      { id: 7, depth: 2, kind: 'comment', name: '#comment', attrs: [], text: 'topo', children: 0 },
+      {
+        id: 8,
+        depth: 2,
+        kind: 'element',
+        name: 'header',
+        attrs: [
+          { name: 'id', value: 'topo' },
+          { name: 'hidden', value: '' },
+        ],
+        text: null,
+        children: 0,
+      },
+      { id: 9, depth: 2, kind: 'element', name: 'main', attrs: [], text: null, children: 0 },
+    ],
+  },
+}
+// Every drawer socket on a page is answered here; one route per page (the same page shoots both sides).
+const browserRouted = new WeakSet<Page>()
+async function routeBrowser(page: Page) {
+  if (browserRouted.has(page)) return
+  browserRouted.add(page)
+  const picture = browserPicture()
+  await page.routeWebSocket(/\/api\/browser\/stream|\/browser\/drawer/, (ws) => {
+    if (process.env.V2_ERRORS) console.error('[drawer socket]', ws.url())
+    const send = (m: unknown) => ws.send(JSON.stringify(m))
+    const show = () => {
+      send(BROWSER.state)
+      send(BROWSER.stats)
+      ws.send(picture)
+    }
+    // DevRounds' drawer opens on the hub's word; cx-env's asks with its `open` message first.
+    if (ws.url().includes('/browser/drawer')) {
+      send({ t: 'opened', machine: BROWSER_MACHINE })
+      show()
+    }
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; on?: boolean }
+      if (m.t === 'open') show()
+      if (m.t === 'devtools' && m.on) for (const row of [...BROWSER.console, ...BROWSER.net]) send(row)
+      if (m.t === 'dt_elements') send(BROWSER.elements)
+    })
+  })
+}
+// The Elementos tab on cx-env: the tab, then its rows as DevRounds draws them (features/integrations/browser), with
+// DevRounds' own sheet for them, the "Limpar" button reading "Atualizar".
+const BROWSER_ELEMENTS_CSS = readFileSync(
+  resolve(import.meta.dirname, '../web/src/features/integrations/browser/V2BrowserDrawer.css'),
+  'utf8',
+)
+function elementLine(node: (typeof BROWSER.elements.nodes)[number]): string {
+  if (node.kind === 'text') return `"${node.text ?? ''}"`
+  if (node.kind === 'comment') return `<!-- ${node.text ?? ''} -->`
+  if (node.kind === 'doctype') return `<!DOCTYPE ${node.name}>`
+  return `<${node.name}${node.attrs.map((a) => (a.value === '' ? ` ${a.name}` : ` ${a.name}="${a.value}"`)).join('')}>`
+}
+/** The drawer opened and its act's control shown, on either side; resolves once its picture is painted. */
+async function openBrowserAct(page: Page, cxSide: boolean) {
+  if (cxSide) {
+    await page.waitForSelector('.intcard')
+    await page.evaluate(() => {
+      const open = document.createElement('button')
+      open.dataset.openBrowser = ''
+      document.body.append(open)
+      open.click()
+      open.remove()
+    })
+  }
+  await page.waitForSelector('dialog.bdlg[open] [data-b-stage][data-mode="live"]')
+  await page.waitForSelector('[data-b-marks] .bchip')
+  const dlg = page.locator('dialog.bdlg[open]')
+  if (values.act === 'console' || values.act === 'net' || values.act === 'elements') {
+    await dlg.locator('[data-b-dev]').click()
+    await page.waitForSelector('dialog.bdlg[open] [data-b-devlist] .bdev-row:not(.in)')
+  }
+  if (values.act === 'net') {
+    await dlg.locator('[data-b-devtab="net"]').click()
+    await dlg.locator('[data-b-devnet="4"]').click()
+    await page.waitForSelector('dialog.bdlg[open] .bdev-detail')
+  }
+  if (values.act === 'elements') {
+    if (cxSide) {
+      await page.evaluate(
+        ([css, rows]) => {
+          const style = document.createElement('style')
+          style.textContent = css
+          document.head.append(style)
+          const head = document.querySelector('dialog.bdlg .bdev-head')
+          const net = head?.querySelector('[data-b-devtab="net"]')
+          const tab = document.createElement('button')
+          tab.type = 'button'
+          tab.className = 'bdev-tab'
+          tab.textContent = 'Elementos'
+          tab.setAttribute('aria-pressed', 'true')
+          net?.after(tab)
+          for (const other of head?.querySelectorAll('[data-b-devtab]') ?? [])
+            other.setAttribute('aria-pressed', 'false')
+          const clear = head?.querySelector('[data-b-devclear]')
+          if (clear) clear.textContent = 'Atualizar'
+          const list = document.querySelector('dialog.bdlg [data-b-devlist]')
+          list?.replaceChildren(
+            ...rows.map(([kind, depth, text]) => {
+              const row = document.createElement('div')
+              row.className = `bdev-row bdev-el ${kind}`
+              const indent = document.createElement('span')
+              indent.className = 'bdev-indent'
+              indent.style.width = `${Number(depth) * 12}px`
+              row.append(indent, String(text))
+              return row
+            }),
+          )
+        },
+        [
+          BROWSER_ELEMENTS_CSS,
+          BROWSER.elements.nodes.map((n) => [n.kind, n.depth, elementLine(n)] as [string, number, string]),
+        ] as const,
+      )
+    } else {
+      await dlg.locator('[data-b-devtab="elements"]').click()
+      await page.waitForSelector('dialog.bdlg[open] .bdev-el')
+    }
+  }
+  // Each side's newest rows scroll into view as they come; the shot starts from the top of the list on both.
+  await page.evaluate(() => {
+    const list = document.querySelector('dialog.bdlg [data-b-devlist]')
+    if (list) list.scrollTop = 0
+  })
+  if (values.act === 'quality') {
+    await dlg.locator('[data-b-gear]').click()
+    await page.waitForSelector('dialog.bdlg[open] [data-b-qmenu]:not([hidden])')
+    // The stream's line comes on the next once-a-second tick.
+    await page.waitForFunction(() => !!document.querySelector('dialog.bdlg [data-b-resinfo]')?.textContent)
+    if (cxSide)
+      await page.evaluate((machine) => {
+        const menu = document.querySelector('dialog.bdlg [data-b-qmenu]')
+        if (!menu) return
+        const logins = [...menu.querySelectorAll('.bm-sect')].find((s) => s.textContent === 'Logins e sessão')
+        logins?.previousElementSibling?.remove()
+        for (let el = logins?.nextElementSibling; el; el = logins?.nextElementSibling) el.remove()
+        logins?.remove()
+        const info = menu.querySelector('[data-b-sessioninfo]')
+        if (info) info.textContent = `Máquina: ${machine}.`
+      }, BROWSER_MACHINE)
+  }
+  // The pointer off the dialog and no focus ring (the page's own focus style is not the drawer's): what the dialog
+  // draws by itself. Its bar is translucent, so the page under it shows through; each side's page differs (cx-env's
+  // Integrações, DevRounds' shell), so both are hidden over one opaque floor, as the Integrações cards are compared.
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const style = document.createElement('style')
+    style.textContent =
+      'html,body{background:#000!important}body *:not(dialog.bdlg):not(dialog.bdlg *){visibility:hidden!important}dialog.bdlg{visibility:visible!important}'
+    document.head.append(style)
+  })
 }
 
 function devroundsServer(): Server {
@@ -3928,6 +4207,9 @@ function devroundsServer(): Server {
     }
     if (path === `${P}/trace/stats`) return json(res, 200, { stats: TRACE.stats })
     if (path === `${P}/trace/runs/${TRACE.drId}`) return json(res, 200, TRACE.drRun)
+    if (isBrowser && path === `${P}/browser`) return json(res, 200, BROWSER.view)
+    if (isBrowser && path === `${P}/prefs/browser.bookmarks`)
+      return json(res, 200, { name: 'browser.bookmarks', value: BROWSER.bookmarks, updatedAt: null })
     if (path in devroundsApi) return json(res, 200, devroundsApi[path])
     if (path === `/api/projects/${FIXTURE.key}/live`) return stream(res)
     // Anything else the shell does not need (the plan included: the header falls back to the project's name).
@@ -3957,6 +4239,7 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     watched.add(page)
     page.on('pageerror', (e) => console.error(`[pageerror ${page.url()}]`, e.stack))
   }
+  if (isBrowser) await routeBrowser(page)
   await page.goto(url)
   if (isV1) {
     // The V1 page: its rail, then the board's own request.
@@ -4067,6 +4350,17 @@ async function shoot(page: Page, url: string): Promise<PNG> {
   await page.waitForSelector('header.v2-top .meters')
   // The dock and the cards arrive by their own requests after the shell.
   await page.waitForSelector('#v2-inbox .ibub', { state: 'attached' })
+  if (isBrowser) {
+    await openBrowserAct(page, url.startsWith(cxUrl))
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(400) // the dialog's entrance
+    const box = await page.locator('dialog.bdlg[open]').evaluate((e) => {
+      const r = e.getBoundingClientRect()
+      return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }
+    })
+    if (process.env.V2_DUMP) writeFileSync(join(OUT, `${new URL(url).port}.html`), await page.content())
+    return PNG.sync.read(await page.screenshot({ clip: box, animations: 'disabled', caret: 'hide' }))
+  }
   if (values.hash === 'terminals') await page.waitForSelector('.v2card')
   // The header's project dialogs (P5-T124): the picker, then the one a click in it opens.
   if (PROJECT_ACT) {
@@ -4380,8 +4674,24 @@ try {
       const trace = values.hash === 'trace/run'
       const run = values.hash === 'fluxo/execucoes/run'
       const esteira = values.hash === 'fluxo/esteira/task-to-pr/run'
-      const cxHash = trace ? TRACE.cxHash : run ? FLUXO.cxHash : esteira ? ESTEIRA.cxHash : values.hash
-      const drHash = trace ? TRACE.drHash : run ? FLUXO.drHash : esteira ? ESTEIRA.drHash : values.hash
+      const cxHash = trace
+        ? TRACE.cxHash
+        : run
+          ? FLUXO.cxHash
+          : esteira
+            ? ESTEIRA.cxHash
+            : isBrowser
+              ? 'integrations'
+              : values.hash
+      const drHash = trace
+        ? TRACE.drHash
+        : run
+          ? FLUXO.drHash
+          : esteira
+            ? ESTEIRA.drHash
+            : isBrowser
+              ? '/browser'
+              : values.hash
       const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${cxHash}`)
       const ours = await shoot(page, `${drUrl}/#${drHash}`)
       await context.close()
