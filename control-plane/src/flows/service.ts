@@ -13,13 +13,15 @@ import {
   type AskSchema,
   askType,
   branchOwners,
+  dedupKeyOf,
   type FlowDocument,
   findFlowIssue,
   flowSha,
+  inputIssue,
   inputNames,
   taskSnapshot,
 } from './document.ts'
-import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, lockFlowRun, proceed } from './engine.ts'
+import { cancelOpenNodes, edge, endFlowRun, entryOf, flowEvent, leave, lockFlowRun, proceed } from './engine.ts'
 import { flowWarnings } from './warnings.ts'
 
 const Key = Type.String({ minLength: 1, maxLength: 200 })
@@ -104,6 +106,7 @@ async function latestFlow(trx: Trx, projectId: string, key: string) {
     .select(['id', 'key', 'version', 'document', 'document_sha', 'created_at'])
     .where('project_id', '=', projectId)
     .where('key', '=', key)
+    .where('deleted_at', 'is', null)
     .orderBy('version', 'desc')
     .limit(1)
     .executeTakeFirst()
@@ -126,6 +129,7 @@ export async function flowPin(
     .select(['id', 'version'])
     .where('project_id', '=', projectId)
     .where('key', '=', key)
+    .where('deleted_at', 'is', null)
   if (at.id !== undefined) query = query.where('id', '=', at.id)
   if (at.version !== undefined) query = query.where('version', '=', at.version)
   return query.orderBy('version', 'desc').limit(1).executeTakeFirst()
@@ -173,13 +177,21 @@ export async function putFlow(
     }
     const warnings = flowWarnings(doc, await jobTypeDefs(trx, project.id))
     if (latest?.document_sha === sha) return { ...flowView(latest, false), warnings }
+    await requireNoMapCycle(trx, project.id, doc)
+    // Over every version, deleted ones included: a key set again after a delete goes on after its last version.
+    const last = await trx
+      .selectFrom('flows')
+      .select(({ fn }) => fn.max('version').as('v'))
+      .where('project_id', '=', project.id)
+      .where('key', '=', doc.key)
+      .executeTakeFirst()
     const row = await trx
       .insertInto('flows')
       .values({
         tenant_id: ctx.tenantId,
         project_id: project.id,
         key: doc.key,
-        version: (latest?.version ?? 0) + 1,
+        version: (last?.v ?? 0) + 1,
         document: JSON.stringify(doc),
         document_sha: sha,
         created_by: ctx.actor.id,
@@ -203,6 +215,7 @@ export function getFlow(ctx: TenantCtx, projectKey: string, key: string, version
             .where('project_id', '=', project.id)
             .where('key', '=', key)
             .where('version', '=', version)
+            .where('deleted_at', 'is', null)
             .executeTakeFirst()
     if (!row) fail('DR201', { kind: 'flow', key: version === undefined ? key : `${key}@${version}` })
     return flowView(row, false)
@@ -226,6 +239,7 @@ export function listFlows(ctx: TenantCtx, projectKey: string): Promise<FlowSumma
           .as('running'),
       )
       .where('f.project_id', '=', project.id)
+      .where('f.deleted_at', 'is', null)
       .where(({ eb, selectFrom }) =>
         eb(
           'f.version',
@@ -248,23 +262,54 @@ export function listFlows(ctx: TenantCtx, projectKey: string): Promise<FlowSumma
   })
 }
 
-// DR314 while a run of `flowKey` with `sourceKey` is running. Every path that makes such a run running (a start, a
-// resume) takes this lock before reading the holder, so two at once see each other; flow_runs_live_source (0029) is
-// the guarantee behind it. A run without a source key is never refused.
-async function requireFreeSource(trx: Trx, projectId: string, flowKey: string, sourceKey: string | null) {
-  if (sourceKey === null) return
-  await sql`select pg_advisory_xact_lock(hashtextextended(${`devrounds.flow-run:${projectId}:${flowKey}:${sourceKey}`}, 0))`.execute(
-    trx,
-  )
-  const holder = await trx
-    .selectFrom('flow_runs')
-    .select('id')
-    .where('project_id', '=', projectId)
-    .where('flow_key', '=', flowKey)
-    .where('source_key', '=', sourceKey)
-    .where('state', '=', 'running')
-    .executeTakeFirst()
-  if (holder) fail('DR314', { flow: flowKey, source: sourceKey, run: holder.id })
+// DR314 while a run of `flowKey` with `sourceKey`, or with dedup key `dedupKey` (the flow's `dedup`, 0073), is
+// running. Every path that makes such a run running (a start, a resume, a rerun) takes these locks before reading the
+// holder, so two at once see each other; flow_runs_live_source (0029) and flow_runs_live_dedup (0073) are the
+// guarantee behind them. A run without either key is never refused.
+async function requireFree(
+  trx: Trx,
+  projectId: string,
+  flowKey: string,
+  sourceKey: string | null,
+  dedupKey: string | null = null,
+) {
+  for (const [column, key] of [
+    ['source_key', sourceKey],
+    ['dedup_key', dedupKey],
+  ] as const) {
+    if (key === null) continue
+    const lock = `devrounds.flow-run:${column}:${projectId}:${flowKey}:${key}`
+    await sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`.execute(trx)
+    const holder = await trx
+      .selectFrom('flow_runs')
+      .select('id')
+      .where('project_id', '=', projectId)
+      .where('flow_key', '=', flowKey)
+      .where(column, '=', key)
+      .where('state', '=', 'running')
+      .executeTakeFirst()
+    if (holder) fail('DR314', { flow: flowKey, source: key, run: holder.id })
+  }
+}
+
+// DR101 when a map node of `doc` starts, through the latest versions of the flows its maps name, a run of `doc`
+// itself: each map would start the next, without end. Read at `flow set`; a flow set later closing the loop is
+// checked then.
+async function requireNoMapCycle(trx: Trx, projectId: string, doc: FlowDocument): Promise<void> {
+  const seen = new Set<string>()
+  const walk = async (from: FlowDocument, path: string[]): Promise<void> => {
+    for (const node of Object.values(from.nodes)) {
+      if (node.kind !== 'map') continue
+      if (node.flow === doc.key) {
+        fail('DR101', { path: '/nodes', reason: `map ${[...path, node.flow].join(' → ')} starts ${doc.key} again` })
+      }
+      if (seen.has(node.flow)) continue
+      seen.add(node.flow)
+      const next = await latestFlow(trx, projectId, node.flow)
+      if (next) await walk(next.document as FlowDocument, [...path, node.flow])
+    }
+  }
+  await walk(doc, [doc.key])
 }
 
 /**
@@ -288,9 +333,33 @@ export async function startFlowRun(
   })
 }
 
+/** The map node run a child run belongs to and its item's index (flow_runs.parent_node_run_id, map_index; 0073). */
+export type MapParent = { nodeRunId: string; index: number }
+
+/**
+ * The latest version of flow `flowKey` when a run of it may start with `input`: every input name its templates use is
+ * set and the input passes its `input` schema (DR101 at `/input/<name>`), and every job type it runs exists (DR201).
+ * A map checks each child through this before it starts any (flows/engine.ts openMap).
+ */
+export async function startableFlow(trx: Trx, projectId: string, flowKey: string, input: Record<string, string>) {
+  const flow = (await latestFlow(trx, projectId, flowKey)) ?? fail('DR201', { kind: 'flow', key: flowKey })
+  const doc = flow.document as FlowDocument
+  for (const [name, path] of inputNames(doc)) {
+    if (!(name in input)) fail('DR101', { path: `/input/${name}`, reason: `is required by ${path}` })
+  }
+  const issue = inputIssue(doc.input, input)
+  if (issue) fail('DR101', issue)
+  for (const node of Object.values(doc.nodes)) {
+    if ('job_type' in node) await findJobType(trx, projectId, node.job_type)
+  }
+  return flow
+}
+
 /**
  * startFlowRun inside `trx`, for a project already resolved, as member `actorId`; returns the run's id. A flow run's
- * pull_request node starts its flow through this, in the transaction that moves the run.
+ * pull_request node starts its flow through this, in the transaction that moves the run, and a map node its children
+ * (`parent`). A run whose flow declares `dedup` holds its rendered key while running: another start with the same key
+ * answers DR314, as the source key does.
  */
 export async function startFlowRunIn(
   trx: Trx,
@@ -300,9 +369,10 @@ export async function startFlowRunIn(
   flowKey: string,
   i: FlowRunInput,
   pinnedFlowId?: string,
+  parent?: MapParent,
 ): Promise<string> {
   const input = i.input ?? {}
-  const flow = (await latestFlow(trx, projectId, flowKey)) ?? fail('DR201', { kind: 'flow', key: flowKey })
+  const flow = await startableFlow(trx, projectId, flowKey, input)
   // A start someone confirmed (a schedule, an armed patrol) runs only the version they confirmed: a later `flow set`
   // must be confirmed again before it runs as them.
   if (pinnedFlowId !== undefined && flow.id !== pinnedFlowId) {
@@ -310,12 +380,6 @@ export async function startFlowRunIn(
     fail('DR330', { flow: flowKey, pinned: pinned?.version ?? '?', latest: flow.version })
   }
   const doc = flow.document as FlowDocument
-  for (const [name, path] of inputNames(doc)) {
-    if (!(name in input)) fail('DR101', { path: `/input/${name}`, reason: `is required by ${path}` })
-  }
-  for (const node of Object.values(doc.nodes)) {
-    if (node.kind === 'job' || node.kind === 'cleanup') await findJobType(trx, projectId, node.job_type)
-  }
   const task = await findTask(trx, projectId, i.task)
   // Checked before any node runs: a flow built around an issue would otherwise run its jobs with an empty ref.
   const fields = await trx.selectFrom('tasks').select('title').where('id', '=', task.id).executeTakeFirstOrThrow()
@@ -325,7 +389,8 @@ export async function startFlowRunIn(
   }
   const snapshot = taskSnapshot(doc, { key: task.key, title: fields.title, links })
   const sourceKey = i.sourceKey ?? task.source_key
-  await requireFreeSource(trx, projectId, flowKey, sourceKey)
+  const dedupKey = dedupKeyOf(doc, input)
+  await requireFree(trx, projectId, flowKey, sourceKey, dedupKey)
   const { id } = await trx
     .insertInto('flow_runs')
     .values({
@@ -335,6 +400,9 @@ export async function startFlowRunIn(
       flow_key: flowKey,
       task_id: task.id,
       source_key: sourceKey,
+      dedup_key: dedupKey,
+      parent_node_run_id: parent?.nodeRunId ?? null,
+      map_index: parent?.index ?? null,
       input: JSON.stringify({ ...input, ...snapshot }),
       created_by: actorId,
     })
@@ -449,7 +517,7 @@ export async function resumeFlowRun(
     const issue = Value.Errors(askType(data.ask_schema), answer).First()
     if (issue) fail('DR101', { path: `/answer${issue.path}`, reason: issue.message })
     const source = await trx.selectFrom('flow_runs').select('source_key').where('id', '=', id).executeTakeFirstOrThrow()
-    await requireFreeSource(trx, project.id, fr.flow_key, source.source_key)
+    await requireFree(trx, project.id, fr.flow_key, source.source_key, fr.dedup_key)
     await trx
       .updateTable('flow_runs')
       .set({ state: 'running', reason: null, ended_at: null })
@@ -463,6 +531,67 @@ export async function resumeFlowRun(
       .execute()
     await flowEvent(trx, fr, ctx.actor.id, 'flow_run_resume', { flow: fr.flow_key, run: id, node: park.node })
     await proceed(trx, fr, target, { outcome: 'resumed', data: answer }, { prev: park.id })
+    return loadFlowRunView(trx, project.id, id)
+  })
+}
+
+/** The body of `POST /flow-runs/:id/approve` and `/reject`: why, optional (on the node run's data and the event). */
+export const FlowSignalInput = Type.Object(
+  { reason: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })) },
+  { additionalProperties: false },
+)
+
+export type FlowSignalInput = Static<typeof FlowSignalInput>
+
+/**
+ * Answers the approval node flow run `id` waits on (cx-env's approve/reject signal): it leaves with `done` (approve)
+ * or `rejected`, data `{ prompt, signal, actor, reason }`, and the run goes on from there. Human members only (DR453,
+ * cx-env SIGNAL_FORBIDDEN for an agent). DR319 when the run waits on no approval (not running, another kind of node)
+ * or the approval's deadline passed: the scheduler tick leaves it with `timeout` then, and a late answer must not race
+ * it (cx-env SIGNAL_NOT_WAITING). The answer is a plan event of the task.
+ */
+export async function signalFlowRun(
+  ctx: Ctx,
+  projectKey: string,
+  id: string,
+  signal: 'approve' | 'reject',
+  i: FlowSignalInput = {},
+): Promise<FlowRunView> {
+  if (ctx.actor.kind !== 'human') fail('DR453', { action: `${signal} a flow run's approval` })
+  validate(FlowSignalInput, i)
+  if (!isUuid(id)) fail('DR201', { kind: 'flow run', key: id })
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const fr = await lockFlowRun(trx, id)
+    if (!fr || fr.project_id !== project.id) return fail('DR201', { kind: 'flow run', key: id })
+    if (fr.state !== 'running') fail('DR319', { run: id, reason: `it is ${fr.state}` })
+    const approval = await trx
+      .selectFrom('flow_node_runs')
+      .select(['id', 'node', 'data'])
+      .select(sql<boolean>`wake_at <= now()`.as('late'))
+      .where('flow_run_id', '=', id)
+      .where('kind', '=', 'approval')
+      .where('ended_at', 'is', null)
+      .orderBy('seq')
+      .limit(1)
+      .executeTakeFirst()
+    if (!approval) return fail('DR319', { run: id, reason: 'no approval node is waiting' })
+    if (approval.late) fail('DR319', { run: id, reason: `the deadline of ${approval.node} passed` })
+    const data = {
+      ...(approval.data as Record<string, unknown>),
+      signal,
+      actor: ctx.actor.id,
+      reason: i.reason ?? null,
+    }
+    await flowEvent(
+      trx,
+      fr,
+      ctx.actor.id,
+      'flow_run_signal',
+      { flow: fr.flow_key, run: id, node: approval.node, signal },
+      i.reason ?? null,
+    )
+    await leave(trx, fr, approval, signal === 'approve' ? 'done' : 'rejected', data)
     return loadFlowRunView(trx, project.id, id)
   })
 }
@@ -508,10 +637,10 @@ export async function rerunFlowRun(ctx: Ctx, projectKey: string, id: string, i: 
     if (owner) refuse(`it is inside branch ${owner.branch} of ${owner.block}; rerun from ${owner.block}`)
     const entry = (await entryOf(trx, fr, i.from)) ?? refuse('the run never reached it')
     for (const node of Object.values(fr.document.nodes)) {
-      if (node.kind === 'job' || node.kind === 'cleanup') await findJobType(trx, project.id, node.job_type)
+      if ('job_type' in node) await findJobType(trx, project.id, node.job_type)
     }
     const source = await trx.selectFrom('flow_runs').select('source_key').where('id', '=', id).executeTakeFirstOrThrow()
-    await requireFreeSource(trx, project.id, fr.flow_key, source.source_key)
+    await requireFree(trx, project.id, fr.flow_key, source.source_key, fr.dedup_key)
     const { reruns } = await trx
       .updateTable('flow_runs')
       .set((eb) => ({ state: 'running', reason: null, ended_at: null, reruns: eb('reruns', '+', 1) }))

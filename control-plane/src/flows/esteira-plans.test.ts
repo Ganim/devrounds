@@ -81,3 +81,40 @@ test('a plan is applied once, on its base version, risky only with force, rolled
     ],
   )
 })
+
+// Why (F-0067): Excluir fluxo removes what triggers, schedules and other flows start; deleting a flow still named would
+// make each of them fail at its next start, far from the delete.
+test('a delete is refused while another flow names the flow, then hides every version and keeps numbering', async () => {
+  const t = await testDb()
+  const tenant = await t.newTenant()
+  const human: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
+  await createProject(human, { key: projectKey, name: 'DevRounds' })
+  await putJobType(human, projectKey, { key: 'noop', command: { program: 'node', args: ['-e', ''] } })
+  await putFlow(human, projectKey, DOC)
+  await putFlow(human, projectKey, { ...DOC, nodes: { ...DOC.nodes, build: { ...DOC.nodes.build, cwd: '/w' } } })
+  const batch = (flow: string) => ({
+    key: 'batch',
+    start: 'each',
+    nodes: {
+      each: { kind: 'map', items: 'a', flow, concurrency: 1, deadline_s: 60, next: { timeout: 'end', default: 'end' } },
+      end: { kind: 'finish' },
+    },
+  })
+  await putFlow(human, projectKey, batch('demo'))
+
+  const used = await planEsteira(human, projectKey, 'demo', { doc: null, reason: 'sai' })
+  assert.deepEqual([used.action, used.toVersion, used.errors], ['delete', null, ['demo: still used by flow batch']])
+  assert.equal(await codeOf(applyEsteira(human, projectKey, 'demo', { plan: used.id })), 'DR343')
+
+  await putFlow(human, projectKey, { ...batch('demo'), nodes: { end: { kind: 'finish' } }, start: 'end' })
+  const free = await planEsteira(human, projectKey, 'demo', { doc: null, reason: 'sai' })
+  assert.deepEqual(free.errors, [])
+  assert.deepEqual(await applyEsteira(human, projectKey, 'demo', { plan: free.id }), {
+    kind: 'flow',
+    name: 'demo',
+    version: null,
+    diff: free.diff,
+  })
+  assert.equal(await codeOf(esteiraFlow(human, projectKey, 'demo', null)), 'DR201')
+  assert.equal((await putFlow(human, projectKey, DOC)).version, 3)
+})

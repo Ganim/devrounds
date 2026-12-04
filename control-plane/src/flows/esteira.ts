@@ -53,7 +53,8 @@ export type GraphNode = {
 export type EdgeKind = 'next' | 'branch' | 'implicit-end' | 'implicit-park' | 'trigger'
 export type GraphEdge = { id: string; source: string; target: string; label: string; kind: EdgeKind }
 export type FlowGraph = {
-  meta: { key: string; requires_link?: string }
+  // Everything of the document but `start` and `nodes` (cx-env: the FlowDef but start, nodes and layout).
+  meta: Omit<FlowDocument, 'start' | 'nodes'>
   start: string
   layoutExtra: Record<string, never>
   nodes: GraphNode[]
@@ -152,7 +153,12 @@ function familyOf(node: FlowNode, agent: boolean): GraphFamily {
     case 'race':
       return 'logic'
     case 'wait':
+    case 'map':
       return 'wait'
+    case 'approval':
+      return 'gate'
+    case 'enqueue':
+      return 'queue'
     case 'park':
       return 'park'
     case 'finish':
@@ -188,6 +194,14 @@ function subtitleOf(node: FlowNode): string {
       return short(`fluxo ${node.flow}`)
     case 'patrol':
       return short(`patrulha ${node.patrol}`)
+    case 'approval':
+      return short(node.prompt ?? 'aprovação humana')
+    case 'map':
+      return short(`${node.flow} × ${node.items}`)
+    case 'action':
+      return node.action
+    case 'enqueue':
+      return short(`fila ${node.queue ?? node.job_type}`)
   }
 }
 
@@ -272,7 +286,7 @@ export function flowToGraph(
       start: false,
       position: null,
     })
-  const meta = doc.requires_link === undefined ? { key: doc.key } : { key: doc.key, requires_link: doc.requires_link }
+  const { start: _start, nodes: _nodes, ...meta } = doc
   return { meta, start: doc.start, layoutExtra: {}, nodes, edges }
 }
 
@@ -386,7 +400,7 @@ export async function esteiraFlows(ctx: TenantCtx, projectKey: string): Promise<
         source: SOURCE,
         builtin: false,
         errors: [],
-        description: null,
+        description: docOf.get(`${f.key}@${f.version}`)?.description ?? null,
         nodes: Object.keys(docOf.get(`${f.key}@${f.version}`)?.nodes ?? {}).length,
         triggers: triggers.filter((t) => t.flow_key === f.key).map((t) => t.key),
       })),
@@ -423,6 +437,7 @@ export async function esteiraFlow(
         .select(['f.version', 'f.document', 'f.created_at', 'm.kind', 'm.name', 'p.action', 'p.reason'])
         .where('f.project_id', '=', project.id)
         .where('f.key', '=', flow)
+        .where('f.deleted_at', 'is', null)
         .orderBy('f.version', 'desc')
         .limit(HISTORY + 1)
         .execute()

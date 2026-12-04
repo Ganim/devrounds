@@ -1,4 +1,5 @@
 import { promptArgCount, promptInputs } from '../engines/agent-runtime/prompt.ts'
+import { findHubTool } from '../engines/registry.ts'
 import { type JobTypeDef, sameEnvName } from '../job-types/file.ts'
 import type { Issue } from '../yaml-file.ts'
 import { type FlowDocument, type FlowNode, nodeOutcomes, reachableNodes } from './document.ts'
@@ -26,11 +27,12 @@ export function flowWarnings(doc: FlowDocument, jobTypes: ReadonlyMap<string, Wa
   const warnings: Issue[] = []
   for (const [id, node] of Object.entries(doc.nodes).sort(([a], [b]) => (a < b ? -1 : 1))) {
     const at = `/nodes/${id}`
-    const jobType = node.kind === 'job' || node.kind === 'cleanup' ? jobTypes.get(node.job_type) : undefined
-    if ((node.kind === 'job' || node.kind === 'cleanup') && jobType === undefined) {
+    const jobType = 'job_type' in node ? jobTypes.get(node.job_type) : undefined
+    if ('job_type' in node && jobType === undefined) {
       warnings.push({ path: `${at}/job_type`, reason: `names no job type (${node.job_type}); a start would refuse it` })
     }
-    if (node.kind === 'job' && jobType) warnings.push(...jobWarnings(at, node, jobType))
+    if ((node.kind === 'job' || node.kind === 'enqueue') && jobType) warnings.push(...jobWarnings(at, node, jobType))
+    if (node.kind === 'action') warnings.push(...actionWarnings(at, node.action))
     if (node.kind === 'cleanup' && jobType && !jobType.args_from_job) {
       warnings.push({
         path: `${at}/job_type`,
@@ -56,8 +58,28 @@ export function flowWarnings(doc: FlowDocument, jobTypes: ReadonlyMap<string, Wa
   return warnings
 }
 
+// What the engine refuses of an action node's tool when the run reaches it (flows/engine.ts callDueAction): a name no
+// hub provider serves, or a tool that publishes outside (a flow never does on its own, as a job type's max_risk).
+function actionWarnings(at: string, action: string): Issue[] {
+  const found = findHubTool(action)
+  if (found === undefined) return [{ path: `${at}/action`, reason: `names no hub tool (${action}); ${PARKS}` }]
+  if (found.tool.risk === 'publish-external') {
+    return [
+      {
+        path: `${at}/action`,
+        reason: `${action} publishes outside (publish-external), which a flow never calls; ${PARKS}`,
+      },
+    ]
+  }
+  return []
+}
+
 // What the engine's resolver (jobs/enqueue.ts) refuses of a job node's job, and the prompt inputs and args it lacks.
-function jobWarnings(at: string, node: Extract<FlowNode, { kind: 'job' }>, jobType: WarnedJobType): Issue[] {
+function jobWarnings(
+  at: string,
+  node: Extract<FlowNode, { kind: 'job' | 'enqueue' }>,
+  jobType: WarnedJobType,
+): Issue[] {
   const warnings: Issue[] = []
   const args = node.args ?? []
   if (args.length > 0 && !jobType.args_from_job) {

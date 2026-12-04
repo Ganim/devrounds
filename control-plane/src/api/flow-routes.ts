@@ -50,6 +50,7 @@ import {
   FlowRerunInput,
   FlowResumeInput,
   FlowRunInput,
+  FlowSignalInput,
   flowBoard,
   flowRunView,
   getFlow,
@@ -58,6 +59,7 @@ import {
   putFlow,
   rerunFlowRun,
   resumeFlowRun,
+  signalFlowRun,
   startFlowRun,
 } from '../flows/service.ts'
 import { traceRun, traceRuns, traceStats } from '../flows/trace.ts'
@@ -401,6 +403,17 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
     { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers, body: FlowResumeInput } },
     (r, reply) => mutateIdempotent(db, r, reply, (ctx) => resumeFlowRun(ctx, r.params.key, r.params.id, r.body)),
   )
+
+  for (const signal of ['approve', 'reject'] as const) {
+    app.post(
+      `/flow-runs/:id/${signal}`,
+      {
+        schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers, body: Type.Optional(FlowSignalInput) },
+      },
+      (r, reply) =>
+        mutateIdempotent(db, r, reply, (ctx) => signalFlowRun(ctx, r.params.key, r.params.id, signal, r.body ?? {})),
+    )
+  }
 
   app.post(
     '/flow-runs/:id/rerun',

@@ -9,8 +9,9 @@ import { NODE_SCHEMAS } from './document.ts'
 // fix them, and nothing would say the two drifted. A node of each kind built from the catalog alone, with every field
 // it lists, must pass the check; without a field the catalog calls required, it must not.
 
-// Values that fit the patterns of the schemas: a node id, a label, a link kind, a field of a branch case, an env name.
-const WORDS = ['end', 'label', 'a', 'b', 'c']
+// Values that fit the patterns of the schemas: a node id, a label, a link kind, a field of a branch case, an env name,
+// a hub tool name.
+const WORDS = ['end', 'label', 'a', 'b', 'c', 'tool_name']
 
 function words(pattern: string | undefined, n: number): string[] {
   const fits = WORDS.filter((w) => pattern === undefined || new RegExp(pattern).test(w))

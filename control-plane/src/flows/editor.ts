@@ -68,6 +68,7 @@ export function planFlow(ctx: TenantCtx, projectKey: string, flowKey: string, do
       .select(['version', 'document', 'document_sha'])
       .where('project_id', '=', project.id)
       .where('key', '=', flowKey)
+      .where('deleted_at', 'is', null)
       .orderBy('version', 'desc')
       .limit(1)
       .executeTakeFirst()

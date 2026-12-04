@@ -383,6 +383,121 @@ const PatrolNode = Type.Object(
   },
 )
 
+// The kinds ported from cx-env's flow engine (F-0066; cx-env src/registry/flow-kind.ts, src/run/engine.ts). A node that
+// suspends the run until something outside it happens (approval, map) has a deadline and must connect `timeout`, so it
+// never holds the line forever (cx-env §15.6).
+const DeadlineS = Type.Integer({
+  minimum: 1,
+  maximum: MAX_WAIT_S,
+  description: 'Seconds before it leaves with timeout; connect the timeout edge.',
+})
+
+// Waits for a human member's approve (leaves with done) or reject (rejected) while the run stays running, or leaves
+// with timeout past deadline_s; data { prompt, signal, actor, reason }. An agent cannot answer it (flows/service.ts
+// signalFlowRun): an approval is a person's checkpoint.
+const ApprovalNode = Type.Object(
+  {
+    kind: Type.Literal('approval'),
+    prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 1000, description: 'What the person approves.' })),
+    deadline_s: DeadlineS,
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  {
+    additionalProperties: false,
+    description: 'Waits for a person to approve or reject; leaves with done, rejected or timeout.',
+  },
+)
+
+// Starts one run of `flow` per item of `items` (a JSON array, or one item per non-empty line, after its templates are
+// filled), at most `concurrency` at once, as runs of the same task; `input` is each child's input, whose templates may
+// also read {{item}}, {{item.<name>}} and {{index}}. Leaves with done when every child ended done, red when one did
+// not (parked or cancelled), or timeout past deadline_s (the children still running are cancelled); data
+// { children: [{ run, index, state }] }. The scheduler tick starts and joins the children (flows/engine.ts pollMaps).
+const MapNode = Type.Object(
+  {
+    kind: Type.Literal('map'),
+    items: Type.String({
+      minLength: 1,
+      maxLength: 4096,
+      description: 'The list: a JSON array or one item per line, e.g. {{data.items}}.',
+    }),
+    flow: Type.String({
+      pattern: '^[a-z][a-z0-9-]{0,99}$',
+      references: 'flow',
+      description: 'The flow each item runs.',
+    }),
+    input: Type.Optional(
+      Type.Record(FieldName, Type.String({ maxLength: 4096 }), {
+        additionalProperties: false,
+        maxProperties: 50,
+        description: "Each child run's input; {{item}}, {{item.<name>}} and {{index}} read the item.",
+      }),
+    ),
+    concurrency: Type.Integer({ minimum: 1, maximum: 50, description: 'Child runs at once.' }),
+    deadline_s: DeadlineS,
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false, description: 'Runs a flow for each item; leaves with done, red or timeout.' },
+)
+
+// Calls hub tool `action` (a connector: an issue tracker's comment, a chat message) with the arguments in `with`, as
+// the member who started the run, for the run's task. Only read and write-internal tools (flows/warnings.ts checks the
+// registry at flow set). The call runs from the scheduler tick outside any transaction; the node leaves with done and
+// the tool's answer as data, and a failed call parks the run with the error.
+const ActionNode = Type.Object(
+  {
+    kind: Type.Literal('action'),
+    action: Type.String({
+      pattern: '^[a-z][a-z0-9-]*_[a-z0-9_]+$',
+      maxLength: 100,
+      description: 'The connector tool it calls (<family>_<verb>).',
+    }),
+    with: Type.Optional(
+      Type.Record(FieldName, Type.String({ maxLength: 10000 }), {
+        additionalProperties: false,
+        maxProperties: 50,
+        description: "The tool's arguments.",
+      }),
+    ),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false, description: 'Calls a connector (issue tracker, chat); leaves with done.' },
+)
+
+// Queues a job of the run's task, as a job node does, and leaves with done at once, data { job }: the run never waits
+// on it (cx-env's enqueue hands an item to a queue and goes on).
+const EnqueueNode = Type.Object(
+  {
+    kind: Type.Literal('enqueue'),
+    job_type: JobTypeKey,
+    cwd: Cwd,
+    args: Type.Optional({ ...JobArgs, description: "Appended to the job type's command; needs its args_from_job." }),
+    env: Type.Optional({ ...EnvValues, description: 'Variables the job sets; each name must be in its job_env.' }),
+    input: Type.Optional(
+      Type.Record(FieldName, Type.String({ maxLength: 4096 }), {
+        additionalProperties: false,
+        maxProperties: 50,
+        description: "An agent job type's prompt input: what its prompt reads as {{input.<name>}}.",
+      }),
+    ),
+    queue: Type.Optional(QueueKey),
+    machine: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 200,
+        references: 'machine',
+        description: 'Pins its job to this machine.',
+      }),
+    ),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  { additionalProperties: false, description: 'Queues a job and goes on without waiting for it; leaves with done.' },
+)
+
 /** Each node kind's schema: what findFlowIssue checks a node against, and what the node catalog lists. */
 export const NODE_SCHEMAS = {
   job: JobNode,
@@ -397,6 +512,10 @@ export const NODE_SCHEMAS = {
   measure: MeasureNode,
   revert: RevertNode,
   patrol: PatrolNode,
+  approval: ApprovalNode,
+  map: MapNode,
+  action: ActionNode,
+  enqueue: EnqueueNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
@@ -415,6 +534,10 @@ export const KIND_OUTCOMES: Record<NodeKind, readonly string[]> = {
   measure: ['none', 'open', 'closed', 'pending', 'improved', 'not_improved', 'insufficient'],
   revert: ['started', 'running'],
   patrol: ['observed', 'opened', 'quiet'],
+  approval: ['done', 'rejected', 'timeout'],
+  map: ['done', 'red', 'timeout'],
+  action: ['done'],
+  enqueue: ['done'],
 }
 
 /**
@@ -452,11 +575,58 @@ const FlowNode = Type.Union([
   MeasureNode,
   RevertNode,
   PatrolNode,
+  ApprovalNode,
+  MapNode,
+  ActionNode,
+  EnqueueNode,
 ])
+
+// A flow's input schema (F-0067; cx-env FlowDef.input, its JSON Schema subset): a run's input is a map of strings here,
+// so the subset is an object of string properties. Checked at a start and for each map child (inputIssue).
+const InputProperty = Type.Object(
+  {
+    type: Type.Literal('string'),
+    description: Type.Optional(Type.String({ maxLength: 1000 })),
+    enum: Type.Optional(Type.Array(Type.String({ maxLength: 4096 }), { minItems: 1, maxItems: 100 })),
+    minLength: Type.Optional(Type.Integer({ minimum: 0, maximum: 4096 })),
+    maxLength: Type.Optional(Type.Integer({ minimum: 0, maximum: 4096 })),
+    pattern: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+  },
+  { additionalProperties: false },
+)
+
+export const InputSchema = Type.Object(
+  {
+    type: Type.Literal('object'),
+    description: Type.Optional(Type.String({ maxLength: 1000 })),
+    properties: Type.Optional(
+      Type.Record(FieldName, InputProperty, { additionalProperties: false, maxProperties: 50 }),
+    ),
+    required: Type.Optional(Type.Array(FieldName, { maxItems: 50 })),
+    additionalProperties: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false, description: "The run input's JSON Schema; a start that does not match it fails." },
+)
+
+export type InputSchema = Static<typeof InputSchema>
+
+// cx-env MAX_FLOW_PRIORITY: below the scheduler's aging cap (60 points), so a job of any flow catches up by waiting.
+export const MAX_FLOW_PRIORITY = 50
 
 export const FlowDocument = Type.Object(
   {
     key: Type.String({ pattern: '^[a-z][a-z0-9-]{0,99}$' }),
+    description: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: 'What the flow is for.' })),
+    // Points every job of a run of this flow gets in the claim order (0073 claim_run): above other flows' jobs of the
+    // same queue until they waited as many minutes.
+    priority: Type.Optional(
+      Type.Integer({ minimum: 0, maximum: MAX_FLOW_PRIORITY, description: 'Claim priority of its jobs, 0 to 50.' }),
+    ),
+    // Rendered over the input at a start; a running run with the same key refuses the start (DR314). Empty dedups none.
+    dedup: Type.Optional(
+      Type.String({ minLength: 1, maxLength: 500, description: 'One live run per key, e.g. {{input.tag}}.' }),
+    ),
+    input: Type.Optional(InputSchema),
     requires_link: Type.Optional(
       Type.String({ pattern: LINK_KIND, description: 'A link kind a task must have before a run starts (linear).' }),
     ),
@@ -476,6 +646,10 @@ export type CleanupNode = Static<typeof CleanupNode>
 export type MeasureNode = Static<typeof MeasureNode>
 export type RevertNode = Static<typeof RevertNode>
 export type PatrolNode = Static<typeof PatrolNode>
+export type ApprovalNode = Static<typeof ApprovalNode>
+export type MapNode = Static<typeof MapNode>
+export type ActionNode = Static<typeof ActionNode>
+export type EnqueueNode = Static<typeof EnqueueNode>
 export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
 
 export function isBlock(node: FlowNode): node is BlockNode {
@@ -511,6 +685,9 @@ const INPUT_REF = /^input\.([A-Za-z0-9_]{1,64})$/
 const DATA_REF = /^data\.([A-Za-z0-9_]{1,64})$/
 const KEY_REF = /^task\.key$/
 const TITLE_REF = /^task\.title$/
+// A map child's input reads its item (`{{item}}`, `{{item.<name>}}` of an object item) and its place (`{{index}}`).
+const ITEM_REF = /^item(?:\.([A-Za-z0-9_]{1,64}))?$/
+const INDEX_REF = /^index$/
 // The kind as LINK_KIND has it.
 const LINK_REF = /^task\.link\.([a-z][a-z0-9_-]{0,63})$/
 // What a snapshot holds, by the template that reads it (the expression is the input name: `task.key` and so on; a
@@ -526,7 +703,7 @@ function errorOf(schema: TSchema, value: unknown, prefix: string): Issue | null 
 }
 
 /** What the templates of a field may read beyond `{{input.<name>}}`, `{{task.key}}` and `{{task.link.<kind>}}`. */
-export type TemplateUse = { data: boolean; title: boolean }
+export type TemplateUse = { data: boolean; title: boolean; item?: boolean }
 
 // The fields of each kind that hold templates, in the order they are checked. Only a pull_request's repo and number
 // read data: it comes from what a run reported, so it never reaches a job's argv, env or prompt. Only free text (a
@@ -546,9 +723,21 @@ export const TEMPLATE_FIELDS: Partial<Record<NodeKind, Record<string, TemplateUs
   // The flow it starts may put its input in an argv, so the title never goes there.
   revert: { input: { data: false, title: false } },
   patrol: { patrol: { data: false, title: false } },
+  // A prompt is read by a person; a tool's arguments go to a connector's API, never to an argv.
+  approval: { prompt: { data: true, title: true } },
+  action: { with: { data: true, title: true } },
+  enqueue: {
+    cwd: { data: false, title: false },
+    args: { data: false, title: false },
+    env: { data: false, title: false },
+    input: { data: false, title: true },
+  },
+  // The items and each child's input reach the child flow's argv, so they read only the input and the task (and the
+  // item), never a run's reported data or the title.
+  map: { items: { data: false, title: false }, input: { data: false, title: false, item: true } },
 }
 
-type Templated = [path: string, text: string, readsData: boolean, freeText: boolean]
+type Templated = [path: string, text: string, readsData: boolean, freeText: boolean, readsItem: boolean]
 
 // The strings of a node that hold templates, with their paths, whether they may read the previous node's data and
 // whether they take free text (the task's title).
@@ -565,7 +754,9 @@ function templated(id: string, node: FlowNode): Templated[] {
           : value !== null && typeof value === 'object'
             ? Object.entries(value).map(([name, item]) => [`${at}/${name}`, item])
             : []
-    for (const [path, text] of entries) if (typeof text === 'string') out.push([path, text, use.data, use.title])
+    for (const [path, text] of entries) {
+      if (typeof text === 'string') out.push([path, text, use.data, use.title, use.item ?? false])
+    }
   }
   return out
 }
@@ -729,6 +920,14 @@ export function findFlowIssue(value: unknown): Issue | null {
   if (shape) return shape
   const doc = value as FlowDocument
   if (!(doc.start in doc.nodes)) return { path: '/start', reason: `names no node (${doc.start})` }
+  if (doc.dedup !== undefined) {
+    for (const [, expr] of doc.dedup.matchAll(TEMPLATE)) {
+      // Rendered before the run exists: only its input is known (cx-env DEDUP_ROOTS).
+      if (!INPUT_REF.test(expr)) return { path: '/dedup', reason: `template {{${expr}}} must be {{input.<name>}}` }
+    }
+  }
+  const schemaIssue = inputSchemaIssue(doc.input)
+  if (schemaIssue) return schemaIssue
   for (const [id, node] of Object.entries(doc.nodes)) {
     for (const [label, target] of edgesOf(node)) {
       if (!(target in doc.nodes)) return { path: `/nodes/${id}/next/${label}`, reason: `names no node (${target})` }
@@ -743,10 +942,11 @@ export function findFlowIssue(value: unknown): Issue | null {
         firsts.set(first, branch)
       }
     }
-    for (const [path, text, readsData, freeText] of templated(id, node)) {
+    for (const [path, text, readsData, freeText, readsItem] of templated(id, node)) {
       for (const [, expr] of text.matchAll(TEMPLATE)) {
         if (INPUT_REF.test(expr) || KEY_REF.test(expr) || LINK_REF.test(expr)) continue
         if ((readsData && DATA_REF.test(expr)) || (freeText && TITLE_REF.test(expr))) continue
+        if (readsItem && (ITEM_REF.test(expr) || INDEX_REF.test(expr))) continue
         if (TITLE_REF.test(expr)) {
           return { path, reason: 'cannot read {{task.title}}: free text goes only to a park reason or a job input' }
         }
@@ -754,6 +954,18 @@ export function findFlowIssue(value: unknown): Issue | null {
         const allowed = readsData ? `{{input.<name>}}, {{data.<name>}}, ${task}` : `{{input.<name>}}, ${task}`
         return { path, reason: `template {{${expr}}} must be ${allowed}` }
       }
+    }
+    if (node.kind === 'approval' || node.kind === 'map') {
+      // cx-env §15.6: a node that waits on the world names where its deadline goes, explicitly (default is not it).
+      if (node.next?.timeout === undefined) {
+        return {
+          path: `/nodes/${id}/next/timeout`,
+          reason: `is required: a ${node.kind} leaves with timeout at its deadline`,
+        }
+      }
+    }
+    if (node.kind === 'map' && node.flow === doc.key) {
+      return { path: `/nodes/${id}/flow`, reason: 'cannot be the flow itself: each child would start children forever' }
     }
     if (node.kind === 'park') {
       for (const [i, name] of (node.ask?.required ?? []).entries()) {
@@ -873,4 +1085,115 @@ export function branchLabel(
     if ((value ?? null) === c.equals) return c.label
   }
   return 'default'
+}
+
+// The first problem of an input schema the shape check passed: a required name with no property, or a pattern that
+// is no regular expression (each would refuse every start, so the document is refused instead).
+function inputSchemaIssue(schema: InputSchema | undefined): Issue | null {
+  if (schema === undefined) return null
+  const properties = schema.properties ?? {}
+  for (const [i, name] of (schema.required ?? []).entries()) {
+    if (!(name in properties)) return { path: `/input/required/${i}`, reason: `names no property (${name})` }
+  }
+  for (const [name, property] of Object.entries(properties)) {
+    if (property.pattern === undefined) continue
+    try {
+      new RegExp(property.pattern, 'u')
+    } catch {
+      return { path: `/input/properties/${name}/pattern`, reason: 'is not a regular expression' }
+    }
+  }
+  return null
+}
+
+/**
+ * The first problem of run input `input` against the flow's input schema (F-0067, cx-env schema.ts validateValue), as
+ * a DR101 issue at `/input/<name>`; null when it matches or the flow declares none.
+ */
+export function inputIssue(schema: InputSchema | undefined, input: Record<string, string>): Issue | null {
+  if (schema === undefined) return null
+  const properties = schema.properties ?? {}
+  for (const name of schema.required ?? []) {
+    if (!Object.hasOwn(input, name)) return { path: `/input/${name}`, reason: 'is required by the flow input schema' }
+  }
+  for (const [name, value] of Object.entries(input)) {
+    const property = properties[name]
+    const path = `/input/${name}`
+    if (property === undefined) {
+      // A snapshot of the task (task.key, ...) is the engine's own entry, never the caller's.
+      if (schema.additionalProperties === false && !name.includes('.'))
+        return { path, reason: 'is not a field of this flow' }
+      continue
+    }
+    if (property.enum !== undefined && !property.enum.includes(value)) {
+      return { path, reason: `must be one of ${property.enum.map((v) => JSON.stringify(v)).join(', ')}` }
+    }
+    if (property.minLength !== undefined && value.length < property.minLength) {
+      return { path, reason: `is shorter than ${property.minLength}` }
+    }
+    if (property.maxLength !== undefined && value.length > property.maxLength) {
+      return { path, reason: `is longer than ${property.maxLength}` }
+    }
+    if (property.pattern !== undefined && !new RegExp(property.pattern, 'u').test(value)) {
+      return { path, reason: `does not match ${property.pattern}` }
+    }
+  }
+  return null
+}
+
+/** The rendered `dedup` key of a run of `doc` with `input`; null when the flow declares none or it renders empty. */
+export function dedupKeyOf(doc: FlowDocument, input: Record<string, string>): string | null {
+  if (doc.dedup === undefined) return null
+  const key = render(doc.dedup, input).trim()
+  return key === '' ? null : key.slice(0, 300)
+}
+
+// cx-env MAX_MAP_ITEMS: a map is a batch, not a stream.
+export const MAX_MAP_ITEMS = 200
+
+/**
+ * The items of a map node: its `items` rendered from the run's input, read as a JSON array when it is one, else one
+ * item per non-empty line. An item is a string or an object of strings and numbers (`{{item.<name>}}`). DR101-shaped
+ * error text when the list is not usable.
+ */
+export function mapItems(text: string, input: Record<string, string>): { items: unknown[] } | { error: string } {
+  const rendered = render(text, input).trim()
+  let items: unknown[]
+  if (rendered.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(rendered)
+      if (!Array.isArray(parsed)) return { error: 'items is not a JSON array' }
+      items = parsed
+    } catch {
+      return { error: 'items starts with [ but is not a JSON array' }
+    }
+  } else {
+    items = rendered
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+  }
+  if (items.length > MAX_MAP_ITEMS) return { error: `items has ${items.length} entries (at most ${MAX_MAP_ITEMS})` }
+  return { items }
+}
+
+/** A map child's input: each template of `node.input` filled from the run's input, the item and its index. */
+export function childInput(
+  templates: Record<string, string> | undefined,
+  input: Record<string, string>,
+  item: unknown,
+  index: number,
+): Record<string, string> {
+  const scalar = (v: unknown) =>
+    typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v ?? '')
+  const fill = (text: string) =>
+    text.replace(TEMPLATE, (match, expr: string) => {
+      if (INDEX_REF.test(expr)) return String(index)
+      const field = ITEM_REF.exec(expr)
+      if (field === null) return render(match, input)
+      if (field[1] === undefined) return scalar(item)
+      const value = item !== null && typeof item === 'object' ? (item as Record<string, unknown>)[field[1]] : undefined
+      return value === undefined ? '' : scalar(value)
+    })
+  return Object.fromEntries(Object.entries(templates ?? {}).map(([name, text]) => [name, fill(text)]))
 }

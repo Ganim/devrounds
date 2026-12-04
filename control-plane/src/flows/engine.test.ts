@@ -11,9 +11,9 @@ import type { Ctx } from '../planning/resolve.ts'
 import { addTask, createProject } from '../planning/service.ts'
 import { applyRunEvent } from '../runs/record.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import { testDb } from '../test-support/db.ts'
+import { isolatedTestDb } from '../test-support/db.ts'
 import type { AskSchema, FlowDocument, JobNode } from './document.ts'
-import { wakeDueFlowWaits } from './engine.ts'
+import { pollMaps, wakeDueFlowWaits } from './engine.ts'
 import {
   cancelFlowRun,
   type FlowRunView,
@@ -22,6 +22,7 @@ import {
   putFlow,
   rerunFlowRun,
   resumeFlowRun,
+  signalFlowRun,
   startFlowRun,
 } from './service.ts'
 import { stopCancelledFlowJobs } from './stops.ts'
@@ -63,8 +64,10 @@ const LOOP: FlowDocument = {
 
 const INPUT = { repo: 'C:\\src\\app', tag: 'FLOWS-1' }
 
+// A database of its own: the map poll (due_flow_maps) and an action's call (due at the real now()) cross tenants, so
+// another file's scheduler tick would move these runs between a test's step and its assertion.
 async function setup() {
-  const t = await testDb()
+  const t = await isolatedTestDb('flow_engine')
   const tenant = await t.newTenant()
   const ctx: Ctx = { db: t.db, tenantId: tenant.tenantId, actor: { id: tenant.human.id, kind: 'human' } }
   await createProject(ctx, { key: projectKey, name: 'DevRounds' })
@@ -929,4 +932,164 @@ test('cleanup: a checkout a run still works in is busy; otherwise a job on its m
     [view.state, trail(view)],
     ['done', ['clean#1:busy', 'busy#1:parked', 'clean#2:none', 'finish#1:done']],
   )
+})
+
+// Why (F-0066): an approval holds a live run on a person; a wrong answer path (an agent approving, an answer after the
+// deadline racing the timeout) would ship work nobody approved, and nothing else would say so.
+test('approval: a person approves or rejects before the deadline; past it the tick leaves with timeout', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'approve',
+    start: 'ask',
+    nodes: {
+      ask: {
+        kind: 'approval',
+        prompt: 'ship {{input.tag}}?',
+        deadline_s: 60,
+        next: { done: 'end', rejected: 'no', timeout: 'late' },
+      },
+      end: { kind: 'finish' },
+      no: { kind: 'park', reason: 'rejected' },
+      late: { kind: 'park', reason: 'nobody answered' },
+    },
+  })
+  const start = () => startFlowRun(s.ctx, projectKey, 'approve', { task: 'P4-T16', input: { tag: 'FLOWS-1' } })
+  const yes = await start()
+  assert.deepEqual([yes.state, trail(yes)], ['running', ['ask#1:open']])
+  const agent: Ctx = { ...s.ctx, actor: { id: s.tenant.agent.id, kind: 'agent' } }
+  await assert.rejects(signalFlowRun(agent, projectKey, yes.id, 'approve'), failsWith('DR453'))
+  let view = await signalFlowRun(s.ctx, projectKey, yes.id, 'approve', { reason: 'looks right' })
+  assert.deepEqual([view.state, trail(view)], ['done', ['ask#1:done', 'end#1:done']])
+  assert.deepEqual(view.nodes[0].data, {
+    prompt: 'ship FLOWS-1?',
+    signal: 'approve',
+    actor: s.tenant.human.id,
+    reason: 'looks right',
+  })
+  await assert.rejects(signalFlowRun(s.ctx, projectKey, yes.id, 'reject'), failsWith('DR319'))
+
+  const no = await start()
+  view = await signalFlowRun(s.ctx, projectKey, no.id, 'reject')
+  assert.deepEqual([view.state, trail(view)], ['parked', ['ask#1:rejected', 'no#1:parked']])
+
+  const late = await start()
+  await s.wake()
+  view = await s.show(late.id)
+  assert.deepEqual(
+    [view.state, view.reason, trail(view)],
+    ['parked', 'nobody answered', ['ask#1:timeout', 'late#1:parked']],
+  )
+  await s.t.admin
+    .updateTable('flow_node_runs')
+    .set({ wake_at: sql<Date>`now() - interval '1 second'` })
+    .where('flow_run_id', '=', (await start()).id)
+    .execute()
+  const overdue = (await listFlowRuns(s.ctx, projectKey, { flow: 'approve', state: 'running' }))[0]
+  await assert.rejects(signalFlowRun(s.ctx, projectKey, overdue.id, 'approve'), failsWith('DR319'))
+})
+
+// Why (F-0066): a map fans a batch out to child runs; starting more than `concurrency` at once, or leaving before every
+// child ended, would overload the queues or move the parent on unfinished work, silently.
+test('map: children start up to concurrency as others end; the map leaves red when one is not done', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'child',
+    start: 'build',
+    nodes: {
+      build: { kind: 'job', job_type: 'check', cwd: 'C:{{input.item}}', next: { done: 'end', failed: 'stop' } },
+      end: { kind: 'finish' },
+      stop: { kind: 'park', reason: 'red' },
+    },
+  })
+  await putFlow(s.ctx, projectKey, {
+    key: 'batch',
+    start: 'each',
+    nodes: {
+      each: {
+        kind: 'map',
+        items: '{{input.items}}',
+        flow: 'child',
+        input: { item: '{{item}}-{{index}}' },
+        concurrency: 1,
+        deadline_s: 600,
+        next: { done: 'end', red: 'stop', timeout: 'stop' },
+      },
+      end: { kind: 'finish' },
+      stop: { kind: 'park', reason: 'some child failed' },
+    },
+  })
+  const parent = await startFlowRun(s.ctx, projectKey, 'batch', { task: 'P4-T16', input: { items: 'a\nb' } })
+  const children = () => listFlowRuns(s.ctx, projectKey, { flow: 'child' })
+  let kids = await children()
+  assert.deepEqual(
+    kids.map((k) => k.state),
+    ['running'],
+  )
+  await s.end(s.waitingRun(await s.show(kids[0].id)), 0)
+  await pollMaps(s.t.db, log)
+  kids = await children()
+  assert.deepEqual(
+    kids.map((k) => [k.state, k.sourceKey?.endsWith(':1')]),
+    [
+      ['running', true],
+      ['done', false],
+    ],
+  )
+  const second = await s.show(kids[0].id)
+  assert.equal(second.input.item, 'b-1')
+  await s.end(s.waitingRun(second), 1)
+  await pollMaps(s.t.db, log)
+  const view = await s.show(parent.id)
+  assert.deepEqual([view.state, trail(view)], ['parked', ['each#1:red', 'stop#1:parked']])
+  assert.deepEqual(
+    (view.nodes[0].data.children as { state: string }[]).map((c) => c.state),
+    ['done', 'parked'],
+  )
+})
+
+// Why (F-0067): the flow's input schema and dedup key are the only guard against a start with bad input or a second
+// live run of the same thing; both are refused at start, before any node runs.
+test('a start is refused by the input schema and by a live run holding the same dedup key', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'deduped',
+    start: 'hold',
+    dedup: 'tag:{{input.tag}}',
+    input: {
+      type: 'object',
+      properties: { tag: { type: 'string', pattern: '^[A-Z]+-[0-9]+$' } },
+      required: ['tag'],
+      additionalProperties: false,
+    },
+    nodes: { hold: { kind: 'wait', duration_s: 60, next: { done: 'end' } }, end: { kind: 'finish' } },
+  })
+  const start = (input: Record<string, string>) => startFlowRun(s.ctx, projectKey, 'deduped', { task: 'P4-T16', input })
+  await assert.rejects(start({}), failsWith('DR101', { path: '/input/tag' }))
+  await assert.rejects(start({ tag: 'nope' }), failsWith('DR101', { path: '/input/tag' }))
+  await assert.rejects(start({ tag: 'FLOWS-1', other: 'x' }), failsWith('DR101', { path: '/input/other' }))
+  const first = await start({ tag: 'FLOWS-1' })
+  await assert.rejects(start({ tag: 'FLOWS-1' }), failsWith('DR314', { run: first.id, source: 'tag:FLOWS-1' }))
+  assert.equal((await start({ tag: 'FLOWS-2' })).state, 'running')
+  await cancelFlowRun(s.ctx, projectKey, first.id)
+  assert.equal((await start({ tag: 'FLOWS-1' })).state, 'running')
+})
+
+// Why (F-0066): an action calls a hub tool outside any transaction; a tool that is gone must park the run with the
+// reason, not leave it running forever or call twice.
+test('action: a tool no provider serves parks the run with the reason', async () => {
+  const s = await setup()
+  await putFlow(s.ctx, projectKey, {
+    key: 'act',
+    start: 'say',
+    nodes: {
+      say: { kind: 'action', action: 'nothing_here', with: { text: '{{input.tag}}' }, next: { done: 'end' } },
+      end: { kind: 'finish' },
+    },
+  })
+  const run = await startFlowRun(s.ctx, projectKey, 'act', { task: 'P4-T16', input: { tag: 'FLOWS-1' } })
+  assert.deepEqual(run.nodes[0].data, { action: 'nothing_here', args: { text: 'FLOWS-1' }, state: 'due' })
+  await wakeDueFlowWaits(s.t.db, new Date(Date.now() + 1000), log)
+  const view = await s.show(run.id)
+  assert.deepEqual([view.state, trail(view)], ['parked', ['say#1:failed']])
+  assert.match(view.reason ?? '', /^node say: .*nothing_here/)
 })

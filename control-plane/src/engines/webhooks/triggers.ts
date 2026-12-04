@@ -116,6 +116,7 @@ export function putTrigger(ctx: Ctx, projectKey: string, def: unknown): Promise<
       .select('id')
       .where('project_id', '=', project.id)
       .where('key', '=', d.flow)
+      .where('deleted_at', 'is', null)
       .executeTakeFirst()
     if (!flow) fail('DR201', { kind: 'flow', key: d.flow })
     if (d.task !== 'linked' && d.task !== 'finding') await findTask(trx, project.id, d.task)

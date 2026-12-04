@@ -196,6 +196,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['run', 'node', 'reason'],
   },
+  DR319: {
+    text: 'Flow run {run} is not waiting for an approval: {reason}.',
+    hint: 'An approval takes one answer while its node waits, before its deadline. Read the run with `devrounds flow show {run}`: past the deadline the node already left with timeout.',
+    httpStatus: 409,
+    keys: ['run', 'reason'],
+  },
   DR320: {
     text: 'Secret {name} expired at {at}.',
     hint: 'A provider keeps {name} fresh from a human login that has lapsed or was revoked: a human member logs in again (`devrounds vcs login` for a code host token), then retries the run.',
@@ -333,6 +339,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'Hand the changes off to a task first, or delete with force to lose them.',
     httpStatus: 409,
     keys: ['slot', 'changes'],
+  },
+  DR343: {
+    text: 'Flow {flow} is still used by {by}.',
+    hint: 'A flow is deleted only when nothing starts it: remove {by} first (or point it at another flow), then delete {flow} again.',
+    httpStatus: 409,
+    keys: ['flow', 'by'],
   },
   DR350: {
     text: 'Machine {machine} is not connected.',

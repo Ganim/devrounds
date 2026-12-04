@@ -3826,6 +3826,19 @@ export const COMMANDS: Spec[] = [
       return flowRunResult(r)
     },
   },
+  ...(['approve', 'reject'] as const).map((signal) => ({
+    path: ['flow', signal],
+    usage:
+      `flow ${signal} <run> [--reason <text>]   human members: ${signal} the approval node the run waits on, ` +
+      'before its deadline (past it the node leaves with timeout)',
+    args: 1,
+    options: { reason: str },
+    run: async (inv: Invocation, connect: () => Promise<Api>) => {
+      const api = await connect()
+      const body = { reason: text(inv, 'reason') }
+      return flowRunResult(await api.send<FlowRunJson>('POST', path('flow-runs', arg(inv, 0, '<run>'), signal), body))
+    },
+  })),
   {
     path: ['flow', 'rerun'],
     usage:

@@ -22,11 +22,14 @@ import { flowWarnings } from './warnings.ts'
 // - impact counts the flow's runs: running → active, parked; DevRounds queues no flow run, so queued is 0;
 // - stale (the flow changed since planning) is putFlow's DR325; expired or applied is DR362; risky without force DR363;
 // - every write is a human member's (DR453), as cx-env's Esteira writes come from the human at the panel;
-// - DevRounds keeps every version and has no command to delete a flow, so there is no delete plan.
+// - a delete (cx-env's plan of a null document) marks every version deleted (flows.deleted_at, 0073): runs keep their
+//   history and a later `flow set` of the key goes on after its last version. cx-env refuses a built-in; DevRounds has
+//   none, so its guard is cx-env's catalog re-check: DR343 while a trigger, schedule, patrol or another flow names it.
 
 /** cx-env PLAN_TTL_MS. */
 export const PLAN_TTL_MS = 30 * 60_000
 
+export type PlanAction = 'apply' | 'rollback' | 'delete'
 export type PlanRisk = { code: string; detail: string }
 export type PlanImpact = { queued: number; active: number; parked: number }
 type PlanReport = { diff: string[]; errors: string[]; risks: PlanRisk[]; impact: PlanImpact }
@@ -36,7 +39,7 @@ export type EsteiraPlan = PlanReport & {
   id: string
   kind: 'flow'
   name: string
-  action: 'apply' | 'rollback'
+  action: PlanAction
   reason: string
   createdAt: number
   expiresAt: number
@@ -94,7 +97,7 @@ export type EsteiraRollbackInput = Static<typeof EsteiraRollbackInput>
 type PlanRow = {
   id: string
   flow_key: string
-  action: 'apply' | 'rollback'
+  action: PlanAction
   base_version: number | null
   reason: string
   report: unknown
@@ -123,7 +126,7 @@ async function storePlan(
   ctx: Ctx,
   projectKey: string,
   flowKey: string,
-  action: 'apply' | 'rollback',
+  action: PlanAction,
   document: unknown,
   reason: string,
 ): Promise<EsteiraPlan> {
@@ -133,17 +136,10 @@ async function storePlan(
     .select(['version', 'document', 'document_sha'])
     .where('project_id', '=', project.id)
     .where('key', '=', flowKey)
+    .where('deleted_at', 'is', null)
     .orderBy('version', 'desc')
     .limit(1)
     .executeTakeFirst()
-  const issue = findFlowIssue(document) ?? keyIssue(flowKey, document)
-  const risks = issue
-    ? []
-    : flowWarnings(document as FlowDocument, await jobTypeDefs(trx, project.id)).map((w) => ({
-        code: w.path,
-        detail: w.reason,
-      }))
-  const unchanged = !issue && latest !== undefined && flowSha(document as FlowDocument) === latest.document_sha
   const runs = await trx
     .selectFrom('flow_runs')
     .select(['state', (eb) => eb.fn.countAll<string>().as('n')])
@@ -153,11 +149,39 @@ async function storePlan(
     .groupBy('state')
     .execute()
   const count = (state: string) => Number(runs.find((r) => r.state === state)?.n ?? 0)
-  const report: PlanReport = {
-    diff: unchanged ? [] : diffLines(latest?.document, document),
-    errors: issue ? [`${issue.path}: ${issue.reason}`] : [],
-    risks,
-    impact: { queued: 0, active: count('running'), parked: count('parked') },
+  const impact = { queued: 0, active: count('running'), parked: count('parked') }
+  let report: PlanReport
+  let unchanged = false
+  if (action === 'delete') {
+    const users = await flowUsers(trx, project.id, flowKey)
+    report = {
+      diff: latest === undefined ? [] : diffLines(latest.document, undefined),
+      errors: [
+        ...(latest === undefined ? [`${flowKey}: no such flow`] : []),
+        ...users.map((by) => `${flowKey}: still used by ${by}`),
+      ],
+      // cx-env's delete-with-items: the runs going on keep their version, but nothing can start another.
+      risks:
+        impact.active > 0
+          ? [{ code: 'delete-with-runs', detail: `${flowKey} has ${impact.active} running run(s), which finish on it` }]
+          : [],
+      impact,
+    }
+  } else {
+    const issue = findFlowIssue(document) ?? keyIssue(flowKey, document)
+    const risks = issue
+      ? []
+      : flowWarnings(document as FlowDocument, await jobTypeDefs(trx, project.id)).map((w) => ({
+          code: w.path,
+          detail: w.reason,
+        }))
+    unchanged = !issue && latest !== undefined && flowSha(document as FlowDocument) === latest.document_sha
+    report = {
+      diff: unchanged ? [] : diffLines(latest?.document, document),
+      errors: issue ? [`${issue.path}: ${issue.reason}`] : [],
+      risks,
+      impact,
+    }
   }
   // cx-env forgets expired plans when it makes the next one; a plan never applied is kept only as long.
   await trx
@@ -183,8 +207,98 @@ async function storePlan(
     })
     .returning(['id', 'flow_key', 'action', 'base_version', 'reason', 'report', 'created_at', 'expires_at'])
     .executeTakeFirstOrThrow()
-  const base = latest?.version ?? 0
-  return planOf(row, String(unchanged ? base : base + 1))
+  if (action === 'delete') return planOf(row, null)
+  const last = await trx
+    .selectFrom('flows')
+    .select(({ fn }) => fn.max('version').as('v'))
+    .where('project_id', '=', project.id)
+    .where('key', '=', flowKey)
+    .executeTakeFirst()
+  return planOf(row, String(unchanged ? (latest?.version ?? 0) : (last?.v ?? 0) + 1))
+}
+
+/**
+ * What still starts flow `flowKey`, as `<kind> <key>`: a trigger, a flow schedule, a patrol's act flow, or the latest
+ * version of another flow whose pull_request, revert or map node names it. A delete is refused while any is left
+ * (DR343): each would fail on its next start instead.
+ */
+export async function flowUsers(trx: Trx, projectId: string, flowKey: string): Promise<string[]> {
+  const [triggers, schedules, patrols, flows] = await Promise.all([
+    trx
+      .selectFrom('triggers')
+      .select('key')
+      .where('project_id', '=', projectId)
+      .where('flow_key', '=', flowKey)
+      .execute(),
+    trx
+      .selectFrom('schedules')
+      .select('key')
+      .where('project_id', '=', projectId)
+      .where('flow_key', '=', flowKey)
+      .execute(),
+    trx
+      .selectFrom('patrols')
+      .select('key')
+      .where('project_id', '=', projectId)
+      .where('act_flow_key', '=', flowKey)
+      .execute(),
+    trx
+      .selectFrom('flows as f')
+      .select(['f.key', 'f.document'])
+      .where('f.project_id', '=', projectId)
+      .where('f.key', '<>', flowKey)
+      .where('f.deleted_at', 'is', null)
+      .where(({ eb, selectFrom }) =>
+        eb(
+          'f.version',
+          '=',
+          selectFrom('flows as l')
+            .select(({ fn }) => fn.max('l.version').as('v'))
+            .whereRef('l.project_id', '=', 'f.project_id')
+            .whereRef('l.key', '=', 'f.key'),
+        ),
+      )
+      .execute(),
+  ])
+  const names = (doc: unknown) =>
+    Object.values((doc as FlowDocument).nodes).some(
+      (n) => (n.kind === 'pull_request' || n.kind === 'revert' || n.kind === 'map') && n.flow === flowKey,
+    )
+  return [
+    ...triggers.map((t) => `trigger ${t.key}`),
+    ...schedules.map((s) => `schedule ${s.key}`),
+    ...patrols.map((p) => `patrol ${p.key}`),
+    ...flows.filter((f) => names(f.document)).map((f) => `flow ${f.key}`),
+  ]
+}
+
+// Marks every version of flow `flowKey` deleted, under putFlow's lock: DR325 when its latest version is no longer
+// `baseVersion` (changed since the plan), DR343 when something still starts it (read again here: the plan's list may
+// be stale). Running runs go on with their version; nothing starts a new one (latestFlow skips deleted versions).
+async function deleteFlow(trx: Trx, projectId: string, flowKey: string, baseVersion: number | null): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`devrounds.flow:${projectId}:${flowKey}`}, 0))`.execute(trx)
+  const latest = await trx
+    .selectFrom('flows')
+    .select('version')
+    .where('project_id', '=', projectId)
+    .where('key', '=', flowKey)
+    .where('deleted_at', 'is', null)
+    .orderBy('version', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  if (latest === undefined) fail('DR201', { kind: 'flow', key: flowKey })
+  if (latest.version !== baseVersion) {
+    fail('DR325', { flow: flowKey, base: baseVersion ?? 'none', latest: latest.version })
+  }
+  const users = await flowUsers(trx, projectId, flowKey)
+  if (users.length > 0) fail('DR343', { flow: flowKey, by: users.join(', ') })
+  await trx
+    .updateTable('flows')
+    .set({ deleted_at: sql<Date>`now()` })
+    .where('project_id', '=', projectId)
+    .where('key', '=', flowKey)
+    .where('deleted_at', 'is', null)
+    .execute()
 }
 
 /** Plans `doc` as the next version of flow `flowKey` and stores the plan (any document: errors are in the plan). */
@@ -196,7 +310,9 @@ export async function planEsteira(
 ): Promise<EsteiraPlan> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: 'plan a flow change in the Esteira' })
   validate(EsteiraPlanInput, i)
-  return run(ctx, (trx) => storePlan(trx, ctx, projectKey, flowKey, 'apply', i.doc, i.reason))
+  // cx-env plans a delete as a null document (the canvas's Excluir fluxo).
+  const action = i.doc === null ? 'delete' : 'apply'
+  return run(ctx, (trx) => storePlan(trx, ctx, projectKey, flowKey, action, i.doc, i.reason))
 }
 
 /** Plans storing version `i.version` again as the next version (a rollback is a new version equal to the old one). */
@@ -231,7 +347,7 @@ export async function applyEsteira(
     const project = await findProject(trx, projectKey)
     const plan = await trx
       .selectFrom('flow_plans')
-      .select(['id', 'document', 'base_version', 'report', 'applied_at', 'expires_at'])
+      .select(['id', 'action', 'document', 'base_version', 'report', 'applied_at', 'expires_at'])
       .select(sql<boolean>`expires_at <= now()`.as('expired'))
       .where('id', '=', i.plan)
       .where('project_id', '=', project.id)
@@ -242,15 +358,24 @@ export async function applyEsteira(
     if (plan.applied_at !== null) fail('DR362', { plan: i.plan, flow: flowKey, why: 'it was already applied' })
     if (plan.expired)
       fail('DR362', { plan: i.plan, flow: flowKey, why: `it expired at ${plan.expires_at.toISOString()}` })
+    const report = plan.report as PlanReport
+    const risky = () => {
+      if (report.risks.length > 0 && i.force !== true)
+        fail('DR363', {
+          plan: i.plan,
+          flow: flowKey,
+          risks: report.risks.map((r) => `${r.code}: ${r.detail}`).join('; '),
+        })
+    }
+    if (plan.action === 'delete') {
+      risky()
+      await deleteFlow(trx, project.id, flowKey, plan.base_version)
+      await trx.updateTable('flow_plans').set({ applied_at: sql<Date>`now()` }).where('id', '=', plan.id).execute()
+      return { kind: 'flow', name: flowKey, version: null, diff: report.diff }
+    }
     const issue = findFlowIssue(plan.document) ?? keyIssue(flowKey, plan.document)
     if (issue) fail('DR101', issue)
-    const report = plan.report as PlanReport
-    if (report.risks.length > 0 && i.force !== true)
-      fail('DR363', {
-        plan: i.plan,
-        flow: flowKey,
-        risks: report.risks.map((r) => `${r.code}: ${r.detail}`).join('; '),
-      })
+    risky()
     const stored = await putFlow({ ...ctx, trx }, projectKey, plan.document, { baseVersion: plan.base_version })
     await trx
       .updateTable('flow_plans')

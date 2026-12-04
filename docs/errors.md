@@ -258,6 +258,14 @@ Flow run {run} cannot rerun from {node}: {reason}.
 
 A rerun goes on from a node a parked or cancelled run already reached (or its start), on the version it started on. Read the run with `devrounds flow show {run}`; cancel a running run with `devrounds flow cancel {run}` first.
 
+## DR319
+
+Flow run {run} is not waiting for an approval: {reason}.
+
+### Fix
+
+An approval takes one answer while its node waits, before its deadline. Read the run with `devrounds flow show {run}`: past the deadline the node already left with timeout.
+
 ## DR320
 
 Secret {name} expired at {at}.
@@ -441,6 +449,14 @@ Slot {slot} has {changes} uncommitted change(s).
 ### Fix
 
 Hand the changes off to a task first, or delete with force to lose them.
+
+## DR343
+
+Flow {flow} is still used by {by}.
+
+### Fix
+
+A flow is deleted only when nothing starts it: remove {by} first (or point it at another flow), then delete {flow} again.
 
 ## DR350
 

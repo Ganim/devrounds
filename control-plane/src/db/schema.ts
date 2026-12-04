@@ -274,6 +274,8 @@ export interface JobsTable {
   cache_key: string | null
   // Record<string, string>, read by prompt templates as {{input.<key>}} (0032).
   input: OptionalJson
+  // Its flow's `priority` (0073), ranked with aging by claim_run.
+  priority: Generated<number>
 }
 
 export interface SchedulesTable {
@@ -389,6 +391,10 @@ export type FlowNodeKind =
   | 'measure'
   | 'revert'
   | 'patrol'
+  | 'approval'
+  | 'map'
+  | 'action'
+  | 'enqueue'
 
 export interface FlowsTable {
   id: Generated<string>
@@ -401,6 +407,8 @@ export interface FlowsTable {
   document_sha: string
   created_by: string
   created_at: Timestamp
+  // Excluir fluxo (0073): set on every version of the key.
+  deleted_at: NullableTimestamp
 }
 
 // The Esteira's stored plans (0071_flow_plans.ts, flows/esteira-plans.ts).
@@ -409,7 +417,7 @@ export interface FlowPlansTable {
   tenant_id: string
   project_id: string
   flow_key: string
-  action: 'apply' | 'rollback'
+  action: 'apply' | 'rollback' | 'delete'
   // The planned FlowDocument, as sent (it may have an issue).
   document: Json
   base_version: number | null
@@ -441,6 +449,11 @@ export interface FlowRunsTable {
   ended_at: NullableTimestamp
   // A person's reruns of the run (0043).
   reruns: Generated<number>
+  // A map child (0073): the open map node run that started it and its item's index.
+  parent_node_run_id: string | null
+  map_index: number | null
+  // The rendered `dedup` of its flow (0073); one running run per (flow, key).
+  dedup_key: string | null
 }
 
 export interface FlowNodeRunsTable {

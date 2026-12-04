@@ -2,7 +2,7 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { fireDueTriggers } from '../engines/webhooks/triggers.ts'
 import type { Sessions } from '../executor/gateway.ts'
-import { wakeDueFlowWaits } from '../flows/engine.ts'
+import { pollMaps, wakeDueFlowWaits } from '../flows/engine.ts'
 import { stopCancelledFlowJobs } from '../flows/stops.ts'
 import { claimedOffer, runEvents } from '../runs/dispatch.ts'
 import { Vault } from '../secrets/vault.ts'
@@ -151,7 +151,9 @@ export class Scheduler {
       }
       // Same place for the same reason: a wait that leads to a job queues it before this pass places runs.
       try {
-        await wakeDueFlowWaits(this.#o.db, new Date(this.#now()), this.#o.log)
+        await wakeDueFlowWaits(this.#o.db, new Date(this.#now()), this.#o.log, this.#vault)
+        // After the waits: a map past its deadline left there; the others start children as earlier ones ended.
+        await pollMaps(this.#o.db, this.#o.log)
       } catch (err) {
         this.#o.log.error({ err }, 'flow wait wake failed')
       }
