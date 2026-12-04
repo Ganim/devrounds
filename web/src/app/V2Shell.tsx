@@ -175,9 +175,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   if (shown.screen === 'linear') return <V1LinearPage project={project} params={shown.params} />
   if (shown.screen === 'prs') return <V1PrsPage project={project} params={shown.params} />
   if (shown.screen === 'triggers') return <V1TriggersPage project={project} params={shown.params} />
-  // The Fluxo home and Execuções are V1 (P5-T80, P5-T81); a flow (`?flow=`) and `#fluxo/esteira` stay the editor.
-  if (shown.screen === 'flow' && shown.params.view !== 'esteira' && !shown.query.has('flow'))
-    return <V1FlowPage project={project} params={shown.params} />
+  // The Fluxo screens are V1 (P5-T80, P5-T81, P5-T115 the Esteira); a flow by `?flow=` stays the editor until P5-T116.
+  if (shown.screen === 'flow' && !shown.query.has('flow')) return <V1FlowPage project={project} params={shown.params} />
   if (shown.screen === 'trace') return <V1TracePage project={project} run={shown.params.trace || null} />
   if (shown.screen === 'slots') return <V1SlotsPage project={project} params={shown.params} />
   if (shown.screen === 'system') return <V1SystemPage project={project} params={shown.params} />

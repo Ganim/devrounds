@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useLiveConnected } from '../data/live.ts'
 import { useArchitectBoard } from '../data/resources.ts'
+import { Esteira } from '../features/flows/esteira/Esteira.tsx'
 import { FLOW_VIEWS, type FlowView, useFlowDefPanel, useFlowRunPanel, V1Flow } from '../features/flows/V1Flow.tsx'
 import { type LinearView, linearPanel, V1Linear } from '../features/integrations/V1Linear.tsx'
 import { usePrsPanel, V1Prs } from '../features/pulls/V1Prs.tsx'
@@ -415,6 +416,12 @@ export function V1FlowPage({ project, params }: { project: string; params: Recor
   const defName = wide && !run && params.view === 'definition' ? params.item || null : null
   const defPanel = useFlowDefPanel(defName)
   const panel = runPanel ?? defPanel
+  if (params.view === 'esteira')
+    return (
+      <V1Page screen="flow" project={project} panel={null}>
+        <Esteira flow={params.item || null} run={params.esteiraRun || null} />
+      </V1Page>
+    )
   return (
     <V1Page screen="flow" project={project} panel={panel}>
       <V1Flow

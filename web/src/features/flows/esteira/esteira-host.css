@@ -1,0 +1,8 @@
+/* cx-env draws these two with inline styles (page.html `mountEsteira`, canvas/Inspector.tsx `RunList`); features
+   style nothing inline (features/inline-style.test.ts), so they are classes here with the same values. */
+.esteira-host > .empty.est-loading {
+  margin: 40px auto;
+}
+.est-hint.est-noruns {
+  padding: 0 16px;
+}

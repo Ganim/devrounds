@@ -10,7 +10,8 @@
       "!executor/target",
       "!.shots",
       "!web/src/ui/v1/*.css",
-      "!web/src/ui/v2/*.css"
+      "!web/src/ui/v2/*.css",
+      "!web/src/features/flows/esteira/esteira.css"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },

@@ -379,6 +379,5 @@ export const dkTips = (
     const v = values[i]
     return `até ${dkDayLabel(b.start)}: ${v === null || v === undefined ? 'nada' : fmt(v)}`
   })
-/** A flow run on the Fluxo screen, observed. */
-export const runHref = (flow: string, id: string) =>
-  `#/flows?flow=${encodeURIComponent(flow)}&mode=observe&run=${encodeURIComponent(id)}`
+/** A flow run drawn on its flow's graph in the Esteira (P5-T115). */
+export const runHref = (flow: string, id: string) => `#fluxo/esteira/${encodeURIComponent(flow)}/${id}`

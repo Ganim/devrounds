@@ -364,10 +364,14 @@ export function matchRoute(hash: string): Route {
     }
     const trigger = /^(?:gatilhos|triggers)\/([A-Za-z0-9._-]{1,80})$/.exec(path)
     if (trigger) return { name: 'triggers', params: { trigger: trigger[1] }, query, screen: 'triggers' }
-    // cx-env's Fluxo sub-screens (P5-T80, P5-T81): the Esteira (the flow editor) and Execuções, one run by its uuid.
-    const fluxo = /^(?:fluxo|flow)\/(esteira|execucoes)(?:\/([0-9a-fA-F-]{36}))?$/.exec(path)
-    if (fluxo) {
-      const params = { view: fluxo[1] === 'esteira' ? 'esteira' : 'runs', run: (fluxo[2] ?? '').toLowerCase() }
+    // cx-env's Fluxo sub-screens (P5-T80, P5-T81): Execuções, one run by its uuid.
+    const fluxo = /^(?:fluxo|flow)\/execucoes(?:\/([0-9a-fA-F-]{36}))?$/.exec(path)
+    if (fluxo)
+      return { name: 'flows', params: { view: 'runs', run: (fluxo[1] ?? '').toLowerCase() }, query, screen: 'flow' }
+    // The Esteira (P5-T115, cx-env `#fluxo/esteira[/<flow>[/<run>]]`): the canvas, a flow, a run lit on its flow's graph.
+    const esteira = /^(?:fluxo|flow)\/esteira(?:\/([a-z][a-z0-9-]{0,99})(?:\/([0-9a-fA-F-]{36}))?)?$/.exec(path)
+    if (esteira) {
+      const params = { view: 'esteira', item: esteira[1] ?? '', esteiraRun: (esteira[2] ?? '').toLowerCase() }
       return { name: 'flows', params, query, screen: 'flow' }
     }
     // The Fluxo areas (P5-T110 Filas, P5-T84 Agentes, P5-T85 Propostas): the list, or one queue, agent or proposal.

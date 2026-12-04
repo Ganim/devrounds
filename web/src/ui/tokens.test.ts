@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url'
 const SRC = fileURLToPath(new URL('..', import.meta.url))
 const TOKENS = 'ui/tokens.css'
 // The cx-env panel's CSS and glyphs, vendored verbatim so the V2 shell stays its pixel copy (P5 V2 shell spec,
-// decision 3): their colors are cx-env's, changed only together with cx-env.
-const VENDORED = ['ui/v1/', 'ui/v2/']
+// decision 3), and the Esteira canvas copied from cx-env src/ui/canvas (P5-T115): their colors are cx-env's, changed
+// only together with cx-env.
+const VENDORED = ['ui/v1/', 'ui/v2/', 'features/flows/esteira/']
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/
 const FUNCTION = /\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/

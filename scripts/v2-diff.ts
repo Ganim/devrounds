@@ -1549,6 +1549,156 @@ const FLUXO = (() => {
   }
 })()
 
+// The Esteira observing a run (`--hash fluxo/esteira/task-to-pr/run`, P5-T115): run 1207 of task-to-pr parked at the
+// gate, drawn on its flow's graph (a trigger, an agent, two commands, the synthetic parked node). The same JSON both
+// sides (cx-env's canvas reads the graph and the overlay from its daemon as DevRounds' does); run ids are numbers in
+// cx-env and uuids starting with those digits here.
+const ESTEIRA = (() => {
+  const H = 60 * MIN
+  const uuid = (n: number) => `${n}0000-0000-4000-8000-000000000000`
+  const node = (id: string, family: string, type: string, subtitle: string, start = false) => ({
+    id,
+    family,
+    type,
+    title: id,
+    subtitle,
+    start,
+    def: {},
+    position: null,
+  })
+  const trigger = {
+    id: 'trigger:task-ready',
+    family: 'trigger',
+    type: 'trigger',
+    title: 'task-ready',
+    subtitle: 'linear issue.ready',
+    start: false,
+    trigger: { name: 'task-ready', type: 'event', detail: 'linear issue.ready', filter: null },
+    position: null,
+  }
+  const parked = {
+    id: '__parked',
+    family: 'park',
+    type: 'parked',
+    title: 'Parada',
+    subtitle: 'saída sem ligação: a execução para',
+    start: false,
+    position: null,
+  }
+  const edge = (source: string, label: string, target: string, kind: string) => ({
+    id: kind === 'trigger' ? `${source}->${target}` : `${source}:${label}`,
+    source,
+    target,
+    label,
+    kind,
+  })
+  const graph = {
+    meta: { key: 'task-to-pr' },
+    start: 'implement',
+    layoutExtra: {},
+    nodes: [
+      trigger,
+      node('implement', 'agent', 'agent', 'implementer · {{input.tag}}', true),
+      node('gate', 'shell', 'shell', 'gate · .'),
+      node('ship', 'shell', 'shell', 'ship · .'),
+      parked,
+    ],
+    edges: [
+      edge('trigger:task-ready', '', 'implement', 'trigger'),
+      edge('implement', 'done', 'gate', 'next'),
+      edge('gate', 'done', 'ship', 'next'),
+      edge('gate', 'failed', '__parked', 'implicit-park'),
+      edge('ship', 'failed', '__parked', 'implicit-park'),
+    ],
+  }
+  const run = (id: number | string, n: number, status: string, subject: string, ago: number, node: string | null) => ({
+    id,
+    flow: 'task-to-pr',
+    flowVersion: 'v3',
+    status,
+    node,
+    outcome: null,
+    error: status === 'parked' ? 'gate vermelho: 2 testes falharam' : null,
+    createdAt: NOW - ago - H,
+    updatedAt: NOW - ago,
+    endedAt: status === 'running' ? null : NOW - ago,
+    subject,
+    n,
+  })
+  const runs = (id: (n: number) => number | string) =>
+    [
+      run(id(1207), 1207, 'parked', 'P5-T80', 2 * H, 'gate'),
+      run(id(1205), 1205, 'done', 'P5-T79', 26 * H, 'ship'),
+      run(id(1201), 1201, 'done', 'P5-T78', 50 * H, 'ship'),
+    ].map(({ n: _n, ...r }) => r)
+  const overlay = {
+    nodes: {
+      implement: {
+        status: 'ok',
+        visits: 1,
+        attempts: 1,
+        durationMs: 30 * MIN,
+        outcome: 'done',
+        error: null,
+        deadlineAt: null,
+      },
+      gate: {
+        status: 'failed',
+        visits: 1,
+        attempts: 2,
+        durationMs: 12 * MIN,
+        outcome: 'failed',
+        error: 'gate vermelho',
+        deadlineAt: null,
+      },
+    },
+    edges: ['trigger:task-ready->implement', 'implement:done', 'gate:failed'],
+    terminal: '__parked',
+  }
+  const view = (id: (n: number) => number | string) => {
+    const list = runs(id)
+    return {
+      flow: { name: 'task-to-pr', version: '3', source: 'file', builtin: false, errors: [] },
+      doc: { key: 'task-to-pr', start: 'implement', nodes: {} },
+      graph,
+      history: { versions: [{ version: '3', createdAt: NOW - 5 * 24 * H, active: true }], audit: [] },
+      runs: list,
+      run: { run: list[0], steps: [], overlay },
+    }
+  }
+  const flows = {
+    flows: [
+      {
+        name: 'task-to-pr',
+        version: '3',
+        source: 'file',
+        builtin: false,
+        errors: [],
+        description: null,
+        nodes: 3,
+        triggers: ['task-ready'],
+      },
+      {
+        name: 'pr-round',
+        version: '2',
+        source: 'file',
+        builtin: false,
+        errors: [],
+        description: null,
+        nodes: 2,
+        triggers: [],
+      },
+    ],
+  }
+  return {
+    cxHash: 'fluxo/esteira/task-to-pr/1207',
+    drHash: `fluxo/esteira/task-to-pr/${uuid(1207)}`,
+    flows,
+    cx: view((n) => n),
+    dr: view(uuid),
+  }
+})()
+
 // Fluxo areas (`--hash fluxo/filas`, `fluxo/filas/executor`, `fluxo/agentes`, `fluxo/agentes/architect`; P5-T110,
 // P5-T84). The same JSON both sides; item and run ids are numbers in cx-env and uuids starting with those digits here.
 const FLUXO_AREAS = (() => {
@@ -2193,6 +2343,7 @@ const V1_HASHES = [
   'fluxo/propostas/12',
   'fluxo/alertas',
   'fluxo/fluxos/task-to-pr',
+  'fluxo/esteira/task-to-pr/run',
   'trace',
   'trace/run',
   'system',
@@ -3338,7 +3489,13 @@ async function cxEnvServer(): Promise<Server> {
     else if (path === `/api/stats/run/${FLUXO.cx.detail.run.id}`) json(res, 200, FLUXO.cx.stats)
     else if (path === '/api/stats/flow/task-to-pr')
       json(res, 200, values.hash === 'fluxo/fluxos/task-to-pr' ? FLUXO.cx.flowDef : FLUXO.cx.flowStats)
-    else if (path === '/api/flow/queues') json(res, 200, FLUXO_AREAS.cx.queues)
+    else if (path === '/api/flow/esteira') json(res, 200, ESTEIRA.flows)
+    else if (path === '/api/flow/esteira/task-to-pr') json(res, 200, ESTEIRA.cx)
+    // The canvas bundle (cx-env `pnpm build:canvas`), loaded by page.html's `loadEsteira`.
+    else if (path === '/esteira/esteira.js' || path === '/esteira/esteira.css') {
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] })
+      res.end(readFileSync(join(CX_UI, 'canvas/dist', path.slice('/esteira/'.length))))
+    } else if (path === '/api/flow/queues') json(res, 200, FLUXO_AREAS.cx.queues)
     else if (path === '/api/flow/queues/executor') json(res, 200, FLUXO_AREAS.cx.queue)
     else if (path === '/api/flow/agents') json(res, 200, FLUXO_AREAS.cx.agents)
     else if (path === '/api/flow/agents/architect') json(res, 200, FLUXO_AREAS.cx.agent)
@@ -3420,6 +3577,8 @@ function devroundsServer(): Server {
     if (path === `${P}/fluxo/runs/${FLUXO.dr.id}/stats`) return json(res, 200, FLUXO.dr.stats)
     if (path === `${P}/fluxo/flows/task-to-pr/stats`) return json(res, 200, FLUXO.dr.flowStats)
     if (path === `${P}/fluxo/flows/task-to-pr`) return json(res, 200, FLUXO.dr.flowDef)
+    if (path === `${P}/fluxo/esteira`) return json(res, 200, ESTEIRA.flows)
+    if (path === `${P}/fluxo/esteira/task-to-pr`) return json(res, 200, ESTEIRA.dr)
     if (path === `${P}/fluxo/queues`) return json(res, 200, FLUXO_AREAS.dr.queues)
     if (path === `${P}/fluxo/queues/executor`) return json(res, 200, FLUXO_AREAS.dr.queue)
     if (path === `${P}/fluxo/agents`) return json(res, 200, FLUXO_AREAS.dr.agents)
@@ -3477,11 +3636,13 @@ async function shoot(page: Page, url: string): Promise<PNG> {
                 ? '[data-key="fac"] [data-key^="fac-"]'
                 : values.hash === 'fluxo/fluxos/task-to-pr'
                   ? '[data-key="fd-changes"]'
-                  : values.hash === 'fluxo/propostas/12'
-                    ? '[data-key="fp-body"]'
-                    : values.hash === 'fluxo'
-                      ? '.flow-lines'
-                      : '[data-key="fr-res"]'
+                  : values.hash === 'fluxo/esteira/task-to-pr/run'
+                    ? '.est-node.st-failed'
+                    : values.hash === 'fluxo/propostas/12'
+                      ? '[data-key="fp-body"]'
+                      : values.hash === 'fluxo'
+                        ? '.flow-lines'
+                        : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'
@@ -3832,8 +3993,9 @@ try {
       }
       const trace = values.hash === 'trace/run'
       const run = values.hash === 'fluxo/execucoes/run'
-      const cxHash = trace ? TRACE.cxHash : run ? FLUXO.cxHash : values.hash
-      const drHash = trace ? TRACE.drHash : run ? FLUXO.drHash : values.hash
+      const esteira = values.hash === 'fluxo/esteira/task-to-pr/run'
+      const cxHash = trace ? TRACE.cxHash : run ? FLUXO.cxHash : esteira ? ESTEIRA.cxHash : values.hash
+      const drHash = trace ? TRACE.drHash : run ? FLUXO.drHash : esteira ? ESTEIRA.drHash : values.hash
       const v2 = await shoot(page, `${cxUrl}/${isV1 ? 'v1/' : ''}#${cxHash}`)
       const ours = await shoot(page, `${drUrl}/#${drHash}`)
       await context.close()

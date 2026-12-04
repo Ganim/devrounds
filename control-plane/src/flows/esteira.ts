@@ -132,6 +132,7 @@ const SOURCE = 'stored'
 const HISTORY = 15
 const RUNS = 30
 
+// A run shows its version as `v<n>` (cx-env run rows); the flow and its history print plain numbers (cx renders `v {version}`).
 const version = (n: number) => `v${n}`
 const at = (d: Date) => d.getTime()
 
@@ -381,7 +382,7 @@ export async function esteiraFlows(ctx: TenantCtx, projectKey: string): Promise<
     return {
       flows: flows.map((f) => ({
         name: f.key,
-        version: version(f.version),
+        version: String(f.version),
         source: SOURCE,
         builtin: false,
         errors: [],
@@ -480,12 +481,12 @@ export async function esteiraFlow(
   }
   const shownVersions = base.versions.slice(0, HISTORY)
   return {
-    flow: { name: flow, version: version(latest.version), source: SOURCE, builtin: false, errors: [] },
+    flow: { name: flow, version: String(latest.version), source: SOURCE, builtin: false, errors: [] },
     doc,
     graph,
     history: {
       versions: shownVersions.map((v, i) => ({
-        version: version(v.version),
+        version: String(v.version),
         createdAt: at(v.created_at),
         active: i === 0,
       })),
@@ -496,8 +497,8 @@ export async function esteiraFlow(
           at: at(v.created_at),
           actor: v.kind === 'human' ? 'human' : `agent:${v.name}`,
           action: 'apply',
-          fromVersion: before ? version(before.version) : null,
-          toVersion: version(v.version),
+          fromVersion: before ? String(before.version) : null,
+          toVersion: String(v.version),
           reason: null,
           changes: diffDocuments(before?.document ?? null, v.document).length,
         }
