@@ -1,4 +1,4 @@
-import type { DiskReading } from '../executor/protocol.ts'
+import type { BinaryReading, DiskReading } from '../executor/protocol.ts'
 
 // The System view's health checks of one machine, read from its latest report: what a person would look at first
 // when runs stop being placed or a disk fills. Pure, so the thresholds are tested without a machine.
@@ -27,6 +27,8 @@ export type HealthInput = {
     pressure: 'normal' | 'warn' | 'critical'
   } | null
   disk: DiskReading | null
+  // Absent from an executor that predates feature installed-binary.
+  binary?: BinaryReading | null
 }
 
 const RANK: Record<Verdict, number> = { unknown: 0, ok: 1, warn: 2, bad: 3 }
@@ -95,6 +97,17 @@ export function machineHealth(input: HealthInput, now: Date): Health {
       detail: `scanned ${ago(age)} in ${(disk.duration_ms / 1000).toFixed(1)} s${
         disk.complete ? '' : '; cut by its budget, so sizes are lower bounds'
       }`,
+    })
+  }
+  // An upgrade that could not replace the scheduled task's copy (F-0069): the next logon starts the old build.
+  const binary = input.binary
+  if (binary?.installed) {
+    checks.push({
+      key: 'executor-binary',
+      verdict: binary.same ? 'ok' : 'warn',
+      detail: binary.same
+        ? 'the scheduled task starts the binary running now'
+        : `the scheduled task's copy ${binary.installed} differs from the running ${binary.running}: the next logon starts the old build; run upgrade again`,
     })
   }
   const verdict = checks.reduce<Verdict>((worst, c) => (RANK[c.verdict] > RANK[worst] ? c.verdict : worst), 'unknown')

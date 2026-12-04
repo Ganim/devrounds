@@ -68,3 +68,14 @@ test('a stale report, pressure and an old or cut scan are flagged', () => {
     ['report'],
   )
 })
+
+test('an installed copy that is not the running binary warns; none installed adds no check (F-0069)', () => {
+  const reportAt = new Date('2026-12-02T11:59:50Z')
+  const binary = { running: 'bin/devrounds-executor-2.exe', installed: 'bin/devrounds-executor.exe', same: false }
+  assert.equal(verdicts({ reportAt, figures, disk, binary })['executor-binary'], 'warn')
+  assert.equal(verdicts({ reportAt, figures, disk, binary: { ...binary, same: true } })['executor-binary'], 'ok')
+  assert.equal(
+    verdicts({ reportAt, figures, disk, binary: { ...binary, installed: null } })['executor-binary'],
+    undefined,
+  )
+})

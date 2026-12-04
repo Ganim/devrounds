@@ -83,8 +83,11 @@ export class Sessions {
   #pending = new Map<string, { machineId: string; resolve: (done: CommandDone) => void }>()
   // The terminal relays over these sessions (feature pty); they outlive a session, as the terminals do on the machine.
   readonly terminals = new Terminals((machineId, message) => this.send(machineId, message))
-  // Live output of running runs for the web's log tail (executor/live-logs.ts).
-  readonly logs = new LiveLogs()
+  // Live output of running runs for the web's log tail (executor/live-logs.ts); a machine whose session speaks
+  // log-watch is told which runs to send, and sends no other.
+  readonly logs = new LiveLogs((machineId, message) => {
+    if (this.#live.get(machineId)?.features.includes('log-watch')) this.send(machineId, message)
+  })
 
   get(machineId: string): Session | undefined {
     return this.#live.get(machineId)
@@ -414,6 +417,8 @@ function serveSession(
       for (const stop of await pendingOrphanStops(ctx, machine.machineId)) reply(stop)
       // Relays still watched; the executor dropped every relay with its old session.
       if (features.includes('pty')) sessions.terminals.reopen(machine.machineId)
+      // Live logs still watched; a new session starts with none.
+      if (features.includes('log-watch')) sessions.logs.reopen(machine.machineId)
       opts.scheduler?.poke(machine.tenantId)
       return
     }

@@ -224,7 +224,7 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
       ).then(
         (row) => {
           if (!row || TERMINAL.includes(row.state)) return end()
-          watcher.machineId = holder(row)
+          sessions.logs.place(runId, watcher, holder(row))
         },
         () => end(),
       )

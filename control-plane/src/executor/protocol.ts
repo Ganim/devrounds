@@ -30,6 +30,8 @@ export const FEATURES = [
   'machine-commands',
   'reclaim',
   'docker',
+  'log-watch',
+  'installed-binary',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -126,6 +128,14 @@ export type MemoryReading = Static<typeof MemoryReading>
 
 // Feature docker: the container engine and its broker (executor/crates/executor/src/docker.rs). `error` is why the
 // engine did not answer, `broker_error` the same for the broker; the rest of a reading stays when one fails.
+const BinaryReading = Type.Object({
+  // The image the executor runs, and the copy the scheduled task starts (absent when there is none).
+  running: Type.String(),
+  installed: Nullable(Type.String()),
+  same: Type.Boolean(),
+})
+export type BinaryReading = Static<typeof BinaryReading>
+
 const DockerReading = Type.Object({
   read_at: RFC3339_UTC,
   vm_memory_bytes: Nullable(U64),
@@ -274,6 +284,9 @@ export const EXECUTOR_MESSAGES = {
     cpu_count: Type.Optional(U32),
     // Feature docker: the latest engine and broker reading, on every report. Absent from older executors.
     docker: Type.Optional(DockerReading),
+    // Feature installed-binary: whether the scheduled task's copy of the executor is the binary running; an upgrade
+    // that could not replace it leaves the next logon on the old build (F-0069). Absent from older executors.
+    binary: Type.Optional(BinaryReading),
   }),
   // Feature machine-commands / reclaim: the answer to the Restart, Rescan or Reclaim of the same id; `error` says why
   // it was refused. Not sequenced, never acked.
@@ -355,6 +368,11 @@ export const CONTROL_PLANE_MESSAGES = {
   Rescan: Type.Object({ type: Type.Literal('Rescan'), id: Type.String() }),
   // Feature reclaim: end the residual trees rooted at `pids`; the executor ends only roots still residual.
   Reclaim: Type.Object({ type: Type.Literal('Reclaim'), id: Type.String(), pids: Type.Array(U32) }),
+  // Feature log-watch: someone watches this run's live output (executor/live-logs.ts), so its executor sends its
+  // LogChunks; a session starts with none watched and hears them again after every HelloAck.
+  LogWatch: Type.Object({ type: Type.Literal('LogWatch'), run: Type.String() }),
+  // Feature log-watch: nobody watches this run's live output any more.
+  LogUnwatch: Type.Object({ type: Type.Literal('LogUnwatch'), run: Type.String() }),
 }
 
 export type Hello = Static<typeof EXECUTOR_MESSAGES.Hello>

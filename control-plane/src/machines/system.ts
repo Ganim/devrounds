@@ -1,6 +1,6 @@
 import { sql } from 'kysely'
 import type { DelayReason } from '../db/schema.ts'
-import type { DiskReading, DockerReading, MachineReport, MemoryReading } from '../executor/protocol.ts'
+import type { BinaryReading, DiskReading, DockerReading, MachineReport, MemoryReading } from '../executor/protocol.ts'
 import { normalizeCwd } from '../gates/file.ts'
 import { run, type TenantCtx } from '../planning/resolve.ts'
 import { listMachines } from './service.ts'
@@ -65,6 +65,9 @@ export type SystemMachine = {
   disk: SystemDisk | null
   // The container engine and broker (feature docker); null from an executor that predates it or before its first read.
   docker: DockerReading | null
+  // The executor's binary against the scheduled task's copy (feature installed-binary): `same` false means the next
+  // logon starts another build than the one running (F-0069). null from an executor that predates it.
+  binary: BinaryReading | null
   health: Health
 }
 
@@ -225,7 +228,11 @@ export async function systemView(ctx: TenantCtx, now = new Date()): Promise<Syst
           .map((j) => ({ runId: j.run, members: j.members, privateBytes: j.private_bytes })),
         disk,
         docker: report?.docker ?? null,
-        health: machineHealth({ reportAt: m.reportAt, figures, disk: report?.disk ?? null }, now),
+        binary: report?.binary ?? null,
+        health: machineHealth(
+          { reportAt: m.reportAt, figures, disk: report?.disk ?? null, binary: report?.binary ?? null },
+          now,
+        ),
       }
     }),
   }
