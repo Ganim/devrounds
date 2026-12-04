@@ -33,6 +33,10 @@ const TERMINAL_HOOKS = {
   SubagentStop: 'subagent',
 }
 
+// How long the ask hook waits for an answer from the panel: a day, as a person may answer much later; at the timeout
+// Claude Code goes on and draws its own dialog.
+const ASK_WAIT_S = 86400
+
 /**
  * Claude Code's own slash commands that do their work without a dialog, for a session's composer (P5-T16). Taken from
  * the cx-env panel's curated list (cx-env src/ui/builtin-commands.ts, checked against the 2026-10 CLI), minus the
@@ -96,12 +100,18 @@ function trustCwd(cwd: string): JsonSet {
 }
 
 function terminalSettings(hook: string): string {
-  const hooks = Object.fromEntries(
+  const hooks: Record<string, unknown[]> = Object.fromEntries(
     Object.entries(TERMINAL_HOOKS).map(([event, name]) => [
       event,
       [{ hooks: [{ type: 'command', command: `${hook} ${name}` }] }],
     ]),
   )
+  // The session panel's question card (sessions/questions.ts): ask waits for a member's answers and hands them to the
+  // tool as its input (checked live with Claude Code 2.x, 04/12/2026: the dialog is never drawn), asked clears the card.
+  hooks.PreToolUse = [
+    { matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: `${hook} ask`, timeout: ASK_WAIT_S }] },
+  ]
+  hooks.PostToolUse = [{ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: `${hook} asked` }] }]
   return JSON.stringify({ hooks })
 }
 

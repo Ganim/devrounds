@@ -430,6 +430,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['plan', 'flow', 'risks'],
   },
+  DR364: {
+    text: 'The question of session {session} cannot take this answer: {reason}.',
+    hint: 'Read the session again with `devrounds session show {session}`: the agent may have moved on, or someone answered first.',
+    httpStatus: 409,
+    keys: ['session', 'reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

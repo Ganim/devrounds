@@ -792,6 +792,16 @@ export function useInstructSession(id: string) {
   return { send: action.write, pending: action.pending, error: action.error }
 }
 
+/** The question card's "Enviar resposta" (P5-T119): one answer per question of the dialog the agent waits on. */
+export function useAnswerQuestion(id: string) {
+  const action = useWrite<{ questionId: string; answers: Record<string, string> }, SessionJson, never>({
+    send: (body) =>
+      write<SessionJson>(urlOf(endpoints.answerSession, { id }), { method: 'POST', action: 'session.answer', body }),
+    refresh: sessionKeys(),
+  })
+  return { send: action.write, pending: action.pending }
+}
+
 /** The session modal's "Encaminhar" (P5-T46): a bubble's text as a prompt in another session. */
 export function useForwardMessage() {
   const action = useWrite<{ to: string; body: string }, SessionJson, never>({

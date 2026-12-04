@@ -16,6 +16,7 @@ import { isUuid } from '../runs/view.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import { runRedactor } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
+import type { AskedQuestion, QuestionAnswersInput, StoredQuestion } from './questions.ts'
 import { contextPercent, type SessionCommand, type Subagent, type Telemetry } from './telemetry.ts'
 import { recordTurn } from './turns.ts'
 
@@ -66,6 +67,9 @@ export type SessionView = {
   context: { tokens: number; window: number; percent: number } | null
   // Its subagents: running now, of those how many in the background, and all it started in the transcript's tail.
   subagents: { running: number; background: number; total: number }
+  // The AskUserQuestion dialog the agent waits on (sessions/questions.ts), for the panel's question card; answered
+  // once a member sent the answers and the agent has not taken them yet.
+  question: { id: string; questions: AskedQuestion[]; answered: boolean } | null
   // The conversation's last exchange, from its stored turns (sessions/turns.ts): the card's preview, as cx-env's
   // terminalPreview shows `você: <prompt>` over the answer. answer is null while the last prompt has none yet; both
   // are cut (PREVIEW_PROMPT, PREVIEW_ANSWER), as the card shows one line of the prompt and the answer's end.
@@ -242,10 +246,20 @@ function viewOf(row: SessionRow): SessionView {
       ? { ...row.telemetry.context, percent: contextPercent(row.telemetry.context) ?? 0 }
       : null,
     subagents: subagentCounts(row.telemetry?.subagents ?? []),
+    question: questionOf(row.telemetry),
     lastExchange: exchangeOf(row.last_prompt, row.last_answer),
     createdAt: row.created_at,
     endedAt: row.ended_at,
   }
+}
+
+function storedQuestion(telemetry: Telemetry | null): StoredQuestion | null {
+  return (telemetry as { question?: StoredQuestion } | null)?.question ?? null
+}
+
+function questionOf(telemetry: Telemetry | null): SessionView['question'] {
+  const question = storedQuestion(telemetry)
+  return question ? { id: question.id, questions: question.questions, answered: question.answers !== null } : null
 }
 
 export async function findSession(trx: Trx, projectId: string, id: string, lock = false): Promise<SessionRow> {
@@ -552,7 +566,11 @@ async function claim(trx: Trx, instruction: string, via: 'hook' | 'typed'): Prom
 
 // start (SessionStart) only reports that the agent is up; the state stays what it was. subagent (SubagentStop) only
 // brings telemetry: the main agent goes on working, and its last report stays.
-export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop' | 'subagent'
+// ask (PreToolUse on AskUserQuestion) records the questions and makes the state question; asked (its PostToolUse), a
+// prompt, a stop or a start clear them: the dialog is over either way.
+export type HookEvent = 'start' | 'prompt' | 'notification' | 'stop' | 'subagent' | 'ask' | 'asked'
+
+const CLEARS_QUESTION: HookEvent[] = ['asked', 'prompt', 'stop', 'start']
 
 // The runtime's notification types (hook input `notification_type`): a permission prompt is a question to answer, an
 // idle prompt an agent waiting for its next instruction.
@@ -579,7 +597,14 @@ export async function report(
   vault: Vault,
   caller: RunCaller,
   event: HookEvent,
-  input: { message?: string; notificationType?: string; source?: string; telemetry?: Telemetry; turn?: string },
+  input: {
+    message?: string
+    notificationType?: string
+    source?: string
+    telemetry?: Telemetry
+    turn?: string
+    question?: { id: string; questions: AskedQuestion[] }
+  },
 ): Promise<{ state: SessionState; instruction: string | null }> {
   const ctx = runCtx(db, caller)
   let delivery: Delivery | null = null
@@ -597,7 +622,8 @@ export async function report(
       .executeTakeFirst()
     let instruction: string | null = null
     let state: SessionState = row.state
-    if (event === 'prompt') state = 'working'
+    if (event === 'prompt' || event === 'asked') state = 'working'
+    if (event === 'ask') state = 'question'
     // A started, resumed or cleared agent sits at its input box (a launch's first prompt comes right after as its own
     // prompt event), so what the panel queued for a new terminal is typed now: no Stop would ever hand it out. A
     // compact starts mid-turn.
@@ -620,6 +646,12 @@ export async function report(
       state = instruction === null ? 'waiting_input' : 'working'
     }
     const message = input.message?.slice(0, MAX_REPORT_TEXT)
+    const question: StoredQuestion | null =
+      event === 'ask' && input.question ? { ...input.question, askedAt: new Date().toISOString(), answers: null } : null
+    // A field the hook left out keeps its last reading (the commands come only at the start).
+    const merged = { ...(input.telemetry ?? {}), ...(question ? { question } : {}) }
+    const clears = CLEARS_QUESTION.includes(event)
+    const base = clears ? sql`(coalesce(telemetry, '{}'::jsonb) - 'question')` : sql`coalesce(telemetry, '{}'::jsonb)`
     await trx
       .updateTable('sessions')
       .set({
@@ -630,9 +662,8 @@ export async function report(
               last_report: JSON.stringify({ event, ...(message ? { message } : {}), at: new Date().toISOString() }),
             }),
         ...(state === row.state ? {} : { state_at: sql<Date>`now()` }),
-        // A field the hook left out keeps its last reading (the commands come only at the start).
-        ...(input.telemetry
-          ? { telemetry: sql<string>`coalesce(telemetry, '{}'::jsonb) || ${JSON.stringify(input.telemetry)}::jsonb` }
+        ...(Object.keys(merged).length > 0 || clears
+          ? { telemetry: sql<string>`${base} || ${JSON.stringify(merged)}::jsonb` }
           : {}),
       })
       .where('id', '=', row.id)
@@ -641,6 +672,56 @@ export async function report(
   })
   if (delivery) await typeInstruction(ctx, gateway, vault, delivery)
   return answer
+}
+
+/**
+ * A member answers the AskUserQuestion dialog session `id` waits on (the panel's question card, cx-env questionCard):
+ * the answers wait in the session until the agent's `ask` hook reads them (pendingAnswers). One answer per question,
+ * keyed by the question's text. DR364 when the dialog is not the one the card showed, or was answered already.
+ */
+export async function answerQuestion(
+  caller: SessionCaller,
+  projectKey: string,
+  id: string,
+  input: { questionId: string; answers: QuestionAnswersInput },
+) {
+  const { ctx } = caller
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const row = await findSession(trx, project.id, id, true)
+    await requireSteer(trx, caller, row, 'answer')
+    if (row.state === 'ended') fail('DR316', { session: id, state: row.state })
+    const question = storedQuestion(row.telemetry)
+    if (question === null || question.id !== input.questionId) {
+      fail('DR364', { session: id, reason: 'the agent is not asking it any more' })
+    }
+    if (question.answers !== null) fail('DR364', { session: id, reason: 'it was answered already' })
+    const missing = question.questions.find((q) => (input.answers[q.question] ?? '').trim() === '')
+    if (missing) fail('DR101', { path: '/answers', reason: `no answer to "${missing.question.slice(0, 80)}"` })
+    const answers = Object.fromEntries(question.questions.map((q) => [q.question, input.answers[q.question].trim()]))
+    await trx
+      .updateTable('sessions')
+      .set({ telemetry: sql<string>`jsonb_set(telemetry, '{question,answers}', ${JSON.stringify(answers)}::jsonb)` })
+      .where('id', '=', id)
+      .execute()
+    return viewOf(await findSession(trx, project.id, id))
+  })
+}
+
+/**
+ * What the agent's `ask` hook polls for (run caller): the answers to dialog `questionId` once a member sent them; gone
+ * when the session no longer waits on it (a later hook cleared it, or it ended), so the hook stops waiting and the
+ * agent shows its own dialog.
+ */
+export function pendingAnswers(db: Ctx['db'], caller: RunCaller, questionId: string) {
+  return run(runCtx(db, caller), async (trx) => {
+    const row = await sessionOfRun(trx, caller.runId)
+    const question = storedQuestion(row.telemetry)
+    if (row.state === 'ended' || question === null || question.id !== questionId) {
+      return { gone: true, answers: null }
+    }
+    return { gone: false, answers: question.answers }
+  })
 }
 
 /**

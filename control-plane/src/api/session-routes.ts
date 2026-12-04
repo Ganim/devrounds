@@ -24,7 +24,9 @@ import {
   SessionDefaultsInput,
   setSessionDefaults,
 } from '../sessions/defaults.ts'
+import { QuestionAnswers, QuestionReport } from '../sessions/questions.ts'
 import {
+  answerQuestion,
   cancelInstruction,
   canSteer,
   closeSession,
@@ -36,6 +38,7 @@ import {
   openSession,
   openSessionAgain,
   parkSessionNow,
+  pendingAnswers,
   reopenSession,
   report,
   resumeSession,
@@ -157,6 +160,8 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
               Type.Literal('notification'),
               Type.Literal('stop'),
               Type.Literal('subagent'),
+              Type.Literal('ask'),
+              Type.Literal('asked'),
             ]),
             message: Type.Optional(Type.String({ maxLength: 20000 })),
             notificationType: Type.Optional(Type.String({ maxLength: 100 })),
@@ -165,6 +170,8 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
             telemetry: Type.Optional(TelemetrySchema),
             // The prompt (at prompt) or the answer (at stop) for the conversation (sessions/turns.ts).
             turn: Type.Optional(Type.String({ maxLength: MAX_TURN_TEXT })),
+            // At ask: the AskUserQuestion dialog (tool_use_id and the tool's questions), sessions/questions.ts.
+            question: Type.Optional(QuestionReport),
           },
           { additionalProperties: false },
         ),
@@ -175,6 +182,13 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
       const { event, ...input } = request.body
       return report(db, gateway, vault, caller, event, input)
     },
+  )
+
+  // The agent's ask hook waits on this for the answers a member gave in the question card.
+  app.get(
+    '/sessions/question/:question',
+    { schema: { params: Type.Object({ key: Key, question: Type.String({ minLength: 1, maxLength: 200 }) }) } },
+    (request) => pendingAnswers(db, request.runCaller ?? fail('DR454'), request.params.question),
   )
 
   // "Novo terminal" in one click (sessions/defaults.ts): what the project opens, and the launch itself.
@@ -256,6 +270,25 @@ export const sessionRoutes: FastifyPluginAsyncTypebox<{
     (request, reply) =>
       mutateIdempotent(db, request, reply, (ctx) =>
         instruct(callerOf(request, ctx), gateway, vault, request.params.key, request.params.id, request.body),
+      ),
+  )
+
+  // The question card (cx-env questionCard): one answer per question of the dialog the agent waits on.
+  app.post(
+    '/sessions/:id/answer',
+    {
+      schema: {
+        params: SessionParams,
+        headers: Headers,
+        body: Type.Object(
+          { questionId: Type.String({ minLength: 1, maxLength: 200 }), answers: QuestionAnswers },
+          { additionalProperties: false },
+        ),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) =>
+        answerQuestion(callerOf(request, ctx), request.params.key, request.params.id, request.body),
       ),
   )
 

@@ -1356,7 +1356,10 @@ function sessionConnect(inv: Invocation, connect: () => Promise<Api>, deps: Deps
     )
 }
 
-const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop', 'subagent']
+const HOOK_EVENTS = ['start', 'prompt', 'notification', 'stop', 'subagent', 'ask', 'asked']
+
+// How often the ask hook looks for the question card's answers.
+const ANSWER_POLL_MS = 1500
 
 // Terminal sessions (sessions/service.ts): an agent CLI running interactively in a run's terminal, which members
 // watch and type into from the web view.
@@ -1587,8 +1590,9 @@ const sessionCommands: Spec[] = [
   {
     path: ['session', 'hook'],
     usage:
-      'session hook <start|prompt|notification|stop|subagent>   run by a terminal session agent on its hooks (reads the hook JSON ' +
-      'on stdin); at stop it prints the next waiting instruction as the block decision',
+      'session hook <start|prompt|notification|stop|subagent|ask|asked>   run by a terminal session agent on its hooks (reads the ' +
+      'hook JSON on stdin); at stop it prints the next waiting instruction as the block decision; at ask (PreToolUse on ' +
+      'AskUserQuestion) it waits for the answers given in the web panel and prints them as the tool input',
     args: 1,
     options: {},
     run: async (inv, connect, deps) => {
@@ -1605,9 +1609,12 @@ const sessionCommands: Spec[] = [
           cwd?: unknown
           prompt?: unknown
           source?: unknown
+          tool_use_id?: unknown
+          tool_input?: { questions?: unknown }
         }
+        if (event === 'ask') return await askHook(await sessionConnect(inv, connect, deps)(), input, deps)
         const transcript =
-          event !== 'prompt' && typeof input.transcript_path === 'string'
+          event !== 'prompt' && event !== 'asked' && typeof input.transcript_path === 'string'
             ? await readTranscriptTail(input.transcript_path)
             : null
         const telemetry = await hookTelemetry(event, transcript, input.cwd)
@@ -1650,6 +1657,48 @@ const sessionCommands: Spec[] = [
     },
   },
 ]
+
+/**
+ * PreToolUse on AskUserQuestion (sessions/questions.ts): reports the dialog to the session panel, then waits for a
+ * member's answers and hands them back as the tool's own input, so the agent goes on without showing the dialog in
+ * its hidden console. Nothing is printed (the agent shows its dialog as usual) when the report fails or another hook
+ * cleared the question; the hook's timeout in the provider settings bounds the wait.
+ */
+async function askHook(
+  api: Api,
+  input: { tool_use_id?: unknown; tool_input?: { questions?: unknown } },
+  deps: Deps,
+): Promise<Result> {
+  const none = { failures: [], body: [], next: '', raw: '' }
+  const id = typeof input.tool_use_id === 'string' ? input.tool_use_id : null
+  const questions = input.tool_input?.questions
+  if (id === null || !Array.isArray(questions) || questions.length === 0) return none
+  await api.send('POST', '/sessions/report', { event: 'ask', question: { id, questions } }, 'application/json', {
+    retry: false,
+  })
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  for (;;) {
+    await sleep(ANSWER_POLL_MS)
+    // A control plane restart mid-wait is not the end of the question: the next poll asks again.
+    const pending = await api
+      .get<{ gone: boolean; answers: Record<string, string> | null }>(`/sessions/question/${encodeURIComponent(id)}`)
+      .catch(() => null)
+    if (pending === null) continue
+    if (pending.gone) return none
+    if (pending.answers !== null) {
+      return {
+        ...none,
+        raw: JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'allow',
+            updatedInput: { ...input.tool_input, answers: pending.answers },
+          },
+        }),
+      }
+    }
+  }
+}
 
 // What a hook reports besides its event (sessions/telemetry.ts). Not at prompt: UserPromptSubmit holds the person's
 // prompt until the hook returns, and nothing it would read changed since the last stop. The commands only at start.

@@ -11,11 +11,16 @@ import {
 import type { SessionDetailJson, SessionJson } from '../../data/contract.ts'
 import type { ApiError } from '../../data/http.ts'
 import {
+  mergePullRequestOf,
+  requestReviewOf,
+  startPullRequestRoundOf,
   uploadSessionFile,
+  useAnswerQuestion,
   useForwardMessage,
   useInstructionAction,
   useInstructSession,
   useMemberPref,
+  usePullRequests,
   useSession,
   useSessionAction,
   useSessionJobTypes,
@@ -23,15 +28,21 @@ import {
   useSessionTurns,
   useSpeech,
 } from '../../data/resources.ts'
+import { MERGE_METHOD_PREF, methodOf } from '../../lib/merge.ts'
+import { taskStateWord } from '../../lib/tones.ts'
 import { useToast } from '../../ui/index.ts'
 import { V2Dialog } from '../../ui/v2/Dialog.tsx'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { V2_ICONS } from '../../ui/v2/icons.ts'
+import { prStrip, useMergeBox } from '../../ui/v2/merge-box.ts'
 import { svgOf } from '../../ui/v2/svg.tsx'
 import { attachmentLine, modelInstruction, renamed, type SessionNames, slashMatches, slashQuery } from './sessions.ts'
 import { useVoice } from './useVoice.ts'
 import { type SeenAnswers, v2State, v2Title } from './v2.ts'
 import {
+  type AskSlot,
+  askAnswer,
+  askReady,
   type Bubbles,
   contextMini,
   modelList,
@@ -39,7 +50,10 @@ import {
   modelPick,
   panelBody,
   panelHead,
+  questionCard,
   queueChip,
+  STUCK_COPY,
+  stuckReason,
   subtasksFold,
   thread,
   voiceOptions,
@@ -106,7 +120,20 @@ const errorText = (err: unknown) => {
   return e.code ? `${e.code} ${e.message}` : String(e.message ?? err)
 }
 
-type Ask = 'end' | 'rename' | 'model' | 'voice' | { forward: string }
+type Ask = 'end' | 'rename' | 'model' | 'voice' | 'unstick' | { forward: string }
+
+// The session's PRs: every state, so a merged one still draws the stage line's Mergeada.
+const PULLS = new URLSearchParams({ state: 'all', limit: '200' })
+// Reiniciar waits up to ~30 s for the parked run to stop before resuming.
+const RESTART_TRIES = 20
+const RESTART_WAIT_MS = 1500
+// cx-env openUnstick's buttons; V2Panel handles their data-unstick-do clicks (the dialog is outside the delegated area).
+const UNSTICK_ACTIONS = `<div class="dlg-actions" style="flex-direction:column;align-items:stretch;gap:8px">
+        <button type="button" class="btn cta" data-unstick-do="interrupt">Interromper (Esc)</button>
+        <div class="sub2">Faz o que você faria apertando Esc na aba: corta o turno e devolve ao campo de digitação o que estava na fila.</div>
+        <button type="button" class="btn danger" data-unstick-do="restart">Reiniciar a sessão (--resume)</button>
+        <div class="sub2">Encerra o Claude e retoma a mesma sessão. Subagentes em segundo plano morrem e o painel reenvia o que estava entregue sem resposta. Flags de abertura (ex.: configuração de MCP) não voltam.</div>
+      </div>`
 
 /**
  * cx-env's delegated clicks on the panel markup (built as HTML strings, so its buttons carry data-* hooks instead of
@@ -256,8 +283,42 @@ function Session({
   const bubbles: Bubbles = useMemo(() => new Map(), [])
   // A prompt the panel sent: the instructions delivered to the agent, matched by their text.
   const fromPanel = new Set(s.instructions.filter((i) => i.delivered_at !== null).map((i) => i.body.trim()))
-  const head = panelHead(s, title, state)
-  const strip = subtasksFold(s.subagentList, children, openRows)
+  const stuck = stuckReason(s)
+  const head = panelHead(s, title, state, names.value[s.id] !== undefined, stuck)
+  // cx-env prStrip: the open PR cards of the session's task, else its stage line (the task's state and criteria).
+  const pulls = (usePullRequests(PULLS).data?.pullRequests ?? []).filter((p) => s.task !== null && p.task === s.task)
+  const mergedPr = pulls.find((p) => p.state === 'merged') ?? null
+  const methodPref = useMemberPref<string>(MERGE_METHOD_PREF, 'squash')
+  // The composer's text setter, for "Resolver no terminal".
+  const fill = useRef<(text: string) => void>(() => undefined)
+  const box = useMergeBox(pulls, {
+    merge: async (pr) => {
+      if (!pr.headSha) throw new Error('a PR ainda não tem head lido')
+      const out = await mergePullRequestOf(pr.id, { method: methodOf(methodPref.value), sha: pr.headSha })
+      if (!out.merged) throw new Error('o GitHub não mergeou')
+      return `PR #${pr.number} mergeada.`
+    },
+    fix: async (pr) => {
+      await startPullRequestRoundOf(pr.id)
+      return `#${pr.number}: rodada aberta`
+    },
+    publish: async (pr) => {
+      await requestReviewOf(pr.id)
+      return `Review da #${pr.number} pedida no Slack.`
+    },
+    copy: copyPlain,
+    resolve: (text) => fill.current(text),
+    toast: (text, ok) => toast({ text, tone: ok ? 'ok' : 'danger' }),
+  })
+  const stage = s.task === null || s.taskState === null ? null : taskStateWord(s.taskState)
+  const progress = s.progress === null ? null : (s.progress.done / s.progress.total) * 100
+  const strip =
+    prStrip(pulls, box.ui, s.state !== 'ended', { stage, progress, merged: mergedPr }) +
+    subtasksFold(s.subagentList, children, openRows)
+  // cx-env askDraft: the picks of the open question, kept per question id while its card is drawn.
+  const [askSlots, setAskSlots] = useState<{ id: string; slots: AskSlot[] }>({ id: '', slots: [] })
+  const slots = askSlots.id === s.question?.id ? askSlots.slots : []
+  const answer = useAnswerQuestion(s.id)
   const body = panelBody(
     s,
     // cx-env `thinking`: the dots stand for a prompt still waiting for its answer, not for any work.
@@ -269,6 +330,7 @@ function Session({
       turns.data?.more ?? false,
     ),
     state[0] === 'Aguardando',
+    questionCard(s, slots),
   )
   const bar = `${modelPick(s, wantedModel)}${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${queueChip(s, queueOpen)}${contextMini(s)}`
 
@@ -282,12 +344,66 @@ function Session({
   })
 
   const send = async (body: string) => {
-    await instruct.send({ kind: s.state === 'question' ? 'answer' : 'prompt', body })
+    // While an AskUserQuestion waits, its card answers it; text typed here is the next prompt, not keys in its dialog.
+    await instruct.send({ kind: s.state === 'question' && !s.question ? 'answer' : 'prompt', body })
   }
+
+  // The card's "Outra resposta" field (cx-env's delegated input listener): free text replaces a single pick.
+  useEffect(() => {
+    const el = host.current
+    if (!el) return
+    const onInput = (e: Event) => {
+      const field = (e.target as HTMLElement).closest?.<HTMLInputElement>('[data-ask-other]')
+      const ask = s.question
+      if (!field || !ask || field.dataset.askId !== ask.id) return
+      const qi = Number(field.dataset.askOther)
+      setAskSlots((now) => {
+        const next = now.id === ask.id ? [...now.slots] : []
+        const slot = next[qi] ?? { labels: [], other: '' }
+        const single = !ask.questions[qi]?.multiSelect && field.value.trim() !== ''
+        next[qi] = { labels: single ? [] : slot.labels, other: field.value }
+        return { id: ask.id, slots: next }
+      })
+    }
+    el.addEventListener('input', onInput)
+    return () => el.removeEventListener('input', onInput)
+  }, [host, s.question])
 
   // [data-close] is the panel's own handler (V2Panel), shared with the not-found state.
   useDelegatedClick(host, async (e) => {
     const t = e.target as HTMLElement
+    if (box.click(t)) return
+    const asking = s.question
+    const opt = t.closest<HTMLElement>('[data-ask-opt]')
+    if (opt && asking !== null && asking.id === opt.dataset.askId) {
+      const qi = Number(opt.dataset.qi)
+      const q = asking.questions[qi]
+      const label = q?.options[Number(opt.dataset.askOpt)]?.label
+      if (!q || label === undefined) return
+      const next = [...slots]
+      const slot = next[qi] ?? { labels: [], other: '' }
+      next[qi] = q.multiSelect
+        ? {
+            ...slot,
+            labels: slot.labels.includes(label) ? slot.labels.filter((x) => x !== label) : [...slot.labels, label],
+          }
+        : { labels: slot.labels[0] === label ? [] : [label], other: '' }
+      return setAskSlots({ id: asking.id, slots: next })
+    }
+    const askSend = t.closest<HTMLButtonElement>('[data-ask-send]')
+    if (askSend && asking !== null && asking.id === askSend.dataset.askSend) {
+      const ask = asking
+      if (!askReady(ask, slots)) return
+      askSend.disabled = true
+      try {
+        const answers = Object.fromEntries(ask.questions.map((q, qi) => [q.question, askAnswer(q, slots[qi])]))
+        await answer.send({ questionId: ask.id, answers })
+      } catch (err) {
+        toast({ text: `Resposta não enviada: ${errorText(err)}`, tone: 'danger' })
+        askSend.disabled = false
+      }
+      return
+    }
     const cp = t.closest<HTMLElement>('[data-cp-block], [data-cp]')
     if (cp) {
       if (!cp.hasAttribute('data-cp-block') && String(getSelection() ?? '') !== '') return
@@ -369,15 +485,7 @@ function Session({
       return
     }
     if (hit('[data-more-turns]')) return setLimit((n) => Math.min(200, n + TURNS_PAGE))
-    if (hit('[data-unstick]')) {
-      try {
-        await action.run({ id: s.id, verb: 'interrupt' })
-        toast({ text: 'Esc enviado ao terminal: o agente para o turno.', tone: 'ok' })
-      } catch (err) {
-        toast({ text: `Destravar: ${errorText(err)}`, tone: 'danger' })
-      }
-      return
-    }
+    if (hit('[data-unstick]')) return setAsk('unstick')
     const copy = hit('[data-copy]')
     if (copy) {
       const ok = await copyPlain(bubbles.get(copy.dataset.copy ?? '') ?? '')
@@ -396,6 +504,41 @@ function Session({
       })
     }
   })
+
+  // cx-env's unstick form: Esc in the terminal, or the agent ended and resumed on the same conversation (park, then
+  // resume once the run has stopped: DR351 until it has).
+  const unstick = async (how: 'interrupt' | 'restart') => {
+    setAsk(null)
+    try {
+      if (how === 'interrupt') {
+        await action.run({ id: s.id, verb: 'interrupt' })
+        return toast({ text: 'Esc enviado ao terminal: o agente para o turno.', tone: 'ok' })
+      }
+      await action.run({ id: s.id, verb: 'park' })
+      for (let tries = 0; ; tries++) {
+        try {
+          await action.run({ id: s.id, verb: 'resume' })
+          break
+        } catch (err) {
+          if ((err as ApiError).code !== 'DR351' || tries >= RESTART_TRIES) throw err
+          await new Promise((done) => setTimeout(done, RESTART_WAIT_MS))
+        }
+      }
+      toast({ text: 'Sessão reiniciada com --resume.', tone: 'ok' })
+    } catch (err) {
+      toast({ text: `Destravar: ${errorText(err)}`, tone: 'danger' })
+    }
+  }
+  const unstickRef = useRef(unstick)
+  unstickRef.current = unstick
+  useEffect(() => {
+    const onClick = (e: globalThis.MouseEvent) => {
+      const how = (e.target as HTMLElement).closest<HTMLElement>('dialog [data-unstick-do]')?.dataset.unstickDo
+      if (how === 'interrupt' || how === 'restart') void unstickRef.current(how)
+    }
+    document.addEventListener('click', onClick)
+    return () => document.removeEventListener('click', onClick)
+  }, [])
 
   const others = all.filter((o: SessionJson) => o.id !== s.id && o.state !== 'ended')
   return (
@@ -419,7 +562,7 @@ function Session({
         <div className="compose-bar" id="compose-bar" hidden={bar === ''}>
           {htmlOf(bar)}
         </div>
-        <Composer s={s} builtins={jobType?.commands ?? []} send={send} />
+        <Composer s={s} builtins={jobType?.commands ?? []} send={send} fill={fill} />
       </div>
       <V2Dialog
         open={ask === 'end'}
@@ -437,6 +580,19 @@ function Session({
         }}
       >
         {null}
+      </V2Dialog>
+      <V2Dialog
+        open={ask === 'unstick'}
+        onClose={() => setAsk(null)}
+        title="Destravar o terminal"
+        sub={title}
+        note={
+          stuck
+            ? STUCK_COPY[stuck]
+            : 'O painel não vê sinal de trava neste terminal; use só se ele realmente não reage.'
+        }
+      >
+        {htmlOf(UNSTICK_ACTIONS)}
       </V2Dialog>
       <V2Dialog
         open={ask === 'rename'}
@@ -546,10 +702,12 @@ function Composer({
   s,
   builtins,
   send,
+  fill,
 }: {
   s: SessionDetailJson
   builtins: { name: string; description: string }[]
   send: (body: string) => Promise<void>
+  fill: RefObject<(text: string) => void>
 }) {
   const toast = useToast()
   const speech = useSpeech()
@@ -565,6 +723,16 @@ function Composer({
     setActive(0)
     if (value === '') drafts.delete(s.id)
     else drafts.set(s.id, value)
+  }
+  // "Resolver no terminal" (cx-env): the request joins the draft for the person to read, adjust and send.
+  fill.current = (request: string) => {
+    setText(
+      text.trim() === ''
+        ? request
+        : `${text.trimEnd()}
+${request}`,
+    )
+    ref.current?.focus()
   }
   // Every render, so a draft restored, a pick or a dictation resizes it as typing does.
   useLayoutEffect(() => {

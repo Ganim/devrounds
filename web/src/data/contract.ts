@@ -507,6 +507,8 @@ export const endpoints = {
   mergeInstruction: act<SessionJson>('/sessions/:id/instructions/:instruction/merge'),
   sendInstructionNow: act<SessionDetailJson>('/sessions/:id/instructions/:instruction/send-now'),
   interruptSession: act<SessionDetailJson>('/sessions/:id/interrupt'),
+  // The question card (P5-T119, sessions/questions.ts): the answers to the AskUserQuestion dialog the agent waits on.
+  answerSession: act<SessionJson>('/sessions/:id/answer'),
   parkSession: act<SessionDetailJson>('/sessions/:id/park'),
   reopenSession: act<SessionJson>('/sessions/:id/reopen'),
   openSessionAgain: act<SessionJson>('/sessions/:id/again'),

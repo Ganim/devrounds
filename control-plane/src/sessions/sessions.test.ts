@@ -127,6 +127,38 @@ test('only a human or the parent run steers a session; its own run reports and o
   )
 })
 
+// The question card (sessions/questions.ts): the ask hook's dialog shows on the session, a human answers it once, the
+// hook reads the answers, and asked clears it; a stale or second answer is DR364.
+test('an AskUserQuestion dialog is answered from the panel once and cleared when the tool ran', async () => {
+  const { call, running, open, humanToken, agentToken } = await setup()
+  const opened = await open(humanToken)
+  const runToken = await running(opened.body.run.id)
+  const questions = [
+    { question: 'Which color?', header: 'Color', options: [{ label: 'Blue' }, { label: 'Red' }], multiSelect: false },
+  ]
+  const asked = await call(runToken, 'POST', '/sessions/report', { event: 'ask', question: { id: 'tu_1', questions } })
+  assert.equal(asked.body.state, 'question')
+  const shown = (await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body
+  assert.deepEqual(shown.question, { id: 'tu_1', questions, answered: false })
+  assert.deepEqual((await call(runToken, 'GET', '/sessions/question/tu_1')).body, { gone: false, answers: null })
+
+  const answer = (token: string, questionId: string, answers: object) =>
+    call(token, 'POST', `/sessions/${opened.body.id}/answer`, { questionId, answers })
+  assert.equal((await answer(agentToken, 'tu_1', { 'Which color?': 'Blue' })).body.code, 'DR456')
+  assert.equal((await answer(humanToken, 'tu_0', { 'Which color?': 'Blue' })).body.code, 'DR364')
+  assert.equal((await answer(humanToken, 'tu_1', {})).body.code, 'DR101')
+  assert.equal((await answer(humanToken, 'tu_1', { 'Which color?': ' Blue ' })).body.question.answered, true)
+  assert.equal((await answer(humanToken, 'tu_1', { 'Which color?': 'Red' })).body.code, 'DR364')
+  assert.deepEqual((await call(runToken, 'GET', '/sessions/question/tu_1')).body, {
+    gone: false,
+    answers: { 'Which color?': 'Blue' },
+  })
+
+  assert.equal((await call(runToken, 'POST', '/sessions/report', { event: 'asked' })).body.state, 'working')
+  assert.equal((await call(humanToken, 'GET', `/sessions/${opened.body.id}`)).body.question, null)
+  assert.deepEqual((await call(runToken, 'GET', '/sessions/question/tu_1')).body, { gone: true, answers: null })
+})
+
 // A session idle past park_after_s is parked (its run stopped), and the next instruction resumes the agent's session in
 // a new run on the same machine, starting with that instruction; a re-sent Offer gets the same one.
 test('an idle session parks and an instruction resumes it with that instruction', async () => {

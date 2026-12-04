@@ -99,6 +99,32 @@ const TERMINALS = [
 // block, two subagents done and one still running (the "Subtarefas" fold), on the Claude model, as both sides draw it.
 const MODAL = 'ses-idle-002'
 const MODEL = 'claude-opus-5-5'
+// The modal's strip, question card and unstick dialog (P5-T119): `--act pr` gives its session a task with an open PR
+// (one failed check, two kody threads, one approval still needed; `pr-checks` also opens its Checks column), `--act ask`
+// an AskUserQuestion dialog waiting (one pick already chosen), `--act unstick` opens the unstick dialog.
+const SESSION_ACT = values.hash === `terminal/${MODAL}` ? values.act : undefined
+const PANEL_PR = SESSION_ACT === 'pr' || SESSION_ACT === 'pr-checks'
+const PANEL_TASK = { key: 'P5-T119', title: 'Terminais session panel at V2 parity', n: 52 }
+const PANEL_QUESTION = {
+  id: 'toolu_01AskFixture',
+  questions: [
+    {
+      question: 'Qual banco a migração deve usar no staging?',
+      header: 'Banco',
+      multiSelect: false,
+      options: [
+        { label: 'Réplica de leitura', description: 'Sem lock na escrita; o backfill roda mais devagar.' },
+        { label: 'Primário', description: 'Mais rápido, segura as escritas por uns segundos.' },
+      ],
+    },
+    {
+      question: 'Quais checagens rodam depois?',
+      header: 'Checagens',
+      multiSelect: true,
+      options: [{ label: 'Contagem de linhas' }, { label: 'Índices' }, { label: 'Smoke da API' }],
+    },
+  ],
+}
 // The model picker's list (P5-T47, `--act model`): cx-env reads the gateway's `/api/models`, DevRounds the job type's
 // catalog; two providers so the tabs draw, and an older Opus for "Versões anteriores".
 const MODELS = [
@@ -216,6 +242,9 @@ const cxTerminal = (t: (typeof TERMINALS)[number], i: number) => ({
         contextTokens: (t.ctx ?? 0) * 2000,
         turnCount: cxTurns.length,
         lastTurnAt: cxTurns[cxTurns.length - 1].endedAt,
+        ...(PANEL_PR ? { tag: PANEL_TASK.key, pullRequests: [cxPanelPr()] } : {}),
+        ...(SESSION_ACT === 'ask' ? { question: PANEL_QUESTION, questionAnswered: false } : {}),
+        ...(SESSION_ACT === 'unstick' ? { shell: 'pwsh' } : {}),
       }
     : {}),
   subagents:
@@ -274,6 +303,10 @@ const drSession = (t: (typeof TERMINALS)[number], i: number) => ({
   lastExchange: { prompt: t.prompt, answer: t.prompt === null ? null : t.answer },
   createdAt: new Date(NOW - (i + 1) * 60_000).toISOString(),
   endedAt: null,
+  question: t.id === MODAL && SESSION_ACT === 'ask' ? { ...PANEL_QUESTION, answered: false } : null,
+  ...(t.id === MODAL && PANEL_PR
+    ? { task: PANEL_TASK.key, taskTitle: PANEL_TASK.title, taskState: 'in_progress' }
+    : {}),
 })
 const NAMES = Object.fromEntries(TERMINALS.map((t) => [t.id, t.name]))
 
@@ -472,6 +505,53 @@ const drPr = (c: BoardCard & { pr: BoardPr }) => {
     lastEventAt: at,
   }
 }
+// The modal's PR (P5-T119 `--act pr`): what cx-env's daemon reads off GitHub, and DevRounds' reconciliation of the same
+// (checks as suite counts, threads counted by who opened them; ui/v2/merge-box.ts).
+const PANEL_THREADS = [
+  {
+    author: 'kody-ai',
+    bot: true,
+    excerpt: 'O backfill não usa lote: trava a tabela.',
+    path: 'migrations/0060.ts',
+    line: 12,
+  },
+  { author: 'kody-ai', bot: true, excerpt: 'Falta o índice em tenant_id.', path: 'migrations/0060.ts', line: 30 },
+]
+const cxPanelPr = () => ({
+  number: PANEL_TASK.n,
+  state: 'open',
+  ci: 'fail',
+  title: `${PANEL_TASK.key} ${PANEL_TASK.title}`,
+  url: prUrl(PANEL_TASK.n),
+  mergeState: 'BLOCKED',
+  reviewDecision: 'REVIEW_REQUIRED',
+  reviews: [],
+  requestedReviewers: [],
+  requiredApprovals: 1,
+  checks: { total: 3, done: 3, failed: 1 },
+  failedChecks: ['test'],
+  threads: PANEL_THREADS.map((t) => ({ ...t, url: `${prUrl(PANEL_TASK.n)}#discussion`, label: null, severity: null })),
+  resolvedThreads: 0,
+  mergedAt: null,
+})
+const CX_PANEL_ROW = { pr: PANEL_TASK.n, state: 'open', tag: PANEL_TASK.key, title: PANEL_TASK.title, posts: [] }
+const drPanelPr = () => ({
+  ...drPr({
+    tag: PANEL_TASK.key,
+    title: PANEL_TASK.title,
+    state: 'in_progress',
+    pr: { n: PANEL_TASK.n, state: 'open', ci: 'fail', approved: false },
+  } as BoardCard & { pr: BoardPr }),
+  title: `${PANEL_TASK.key} ${PANEL_TASK.title}`,
+  reviewPosts: [],
+  detail: {
+    kody: null,
+    threads: { kody: PANEL_THREADS.length, human: 0 },
+    reviewers: { approved: [], changes: [] },
+    failing: ['test'],
+    headAt: null,
+  },
+})
 const drTask = (c: BoardCard) => ({
   key: c.tag,
   title: c.title,
@@ -3224,7 +3304,9 @@ const devroundsApi: Record<string, unknown> = {
     runs: BOARD.map(drRun),
     nextCursor: null,
   },
-  [`/api/projects/${FIXTURE.key}/pull-requests`]: { pullRequests: withPr.map(drPr) },
+  [`/api/projects/${FIXTURE.key}/pull-requests`]: {
+    pullRequests: [...withPr.map(drPr), ...(PANEL_PR ? [drPanelPr()] : [])],
+  },
   [`/api/projects/${FIXTURE.key}/pull-request-conflicts`]: {
     pullRequests: openPrs.map((c) => ({
       id: prId(c.pr.n),
@@ -3568,7 +3650,7 @@ async function cxEnvServer(): Promise<Server> {
         order: [39, 40, 41],
         at: NOW,
       })
-    else if (path === '/api/prs') json(res, 200, { rows: [] })
+    else if (path === '/api/prs') json(res, 200, { rows: PANEL_PR ? [CX_PANEL_ROW] : [] })
     else if (path === '/api/models') json(res, 200, { models: MODELS })
     else if (path === '/api/commands')
       json(res, 200, { commands: [...SLASH, ...BUILTINS.map((c) => ({ ...c, source: 'builtin' }))] })
@@ -3805,6 +3887,23 @@ async function shoot(page: Page, url: string): Promise<PNG> {
     if (values.act === 'slash') {
       await page.locator('#composer-text').fill('/')
       await page.waitForSelector('#suggest .opt')
+    }
+    // P5-T119: the PR card (and its Checks column), the question card with a pick in each question, the unstick dialog.
+    if (PANEL_PR) await page.waitForSelector('#aside-strip .mbox')
+    if (SESSION_ACT === 'pr-checks') {
+      await page.locator('#aside-strip [data-pr-col$=":checks"]').click()
+      await page.waitForSelector('#aside-strip .mb-panel')
+    }
+    if (SESSION_ACT === 'ask') {
+      await page.waitForSelector('#aside-body .card.ask .askopt')
+      await page.locator('#aside-body [data-qi="0"][data-ask-opt="0"]').click()
+      await page.locator('#aside-body [data-qi="1"][data-ask-opt="2"]').click()
+      await page.waitForSelector('#aside-body [data-ask-send]:not([disabled])')
+    }
+    if (SESSION_ACT === 'unstick') {
+      await page.locator('#aside-head [data-unstick]').click()
+      await page.waitForSelector('dialog[open] .dlg-actions')
+      await page.waitForTimeout(400) // the dialog's entrance
     }
   }
   if (values.hash.startsWith('slack/')) await page.waitForSelector('.slk-msg')

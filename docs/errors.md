@@ -570,6 +570,14 @@ Plan {plan} of flow {flow} has risks: {risks}.
 
 Read the risks in the plan; to store it anyway, apply it again with force ("Aplicar mesmo assim" in the Esteira).
 
+## DR364
+
+The question of session {session} cannot take this answer: {reason}.
+
+### Fix
+
+Read the session again with `devrounds session show {session}`: the agent may have moved on, or someone answered first.
+
 ## DR401
 
 Missing or invalid API token.

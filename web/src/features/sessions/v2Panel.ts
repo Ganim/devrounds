@@ -52,13 +52,19 @@ export function modelName(id: string | null): string {
 }
 
 /** The modal's head: title (renames in place), state · folder, and descartar, destravar, localizar, fechar. */
-export function panelHead(s: SessionJson, title: string, state: [string, V2Tone]): string {
+export function panelHead(
+  s: SessionJson,
+  title: string,
+  state: [string, V2Tone],
+  renamed = false,
+  stuck: StuckReason | null = null,
+): string {
   const online = s.state !== 'ended'
   const id = esc(s.id)
-  return `<div class="head-id"><h2><span class="ttl-edit" data-title-edit="${id}" title="Clique para renomear (só no painel)">${esc(title)}</span></h2><div class="head-sub">${headStatus(state[0], state[1])}<span class="rest"> · ${esc(baseName(s.cwd) || 'sessão')}</span></div></div>
+  return `<div class="head-id"><h2><span class="ttl-edit" data-title-edit="${id}" title="Clique para renomear (só no painel)">${esc(title)}</span></h2><div class="head-sub">${headStatus(state[0], state[1])}<span class="rest"> · ${esc(baseName(s.cwd) || 'sessão')}${renamed && s.task ? ` · ${esc(s.task)}` : ''}</span></div></div>
       <button class="iconbtn trash-btn" data-end-session="${id}" data-online="${online ? 1 : 0}" title="${online ? 'Fechar a sessão (envia /exit)' : 'Remover este cartão do painel'}">${ICONS.trash}</button>
       <span class="head-sep" aria-hidden="true"></span>
-      <button class="iconbtn" data-unstick="${id}" ${online ? '' : 'disabled'} title="Destravar o terminal">${ICONS.refresh}</button>
+      <button class="iconbtn${stuck ? ' stuck' : ''}" data-unstick="${id}" ${online ? '' : 'disabled'} title="${stuck ? 'Parece travado: destravar' : 'Destravar o terminal'}">${ICONS.refresh}</button>
       <button class="iconbtn focus-btn" data-focus="${id}" ${online ? '' : 'disabled'} title="Trazer o terminal para frente, maximizado">${ICONS.target}</button>
       <button class="iconbtn" data-close title="Fechar o painel">${ICONS.close}</button>`
 }
@@ -193,14 +199,72 @@ export function thread(
 }
 
 /** The body under the head: the offline banner, "Conversa" and the thread. */
-export function panelBody(s: SessionJson, threadHtml: string, awaiting: boolean): string {
+export function panelBody(s: SessionJson, threadHtml: string, awaiting: boolean, askHtml = ''): string {
   return `
 
 
       ${s.state === 'ended' ? `<div class="banner warn" style="margin-top:10px">Terminal offline · visto ${since(s.endedAt ?? s.stateAt)}. Instruções só são aceitas com ele online.</div>` : ''}
 
       <div class="groupname">Conversa</div>
-      <div data-key="thread" class="${awaiting ? 'awaiting' : ''}">${threadHtml || '<div class="empty">Nada trocado por aqui ainda. Escreva abaixo: vira um prompt nessa sessão.</div>'}</div>`
+      <div data-key="thread" class="${awaiting ? 'awaiting' : ''}">${threadHtml || '<div class="empty">Nada trocado por aqui ainda. Escreva abaixo: vira um prompt nessa sessão.</div>'}</div>${askHtml}`
+}
+
+/** One question's pick in the card (cx-env askSlot): the labels chosen and the "Outra resposta" text. */
+export type AskSlot = { labels: string[]; other: string }
+type Question = NonNullable<SessionJson['question']>
+type AskedOne = Question['questions'][number]
+
+/** cx-env `askAnswer`: an option label (several joined by ", " when multi-select) or the free text. */
+export function askAnswer(q: AskedOne, slot: AskSlot | undefined): string {
+  const other = (slot?.other ?? '').trim()
+  const labels = slot?.labels ?? []
+  if (!q.multiSelect) return other !== '' ? other : (labels[0] ?? '')
+  return [...labels, ...(other !== '' ? [other] : [])].join(', ')
+}
+
+export const askReady = (ask: Question, slots: AskSlot[]) =>
+  ask.questions.every((q, qi) => askAnswer(q, slots[qi]) !== '')
+
+/** cx-env `questionCard`: the AskUserQuestion dialog the agent waits on, answered here (options, Outra resposta). */
+export function questionCard(s: SessionJson, slots: AskSlot[]): string {
+  const ask = s.question
+  if (!ask || s.state === 'ended') return ''
+  if (ask.answered)
+    return `<div class="card ask" data-key="ask-${esc(ask.id)}"><div class="k"><span class="dot live"></span>Resposta enviada</div><div class="sub2">O terminal a recebe em até 3 s.</div></div>`
+  const blocks = ask.questions
+    .map((q, qi) => {
+      const slot = slots[qi] ?? { labels: [], other: '' }
+      const options = q.options
+        .map(
+          (o, oi) =>
+            `<button type="button" class="askopt${slot.labels.includes(o.label) ? ' on' : ''}" data-ask-opt="${oi}" data-ask-id="${esc(ask.id)}" data-qi="${qi}"><span class="askmark${q.multiSelect ? ' sq' : ''}"></span><span class="asklabel"><b>${esc(o.label)}</b>${o.description ? `<span class="dim">${esc(o.description)}</span>` : ''}</span></button>`,
+        )
+        .join('')
+      return `<div class="askq" data-key="askq-${qi}">${q.header ? `<div class="k">${esc(q.header)}</div>` : ''}<div class="asktext">${esc(q.question)}</div>${q.multiSelect ? '<div class="dim">Pode marcar mais de uma</div>' : ''}${options}<input class="askother" type="text" placeholder="Outra resposta" value="${esc(slot.other)}" data-ask-other="${qi}" data-ask-id="${esc(ask.id)}" autocomplete="off"></div>`
+    })
+    .join('')
+  return `<div class="card ask" data-key="ask-${esc(ask.id)}"><div class="k"><span class="dot warn"></span>O Claude está esperando sua escolha</div>${blocks}<div class="actions"><button class="btn cta" data-ask-send="${esc(ask.id)}" data-session="${esc(s.id)}"${askReady(ask, slots) ? '' : ' disabled'}>Enviar resposta</button></div><div class="dim askhint">"Chat about this" só no terminal.</div></div>`
+}
+
+const STUCK_QUEUE_MS = 2 * 60_000
+const STUCK_TURN_MS = 15 * 60_000
+export type StuckReason = 'queue' | 'turn'
+
+/**
+ * cx-env `stuckReason` over DevRounds facts: 'queue' when the agent sits idle while an instruction waits longer than
+ * 2 min (the queue stopped moving), 'turn' when it has worked on one turn for over 15 min. A question is not stuck.
+ */
+export function stuckReason(s: SessionDetailJson, now = Date.now()): StuckReason | null {
+  if (s.state === 'ended' || s.state === 'parked' || s.question) return null
+  const waiting = s.instructions.some((i) => i.delivered_at === null && now - Date.parse(i.created_at) > STUCK_QUEUE_MS)
+  if (s.state === 'waiting_input' && waiting) return 'queue'
+  if ((s.state === 'working' || s.state === 'stalled') && now - Date.parse(s.stateAt) > STUCK_TURN_MS) return 'turn'
+  return null
+}
+
+export const STUCK_COPY: Record<StuckReason, string> = {
+  queue: 'A fila do terminal parou de andar: há pedidos entregues sem resposta e a sessão está ociosa.',
+  turn: 'O terminal está há muito tempo na mesma atividade.',
 }
 
 /** The model chip: the reported model (or the one asked for, until it reports), switched by the picker. */
