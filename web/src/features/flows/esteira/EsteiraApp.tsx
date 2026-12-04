@@ -1,34 +1,98 @@
 import {
   Background,
   BackgroundVariant,
+  type Connection,
   Controls,
   type Edge,
   type EdgeMouseHandler,
   MarkerType,
   MiniMap,
   type NodeMouseHandler,
+  type OnNodeDrag,
   ReactFlow,
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
 } from '@xyflow/react'
-import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react'
-import { useEsteiraFlow, useEsteiraFlows } from '../../../data/resources.ts'
+import { type DragEvent, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import type { EsteiraPlanJson } from '../../../data/contract.ts'
+import { useEsteiraWrites } from '../../../data/flows.ts'
+import { ApiError } from '../../../data/http.ts'
+import { useEsteiraFlow, useEsteiraFlows, useFlowCatalog } from '../../../data/resources.ts'
+import { useToast } from '../../../ui/index.ts'
+import { catalogOr, type Doc, type Kind, newDoc } from '../flows.ts'
+import {
+  addKind,
+  connect,
+  disconnect,
+  docToGraph,
+  graphToDoc,
+  removeNode,
+  renameChecked,
+  setMeta,
+  setStart,
+  updateNode,
+} from './edit.ts'
 import { ago, duration, RUN_STATUS, runRef, SOURCE_LABEL } from './format.ts'
-import type { FlowGraph, GraphEdge, RunOverlay } from './graph.ts'
-import { EdgePanel, FlowPanel, NodePanel, RunList, StepPanel } from './Inspector.tsx'
+import {
+  type FlowGraph,
+  type GraphEdge,
+  isSynthetic,
+  PARKED_ID,
+  type RunOverlay,
+  TYPE_LABEL,
+  type XY,
+} from './graph.ts'
+import { EdgePanel, FlowPanel, NodePanel, PlanPanel, RunList, StepPanel } from './Inspector.tsx'
 import { autoLayout } from './layout.ts'
-import { type EsteiraNode, nodeTypes } from './nodes.tsx'
+import { type EsteiraNode, FamilyIcon, nodeTypes } from './nodes.tsx'
 
-// The Esteira canvas (P5-T115): cx-env src/ui/canvas/App.tsx @7d69dd2, loaded lazily by Esteira.tsx. The reads are
-// the data layer's polled resources (cx-env reads once and every 5 s while a run is live). Editing, the palette, the
-// plan and apply are P5-T116: until then `editable` stays false and the build mode draws the flow as it is, with the
-// runs on the side, as cx-env's own non-editable branch does.
+// The Esteira canvas (P5-T115 reading, P5-T116 editing): cx-env src/ui/canvas/App.tsx @7d69dd2, loaded lazily by
+// Esteira.tsx. The reads are the data layer's polled resources (cx-env reads once and every 5 s while a run is live).
+// Build mode edits the flow's DevRounds document (edit.ts) and stores it the way cx-env does: Validar stores a plan
+// (its diff, errors and risks, valid 30 min), Aplicar applies that plan by id after a confirm, and a version is rolled
+// back as a plan of its own (control-plane src/flows/esteira-plans.ts). A document has no layout, so dragged positions
+// live on this canvas only.
 
 export type EsteiraProps = { flow: string | null; run: string | null }
 
 type Mode = 'build' | 'observe'
 type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null
+type PaletteItem = { kind: Kind; agent?: boolean; type: string; family: string; hint: string }
+
+// cx-env's groups and voice, with the DevRounds kinds (control-plane src/flows/document.ts) in place of cx-env's
+// node types: a job of an agent job type is cx-env's agent, any other job its shell; park, which asks a person and
+// waits, takes approval's place under Pessoas.
+const PALETTE: { group: string; items: PaletteItem[] }[] = [
+  {
+    group: 'Agentes',
+    items: [
+      { kind: 'job', agent: true, type: 'agent', family: 'agent', hint: 'Claude / classificação' },
+      { kind: 'job', agent: false, type: 'shell', family: 'shell', hint: 'script' },
+      { kind: 'cleanup', type: 'cleanup', family: 'shell', hint: 'apaga a worktree' },
+    ],
+  },
+  {
+    group: 'Lógica',
+    items: [
+      { kind: 'branch', type: 'branch', family: 'logic', hint: 'se / senão' },
+      { kind: 'wait', type: 'wait', family: 'wait', hint: '+ prazo' },
+      { kind: 'join', type: 'join', family: 'logic', hint: 'espera todos' },
+      { kind: 'race', type: 'race', family: 'logic', hint: 'o primeiro vence' },
+    ],
+  },
+  { group: 'Pessoas', items: [{ kind: 'park', type: 'park', family: 'park', hint: 'perguntar e esperar' }] },
+  {
+    group: 'Ações',
+    items: [
+      { kind: 'pull_request', type: 'pull_request', family: 'action', hint: 'rodadas de review' },
+      { kind: 'measure', type: 'measure', family: 'action', hint: 'indicador' },
+      { kind: 'revert', type: 'revert', family: 'action', hint: 'desfaz uma entrega' },
+      { kind: 'patrol', type: 'patrol', family: 'action', hint: 'patrulha' },
+      { kind: 'finish', type: 'finish', family: 'end', hint: 'termina a execução' },
+    ],
+  },
+]
 
 const MINIMAP_COLOR: Record<string, string> = {
   trigger: '#22D3EE',
@@ -42,6 +106,13 @@ const MINIMAP_COLOR: Record<string, string> = {
   end: '#34E3A4',
   park: '#FF6B81',
 }
+// The flow key of control-plane src/flows/document.ts.
+const NAME_RE = /^[a-z][a-z0-9-]{0,99}$/
+// cx-env's NODE_W: a node added by a tap is centred on the canvas by it.
+const NODE_W = 240
+
+// Flows created here and not applied yet, kept for this page's life as cx-env's are.
+const drafts = new Map<string, Doc>()
 
 // xyflow 12 (cx-env) reads a numeric fitView padding as a share of the viewport, (v - v / (1 + p)) / 2 per side;
 // xyflow 13 reads it as pixels, so the same share goes as a percentage.
@@ -74,33 +145,71 @@ export default function EsteiraApp(props: EsteiraProps) {
 function EsteiraInner({ flow, run }: EsteiraProps) {
   const wide = useWide()
   const rf = useReactFlow<EsteiraNode, Edge>()
+  const toast = useToast()
+  const writes = useEsteiraWrites()
   const list = useEsteiraFlows()
   const read = useEsteiraFlow(flow ?? '', run)
+  const catalog = catalogOr(useFlowCatalog().data)
   const flows = list.data?.flows ?? null
-  const view = read.data ?? null
-  const loadErr = read.error?.message ?? list.error?.message ?? null
+  const isDraft = flow !== null && read.error?.code === 'DR201' && drafts.has(flow)
+  const view = isDraft ? null : (read.data ?? null)
+  const loadErr = isDraft ? null : (read.error?.message ?? list.error?.message ?? null)
   const [mode, setMode] = useState<Mode>(run ? 'observe' : 'build')
   const [selected, setSelected] = useState<Selection>(null)
-  const [sheet, setSheet] = useState<'none' | 'inspector'>('none')
-  const editable = false
+  const [sheet, setSheet] = useState<'none' | 'inspector' | 'palette'>('none')
+  const [doc, setDoc] = useState<Doc | null>(null)
+  const [baseKey, setBaseKey] = useState('')
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const [moved, setMoved] = useState<Record<string, XY>>({})
+  const [plan, setPlan] = useState<{ plan: EsteiraPlanJson; key: string | null } | null>(null)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [pendingEdge, setPendingEdge] = useState<{ source: string; target: string } | null>(null)
+  const [confirm, setConfirm] = useState<{ force: boolean; needsForce: boolean } | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  const dirty = doc !== null && JSON.stringify(doc) !== baseKey
+  const editable = mode === 'build'
+  const bad = (e: unknown) => toast({ text: (e as Error).message, tone: 'danger' })
 
   useEffect(() => {
     if (flow === null && flows && flows.length > 0)
       go(`#fluxo/esteira/${(flows.find((f) => f.name === 'task-to-pr') ?? flows[0]).name}`)
   }, [flow, flows])
-  // Another flow starts with nothing selected (set while rendering, React's way to reset state on a prop); a run
-  // picked switches to observing it.
+  // Another flow starts over: nothing selected, no plan, its own document (set while rendering, React's way to reset
+  // state on a prop); a run picked switches to observing it.
   const [selectedFor, setSelectedFor] = useState(flow)
   if (selectedFor !== flow) {
     setSelectedFor(flow)
     setSelected(null)
+    setPlan(null)
+    setDoc(null)
+    setLoadedKey(null)
+    setMoved({})
+  }
+  // The document follows the stored version (or the draft) as it is read; a newer version read while editing keeps the
+  // edits, as cx-env's reload with keepEdits does, and the plan of them says it is stale when applied (DR325).
+  const loadKey = view ? `${flow}@${view.flow.version}` : isDraft ? `${flow}@draft` : null
+  if (loadKey !== null && loadKey !== loadedKey && flow !== null) {
+    setLoadedKey(loadKey)
+    if (doc === null || !dirty) {
+      const loaded = view ? graphToDoc(view.graph) : (drafts.get(flow) as Doc)
+      setDoc(loaded)
+      setBaseKey(view ? JSON.stringify(loaded) : '')
+    }
   }
   useEffect(() => {
     if (run !== null) setMode('observe')
   }, [run])
 
   /* ---------- What is drawn ---------- */
-  const graph: FlowGraph | null = view?.graph ?? null
+  const triggers = useMemo(() => (view ? view.graph.nodes.filter((n) => n.trigger) : []), [view])
+  // Until it is edited, the canvas draws the graph the server read (its flowToGraph), so the read and the canvas never
+  // disagree; an edited document or a draft is drawn by its client twin.
+  const graph: FlowGraph | null = useMemo(() => {
+    if (doc && (dirty || !view)) return docToGraph(doc, triggers, catalog)
+    return view?.graph ?? null
+  }, [doc, dirty, view, triggers, catalog])
   const shown: FlowGraph | null = mode === 'observe' && view?.run?.graph ? view.run.graph : graph
   const overlay: RunOverlay | null = mode === 'observe' && view?.run ? view.run.overlay : null
   const vertical = !wide
@@ -111,7 +220,7 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
     return shown.nodes.map((n) => ({
       id: n.id,
       type: 'esteira' as const,
-      position: positions[n.id] ?? { x: 0, y: 0 },
+      position: (editable ? moved[n.id] : undefined) ?? positions[n.id] ?? { x: 0, y: 0 },
       selected: selected?.kind === 'node' && selected.id === n.id,
       draggable: editable,
       data: {
@@ -127,7 +236,7 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
         lit: overlay?.terminal === n.id,
       },
     }))
-  }, [shown, positions, overlay, selected, vertical])
+  }, [shown, positions, moved, overlay, selected, vertical, editable])
   const [nodes, setNodes, onNodesChange] = useNodesState<EsteiraNode>(derivedNodes)
   useEffect(() => setNodes(derivedNodes), [derivedNodes, setNodes])
 
@@ -155,15 +264,15 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
         animated: on && runStatus === 'running',
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
         selectable: e.kind === 'next',
-        deletable: false,
+        deletable: editable && e.kind === 'next',
         labelBgPadding: [6, 3] as [number, number],
         labelBgBorderRadius: 6,
         data: { kind: e.kind, outcome: e.label },
       }
     })
-  }, [shown, overlay, selected, runStatus])
+  }, [shown, overlay, selected, runStatus, editable])
 
-  // Fit when another flow, mode or run is drawn (not on every read).
+  // Fit when another flow, mode or run is drawn (not on every read or edit).
   const fitKey = `${flow}:${mode}:${run}:${shown ? 'y' : 'n'}:${vertical}`
   const fitted = useRef<string | null>(null)
   useEffect(() => {
@@ -188,6 +297,19 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
     return () => clearTimeout(t)
   }, [fitKey, shown, overlay, vertical, rf])
 
+  /* ---------- Editing ---------- */
+  const edit = (change: (d: Doc) => Doc) => {
+    if (!doc) return
+    try {
+      setDoc(change(doc))
+    } catch (e) {
+      bad(e)
+    }
+  }
+
+  const onNodeDragStop: OnNodeDrag<EsteiraNode> = (_, node) => {
+    if (editable) setMoved((m) => ({ ...m, [node.id]: node.position }))
+  }
   const onNodeClick: NodeMouseHandler<EsteiraNode> = (_, node) => {
     setSelected({ kind: 'node', id: node.id })
     if (!wide) setSheet('inspector')
@@ -197,13 +319,128 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
     setSelected({ kind: 'edge', id: edge.id })
     if (!wide) setSheet('inspector')
   }
+  const onConnect = (c: Connection) => {
+    if (!editable || !c.source || !c.target || isSynthetic(c.source) || isSynthetic(c.target)) return
+    setPendingEdge({ source: c.source, target: c.target })
+  }
+  const addAt = (item: PaletteItem, at: XY) => {
+    if (!doc) return
+    const jobType =
+      item.kind === 'job' || item.kind === 'cleanup'
+        ? (catalog.jobTypes.find((jt) => Boolean(jt.agent) === Boolean(item.agent))?.key ?? '')
+        : ''
+    try {
+      const { doc: next, id } = addKind(doc, item.kind, jobType, catalog)
+      setDoc(next)
+      setMoved((m) => ({ ...m, [id]: at }))
+      setSelected({ kind: 'node', id })
+      if (!wide) setSheet('inspector')
+    } catch (e) {
+      bad(e)
+    }
+  }
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const addCentered = (item: PaletteItem) => {
+    const box = wrapRef.current?.getBoundingClientRect()
+    const center = box
+      ? rf.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+      : { x: 0, y: 0 }
+    addAt(item, { x: center.x - NODE_W / 2, y: center.y - 40 })
+  }
+  const onDrop = (e: DragEvent) => {
+    const picked = e.dataTransfer.getData('application/x-esteira-node')
+    const item = PALETTE.flatMap((g) => g.items).find((it) => it.type === picked)
+    if (!item || !editable) return
+    e.preventDefault()
+    const at = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+    addAt(item, { x: at.x - NODE_W / 2, y: at.y - 40 })
+  }
+
+  /* ---------- Plan / apply / rollback ---------- */
+  const name = flow ?? ''
+  const validate = async () => {
+    if (!doc) return
+    setBusy(true)
+    try {
+      const res = await writes.plan({ flow: name, doc, reason: reason.trim() || 'editado na Esteira' })
+      setPlan({ plan: res.plan, key: JSON.stringify(doc) })
+      setSelected(null)
+      if (!wide) setSheet('inspector')
+    } catch (e) {
+      bad(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const rollback = async (version: string) => {
+    setBusy(true)
+    try {
+      const res = await writes.rollback({
+        flow: name,
+        version,
+        reason: reason.trim() || `revertido na Esteira para ${version}`,
+      })
+      setPlan({ plan: res.plan, key: null })
+      setSelected(null)
+      if (!wide) setSheet('inspector')
+    } catch (e) {
+      bad(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const doApply = async (force: boolean) => {
+    if (!plan) return
+    setBusy(true)
+    try {
+      const res = await writes.apply({ flow: name, plan: plan.plan.id, force })
+      toast({ text: `Aplicado: ${name} agora está na versão ${res.version}.`, tone: 'ok' })
+      setConfirm(null)
+      setPlan(null)
+      setReason('')
+      drafts.delete(name)
+      // The applied version is read again (the write refreshes the Esteira's reads) and becomes the document.
+      setDoc(null)
+      setLoadedKey(null)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'DR363') setConfirm({ force: false, needsForce: true })
+      else bad(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const discard = () => {
+    if (view) {
+      const stored = graphToDoc(view.graph)
+      setDoc(stored)
+      setBaseKey(JSON.stringify(stored))
+    } else if (drafts.has(name)) setDoc(drafts.get(name) as Doc)
+    setPlan(null)
+    setSelected(null)
+  }
+  const createFlow = (newName: string) => {
+    drafts.set(newName, newDoc(newName))
+    setCreating(false)
+    setMode('build')
+    go(`#fluxo/esteira/${newName}`)
+  }
 
   /* ---------- Panels ---------- */
-  const name = flow ?? ''
+  const planStale = plan !== null && plan.key !== null && doc !== null && JSON.stringify(doc) !== plan.key
   const selNode = selected?.kind === 'node' ? (shown?.nodes.find((n) => n.id === selected.id) ?? null) : null
   const selEdge = selected?.kind === 'edge' ? (shown?.edges.find((e) => e.id === selected.id) ?? null) : null
   let panel: ReactElement | null = null
-  if (mode === 'observe' && selNode) {
+  if (plan && editable) {
+    panel = (
+      <PlanPanel
+        plan={plan.plan}
+        stale={planStale}
+        busy={busy}
+        onClose={() => setPlan(null)}
+        onApply={() => setConfirm({ force: false, needsForce: plan.plan.risks.length > 0 })}
+      />
+    )
+  } else if (mode === 'observe' && selNode) {
     panel = (
       <StepPanel
         node={selNode}
@@ -211,10 +448,47 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
         steps={(view?.run?.steps ?? []).filter((s) => s.node === selNode.id)}
       />
     )
-  } else if (selNode && shown) {
-    panel = <NodePanel key={selNode.id} graph={shown} node={selNode} />
-  } else if (selEdge) {
-    panel = <EdgePanel source={selEdge.source} label={selEdge.label} target={selEdge.target} />
+  } else if (selNode && graph) {
+    panel = (
+      <NodePanel
+        key={selNode.id}
+        graph={graph}
+        node={selNode}
+        catalog={catalog}
+        editable={editable}
+        onUpdate={(body) => edit((d) => updateNode(d, selNode.id, body))}
+        onRename={(to) => {
+          if (!doc) return
+          setDoc(renameChecked(doc, selNode.id, to))
+          setMoved((m) => ({ ...m, ...(m[selNode.id] ? { [to]: m[selNode.id] } : {}) }))
+          setSelected({ kind: 'node', id: to })
+        }}
+        onDelete={() => {
+          edit((d) => removeNode(d, selNode.id))
+          setSelected(null)
+        }}
+        onStart={() => edit((d) => setStart(d, selNode.id))}
+        onConnect={(outcome, target) => edit((d) => connect(d, selNode.id, target, outcome))}
+        onDisconnect={(outcome) => edit((d) => disconnect(d, selNode.id, outcome))}
+      />
+    )
+  } else if (selEdge && graph) {
+    panel = (
+      <EdgePanel
+        source={selEdge.source}
+        label={selEdge.label}
+        target={selEdge.target}
+        editable={editable}
+        onRename={(to) => {
+          edit((d) => connect(disconnect(d, selEdge.source, selEdge.label), selEdge.source, selEdge.target, to))
+          setSelected({ kind: 'edge', id: `${selEdge.source}:${to}` })
+        }}
+        onDelete={() => {
+          edit((d) => disconnect(d, selEdge.source, selEdge.label))
+          setSelected(null)
+        }}
+      />
+    )
   } else if (mode === 'observe' && view?.run) {
     const r = view.run.run
     const [label, cls] = RUN_STATUS[r.status] ?? [r.status, 'cancelled']
@@ -258,8 +532,16 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
         </section>
       </div>
     )
-  } else if (graph && mode === 'build') {
-    panel = <FlowPanel view={view} graph={graph} />
+  } else if (graph && editable) {
+    panel = (
+      <FlowPanel
+        view={view}
+        graph={graph}
+        editable={editable}
+        onMeta={(patch) => edit((d) => setMeta(d, patch))}
+        onRollback={(v) => void rollback(v)}
+      />
+    )
   }
 
   /* ---------- Render ---------- */
@@ -273,15 +555,21 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           className="est-inp est-flowpick"
           aria-label="Fluxo"
           value={flow ?? ''}
-          onChange={(e) => go(`#fluxo/esteira/${e.target.value}`)}
+          onChange={(e) => (e.target.value === '__new' ? setCreating(true) : go(`#fluxo/esteira/${e.target.value}`))}
         >
-          {flow && !current && <option value={flow}>{flow}</option>}
+          {flow && !current && (
+            <option value={flow}>
+              {flow}
+              {isDraft ? ' (rascunho)' : ''}
+            </option>
+          )}
           {(flows ?? []).map((f) => (
             <option key={f.name} value={f.name}>
               {f.name}
               {f.builtin ? ' · embutido' : ''}
             </option>
           ))}
+          <option value="__new">+ Novo fluxo…</option>
         </select>
         {view && (
           <span className="est-badge mono" title="versão em vigor">
@@ -289,6 +577,8 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           </span>
         )}
         {view && <span className="est-badge">{SOURCE_LABEL[view.flow.source] ?? view.flow.source}</span>}
+        {isDraft && <span className="est-badge warn">rascunho</span>}
+        {dirty && editable && <span className="est-badge warn">não aplicado</span>}
       </div>
       <nav className="est-tog" aria-label="Modo">
         <button
@@ -305,6 +595,7 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
         <button
           type="button"
           className={mode === 'observe' ? 'on' : ''}
+          disabled={isDraft}
           onClick={() => {
             setMode('observe')
             setSelected(null)
@@ -315,7 +606,70 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           Observar
         </button>
       </nav>
+      {editable && (
+        <div className="est-acts">
+          {dirty && (
+            <button type="button" className="est-btn" onClick={discard}>
+              Descartar
+            </button>
+          )}
+          <input
+            className="est-inp est-reason"
+            aria-label="Motivo da mudança"
+            placeholder="motivo (vai para o registro)"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <button type="button" className="est-btn" disabled={busy || !doc} onClick={() => void validate()}>
+            Validar
+          </button>
+          <button
+            type="button"
+            className="est-btn pri"
+            disabled={busy || !plan || plan.plan.errors.length > 0 || planStale || plan.plan.diff.length === 0}
+            onClick={() => plan && setConfirm({ force: false, needsForce: plan.plan.risks.length > 0 })}
+          >
+            Aplicar
+          </button>
+        </div>
+      )}
     </header>
+  )
+
+  const palette = (
+    <div className="est-palette">
+      {PALETTE.map((g) => (
+        <div key={g.group}>
+          <div className="est-grp">{g.group}</div>
+          {g.items.map((it) => (
+            <button
+              type="button"
+              key={it.type}
+              className="est-pi"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-esteira-node', it.type)
+                e.dataTransfer.effectAllowed = 'move'
+              }}
+              onClick={() => {
+                addCentered(it)
+                if (!wide) setSheet('inspector')
+              }}
+            >
+              <span className={`est-tile fam-${it.family}`}>
+                <FamilyIcon family={it.family} />
+              </span>
+              {TYPE_LABEL[it.type]}
+              <small>{it.hint}</small>
+            </button>
+          ))}
+        </div>
+      ))}
+      <p className="est-hint est-palette-hint">
+        Arraste para o canvas ou toque para adicionar. Ligue a saída (bolinha) de um passo à entrada de outro; Delete
+        remove o selecionado.
+      </p>
+    </div>
   )
 
   const runsList = view ? (
@@ -323,7 +677,20 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
   ) : null
 
   const canvas = (
-    <div className="est-cv">
+    // The canvas takes a palette item dropped on it, as cx-env's does: an application region, keys and pointer are xyflow's.
+    <div
+      className="est-cv"
+      ref={wrapRef}
+      role="application"
+      aria-label="Canvas do fluxo"
+      onDragOver={(e) => {
+        if (editable) {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+        }
+      }}
+      onDrop={onDrop}
+    >
       {!shown && (
         <div className="est-empty">
           {loadErr ? `sem leitura agora: ${loadErr}` : flows && flows.length === 0 ? 'Nenhum fluxo.' : 'lendo…'}
@@ -339,9 +706,25 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           onEdgeClick={onEdgeClick}
           onPaneClick={() => {
             setSelected(null)
-            if (!wide && sheet === 'inspector') setSheet('none')
+            if (!wide && sheet === 'inspector' && !plan) setSheet('none')
           }}
-          deleteKeyCode={null}
+          onNodeDragStop={onNodeDragStop}
+          onConnect={onConnect}
+          isValidConnection={(c) => editable && !isSynthetic(c.source ?? '') && c.source !== c.target}
+          onNodesDelete={(ns) =>
+            edit((d) => ns.reduce((acc, n) => (isSynthetic(n.id) ? acc : removeNode(acc, n.id)), d))
+          }
+          onEdgesDelete={(es) =>
+            edit((d) =>
+              es.reduce((acc, e) => {
+                const data = e.data as { kind?: string; outcome?: string } | undefined
+                return data?.kind === 'next' && e.target !== PARKED_ID
+                  ? disconnect(acc, e.source, String(data.outcome))
+                  : acc
+              }, d),
+            )
+          }
+          deleteKeyCode={editable ? ['Delete', 'Backspace'] : null}
           nodesConnectable={editable}
           nodesDraggable={editable}
           elementsSelectable
@@ -364,6 +747,11 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           )}
         </ReactFlow>
       )}
+      {editable && !wide && shown && (
+        <button type="button" className="est-fab" aria-label="Adicionar passo" onClick={() => setSheet('palette')}>
+          +
+        </button>
+      )}
     </div>
   )
 
@@ -374,8 +762,14 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
       <div className="est-shell">
         {wide && (
           <aside className="est-side">
-            <div className="est-grp">Execuções recentes</div>
-            {runsList}
+            {editable ? (
+              palette
+            ) : (
+              <>
+                <div className="est-grp">Execuções recentes</div>
+                {runsList}
+              </>
+            )}
           </aside>
         )}
         {canvas}
@@ -391,15 +785,190 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
             tabIndex={-1}
             onClick={() => setSheet('none')}
           />
-          <div className="est-sheet" role="dialog" aria-label="Detalhes">
+          <div className="est-sheet" role="dialog" aria-label={sheet === 'palette' ? 'Adicionar passo' : 'Detalhes'}>
             <div className="est-handle" />
             <button type="button" className="est-sheet-x" aria-label="Fechar" onClick={() => setSheet('none')}>
               ×
             </button>
-            <div className="est-sheet-body">{panel}</div>
+            <div className="est-sheet-body">{sheet === 'palette' ? palette : panel}</div>
           </div>
         </>
       )}
+      {pendingEdge && graph && (
+        <OutcomeDialog
+          source={pendingEdge.source}
+          target={pendingEdge.target}
+          graph={graph}
+          suggestions={(() => {
+            const used = new Set(
+              graph.edges.filter((e) => e.source === pendingEdge.source && e.kind === 'next').map((e) => e.label),
+            )
+            const node = doc?.nodes[pendingEdge.source]
+            const own = node ? (catalog.kinds.find((k) => k.kind === node.kind)?.outcomes ?? []) : ['done']
+            return [...new Set([...own, 'default'])].filter((o) => !used.has(o))
+          })()}
+          onCancel={() => setPendingEdge(null)}
+          onPick={(outcome) => {
+            edit((d) => connect(d, pendingEdge.source, pendingEdge.target, outcome))
+            setPendingEdge(null)
+          }}
+        />
+      )}
+      {confirm && plan && (
+        <Modal label="Confirmar" onClose={() => setConfirm(null)}>
+          <h3>{`Aplicar a versão ${plan.plan.toVersion}?`}</h3>
+          <p>
+            O fluxo <b className="mono">{name}</b> passa de{' '}
+            <span className="mono">{plan.plan.fromVersion ?? 'sem versão'}</span> para{' '}
+            <span className="mono">{plan.plan.toVersion}</span> ({plan.plan.diff.length}{' '}
+            {plan.plan.diff.length === 1 ? 'mudança' : 'mudanças'}). Execuções em andamento seguem na versão que
+            fixaram.
+          </p>
+          {confirm.needsForce && (
+            <label className="est-check">
+              <input
+                type="checkbox"
+                checked={confirm.force}
+                onChange={(e) => setConfirm({ ...confirm, force: e.target.checked })}
+              />
+              <span>
+                Aplicar mesmo assim
+                <br />
+                <small>{plan.plan.risks.map((r) => r.detail).join(' · ') || 'o registro apontou riscos'}</small>
+              </span>
+            </label>
+          )}
+          <div className="est-modal-acts">
+            <button type="button" className="est-btn" onClick={() => setConfirm(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="est-btn pri"
+              disabled={busy || (confirm.needsForce && !confirm.force)}
+              onClick={() => void doApply(confirm.force)}
+            >
+              Aplicar
+            </button>
+          </div>
+        </Modal>
+      )}
+      {creating && (
+        <NewFlowDialog
+          taken={new Set([...(flows ?? []).map((f) => f.name), ...drafts.keys()])}
+          onCancel={() => setCreating(false)}
+          onCreate={createFlow}
+        />
+      )}
     </div>
+  )
+}
+
+/** cx-env's `.est-modal-back > .est-modal`; its backdrop div is a button behind the dialog here (V2Shell's way). */
+function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="est-modal-back">
+      <button type="button" className="est-modal-shade" aria-label="Fechar" tabIndex={-1} onClick={onClose} />
+      <div className="est-modal" role="dialog" aria-modal="true" aria-label={label}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function OutcomeDialog({
+  source,
+  target,
+  suggestions,
+  onPick,
+  onCancel,
+}: {
+  source: string
+  target: string
+  graph: FlowGraph
+  suggestions: string[]
+  onPick: (o: string) => void
+  onCancel: () => void
+}) {
+  const [custom, setCustom] = useState(suggestions[0] ?? '')
+  return (
+    <Modal label="Saída da ligação" onClose={onCancel}>
+      <h3>
+        Qual saída de <span className="mono">{source}</span> segue para <span className="mono">{target}</span>?
+      </h3>
+      <div className="est-opts">
+        {suggestions.map((o) => (
+          <button type="button" key={o} className="est-btn" onClick={() => onPick(o)}>
+            {o}
+          </button>
+        ))}
+      </div>
+      <label className="est-fld">
+        <span>Outra saída</span>
+        <input className="est-inp mono" value={custom} onChange={(e) => setCustom(e.target.value)} />
+      </label>
+      <div className="est-modal-acts">
+        <button type="button" className="est-btn" onClick={onCancel}>
+          Cancelar
+        </button>
+        <button
+          type="button"
+          className="est-btn pri"
+          disabled={custom.trim() === ''}
+          onClick={() => onPick(custom.trim())}
+        >
+          Ligar
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+function NewFlowDialog({
+  taken,
+  onCreate,
+  onCancel,
+}: {
+  taken: Set<string>
+  onCreate: (name: string) => void
+  onCancel: () => void
+}) {
+  const [value, setValue] = useState('')
+  const err =
+    value === ''
+      ? null
+      : !NAME_RE.test(value)
+        ? 'minúsculas, dígitos e hífen; começa com letra'
+        : taken.has(value)
+          ? 'já existe um fluxo com esse nome'
+          : null
+  return (
+    <Modal label="Novo fluxo" onClose={onCancel}>
+      <h3>Novo fluxo</h3>
+      <p>Começa como rascunho nesta página; vira definição quando você validar e aplicar.</p>
+      <label className="est-fld">
+        <span>Nome</span>
+        <input
+          className={`est-inp mono${err ? ' bad' : ''}`}
+          value={value}
+          onChange={(e) => setValue(e.target.value.trim())}
+          placeholder="triagem-linear"
+        />
+        {err && <small className="est-err">{err}</small>}
+      </label>
+      <div className="est-modal-acts">
+        <button type="button" className="est-btn" onClick={onCancel}>
+          Cancelar
+        </button>
+        <button
+          type="button"
+          className="est-btn pri"
+          disabled={value === '' || err !== null}
+          onClick={() => onCreate(value)}
+        >
+          Criar
+        </button>
+      </div>
+    </Modal>
   )
 }

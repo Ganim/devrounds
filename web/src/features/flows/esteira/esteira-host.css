@@ -1,13 +1,28 @@
-/* cx-env draws these two with inline styles (page.html `mountEsteira`, canvas/Inspector.tsx `RunList`); features
-   style nothing inline (features/inline-style.test.ts), so they are classes here with the same values. */
+/* cx-env draws these with inline styles (page.html `mountEsteira`, canvas/Inspector.tsx `RunList`, canvas/App.tsx's
+   palette hint); features style nothing inline (features/inline-style.test.ts), so they are classes here with the same
+   values. */
 .esteira-host > .empty.est-loading {
   margin: 40px auto;
 }
 .est-hint.est-noruns {
   padding: 0 16px;
 }
-/* The phone sheet's backdrop is a button here (EsteiraApp.tsx), drawn as cx-env's div. */
+.est-hint.est-palette-hint {
+  padding: 12px 16px;
+}
+/* The phone sheet's and the modals' backdrops are buttons here (EsteiraApp.tsx), drawn as cx-env's divs: the modal's
+   sits under the dialog and fills the backdrop. */
 button.est-sheet-back {
   border: 0;
   padding: 0;
+}
+button.est-modal-shade {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.est-modal-back > .est-modal {
+  position: relative;
 }

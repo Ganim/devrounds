@@ -188,14 +188,19 @@ async function storePlan(
 }
 
 /** Plans `doc` as the next version of flow `flowKey` and stores the plan (any document: errors are in the plan). */
-export function planEsteira(ctx: Ctx, projectKey: string, flowKey: string, i: EsteiraPlanInput): Promise<EsteiraPlan> {
+export async function planEsteira(
+  ctx: Ctx,
+  projectKey: string,
+  flowKey: string,
+  i: EsteiraPlanInput,
+): Promise<EsteiraPlan> {
   if (ctx.actor.kind !== 'human') fail('DR453', { action: 'plan a flow change in the Esteira' })
   validate(EsteiraPlanInput, i)
   return run(ctx, (trx) => storePlan(trx, ctx, projectKey, flowKey, 'apply', i.doc, i.reason))
 }
 
 /** Plans storing version `i.version` again as the next version (a rollback is a new version equal to the old one). */
-export function planEsteiraRollback(
+export async function planEsteiraRollback(
   ctx: Ctx,
   projectKey: string,
   flowKey: string,
@@ -214,7 +219,7 @@ export function planEsteiraRollback(
  * DR201 no such plan of this flow, DR362 expired or already applied, DR101 its document has an issue, DR363 risky
  * without force, DR325 the flow changed since (cx-env's stale plan).
  */
-export function applyEsteira(
+export async function applyEsteira(
   ctx: Ctx,
   projectKey: string,
   flowKey: string,

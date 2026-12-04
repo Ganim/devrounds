@@ -538,6 +538,22 @@ The executor on machine {machine} did not carry out {command}: {reason}.
 
 The reason comes from the executor. Try again once it is idle; if it keeps refusing, read the executor's log in <executor home>/logs on that machine.
 
+## DR362
+
+Plan {plan} of flow {flow} can no longer be applied: {why}.
+
+### Fix
+
+A plan is applied once, within 30 minutes of being made. Validate the change again in the Esteira and apply the new plan.
+
+## DR363
+
+Plan {plan} of flow {flow} has risks: {risks}.
+
+### Fix
+
+Read the risks in the plan; to store it anyway, apply it again with force ("Aplicar mesmo assim" in the Esteira).
+
 ## DR401
 
 Missing or invalid API token.

@@ -1,6 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { endpoints, type FlowJson, type FlowPlanJson, type FlowRunJson } from './contract.ts'
+import {
+  type EsteiraAppliedJson,
+  type EsteiraPlanJson,
+  endpoints,
+  type FlowJson,
+  type FlowPlanJson,
+  type FlowRunJson,
+} from './contract.ts'
 import { type ApiError, urlOf, write } from './http.ts'
 import { queryKeyOf } from './query.tsx'
 import { useWrite } from './resources.ts'
@@ -81,4 +88,37 @@ export function useFlowWrites() {
     refresh: [queryKeyOf('flowRuns').slice(0, 2), queryKeyOf('flows').slice(0, 2)],
   })
   return { apply, rollback, start }
+}
+
+// The Esteira's writes (P5-T116, cx-env canvas/api.ts planFlow, applyPlan, planRollback): a plan is stored under an id
+// and applied by it; an apply refreshes the Esteira's reads and the editor's (the flow got a version).
+const esteiraRefreshed = () => [
+  ...refreshed(),
+  queryKeyOf('esteiraFlow').slice(0, 2),
+  queryKeyOf('esteiraFlows').slice(0, 2),
+]
+
+export function useEsteiraWrites() {
+  const plan = useWrite<{ flow: string; doc: unknown; reason: string }, { plan: EsteiraPlanJson }, never>({
+    send: ({ flow, doc, reason }) =>
+      write(urlOf(endpoints.planEsteira, { flow }), { method: 'POST', action: 'esteira.plan', body: { doc, reason } }),
+  })
+  const apply = useWrite<{ flow: string; plan: string; force: boolean }, EsteiraAppliedJson, never>({
+    send: ({ flow, plan, force }) =>
+      write(urlOf(endpoints.applyEsteira, { flow }), {
+        method: 'POST',
+        action: 'esteira.apply',
+        body: { plan, ...(force ? { force: true } : {}) },
+      }),
+    refresh: esteiraRefreshed(),
+  })
+  const rollback = useWrite<{ flow: string; version: string; reason: string }, { plan: EsteiraPlanJson }, never>({
+    send: ({ flow, version, reason }) =>
+      write(urlOf(endpoints.rollbackEsteira, { flow }), {
+        method: 'POST',
+        action: 'esteira.rollback',
+        body: { version, reason },
+      }),
+  })
+  return { plan: plan.write, apply: apply.write, rollback: rollback.write }
 }

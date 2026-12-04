@@ -1549,7 +1549,8 @@ const FLUXO = (() => {
   }
 })()
 
-// The Esteira observing a run (`--hash fluxo/esteira/task-to-pr/run`, P5-T115): run 1207 of task-to-pr parked at the
+// The Esteira building task-to-pr (`--hash fluxo/esteira/task-to-pr`, P5-T116: palette, flow panel, plan actions) and
+// observing a run (`--hash fluxo/esteira/task-to-pr/run`, P5-T115): run 1207 of task-to-pr parked at the
 // gate, drawn on its flow's graph (a trigger, an agent, two commands, the synthetic parked node). The same JSON both
 // sides (cx-env's canvas reads the graph and the overlay from its daemon as DevRounds' does); run ids are numbers in
 // cx-env and uuids starting with those digits here.
@@ -2343,6 +2344,7 @@ const V1_HASHES = [
   'fluxo/propostas/12',
   'fluxo/alertas',
   'fluxo/fluxos/task-to-pr',
+  'fluxo/esteira/task-to-pr',
   'fluxo/esteira/task-to-pr/run',
   'trace',
   'trace/run',
@@ -3638,11 +3640,13 @@ async function shoot(page: Page, url: string): Promise<PNG> {
                   ? '[data-key="fd-changes"]'
                   : values.hash === 'fluxo/esteira/task-to-pr/run'
                     ? '.est-node.st-failed'
-                    : values.hash === 'fluxo/propostas/12'
-                      ? '[data-key="fp-body"]'
-                      : values.hash === 'fluxo'
-                        ? '.flow-lines'
-                        : '[data-key="fr-res"]'
+                    : values.hash === 'fluxo/esteira/task-to-pr'
+                      ? '.est-acts ~ * .est-node, .est-app:has(.est-acts) .est-node'
+                      : values.hash === 'fluxo/propostas/12'
+                        ? '[data-key="fp-body"]'
+                        : values.hash === 'fluxo'
+                          ? '.flow-lines'
+                          : '[data-key="fr-res"]'
         : isTrace
           ? values.hash === 'trace'
             ? '.rs-rows .rrow'
