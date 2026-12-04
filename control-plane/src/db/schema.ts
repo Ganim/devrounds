@@ -403,6 +403,26 @@ export interface FlowsTable {
   created_at: Timestamp
 }
 
+// The Esteira's stored plans (0071_flow_plans.ts, flows/esteira-plans.ts).
+export interface FlowPlansTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  flow_key: string
+  action: 'apply' | 'rollback'
+  // The planned FlowDocument, as sent (it may have an issue).
+  document: Json
+  base_version: number | null
+  reason: string
+  // { diff, errors, risks, impact } (flows/esteira-plans.ts PlanReport).
+  report: Json
+  created_by: string
+  created_at: Timestamp
+  expires_at: Timestamp
+  applied_at: NullableTimestamp
+  applied_version: number | null
+}
+
 export interface FlowRunsTable {
   id: Generated<string>
   tenant_id: string
@@ -1348,6 +1368,7 @@ export interface Database {
   job_dependencies: JobDependenciesTable
   gates: GatesTable
   flows: FlowsTable
+  flow_plans: FlowPlansTable
   flow_runs: FlowRunsTable
   flow_node_runs: FlowNodeRunsTable
   convention_sets: ConventionSetsTable

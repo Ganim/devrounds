@@ -413,7 +413,14 @@ export async function esteiraFlow(
       const versions = await trx
         .selectFrom('flows as f')
         .innerJoin('members as m', 'm.id', 'f.created_by')
-        .select(['f.version', 'f.document', 'f.created_at', 'm.kind', 'm.name'])
+        // The Esteira plan that stored the version (P5-T116) gives its action and reason; `flow set` stores none.
+        .leftJoin('flow_plans as p', (j) =>
+          j
+            .onRef('p.project_id', '=', 'f.project_id')
+            .onRef('p.flow_key', '=', 'f.key')
+            .onRef('p.applied_version', '=', 'f.version'),
+        )
+        .select(['f.version', 'f.document', 'f.created_at', 'm.kind', 'm.name', 'p.action', 'p.reason'])
         .where('f.project_id', '=', project.id)
         .where('f.key', '=', flow)
         .orderBy('f.version', 'desc')
@@ -496,10 +503,10 @@ export async function esteiraFlow(
           id: v.version,
           at: at(v.created_at),
           actor: v.kind === 'human' ? 'human' : `agent:${v.name}`,
-          action: 'apply',
+          action: v.action ?? 'apply',
           fromVersion: before ? String(before.version) : null,
           toVersion: String(v.version),
-          reason: null,
+          reason: v.reason,
           changes: diffDocuments(before?.document ?? null, v.document).length,
         }
       }),

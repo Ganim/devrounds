@@ -15,6 +15,14 @@ import {
 } from '../flows/editor.ts'
 import { esteiraFlow, esteiraFlows } from '../flows/esteira.ts'
 import {
+  applyEsteira,
+  EsteiraApplyInput,
+  EsteiraPlanInput,
+  EsteiraRollbackInput,
+  planEsteira,
+  planEsteiraRollback,
+} from '../flows/esteira-plans.ts'
+import {
   fluxoDigest,
   fluxoFlowStats,
   fluxoOverview,
@@ -246,6 +254,29 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
       },
     },
     (r) => esteiraFlow(memberCtx(db, r), r.params.key, r.params.flow, r.query.run ?? null),
+  )
+  // Its writes (P5-T116, esteiraPost): plan and rollback store a plan and answer it as cx-env does ({ plan }); apply
+  // stores the plan's document. A human member's, replayed by Idempotency-Key as every write.
+  app.post(
+    '/fluxo/esteira/:flow/plan',
+    { schema: { params: Type.Object({ key: Key, flow: Key }), headers: Headers, body: EsteiraPlanInput } },
+    (r, reply) =>
+      mutateIdempotent(db, r, reply, async (ctx) => ({
+        plan: await planEsteira(ctx, r.params.key, r.params.flow, r.body),
+      })),
+  )
+  app.post(
+    '/fluxo/esteira/:flow/apply',
+    { schema: { params: Type.Object({ key: Key, flow: Key }), headers: Headers, body: EsteiraApplyInput } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => applyEsteira(ctx, r.params.key, r.params.flow, r.body)),
+  )
+  app.post(
+    '/fluxo/esteira/:flow/rollback',
+    { schema: { params: Type.Object({ key: Key, flow: Key }), headers: Headers, body: EsteiraRollbackInput } },
+    (r, reply) =>
+      mutateIdempotent(db, r, reply, async (ctx) => ({
+        plan: await planEsteiraRollback(ctx, r.params.key, r.params.flow, r.body),
+      })),
   )
   const DispatchBody = Type.Object(
     { reason: Type.Optional(Type.String({ maxLength: 300 })) },

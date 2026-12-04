@@ -406,6 +406,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['machine', 'command', 'reason'],
   },
+  DR362: {
+    text: 'Plan {plan} of flow {flow} can no longer be applied: {why}.',
+    hint: 'A plan is applied once, within 30 minutes of being made. Validate the change again in the Esteira and apply the new plan.',
+    httpStatus: 409,
+    keys: ['plan', 'flow', 'why'],
+  },
+  DR363: {
+    text: 'Plan {plan} of flow {flow} has risks: {risks}.',
+    hint: 'Read the risks in the plan; to store it anyway, apply it again with force ("Aplicar mesmo assim" in the Esteira).',
+    httpStatus: 409,
+    keys: ['plan', 'flow', 'risks'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

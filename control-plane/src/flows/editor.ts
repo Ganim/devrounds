@@ -53,7 +53,7 @@ export function diffDocuments(before: unknown, after: unknown, path = ''): FlowC
 }
 
 // The document's key must be the flow it is planned for: the route names the flow, the document stores under its key.
-function keyIssue(flowKey: string, document: unknown): Issue | null {
+export function keyIssue(flowKey: string, document: unknown): Issue | null {
   const key = (document as { key?: unknown } | null)?.key
   return key === flowKey ? null : { path: '/key', reason: `must be ${flowKey}, the flow being edited` }
 }
