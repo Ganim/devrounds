@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { buildServer } from '../../control-plane/src/api/server.ts'
 import type { SessionAuth } from '../../control-plane/src/auth/session.ts'
@@ -53,6 +54,68 @@ test('every endpoint of data/contract.ts has a route on the server', async () =>
     .map(({ name, method, path }) => `${name}: ${method} ${path}`)
   assert.deepEqual(missing, [], 'rename the endpoint in data/contract.ts to the server route, or restore the route')
   assert.ok(routes.length > 0, 'no route registered: the onRoute hook missed the plugins')
+})
+
+// Why: an endpoint declared without its response type (`get('/x')` infers unknown) compiles, and every page reading it
+// then casts or guesses; the type is what makes the contract end to end. `never` marks a stream or a file that is
+// never parsed as JSON. Better Auth's sign-in and sign-out answer bodies the web does not read.
+const UNTYPED_ALLOWED = ['signIn', 'signOut']
+const HELPERS = ['get', 'post', 'put', 'del', 'act', 'tenant', 'write']
+
+/** The names in contract.ts source whose endpoint carries no response type, or `unknown`/`any`, or skips the helpers. */
+function untypedEndpoints(source: string): { names: string[]; untyped: string[] } {
+  const block = source.slice(source.indexOf('export const endpoints = {'), source.indexOf('} satisfies Record<'))
+  const names: string[] = []
+  const untyped: string[] = []
+  for (const [, name, call] of block.matchAll(/^ {2}(\w+): (.*)$/gm)) {
+    names.push(name)
+    const helper = HELPERS.find((h) => call.startsWith(`${h}<`))
+    if (!helper) {
+      untyped.push(name)
+      continue
+    }
+    // The type argument up to its matching `>`.
+    let depth = 0
+    let end = helper.length
+    for (; end < call.length; end++) {
+      if (call[end] === '<' || call[end] === '{' || call[end] === '(') depth++
+      if (call[end] === '>' || call[end] === '}' || call[end] === ')') depth--
+      if (depth === 0) break
+    }
+    const type = call.slice(helper.length + 1, end).trim()
+    if (type === '' || type === 'unknown' || type === 'any') untyped.push(name)
+  }
+  return { names, untyped }
+}
+
+test('every endpoint of data/contract.ts declares its response type', async () => {
+  const source = await readFile(new URL('./data/contract.ts', import.meta.url), 'utf8')
+  const { names, untyped } = untypedEndpoints(source)
+  assert.deepEqual(names, Object.keys(endpoints), 'one endpoint per line start: `  name: helper<Type>(`')
+  assert.deepEqual(
+    untyped.filter((name) => !UNTYPED_ALLOWED.includes(name)),
+    [],
+    'declare the response type: get<RunJson>(...)',
+  )
+})
+
+test('an endpoint without a response type is reported', () => {
+  const source = [
+    'export const endpoints = {',
+    "  runs: get<RunListJson>('/runs'),",
+    "  raw: get('/raw'),",
+    "  loose: act<unknown>('/loose'),",
+    '  // a comment line',
+    '  reclaim: tenant<{ killed: number[] }>(',
+    "    'POST',",
+    '  ),',
+    "  literal: { method: 'GET', path: '/x', project: true },",
+    '} satisfies Record<string, Endpoint<unknown>>',
+  ].join('\n')
+  assert.deepEqual(untypedEndpoints(source), {
+    names: ['runs', 'raw', 'loose', 'reclaim', 'literal'],
+    untyped: ['raw', 'loose', 'literal'],
+  })
 })
 
 // Why: a topic the server sends and data/topics.ts does not map refreshes nothing, and the page it feeds goes stale
