@@ -6,8 +6,12 @@
 # are user variables on the machine; git needs HOME. NODE_OPTIONS carries the machine's preloads: on the Clickmax
 # checkout one makes `cx-envs` spawn vite and wrangler through cmd.exe, without it the lane's units exit 127 (spawn
 # ENOENT) and the first refresh fails. DEVROUNDS_BRANCH_PREFIX names the branch a handoff opens
-# (`<prefix><slug>`), so set it per project with env_set when its branches have one. need_mb covers a first refresh,
-# which installs, builds the dependencies and starts the lane once to seed it.
+# (`<prefix><slug>`), so set it per project with env_set when its branches have one. The template DB ("banco modelo",
+# P5-T117) needs the project's containers, also by env_set: DEVROUNDS_SLOT_PG_CONTAINER (the Postgres the lanes use;
+# Clickmax: clickmax-postgres), DEVROUNDS_SLOT_REDIS_CONTAINER (flushed on a reset; clickmax-redis) and
+# DEVROUNDS_SLOT_ENV_PULL (refreshes the shared .env when .env.vault changed; pnpm denv pull). Without the Postgres one
+# a reset is `devlanes run reset-db`. need_mb covers a first refresh, which installs, builds the dependencies and
+# starts the lane once to seed it.
 key: work-slot
 command:
   program: devrounds

@@ -285,6 +285,10 @@ export async function startVerb(
     const project = await findProject(trx, projectKey)
     const row = await slotRow(trx, project.id, name)
     if (isBusy(row)) fail('DR340', { slot: name, verb: row.action_verb ?? '' })
+    // The last reading already shows changes: refused here, so the screen opens the modal again with the force box
+    // (cx-env SLOT_DIRTY). A reading too old to know is caught by the machine, which reports `SLOT_DIRTY` the same way.
+    const changes = (row.health as SlotHealth | null)?.worktree.changes ?? 0
+    if (verb === 'delete' && !extra.force && changes > 0) fail('DR342', { slot: name, changes: String(changes) })
     const outside = verb === 'delete' || (verb === 'refresh' && row.prepared_at === null && row.health === null)
     const args = [verb, name]
     if (extra.slug) args.push('--slug', extra.slug)
@@ -322,6 +326,7 @@ export function slotJob(ctx: TenantCtx, projectKey: string, name: string) {
       profile: r.profile,
       extraUnits: (r.extra_units as string[]) ?? [],
       prepHead: r.prep_head,
+      templateDb: r.template_db,
       state: r.state,
     }
   })
@@ -352,6 +357,7 @@ export function reportSlot(ctx: TenantCtx, projectKey: string, name: string, r: 
         ...(r.state !== undefined ? { state: r.state } : {}),
         ...(r.preparedAt !== undefined ? { prepared_at: new Date(r.preparedAt) } : {}),
         ...(r.prepHead !== undefined ? { prep_head: r.prepHead } : {}),
+        ...(r.templateDb !== undefined ? { template_db: r.templateDb } : {}),
         ...(r.lastRefresh !== undefined ? { last_refresh: JSON.stringify(r.lastRefresh) } : {}),
         ...(r.lastStartMs !== undefined ? { last_start_ms: r.lastStartMs } : {}),
         ...(r.lastError !== undefined ? { last_error: r.lastError } : {}),

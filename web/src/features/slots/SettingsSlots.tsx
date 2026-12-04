@@ -26,7 +26,11 @@ const failText = (e: unknown) => {
   return err instanceof Error && err.message ? err.message : 'Não deu certo. Tente de novo.'
 }
 
-type Dialog = { kind: 'create' | 'configure' | SlotDialogKind; name: string | null }
+// `dirty`: the delete modal drawn again with "Apagar mesmo assim", after the server or the machine found changes.
+type Dialog = { kind: 'create' | 'configure' | SlotDialogKind; name: string | null; dirty?: boolean }
+
+// The machine's refusal of a delete (slots/machine.ts), read off the card's failed action.
+const DIRTY = /^SLOT_DIRTY\b/
 
 export function SlotsSection(_: SettingsSectionProps) {
   const slots = useSlots()
@@ -87,6 +91,18 @@ export function SlotsSection(_: SettingsSectionProps) {
     }
   }, [toast])
 
+  // A delete queued over an old reading can still meet changes on the machine: when its run comes back refused, the
+  // same modal opens again with the force box, as the panel does when its daemon answers SLOT_DIRTY.
+  const [deleting, setDeleting] = useState<string | null>(null)
+  const refused = deleting
+    ? slots.data?.slots.find((s) => s.name === deleting && s.action?.action === 'delete' && s.action.ok === false)
+    : undefined
+  useEffect(() => {
+    if (!refused) return
+    setDeleting(null)
+    if (DIRTY.test(refused.action?.detail ?? '')) setDialog({ kind: 'delete', name: refused.name, dirty: true })
+  }, [refused])
+
   const slot = dialog?.name ? (slots.data?.slots.find((s) => s.name === dialog.name) ?? null) : null
   return (
     <>
@@ -95,11 +111,13 @@ export function SlotsSection(_: SettingsSectionProps) {
       </div>
       {dialog && slots.data && (dialog.kind === 'create' || slot) ? (
         <SlotDialog
-          key={`${dialog.kind}:${dialog.name}`}
+          key={`${dialog.kind}:${dialog.name}:${dialog.dirty ? 'dirty' : ''}`}
           dialog={dialog}
           slot={slot}
           data={slots.data}
           onClose={() => setDialog(null)}
+          onDirty={(name) => setDialog({ kind: 'delete', name, dirty: true })}
+          onDeleteQueued={setDeleting}
         />
       ) : null}
     </>
@@ -113,8 +131,15 @@ const PENDING_TEXT: Partial<Record<Dialog['kind'], string>> = {
 }
 
 /** One of the panel's slot modals (cx-env `openSlDialog`): the form is drawn once, and submit sends its verb. */
-function SlotDialog(props: { dialog: Dialog; slot: SlotJson | null; data: SlotsJson; onClose: () => void }) {
-  const { dialog, slot, data, onClose } = props
+function SlotDialog(props: {
+  dialog: Dialog
+  slot: SlotJson | null
+  data: SlotsJson
+  onClose: () => void
+  onDirty: (name: string) => void
+  onDeleteQueued: (name: string) => void
+}) {
+  const { dialog, slot, data, onClose, onDirty, onDeleteQueued } = props
   const ref = useRef<HTMLDialogElement>(null)
   const toast = useToast()
   const [error, setError] = useState<string | null>(null)
@@ -123,7 +148,7 @@ function SlotDialog(props: { dialog: Dialog; slot: SlotJson | null; data: SlotsJ
     htmlOf(
       dialog.kind === 'create' || dialog.kind === 'configure'
         ? slSetupHtml(data.options, slot)
-        : slDialogHtml(dialog.kind, slot as SlotJson, data.settings.branchPrefix),
+        : slDialogHtml(dialog.kind, slot as SlotJson, data.settings.branchPrefix, { dirty: dialog.dirty }),
       { form: true },
     ),
   )
@@ -176,12 +201,18 @@ function SlotDialog(props: { dialog: Dialog; slot: SlotJson | null; data: SlotsJ
         const tag = value('tag')
         await slotWrites.verb(name, 'handoff', { slug: value('slug'), ...(tag ? { tag } : {}) })
       } else if (dialog.kind === 'reset') await slotWrites.verb(name, 'reset-db')
-      else await slotWrites.verb(name, 'delete', field('force')?.checked ? { force: true } : {})
+      else {
+        const force = field('force')?.checked === true
+        await slotWrites.verb(name, 'delete', force ? { force: true } : {})
+        if (!force) onDeleteQueued(name)
+      }
       const done = PENDING_TEXT[dialog.kind]
       if (done) toast({ text: done, tone: 'ok' })
       if (dialog.kind === 'create') void readSlotsHealth().catch(() => undefined)
       onClose()
     } catch (err) {
+      // The server's last reading has changes the card did not show yet: the same modal comes back with the force box.
+      if (dialog.kind === 'delete' && (err as ApiError)?.code === 'DR342' && !field('force')) return onDirty(name)
       submitter.disabled = false
       setError(failText(err))
     }

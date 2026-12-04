@@ -40,6 +40,7 @@ export type SlotReport = {
   state?: 'ready' | 'stale' | 'failed'
   preparedAt?: number
   prepHead?: string | null
+  templateDb?: string | null
   lastRefresh?: Record<string, number>
   lastStartMs?: number
   lastError?: string | null

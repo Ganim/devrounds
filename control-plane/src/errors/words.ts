@@ -328,6 +328,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['project'],
   },
+  DR342: {
+    text: 'Slot {slot} has {changes} uncommitted change(s).',
+    hint: 'Hand the changes off to a task first, or delete with force to lose them.',
+    httpStatus: 409,
+    keys: ['slot', 'changes'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',

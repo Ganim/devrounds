@@ -434,6 +434,14 @@ Project {project} has no folder for work slots on a machine.
 
 Set the folder and machine of Novo terminal in Configurações › Projeto (the checkout the slots are added from), then create the slot again.
 
+## DR342
+
+Slot {slot} has {changes} uncommitted change(s).
+
+### Fix
+
+Hand the changes off to a task first, or delete with force to lose them.
+
 ## DR350
 
 Machine {machine} is not connected.

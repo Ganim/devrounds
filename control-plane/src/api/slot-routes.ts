@@ -157,6 +157,9 @@ export const slotRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database> }> = a
             state: Type.Optional(OneOf(['ready', 'stale', 'failed'] as const)),
             preparedAt: Type.Optional(Type.Integer({ minimum: 0 })),
             prepHead: Type.Optional(Type.Union([Type.String({ maxLength: 64 }), Type.Null()])),
+            templateDb: Type.Optional(
+              Type.Union([Type.String({ pattern: '^[a-z][a-z0-9_]{0,60}_tpl$' }), Type.Null()]),
+            ),
             lastRefresh: Type.Optional(Type.Record(Type.String({ maxLength: 50 }), Type.Integer({ minimum: 0 }))),
             lastStartMs: Type.Optional(Type.Integer({ minimum: 0 })),
             lastError: Type.Optional(Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])),

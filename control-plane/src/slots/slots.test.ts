@@ -7,6 +7,7 @@ import { createProject } from '../planning/service.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import type { SlotHealth } from './contract.ts'
+import { laneDbOfTemplate, templateDbName } from './lane-db.ts'
 import { createSlot, reportSlot, SLOT_JOB_TYPE, slotsView, startVerb, tickSlots } from './service.ts'
 
 // Why: every slot verb is a run on a machine, and the card reads its busy state, outcome and freshness off that run
@@ -98,9 +99,11 @@ test('a slot needs the project folder, queues its first refresh outside the fold
     state: 'ready',
     preparedAt: Date.now(),
     prepHead: 'abc',
+    templateDb: 'clickmax_v2_lane6_tpl',
     health: health({ head: 'abc', behind: 0 }),
   })
   const ready = (await slotsView(s.ctx, projectKey)).slots[0]
+  assert.equal(ready.templateDb, 'clickmax_v2_lane6_tpl')
   assert.equal(ready.state, 'ready')
   assert.equal(ready.busy, null)
   assert.equal(ready.health?.marker.fresh, true)
@@ -109,6 +112,23 @@ test('a slot needs the project folder, queues its first refresh outside the fold
   // Once it exists, a verb runs inside the slot's folder.
   const started = await startVerb(s.ctx, projectKey, 'a', 'start')
   assert.equal((await s.runOf(started.run)).cwd, 'C:\\Code\\WorkTree\\slot-a')
+  await s.finish(started.run, 'finished')
+
+  // A reading with local changes refuses a plain delete (the screen reopens the modal with force); force queues it.
+  const dirty = health({ head: 'abc', behind: 0 })
+  dirty.worktree = { ...dirty.worktree, clean: false, changes: 2 }
+  await reportSlot(s.ctx, projectKey, 'a', { verb: 'health', health: dirty })
+  await assert.rejects(startVerb(s.ctx, projectKey, 'a', 'delete'), { code: 'DR342' })
+  const forced = await startVerb(s.ctx, projectKey, 'a', 'delete', { force: true })
+  assert.deepEqual((await s.runOf(forced.run)).args, ['delete', 'a', '--force'])
+})
+
+test('only a lane DB of lane 1 or above is ever cloned over or dropped', () => {
+  assert.equal(templateDbName('clickmax_v2_lane6'), 'clickmax_v2_lane6_tpl')
+  assert.equal(laneDbOfTemplate('clickmax_v2_lane12_tpl'), 'clickmax_v2_lane12')
+  for (const db of ['clickmax_v2', 'clickmax_v2_lane0', 'clickmax_v2_test', 'x"; drop database y; --_lane1'])
+    assert.throws(() => templateDbName(db), /SLOT_DB_UNSAFE/)
+  assert.throws(() => laneDbOfTemplate('clickmax_v2_tpl'), /SLOT_DB_UNSAFE/)
 })
 
 test('the tick refreshes a slot behind its base only with nothing in the way, and a failed one an hour after it failed', async () => {
