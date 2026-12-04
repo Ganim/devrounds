@@ -171,6 +171,14 @@ class Unreachable extends Error {
 
 const START_SERVER_NEXT = 'start the control plane (node control-plane/src/main.ts serve)'
 export const DEFAULT_TIMEOUT_MS = 30_000
+// How long a command that waits out a restart keeps asking a refused port: a restarted control plane listens again
+// in under half a minute, and one still down after this is down.
+const RESTART_WAIT_MS = 60_000
+const RESTART_POLL_MS = 1_000
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+type Clock = { now: () => number; sleep: (ms: number) => Promise<void> }
 
 type Api = {
   get<T>(path: string, query?: Record<string, string | undefined>): Promise<T>
@@ -204,30 +212,40 @@ type Api = {
   project: string
 }
 
-function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
+// With `restart`, a refused connection is asked again until RESTART_WAIT_MS passes: it proves the request never
+// arrived, so sending it again is safe for a mutation too.
+function apiFor(config: CliConfig, timeoutMs: number, scope?: string, restart?: Clock): Api {
   const base = `${config.url}/api${scope ?? `/projects/${encodeURIComponent(config.project)}`}`
   const call = async (path: string, init: RequestInit & { headers?: Record<string, string> }): Promise<Response> => {
     let res: Response
-    try {
-      res = await fetch(`${base}${path}`, {
-        ...init,
-        headers: { authorization: `Bearer ${config.token}`, ...init.headers },
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-    } catch (err) {
-      const e = err as Error & { cause?: { code?: string; message?: string } }
-      const reason =
-        e.name === 'TimeoutError' ? `no answer in ${timeoutMs} ms` : (e.cause?.code ?? e.cause?.message ?? e.message)
-      // Only a refused connection proves the request never arrived. After a timeout or a dropped connection a
-      // mutation may have committed, and running it again would apply it twice: check the events first.
-      if (init.method !== 'GET' && e.cause?.code !== 'ECONNREFUSED') {
-        throw new Unreachable(
-          `control plane at ${config.url} did not answer (${reason}); outcome unknown`,
-          'devrounds events',
-          true,
-        )
+    const giveUpAt = restart && restart.now() + RESTART_WAIT_MS
+    for (;;) {
+      try {
+        res = await fetch(`${base}${path}`, {
+          ...init,
+          headers: { authorization: `Bearer ${config.token}`, ...init.headers },
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        break
+      } catch (err) {
+        const e = err as Error & { cause?: { code?: string; message?: string } }
+        const reason =
+          e.name === 'TimeoutError' ? `no answer in ${timeoutMs} ms` : (e.cause?.code ?? e.cause?.message ?? e.message)
+        if (restart && giveUpAt && e.cause?.code === 'ECONNREFUSED' && restart.now() < giveUpAt) {
+          await restart.sleep(RESTART_POLL_MS)
+          continue
+        }
+        // Only a refused connection proves the request never arrived. After a timeout or a dropped connection a
+        // mutation may have committed, and running it again would apply it twice: check the events first.
+        if (init.method !== 'GET' && e.cause?.code !== 'ECONNREFUSED') {
+          throw new Unreachable(
+            `control plane at ${config.url} did not answer (${reason}); outcome unknown`,
+            'devrounds events',
+            true,
+          )
+        }
+        throw new Unreachable(`control plane unreachable at ${config.url}: ${reason}`, START_SERVER_NEXT)
       }
-      throw new Unreachable(`control plane unreachable at ${config.url}: ${reason}`, START_SERVER_NEXT)
     }
     if (res.ok) return res
     const text = await res.text()
@@ -283,11 +301,11 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string): Api {
       }
     },
     url: config.url,
-    machines: () => apiFor(config, timeoutMs, '/machines'),
-    secrets: () => apiFor(config, timeoutMs, '/secrets'),
-    providers: () => apiFor(config, timeoutMs, '/providers'),
-    hub: () => apiFor(config, timeoutMs, '/hub'),
-    tenant: () => apiFor(config, timeoutMs, ''),
+    machines: () => apiFor(config, timeoutMs, '/machines', restart),
+    secrets: () => apiFor(config, timeoutMs, '/secrets', restart),
+    providers: () => apiFor(config, timeoutMs, '/providers', restart),
+    hub: () => apiFor(config, timeoutMs, '/hub', restart),
+    tenant: () => apiFor(config, timeoutMs, '', restart),
     project: config.project,
   }
 }
@@ -304,7 +322,7 @@ type Deps = {
   now?: () => number
   // Where `secret set --from-stdin` reads the value (process.stdin by default).
   stdin?: NodeJS.ReadableStream
-  // How `vcs login` waits between polls (setTimeout by default); tests pass one that returns at once.
+  // How `vcs login` and a wait for a restarting control plane pause (setTimeout by default); tests pass their own.
   sleep?: (ms: number) => Promise<void>
   // How `visual check` takes its pictures (the pinned browser by default); tests pass synthetic ones.
   capture?: (jobs: CaptureJob[], repo: string) => Promise<Capture>
@@ -317,6 +335,8 @@ type Spec = {
   path: string[]
   usage: string
   args: number // most positionals accepted; missing ones are checked when the command runs
+  // Inside a run (DEVROUNDS_RUN_ID) the command waits for a control plane that is restarting instead of failing it.
+  waitsForRestart?: true
   // Reads only: --cursor re-runs the command to show the next page, which must not mutate anything again.
   pages?: true
   options: ParseArgsOptionsConfig
@@ -2099,7 +2119,7 @@ const webhookCommands: Spec[] = [
       // On stderr while it lasts (the bin's progress), so the code shows before the wait for its approval.
       const prompt = `open ${started.verificationUri} and enter ${started.userCode} (before ${started.expiresAt})`
       deps.progress?.(prompt)
-      const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+      const sleep = deps.sleep ?? pause
       let intervalS = started.intervalS
       for (;;) {
         await sleep(intervalS * 1000)
@@ -4089,8 +4109,9 @@ export const COMMANDS: Spec[] = [
       'of a unified diff (- reads stdin) and the generated blocks against the active version; a target named by ' +
       '--uncommitted (a path changed since the diffed commit, a directory ending in /) is docs_drift uncommitted; ' +
       'blocking first, exits 1 on any; inside a run (DEVROUNDS_RUN_ID) it records the result first, and a refused ' +
-      'record exits 6',
+      'record exits 6, and a refused connection is retried for 60 s (a control plane restarting)',
     args: 0,
+    waitsForRestart: true,
     options: { cwd: str, diff: str, uncommitted: many },
     run: async (inv, connect, deps) => {
       const cwd = await repoDir(inv)
@@ -4509,8 +4530,12 @@ export async function runCli(
     const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS
     let connected: Promise<Api> | undefined
     const connect = () => {
+      const restart =
+        spec.waitsForRestart && deps.env.DEVROUNDS_RUN_ID
+          ? { now: deps.now ?? Date.now, sleep: deps.sleep ?? pause }
+          : undefined
       connected ??= loadCliConfig(deps.env, deps.configPath, text(inv, 'project')).then((config) =>
-        apiFor(config, timeoutMs),
+        apiFor(config, timeoutMs, undefined, restart),
       )
       return connected
     }

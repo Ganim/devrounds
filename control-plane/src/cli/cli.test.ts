@@ -1323,6 +1323,75 @@ test('conventions check inside a run whose result is refused exits 6, never a pa
   assert.match(res.stdout, /\nchecked 2 files against version 1: 1 blocking, 2 warnings\n/)
 })
 
+// A port that was just free: nothing listens there any more.
+async function closedPort(): Promise<number> {
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const { port } = probe.address() as AddressInfo
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  return port
+}
+
+test('conventions check inside a run waits for a control plane that is restarting', async (t) => {
+  const { human, envFor } = await conventionsTenant()
+  await decide(human, 'alpha', 1, 'approve', undefined)
+  const repo = await scratch('check-restart-')
+  t.after(() => removeDir(repo))
+  const env = await envFor('agent')
+  assert.equal((await runCli(['conventions', 'render', '--cwd', repo], { env, configPath: NO_CONFIG })).exitCode, 0)
+  const port = await closedPort()
+  const back = buildServer({ db: (await testDb()).db, logger: false })
+  t.after(() => back.close())
+  let waits = 0
+  const runId = '00000000-0000-4000-8000-000000000000'
+  const res = await runCli(['conventions', 'check', '--cwd', repo, '--diff', CHECK_DIFF], {
+    env: { ...env, DEVROUNDS_URL: `http://127.0.0.1:${port}`, DEVROUNDS_RUN_ID: runId },
+    configPath: NO_CONFIG,
+    // The control plane comes back during the second wait.
+    sleep: async () => {
+      if (++waits === 2) await back.listen({ port, host: '127.0.0.1' })
+    },
+  })
+  // Both the reads and the record reached it: the made-up run is what refuses the record.
+  assert.equal(res.exitCode, 6, res.stdout + res.stderr)
+  assert.match(res.stdout, new RegExp(`^not recorded for run ${runId}: DR201 `))
+  assert.equal(waits, 2)
+})
+
+test('conventions check inside a run gives up on a control plane that stays down, exit 4', async (t) => {
+  const repo = await scratch('check-down-')
+  t.after(() => removeDir(repo))
+  const base = `http://127.0.0.1:${await closedPort()}`
+  let clock = 0
+  const res = await runCli(['conventions', 'check', '--cwd', repo, '--diff', CHECK_DIFF], {
+    env: { DEVROUNDS_URL: base, DEVROUNDS_TOKEN: 'x', DEVROUNDS_PROJECT: 'alpha', DEVROUNDS_RUN_ID: 'r' },
+    configPath: NO_CONFIG,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms
+    },
+  })
+  assert.equal(res.exitCode, 4, res.stdout + res.stderr)
+  assert.ok(res.stderr.startsWith(`control plane unreachable at ${base}: ECONNREFUSED`), res.stderr)
+  assert.equal(clock, 60_000)
+})
+
+test('conventions check outside a run does not wait for the control plane', async (t) => {
+  const repo = await scratch('check-hand-')
+  t.after(() => removeDir(repo))
+  const base = `http://127.0.0.1:${await closedPort()}`
+  let waits = 0
+  const res = await runCli(['conventions', 'check', '--cwd', repo, '--diff', CHECK_DIFF], {
+    env: { DEVROUNDS_URL: base, DEVROUNDS_TOKEN: 'x', DEVROUNDS_PROJECT: 'alpha' },
+    configPath: NO_CONFIG,
+    sleep: async () => {
+      waits++
+    },
+  })
+  assert.equal(res.exitCode, 4, res.stdout + res.stderr)
+  assert.equal(waits, 0)
+})
+
 test('conventions check refuses text that is not a unified diff instead of passing on zero files', async (t) => {
   const repo = await scratch('check-text-')
   t.after(() => removeDir(repo))
