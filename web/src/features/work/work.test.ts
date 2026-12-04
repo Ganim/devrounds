@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FlowBoardRunJson, FlowDocumentJson, FlowRunJson, PullRequestJson, TaskView } from '../../data/contract.ts'
 import {
+  answersOf,
   bulkTargets,
   filterCards,
   inputNamesOf,
@@ -181,4 +182,16 @@ test('resume is offered only at a park with a resume edge; rerun only once the r
     [running.cancel.enabled, running.dismiss.enabled, running.resume.enabled, running.rerun.enabled],
     [true, false, false, false],
   )
+})
+
+// Why (F-0063): the triager reads answers by position; a reply split wrong pairs an answer with the wrong question and
+// nothing fails.
+test('a numbered reply answers each question on its own, anything else answers all of them', () => {
+  assert.deepEqual(answersOf('1. yes\n2. the staging one\nand only there', 2), [
+    'yes',
+    'the staging one\nand only there',
+  ])
+  assert.deepEqual(answersOf('2) b\n1) a', 2), ['a', 'b'])
+  assert.deepEqual(answersOf('1. only the first', 2), ['1. only the first', '1. only the first'])
+  assert.deepEqual(answersOf('go ahead', 3), ['go ahead', 'go ahead', 'go ahead'])
 })

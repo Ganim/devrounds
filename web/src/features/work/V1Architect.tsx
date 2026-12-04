@@ -16,6 +16,7 @@ import {
 import { ago, plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { md } from '../../ui/v2/md.ts'
+import { answersOf } from './work.ts'
 
 // The Agentes screen (P5-T53): cx-env page.html @7d69dd2 `architectScreen`, `boardSectionsHtml`, `boardItemHtml`,
 // `boardComposerPanel` as the same DOM, classes and words, over DevRounds' triage (control-plane planning/architect.ts):
@@ -259,7 +260,7 @@ function ItemBody({ item, closed }: { item: BoardItemJson; closed: boolean }) {
     const text = (area?.value ?? replyDrafts.get(item.id) ?? '').trim()
     if (text === '') return
     const version = item.thread.filter((m) => m.role === 'triager').length
-    // One reply answers every open question of the newest plan (the board has a single box).
+    // The board has a single box, as cx-env V1; a numbered reply answers each question on its own (answersOf).
     const questions = Math.max(
       1,
       item.thread
@@ -270,7 +271,7 @@ function ItemBody({ item, closed }: { item: BoardItemJson; closed: boolean }) {
     await doing(
       'reply',
       async () => {
-        await answer.write({ version, answers: Array.from({ length: questions }, () => text) })
+        await answer.write({ version, answers: answersOf(text, questions) })
         replyDrafts.delete(item.id)
         if (area) area.value = ''
       },

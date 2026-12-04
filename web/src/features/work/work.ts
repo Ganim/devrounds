@@ -331,6 +331,25 @@ export function missingLink(doc: FlowDocumentJson | null, task: TaskView): strin
 export const awaitsAnswers = (plan: PlanVersionJson | undefined): boolean =>
   plan !== undefined && plan.questions.length > 0 && plan.answers === null
 
+/**
+ * One answer per question from the card's single reply box (F-0063): cx-env V1 has one box and its triager reads the
+ * reply whole, but a DevRounds plan takes one answer per question. A reply numbered like the questions ("1. …",
+ * "2. …", lines up to the next number belong to it) answers each on its own; any other reply answers all of them.
+ */
+export function answersOf(reply: string, questions: number): string[] {
+  const parts = new Map<number, string[]>()
+  let at: number | null = null
+  for (const line of reply.split('\n')) {
+    const head = /^\s*(\d+)[.)]\s+(.*)$/.exec(line)
+    if (head && Number(head[1]) >= 1 && Number(head[1]) <= questions && !parts.has(Number(head[1]))) {
+      at = Number(head[1])
+      parts.set(at, [head[2]])
+    } else if (at !== null) parts.get(at)?.push(line)
+  }
+  const each = Array.from({ length: questions }, (_, i) => (parts.get(i + 1) ?? []).join('\n').trim())
+  return each.every((a) => a !== '') ? each : Array.from({ length: questions }, () => reply)
+}
+
 /** An attachment the modal shows as an image (the server serves these inline, everything else as a download). */
 export const isImage = (mediaType: string): boolean =>
   ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mediaType)
