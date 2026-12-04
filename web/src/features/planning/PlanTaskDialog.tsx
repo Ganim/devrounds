@@ -8,6 +8,7 @@ import { useToast } from '../../ui/index.ts'
 import { cssVar } from '../../ui/v2/css-var.ts'
 import { ago } from '../../ui/v2/format.ts'
 import { V2Icon } from '../../ui/v2/svg.tsx'
+import { DepGraph, taskGraph } from './DepGraph.tsx'
 import {
   allTasks,
   evidenceOf,
@@ -365,8 +366,14 @@ function Dependencies({
   const writes = usePlanWrites()
   const byKey = new Map(allTasks(plan).map((t) => [t.task.key, t.task]))
   const blocks = allTasks(plan).filter((t) => t.task.blockedBy.includes(task.key))
+  const graph = taskGraph(
+    task,
+    byKey,
+    blocks.map((b) => b.task),
+  )
   return (
     <section className="pl-sec" aria-label="Dependências">
+      <DepGraph {...graph} label={`O que ${task.key} espera e o que segura`} />
       <h4>Depende de</h4>
       {task.blockedBy.length > 0 ? (
         <ul className="pl-deps">

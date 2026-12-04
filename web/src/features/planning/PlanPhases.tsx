@@ -5,6 +5,7 @@ import { usePlanWrites } from '../../data/planning.ts'
 import { EmptyState, useToast } from '../../ui/index.ts'
 import { cssVar } from '../../ui/v2/css-var.ts'
 import { ago } from '../../ui/v2/format.ts'
+import { DepGraph, phaseGraph } from './DepGraph.tsx'
 import { Criterion } from './PlanTaskDialog.tsx'
 import {
   evidenceOf,
@@ -101,6 +102,7 @@ export function PhaseDialog({ plan, phaseKey, onClose }: { plan: PlanView; phase
   const open = phase.tasks.filter((t) => OPEN_STATES.includes(t.state))
   const closed = phase.tasks.filter((t) => !OPEN_STATES.includes(t.state))
   const shown = showClosed ? [...open, ...closed] : open
+  const graph = phaseGraph(shown, phase.tasks)
 
   // The key is computed from the plan; when another writer took it a moment ago (DR101), the next one is tried.
   const create = async (title: string) => {
@@ -163,6 +165,15 @@ export function PhaseDialog({ plan, phaseKey, onClose }: { plan: PlanView; phase
               />
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {graph.edges.length > 0 ? (
+        <section className="pl-sec" aria-label="Dependências da fase">
+          <h4>
+            Dependências <span className="kb-n">{graph.edges.length}</span>
+          </h4>
+          <DepGraph {...graph} label={`Dependências entre as tarefas de ${phase.key}`} />
         </section>
       ) : null}
 

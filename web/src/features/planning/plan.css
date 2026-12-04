@@ -451,3 +451,91 @@ html[data-ui="v2"] .pl-dlg a.rtask {
   color: inherit;
   text-decoration: none;
 }
+
+/* Dependency graph (P5-T121): layered columns, edges drawn under the nodes. */
+html[data-ui="v2"] .pl-graph {
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--v2-hair);
+  background: var(--v2-glass);
+}
+html[data-ui="v2"] .pl-g-canvas {
+  position: relative;
+}
+html[data-ui="v2"] .pl-g-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+html[data-ui="v2"] .pl-g-edges path {
+  fill: none;
+  stroke: var(--v2-hair);
+  stroke-width: 1.5;
+}
+html[data-ui="v2"] .pl-g-edges path.hold {
+  stroke: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-g-edges marker path {
+  fill: var(--v2-dim);
+  stroke: none;
+}
+html[data-ui="v2"] .pl-gn {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--v2-hair);
+  border-left: 3px solid var(--kc);
+  background: var(--v2-glass-strong);
+  color: var(--v2-fg);
+  text-decoration: none;
+  box-sizing: border-box;
+}
+html[data-ui="v2"] .pl-gn:hover {
+  border-color: var(--v2-dim);
+  border-left-color: var(--kc);
+}
+html[data-ui="v2"] .pl-gn.self {
+  border-color: var(--v2-accent);
+  border-left-color: var(--kc);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2-accent) 22%, transparent);
+}
+html[data-ui="v2"] .pl-gn.ghost {
+  border-style: dashed;
+  border-left-width: 1px;
+  background: transparent;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-gn-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+html[data-ui="v2"] .pl-g-canvas .pl-gn .kb-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0;
+}
+html[data-ui="v2"] .pl-gn-st {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .pl-gn-title {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--v2-dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+html[data-ui="v2"] .pl-gn.self .pl-gn-title {
+  color: var(--v2-fg);
+}
