@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url'
 
 // Why: a synchronous call blocks the event loop for every tenant (MANIFESTO 7). Entries are
 // 'path/relative/to/control-plane/src' using '/', and each needs a reason in a comment next to it.
-const ALLOWED: string[] = []
+const ALLOWED: string[] = [
+  // node:sqlite has only a synchronous API; the cx-env import runs in the one-shot `devrounds-admin`, never in serve.
+  'stats/import-cx-env.ts',
+]
 
 const SYNC_CALL = /\b(spawnSync|execSync|execFileSync|\w+Sync)\s*\(/
 const ROOT = fileURLToPath(new URL('.', import.meta.url))
