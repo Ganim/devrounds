@@ -143,12 +143,15 @@ test('an idle session parks and an instruction resumes it with that instruction'
     .execute()
 
   const sent: ControlPlaneMessage[] = []
-  // A connected machine that takes every message.
+  // Only this test's machine is connected. The file's database outlives a run, so sessions earlier runs left waiting
+  // for input are idle past park_after_s by the next run (hours later in a lane); the sweep must not stop their runs
+  // into `sent`. Their machines are offline (DR350), so they stay waiting.
   const gateway = new (class extends Sessions {
-    override get() {
-      return {} as NonNullable<ReturnType<Sessions['get']>>
+    override get(machine: string) {
+      return machine === machineId ? ({} as NonNullable<ReturnType<Sessions['get']>>) : undefined
     }
-    override send(_machine: string, message: ControlPlaneMessage) {
+    override send(machine: string, message: ControlPlaneMessage) {
+      if (machine !== machineId) return false
       sent.push(message)
       return true
     }
