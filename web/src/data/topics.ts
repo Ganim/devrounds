@@ -49,6 +49,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'fluxoQueue',
     'fluxoAgents',
     'fluxoAgent',
+    // The Esteira marks agent job nodes by their job type.
+    'esteiraFlow',
   ],
   // A check's run is listed in its gate and batch.
   // A run's state and its environment reading feed the worktrees of the environments view. A verdict on a run
@@ -93,6 +95,8 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'fluxoQueue',
     'fluxoAgents',
     'fluxoAgent',
+    // The Esteira's lit run shows its job runs as Fluxo's run does.
+    'esteiraFlow',
   ],
   log: [],
   // Schedules notify as `queue` (0035_live_notify.ts).
@@ -147,9 +151,13 @@ export const TOPIC_QUERIES: Record<string, QueryName[] | 'all'> = {
     'fluxoRunStats',
     'fluxoFlowStats',
     'fluxoFlowDefinition',
+    // The Esteira draws flows, their versions and a run's node states.
+    'esteiraFlows',
+    'esteiraFlow',
   ],
-  // Webhook triggers and their fires (0072_live_operational.ts); Fluxo › Definição lists a flow's triggers.
-  trigger: ['triggers', 'trigger', 'fluxoOverview', 'fluxoFlowDefinition'],
+  // Webhook triggers and their fires (0072_live_operational.ts); Fluxo › Definição and the Esteira list a flow's
+  // triggers.
+  trigger: ['triggers', 'trigger', 'fluxoOverview', 'fluxoFlowDefinition', 'esteiraFlows', 'esteiraFlow'],
   // Work slots and their settings (0072_live_operational.ts): a verb or a refresh moves a slot's state.
   slot: ['slots'],
   // A delivery or the reconciliation changed a pull request (0043_pull_request_view.ts); a review request posted

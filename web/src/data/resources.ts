@@ -277,10 +277,11 @@ export const useFluxoActivity = () => useLiveRead('fluxoActivity')
 // Definição (P5-T82): one flow over `days` (cx-env's 7/14/30 window).
 export const useFluxoFlowDefinition = (flow: string, days: number) =>
   useLiveRead('fluxoFlowDefinition', { flow }, flow !== '', new URLSearchParams({ days: String(days) }))
-// Esteira (P5-T114): the flows, and one with a run lit on it when `run` is set.
-export const useEsteiraFlows = () => usePolled('esteiraFlows', FLUXO_POLL_MS)
+// Esteira (P5-T114): the flows, and one with a run lit on it when `run` is set. Every table they read notifies
+// (flows, runs and node runs as `flow`, triggers as `trigger`, job types as `job`, the lit run's job runs as `run`).
+export const useEsteiraFlows = () => useLiveRead('esteiraFlows')
 export const useEsteiraFlow = (flow: string, run: string | null) =>
-  usePolled('esteiraFlow', FLUXO_POLL_MS, { flow }, flow !== '', new URLSearchParams(run ? { run } : {}))
+  useLiveRead('esteiraFlow', { flow }, flow !== '', new URLSearchParams(run ? { run } : {}))
 /** The endpoints a Fluxo button may call (cx-env `flowAct` paths). */
 export type FluxoActPath =
   | 'pauseDispatch'
