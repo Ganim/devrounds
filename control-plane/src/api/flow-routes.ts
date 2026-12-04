@@ -32,6 +32,7 @@ import {
   setDispatchPaused,
 } from '../flows/fluxo.ts'
 import {
+  cancelParkedItem,
   fluxoActivity,
   fluxoAgent,
   fluxoAgents,
@@ -296,12 +297,18 @@ export const flowRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; sessi
   )
 
   // Fluxo areas (P5-T110 Filas, P5-T84 Agentes): cx-env's `/api/flow/{queues,agents}` reads, flows/fluxo-areas.ts. The
-  // queue writes are the existing /queues/:queue/{pause,resume,drain} and /runs/:id/{retry,stop}.
+  // queue writes are the existing /queues/:queue/{pause,resume,drain} and /runs/:id/{retry,stop}; Cancelar on a parked
+  // item stops its failed job (F-0061).
   app.get('/fluxo/queues', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
     fluxoQueues(memberCtx(db, r), r.params.key),
   )
   app.get('/fluxo/queues/:queue', { schema: { params: Type.Object({ key: Key, queue: Key }) } }, (r) =>
     fluxoQueue(memberCtx(db, r), r.params.key, r.params.queue),
+  )
+  app.post(
+    '/fluxo/items/:id/cancel',
+    { schema: { params: Type.Object({ key: Key, id: Key }), headers: Headers } },
+    (r, reply) => mutateIdempotent(db, r, reply, (ctx) => cancelParkedItem(ctx, r.params.key, r.params.id)),
   )
   app.get('/fluxo/agents', { schema: { params: Type.Object({ key: Key }) } }, (r) =>
     fluxoAgents(memberCtx(db, r), r.params.key),

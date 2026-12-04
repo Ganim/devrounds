@@ -14,7 +14,8 @@ import { type FluxoFlowStats, fluxoFlowStats, quantile, stepStatus } from './flu
 // cx-env's shapes (epoch ms, its state words). Where DevRounds differs:
 // - A queue item is a job of the queue, seen through its newest run: queued, offered or admitted ("assigned"), running,
 //   finished ("done"), failed or orphaned ("parked": ended with a failure, a person may retry it), stopped or skipped
-//   ("cancelled"). "Paradas" counts the jobs that failed in the last 24 h: DevRounds keeps no parked state.
+//   ("cancelled"). "Paradas" counts the jobs that failed in the last 24 h: DevRounds keeps no parked state. Cancelar on
+//   a parked item (F-0061) stops its failed job (cancelParkedItem), so it reads "cancelled" and leaves the count.
 // - Queues have no alert rules (`alerts` empty) and no definition versions (`version` null). Draining is an action,
 //   not a state, so a queue is active or paused.
 // - An agent is an agent job type; "desligado" is a person's hold on its budget (0055_budget_hold), which keeps queued
@@ -138,7 +139,15 @@ export function fluxoQueue(ctx: TenantCtx, projectKey: string, key: string): Pro
               .as('last'),
           (join) => join.onTrue(),
         )
-        .select(['last.id', 'last.state', 'last.not_before', 'jt.key as jobType', 't.key as tag', 'j.created_at'])
+        .select([
+          'last.id',
+          'last.state',
+          'last.not_before',
+          'j.state as jobState',
+          'jt.key as jobType',
+          't.key as tag',
+          'j.created_at',
+        ])
         .where('q.project_id', '=', project.id)
         .where('q.key', '=', key)
         .orderBy('j.created_at', 'desc')
@@ -166,11 +175,42 @@ export function fluxoQueue(ctx: TenantCtx, projectKey: string, key: string): Pro
         id: r.id,
         title: r.tag ? `${r.jobType} · ${r.tag}` : r.jobType,
         tag: r.tag,
-        state: ITEM_STATE[r.state] ?? 'queued',
+        state: r.jobState === 'stopped' ? 'cancelled' : (ITEM_STATE[r.state] ?? 'queued'),
         createdAt: ms(r.created_at) as number,
         waitReason: waitReason(r.state, r.not_before),
       })),
     }
+  })
+}
+
+/**
+ * Cancelar on a parked item (cx-env `POST /api/flow/jobs/:id/cancel`): its job, failed, becomes stopped. The failure
+ * already skipped its dependents and settled its gate and flow node, so only the queue's view changes; Tentar de novo
+ * still requeues it. A queued item is cancelled by stopping its run (/runs/:id/stop).
+ */
+export function cancelParkedItem(ctx: Ctx, projectKey: string, runId: string): Promise<{ cancelled: true }> {
+  return run(ctx, async (trx) => {
+    const project = await findProject(trx, projectKey)
+    const item = await trx
+      .selectFrom('runs as r')
+      .innerJoin('jobs as j', 'j.id', 'r.job_id')
+      .select(['j.id as jobId', 'j.state'])
+      .where('r.id', '=', runId)
+      .where('j.project_id', '=', project.id)
+      .forNoKeyUpdate('j')
+      .executeTakeFirst()
+    if (!item) fail('DR201', { kind: 'run', key: runId })
+    // Only the newest run speaks for the item: an older failed attempt of a job that was retried is not parked.
+    const newest = await trx
+      .selectFrom('runs')
+      .select('id')
+      .where('job_id', '=', item.jobId)
+      .orderBy('attempt', 'desc')
+      .limit(1)
+      .executeTakeFirstOrThrow()
+    if (item.state !== 'failed' || newest.id !== runId) fail('DR351', { run: runId, state: item.state })
+    await trx.updateTable('jobs').set({ state: 'stopped' }).where('id', '=', item.jobId).execute()
+    return { cancelled: true as const }
   })
 }
 

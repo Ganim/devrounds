@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { DevRoundsError } from '../errors/error.ts'
 import type { RunEvent } from '../executor/protocol.ts'
+import { cancelParkedItem, fluxoQueue } from '../flows/fluxo-areas.ts'
 import { putJobType } from '../job-types/service.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { addTask, createProject } from '../planning/service.ts'
@@ -405,4 +406,40 @@ test('a run for a task records the task key', async () => {
     createRun(ctx, { projectKey, jobTypeKey: 'missing', machineName: 'build-01', cwd: 'C:\\work' }),
     (err: unknown) => err instanceof DevRoundsError && err.code === 'DR201' && err.data.kind === 'job type',
   )
+})
+
+// Why (F-0061): Cancelar on a parked Filas item writes the job's state, which nothing else re-reads loudly; a cancel of
+// a retried item's older attempt would hide the live retry.
+test('Cancelar on a parked queue item stops its failed job and takes it out of the parked count', async () => {
+  const { t, ctx, machineId, start } = await setup()
+  const created = await start()
+  await markOffered(ctx, created.id)
+  await applyRunEvent(
+    ctx,
+    machineId,
+    { ...finished(created.id, 0), reason: 'spawn_failed', exit_code: null, summary: 'no pnpm' },
+    new Date(Date.now() + SECOND),
+  )
+  const { key: queue } = await t.admin
+    .selectFrom('runs as r')
+    .innerJoin('jobs as j', 'j.id', 'r.job_id')
+    .innerJoin('queues as q', 'q.id', 'j.queue_id')
+    .select('q.key')
+    .where('r.id', '=', created.id)
+    .executeTakeFirstOrThrow()
+  const before = await fluxoQueue(ctx, projectKey, queue)
+  assert.equal(before.stats?.counts.parked, 1)
+  assert.equal(before.items[0]?.state, 'parked')
+
+  await cancelParkedItem(ctx, projectKey, created.id)
+  const after = await fluxoQueue(ctx, projectKey, queue)
+  assert.equal(after.stats?.counts.parked, 0)
+  assert.equal(after.items[0]?.state, 'cancelled')
+  await assert.rejects(cancelParkedItem(ctx, projectKey, created.id), code('DR351'))
+
+  // Tentar de novo still requeues it; the old attempt is then no longer the item.
+  const retry = await retryRun(ctx, created.id)
+  assert.equal((await fluxoQueue(ctx, projectKey, queue)).items[0]?.state, 'queued')
+  await assert.rejects(cancelParkedItem(ctx, projectKey, created.id), code('DR351'))
+  assert.equal(retry.state, 'queued')
 })

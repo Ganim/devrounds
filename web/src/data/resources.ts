@@ -314,6 +314,7 @@ export type FluxoActPath =
   | 'drainQueue'
   | 'retryRun'
   | 'stopRun'
+  | 'cancelParkedItem'
   | 'killAgent'
   | 'liftAgent'
   | 'approveConventions'

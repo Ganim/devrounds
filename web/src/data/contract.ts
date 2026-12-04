@@ -583,6 +583,7 @@ export const endpoints = {
   sendDigest: act<PushDeliveryJson>('/fluxo/digest/send'),
   fluxoQueues: get<FluxoQueuesJson>('/fluxo/queues'),
   fluxoQueue: get<FluxoQueueJson>('/fluxo/queues/:queue'),
+  cancelParkedItem: act<{ cancelled: true }>('/fluxo/items/:id/cancel'),
   fluxoAgents: get<FluxoAgentsJson>('/fluxo/agents'),
   fluxoAgent: get<FluxoAgentJson>('/fluxo/agents/:agent'),
   killAgent: act<{ held: boolean }>('/fluxo/agents/:agent/kill'),

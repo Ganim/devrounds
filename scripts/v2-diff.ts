@@ -1871,6 +1871,8 @@ const FLUXO_AREAS = (() => {
     item(3103, 'claude-task · P5-T84', 'queued', 9 * MIN, null),
     item(3102, 'devrounds-test', 'running', 25 * MIN, null),
     item(3101, 'devrounds-typecheck', 'done', 2 * H, null),
+    // Parked (F-0061): Tentar de novo and Cancelar.
+    item(3100, 'devrounds-lint', 'parked', 3 * H, null),
   ]
   const queue = {
     queue: 'executor',

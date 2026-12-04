@@ -96,8 +96,15 @@ export function fluxoQueueHtml(
         parked
           ? { label: 'Tentar de novo', path: 'retryRun', params: { id: it.id }, ok: 'Item de volta na fila.' }
           : null,
-        it.state === 'queued'
-          ? { label: 'Cancelar', path: 'stopRun', params: { id: it.id }, ok: 'Item cancelado.', cls: 'danger' }
+        // A queued item stops its run; a parked one stops its failed job (F-0061). Running items have none, as in cx-env.
+        it.state === 'queued' || parked
+          ? {
+              label: 'Cancelar',
+              path: parked ? 'cancelParkedItem' : 'stopRun',
+              params: { id: it.id },
+              ok: 'Item cancelado.',
+              cls: 'danger',
+            }
           : null,
       ])
       return `<div class="rcard" data-key="fqi-${it.id}"><div class="r1"><span class="mono tg">${ref(it.id)} ${esc(it.title ?? it.tag)}</span></div><div class="r2"><span class="pl">${esc(FLOW_JOB_STATE[it.state] ?? it.state)}</span><span>${flowWhen(it.createdAt, now)}</span></div>${it.waitReason ? `<div class="rs-legend" style="margin:0">${esc(it.waitReason)}</div>` : ''}${itemActs}</div>`
