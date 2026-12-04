@@ -1,6 +1,8 @@
-import { type Static, Type } from '@sinclair/typebox'
+import { type Static, type TProperties, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 import { ERROR_CODES } from '../../errors/codes.ts'
+import { MAX_EXPRESSION_LENGTH, MAX_NODES } from './devtools.ts'
+import { STREAM_MODES } from './stream-tuning.ts'
 
 // The browser drawer's wire (P5-T22; P4 design §3.D "Screencast for the P5 drawer"): a person's own browser on a
 // machine, streamed to the web view and driven from it. Two sockets meet in the control plane (drawer.ts):
@@ -13,12 +15,20 @@ import { ERROR_CODES } from '../../errors/codes.ts'
 /** A picture: `[format u8][seq u32][width u16][height u16][image]`, width and height in CSS px of the page's viewport. */
 export const FRAME_HEADER_BYTES = 9
 export const FRAME_FORMAT_JPEG = 1
+/** The lossless still of a page at rest (P5-T39, drawer-stream.ts); a still too big for PNG goes as JPEG. */
+export const FRAME_FORMAT_PNG = 3
 /** A drawer session id (a uuid) as the 16 bytes in front of a hub's binary frame. */
 export const SESSION_BYTES = 16
 
-export function encodeFrame(seq: number, width: number, height: number, image: Buffer): Buffer {
+export function encodeFrame(
+  seq: number,
+  width: number,
+  height: number,
+  image: Buffer,
+  format: number = FRAME_FORMAT_JPEG,
+): Buffer {
   const header = Buffer.alloc(FRAME_HEADER_BYTES)
-  header[0] = FRAME_FORMAT_JPEG
+  header[0] = format
   header.writeUInt32BE(seq >>> 0, 1)
   header.writeUInt16BE(Math.min(65535, Math.max(0, Math.round(width))), 5)
   header.writeUInt16BE(Math.min(65535, Math.max(0, Math.round(height))), 7)
@@ -33,14 +43,28 @@ export function sessionOf(bytes: Buffer): string | null {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-// The window sizes a drawer may ask for: from a small phone to a wide desktop, in CSS px.
-export const VIEWPORT_LIMITS = { min: 240, max: 2560 } as const
+// The window sizes a drawer may ask for: from a small phone to a wide desktop, in CSS px (cx-env's custom size goes
+// to 3840×2160).
+export const VIEWPORT_LIMITS = { min: 240, max: 3840 } as const
 const Side = Type.Integer({ minimum: VIEWPORT_LIMITS.min, maximum: VIEWPORT_LIMITS.max })
+export const USER_AGENT_KINDS = ['iphone', 'android'] as const
 export const DrawerViewport = Type.Object(
-  { width: Side, height: Side, mobile: Type.Boolean() },
+  {
+    width: Side,
+    height: Side,
+    mobile: Type.Boolean(),
+    // The pixel ratio the page renders at (P5-T39): the still of a page at rest honours it, so text reads as sharp as
+    // the viewer's screen; the moving picture stays in CSS px. 1 when absent.
+    dpr: Type.Optional(Type.Number({ minimum: 1, maximum: 3 })),
+    // A phone's user agent for the phone presets, so a site lays out as it would there.
+    userAgent: Type.Optional(Type.Union([...USER_AGENT_KINDS.map((k) => Type.Literal(k)), Type.Null()])),
+  },
   { additionalProperties: false },
 )
 export type DrawerViewport = Static<typeof DrawerViewport>
+
+// The viewer's quality choice (P5-T39, stream-tuning.ts MODES); the hub adapts inside it.
+const Mode = Type.Union(STREAM_MODES.map((m) => Type.Literal(m)))
 
 const Coordinate = Type.Number({ minimum: 0, maximum: VIEWPORT_LIMITS.max })
 // CDP's modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8.
@@ -96,6 +120,19 @@ export const ViewerMessage = Type.Union([
     { t: Type.Literal('login'), name: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }) },
     { additionalProperties: false },
   ),
+  // P5-T39: the quality the picture adapts inside; DevTools on or off (nothing is read from the page while off); one
+  // expression run in the page; the element tree read once; one element outlined in the picture (null clears it).
+  Type.Object({ t: Type.Literal('tune'), mode: Mode }, { additionalProperties: false }),
+  Type.Object({ t: Type.Literal('devtools'), on: Type.Boolean() }, { additionalProperties: false }),
+  Type.Object(
+    { t: Type.Literal('dt_eval'), expression: Type.String({ minLength: 1, maxLength: MAX_EXPRESSION_LENGTH }) },
+    { additionalProperties: false },
+  ),
+  Type.Object({ t: Type.Literal('dt_elements') }, { additionalProperties: false }),
+  Type.Object(
+    { t: Type.Literal('dt_highlight'), node: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]) },
+    { additionalProperties: false },
+  ),
 ])
 export type ViewerMessage = Static<typeof ViewerMessage>
 
@@ -112,6 +149,60 @@ export function parseViewerMessage(text: string): ViewerMessage | null {
 
 const Session = Type.String({ pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' })
 const Code = Type.String({ pattern: '^DR[0-9]{3}$' })
+const Text = (max: number) => Type.String({ maxLength: max })
+const Count = Type.Integer({ minimum: 0 })
+const OrNull = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) => Type.Union([t, Type.Null()])
+const Headers = Type.Array(Type.Object({ name: Text(100), value: Text(1000) }, { additionalProperties: false }), {
+  maxItems: 40,
+})
+const Dt = <K extends string, F extends TProperties>(k: K, fields: F) =>
+  Type.Object({ t: Type.Literal('dt'), s: Session, k: Type.Literal(k), ...fields }, { additionalProperties: false })
+
+// What the drawer's DevTools carry (devtools.ts DevToolsMessage), every string redacted by the hub.
+const DevToolsMessage = Type.Union([
+  Dt('console', { level: Text(16), text: Text(1000), at: Type.Number() }),
+  Dt('error', { text: Text(1000), at: Type.Number() }),
+  Dt('net', {
+    id: Text(64),
+    method: Text(16),
+    url: Text(400),
+    type: Text(32),
+    status: OrNull(Type.Integer()),
+    mime: Text(100),
+    ms: OrNull(Type.Number({ minimum: 0 })),
+    bytes: OrNull(Type.Number({ minimum: 0 })),
+    failed: OrNull(Text(200)),
+    requestHeaders: Headers,
+    responseHeaders: Headers,
+  }),
+  Dt('eval', { ok: Type.Boolean(), text: Text(1000) }),
+  Dt('elements', {
+    nodes: Type.Array(
+      Type.Object(
+        {
+          id: Count,
+          depth: Count,
+          kind: Type.Union([
+            Type.Literal('element'),
+            Type.Literal('text'),
+            Type.Literal('comment'),
+            Type.Literal('doctype'),
+          ]),
+          name: Text(64),
+          attrs: Type.Array(Type.Object({ name: Text(64), value: Text(400) }, { additionalProperties: false }), {
+            maxItems: 24,
+          }),
+          text: OrNull(Text(400)),
+          children: Count,
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: MAX_NODES },
+    ),
+    truncated: Type.Boolean(),
+  }),
+  Dt('state', { on: Type.Boolean() }),
+])
 
 /** What the hub says about a drawer session; relayed to its viewer without `s`. */
 export const HubMessage = Type.Union([
@@ -144,6 +235,28 @@ export const HubMessage = Type.Union([
     { t: Type.Literal('closed'), s: Session, code: Type.Union([Code, Type.Null()]) },
     { additionalProperties: false },
   ),
+  // Once a second while pictures flow (P5-T39, drawer-stream.ts): what the link carried and the ladder step in force.
+  Type.Object(
+    {
+      t: Type.Literal('stats'),
+      s: Session,
+      fps: Count,
+      kbps: Count,
+      rttMs: OrNull(Count),
+      dropped: Count,
+      quality: Count,
+      maxWidth: Count,
+      fpsCap: Count,
+      window: Count,
+      mode: Mode,
+      vw: Count,
+      vh: Count,
+      dpr: Type.Number({ minimum: 1, maximum: 3 }),
+      refined: Type.Boolean(),
+    },
+    { additionalProperties: false },
+  ),
+  DevToolsMessage,
 ])
 export type HubMessage = Static<typeof HubMessage>
 

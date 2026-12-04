@@ -4,6 +4,7 @@ import { ERROR_CODES, type ErrorCode } from '../../errors/codes.ts'
 import { DevRoundsError } from '../../errors/error.ts'
 import { type Redactor, type Resolved, redactor } from '../../secrets/redact.ts'
 import { BrowserLogin, originOf } from './contract.ts'
+import { DevTools, MAX_NODES, type PageEvent, type PageNode } from './devtools.ts'
 import {
   type ControlMessage,
   type DrawerViewport,
@@ -13,7 +14,9 @@ import {
   sessionBytes,
   type ViewerMessage,
 } from './drawer-protocol.ts'
+import { DrawerStream, type ScreencastFrame, type StreamPage, type StreamRuntime } from './drawer-stream.ts'
 import { withExact } from './engine.ts'
+import type { StreamMode } from './stream-tuning.ts'
 
 // The browser drawer inside the machine's hub (P5-T22; P4 design §2.D 25): a person's own browser, streamed to their
 // web view through the control plane (drawer.ts) and driven from it.
@@ -29,26 +32,27 @@ import { withExact } from './engine.ts'
 // drawer (`login`). Its values reach the browser only: the viewer is told which fields were filled, and the page's
 // address and title are redacted of them.
 //
-// Pictures (cx-env browser-screencast.ts, v2 framing): the page's screencast frames go out through a FramePump, at
-// most PUMP_WINDOW unacknowledged; a newer frame replaces one still waiting, so a slow link shows the latest picture
-// late instead of every picture later. The adaptive quality ladder, the lossless still and DevTools of cx-env are not
-// carried over (P5-T22 report).
+// Pictures (P5-T39, drawer-stream.ts, from cx-env browser-screencast.ts): the page's screencast goes out through a
+// FramePump whose window follows the link's round trip; a newer picture replaces one still waiting, so a slow link
+// shows the latest picture late instead of every picture later. Once a second the measured bytes and round trip move
+// the quality ladder, inside the mode the viewer chose; a page at rest gets one lossless still.
+//
+// DevTools (P5-T39, devtools.ts): off until the viewer switches them on; then the page's console, its requests and, on
+// request, its element tree reach the viewer, redacted of the logins applied here. Running an expression in the page is
+// refused once a login was applied (DR366): the page holds that login's value, and the viewer must never read it.
 
 export const MAX_DRAWERS = 2
 export const DRAWER_IDLE_MS = 10 * 60_000
 const SWEEP_MS = 60_000
-const PUMP_WINDOW = 2
-// An unacknowledged frame older than this is taken as lost, so a dropped ack never stalls the picture.
-const ACK_TIMEOUT_MS = 3_000
 const MAX_REASON = 300
 const MIN_REDACTED = 8
 
-export type DrawerFrame = { image: Buffer; width: number; height: number }
+export type DrawerFrame = ScreencastFrame
 export type MouseInput = Extract<ViewerMessage, { t: 'mouse' }>
 export type KeyInput = Extract<ViewerMessage, { t: 'key' }>
 
 /** One drawer browser with its one page, as a provider drives it (providers/playwright/drawer-driver.ts). */
-export interface DrawerPage {
+export interface DrawerPage extends StreamPage {
   goto(url: string): Promise<void>
   back(): Promise<void>
   forward(): Promise<void>
@@ -56,8 +60,14 @@ export interface DrawerPage {
   url(): string
   title(): Promise<string>
   setViewport(viewport: DrawerViewport): Promise<void>
-  startScreencast(onFrame: (frame: DrawerFrame) => void): Promise<void>
-  stopScreencast(): Promise<void>
+  /** Starts (a sink) or stops (null) reading the page's console and network; nothing is read while stopped. */
+  devtools(sink: ((event: PageEvent) => void) | null): Promise<void>
+  /** Runs one expression in the page: its result or its exception, as one line of text, not yet redacted. */
+  evaluate(expression: string): Promise<{ ok: boolean; text: string }>
+  /** The page's element tree, depth first, at most `max` nodes. */
+  elements(max: number): Promise<PageNode[]>
+  /** Outlines element `node` of the last tree in the picture; null clears the outline. */
+  highlight(node: number | null): Promise<void>
   mouse(input: MouseInput): Promise<void>
   key(input: KeyInput): Promise<void>
   insertText(text: string): Promise<void>
@@ -72,51 +82,17 @@ export interface DrawerPage {
 
 export type DrawerLauncher = (viewport: DrawerViewport) => Promise<DrawerPage>
 
-type Pending = { frame: DrawerFrame }
-
-/** Paces pictures to what the viewer paints: PUMP_WINDOW in flight, the newest waiting one replacing an older one. */
-export class FramePump {
-  readonly #send: (seq: number, frame: DrawerFrame) => void
-  readonly #now: () => number
-  #seq = 0
-  #inFlight: { seq: number; at: number }[] = []
-  #pending: Pending | null = null
-
-  constructor(send: (seq: number, frame: DrawerFrame) => void, now: () => number = Date.now) {
-    this.#send = send
-    this.#now = now
-  }
-
-  push(frame: DrawerFrame): void {
-    const now = this.#now()
-    this.#inFlight = this.#inFlight.filter((sent) => now - sent.at < ACK_TIMEOUT_MS)
-    if (this.#inFlight.length < PUMP_WINDOW) this.#transmit(frame)
-    else this.#pending = { frame }
-  }
-
-  /** The viewer painted `seq`, and so every frame before it. */
-  ack(seq: number): void {
-    this.#inFlight = this.#inFlight.filter((sent) => sent.seq > seq)
-    const pending = this.#pending
-    if (pending && this.#inFlight.length < PUMP_WINDOW) {
-      this.#pending = null
-      this.#transmit(pending.frame)
-    }
-  }
-
-  #transmit(frame: DrawerFrame): void {
-    this.#seq += 1
-    this.#inFlight.push({ seq: this.#seq, at: this.#now() })
-    this.#send(this.#seq, frame)
-  }
-}
-
 type Drawer = {
   member: string
   page: Promise<DrawerPage>
   // The viewer's session, null while nobody watches.
   session: string | null
-  pump: FramePump | null
+  stream: DrawerStream | null
+  // The window and the quality mode the viewer asked for, kept for the next stream.
+  viewport: DrawerViewport
+  mode: StreamMode
+  // The viewer's DevTools while switched on.
+  devtools: DevTools | null
   visible: boolean
   // Values of the logins applied in this browser: kept out of every address and title sent to the viewer.
   applied: Resolved[]
@@ -136,10 +112,13 @@ export type DrawerHostOptions = {
   maxDrawers?: number
   idleMs?: number
   clock?: () => number
+  // The streams' timers, for a test that drives the ladder by hand.
+  streamRuntime?: Partial<StreamRuntime>
 }
 
 export class DrawerHost {
-  readonly #opts: Required<Omit<DrawerHostOptions, 'clock'>> & { clock: () => number }
+  readonly #opts: Required<Omit<DrawerHostOptions, 'clock' | 'streamRuntime'>> &
+    Pick<DrawerHostOptions, 'streamRuntime'> & { clock: () => number }
   #send: ((data: string | Buffer) => void) | null = null
   readonly #members = new Map<string, Drawer>()
   readonly #sweeper: NodeJS.Timeout
@@ -187,9 +166,15 @@ export class DrawerHost {
       this.#leave(drawer)
       return
     }
-    // Straight from the reader, never queued behind a slow navigation: an ack frees the next picture.
+    // Straight from the reader, never queued behind a slow navigation: an ack frees the next picture, and a quality
+    // choice applies to the pictures already on their way.
     if (message.t === 'ack') {
-      drawer.pump?.ack(message.seq)
+      drawer.stream?.ack(message.seq)
+      return
+    }
+    if (message.t === 'tune') {
+      drawer.mode = message.mode
+      drawer.stream?.setMode(message.mode)
       return
     }
     if (message.t === 'navigate') {
@@ -206,11 +191,19 @@ export class DrawerHost {
   #apply(
     drawer: Drawer,
     page: DrawerPage,
-    message: Exclude<ControlMessage, { t: 'open' | 'close' | 'ack' }>,
+    message: Exclude<ControlMessage, { t: 'open' | 'close' | 'ack' | 'tune' }>,
   ): Promise<void> {
     switch (message.t) {
       case 'visibility':
-        return message.visible ? this.#startPictures(drawer, page) : page.stopScreencast()
+        return message.visible ? this.#startPictures(drawer, page) : this.#stopPictures(drawer)
+      case 'devtools':
+        return this.#devtools(drawer, page, message.on)
+      case 'dt_eval':
+        return this.#evaluate(drawer, page, message.expression)
+      case 'dt_elements':
+        return this.#elements(drawer, page)
+      case 'dt_highlight':
+        return page.highlight(message.node)
       case 'navigate':
         return page.goto(message.url)
       case 'back':
@@ -220,7 +213,8 @@ export class DrawerHost {
       case 'reload':
         return page.reload()
       case 'viewport':
-        return page.setViewport(message.viewport)
+        drawer.viewport = message.viewport
+        return page.setViewport(message.viewport).then(() => drawer.stream?.setViewport(message.viewport))
       case 'mouse':
         return page.mouse(message)
       case 'key':
@@ -269,6 +263,7 @@ export class DrawerHost {
       drawer = this.#launch(message.member, message.viewport)
     }
     drawer.session = message.s
+    drawer.viewport = message.viewport
     drawer.visible = true
     drawer.lastUse = this.#opts.clock()
     const url = message.url
@@ -286,7 +281,10 @@ export class DrawerHost {
       member,
       page,
       session: null,
-      pump: null,
+      stream: null,
+      viewport,
+      mode: 'auto',
+      devtools: null,
       visible: true,
       applied: [],
       exact: [],
@@ -319,23 +317,91 @@ export class DrawerHost {
   async #startPictures(drawer: Drawer, page: DrawerPage): Promise<void> {
     const session = drawer.session
     if (session === null || !drawer.visible) return
+    await this.#stopPictures(drawer)
+    if (drawer.session !== session) return
     const prefix = sessionBytes(session)
-    const pump = new FramePump((seq, frame) => {
-      this.#send?.(Buffer.concat([prefix, encodeFrame(seq, frame.width, frame.height, frame.image)]))
-    }, this.#opts.clock)
-    drawer.pump = pump
-    await page.startScreencast((frame) => {
-      // A frame of a session that ended, or of an older pump, is dropped.
-      if (drawer.session === session && drawer.pump === pump) pump.push(frame)
+    const stream: DrawerStream = new DrawerStream({
+      page,
+      viewport: drawer.viewport,
+      mode: drawer.mode,
+      // A picture of a session that ended, or of an older stream, is dropped.
+      send: (seq, width, height, image, format) => {
+        if (drawer.session === session && drawer.stream === stream) {
+          this.#send?.(Buffer.concat([prefix, encodeFrame(seq, width, height, image, format)]))
+        }
+      },
+      stats: (stats) => {
+        if (drawer.session === session && drawer.stream === stream) this.#say({ ...stats, s: session })
+      },
+      runtime: this.#opts.streamRuntime,
     })
+    drawer.stream = stream
+    await stream.start()
+  }
+
+  async #stopPictures(drawer: Drawer): Promise<void> {
+    const stream = drawer.stream
+    drawer.stream = null
+    await stream?.dispose()
   }
 
   #leave(drawer: Drawer): void {
     if (drawer.session === null) return
     drawer.session = null
-    drawer.pump = null
     drawer.lastUse = this.#opts.clock()
-    void drawer.page.then((page) => page.stopScreencast()).catch(() => undefined)
+    const stream = drawer.stream
+    drawer.stream = null
+    // Nobody watches: no pictures and nothing read from the page, until the next viewer asks again.
+    const devtools = drawer.devtools !== null
+    drawer.devtools = null
+    void drawer.page
+      .then(async (page) => {
+        await stream?.dispose()
+        if (devtools) await page.devtools(null)
+      })
+      .catch(() => undefined)
+  }
+
+  // DevTools on: the page's console and network reach the viewer, redacted; off: nothing is read from the page.
+  async #devtools(drawer: Drawer, page: DrawerPage, on: boolean): Promise<void> {
+    const session = drawer.session
+    if (session === null) return
+    if (on && drawer.devtools === null) {
+      const devtools = new DevTools({
+        send: (m) => {
+          if (drawer.session === session && drawer.devtools === devtools) this.#say({ ...m, s: session })
+        },
+        // Read at each string: a login applied after DevTools went on is hidden too.
+        redact: (text) => this.#redactor(drawer)(text),
+      })
+      drawer.devtools = devtools
+      await page.devtools((event) => devtools.event(event))
+    } else if (!on && drawer.devtools !== null) {
+      drawer.devtools = null
+      await page.devtools(null)
+    }
+    if (drawer.session === session) this.#say({ t: 'dt', s: session, k: 'state', on: drawer.devtools !== null })
+  }
+
+  async #evaluate(drawer: Drawer, page: DrawerPage, expression: string): Promise<void> {
+    const devtools = drawer.devtools
+    if (devtools === null) return
+    if (drawer.applied.length > 0 || drawer.exact.length > 0) {
+      return this.#error(drawer, 'DR366', {
+        reason: 'a login was applied to this browser, and the page holds its value',
+      })
+    }
+    const result = await page.evaluate(expression)
+    if (drawer.session && drawer.devtools === devtools) {
+      this.#say({ t: 'dt', s: drawer.session, k: 'eval', ok: result.ok, text: devtools.text(result.text) })
+    }
+  }
+
+  async #elements(drawer: Drawer, page: DrawerPage): Promise<void> {
+    const devtools = drawer.devtools
+    if (devtools === null) return
+    const nodes = await page.elements(MAX_NODES + 1)
+    if (drawer.session && drawer.devtools === devtools) this.#say({ ...devtools.elements(nodes), s: drawer.session })
   }
 
   async #login(drawer: Drawer, page: DrawerPage, name: string, value: unknown): Promise<void> {
@@ -406,7 +472,8 @@ export class DrawerHost {
   async #dispose(drawer: Drawer): Promise<void> {
     if (this.#members.get(drawer.member) === drawer) this.#members.delete(drawer.member)
     drawer.session = null
-    drawer.pump = null
+    drawer.devtools = null
+    await this.#stopPictures(drawer).catch(() => undefined)
     const page = await drawer.page.catch(() => null)
     await page?.close().catch(() => undefined)
   }

@@ -1,5 +1,6 @@
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core'
 import type { BrowserLogin } from '../../engines/browser/contract.ts'
+import type { PageEvent, PageNode } from '../../engines/browser/devtools.ts'
 import type {
   DrawerFrame,
   DrawerLauncher,
@@ -8,6 +9,7 @@ import type {
   MouseInput,
 } from '../../engines/browser/drawer-host.ts'
 import type { DrawerViewport } from '../../engines/browser/drawer-protocol.ts'
+import type { ScreencastSettings } from '../../engines/browser/drawer-stream.ts'
 import { FILLED_ATTRIBUTE } from '../../engines/browser/snapshot.ts'
 import { PlaywrightContext, PlaywrightPage } from './driver.ts'
 import { browsersDir, verifiedBinary } from './install.ts'
@@ -18,7 +20,15 @@ import { browsersDir, verifiedBinary } from './install.ts'
 // them, web/src/features/browser/stage.ts). Like the pool's contexts, it never accepts downloads nor ignores
 // certificate errors.
 
-const QUALITY = 70
+// The phone presets' user agents (cx-env 44fc265 remote-viewport.ts): the engine stays, only what a site sniffs changes.
+const USER_AGENTS = {
+  iphone:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+  android:
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+} as const
+// The widest still: a wide window at 3x would be a picture far bigger than any screen shows (cx-env MAX_WIDTH).
+const MAX_STILL_WIDTH = 2880
 // CDP's `modifiers` bits for a key event, and the Windows virtual key codes keys without text need to act (Enter
 // submits a form only with its code).
 const VIRTUAL_KEYS: Record<string, number> = {
@@ -51,7 +61,9 @@ class PlaywrightDrawerPage implements DrawerPage {
   readonly #page: Page
   readonly #cdp: CDPSession
   #viewport: DrawerViewport = { width: 1280, height: 800, mobile: false }
+  #identity = 'd:-'
   #onFrame: ((frame: DrawerFrame) => void) | null = null
+  #devtools: { sink: (event: PageEvent) => void; cdp: CDPSession; overlay: boolean } | null = null
 
   constructor(browser: Browser, context: BrowserContext, page: Page, cdp: CDPSession) {
     this.#browser = browser
@@ -59,11 +71,19 @@ class PlaywrightDrawerPage implements DrawerPage {
     this.#page = page
     this.#cdp = cdp
     cdp.on('Page.screencastFrame', (event) => {
-      // Chrome sends the next frame only after this one is acknowledged; the hub's pump paces the viewer.
-      void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined)
       const width = event.metadata.deviceWidth ?? this.#viewport.width
       const height = event.metadata.deviceHeight ?? this.#viewport.height
-      this.#onFrame?.({ image: Buffer.from(event.data, 'base64'), width, height })
+      const ack = () => void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined)
+      // Chrome sends the next frame only after this one is acknowledged: the hub's pump acks it when it goes out (or
+      // is dropped), so a slow viewer slows Chrome down instead of making it encode frames for nothing.
+      if (this.#onFrame === null) return ack()
+      let released = false
+      const release = () => {
+        if (released) return
+        released = true
+        ack()
+      }
+      this.#onFrame({ image: Buffer.from(event.data, 'base64'), width, height, release })
     })
     // A page that opens a window (target=_blank, window.open) shows it in the drawer's one page instead, as the viewer
     // can see only one; a popup that is not a web page is closed unseen.
@@ -106,17 +126,37 @@ class PlaywrightDrawerPage implements DrawerPage {
     await this.#cdp.send('Emulation.setDeviceMetricsOverride', {
       width: viewport.width,
       height: viewport.height,
-      // One device pixel per CSS pixel: the picture is as wide as the page, which keeps it light on a phone's link.
-      deviceScaleFactor: 1,
+      // The screencast stays in CSS px whatever the ratio (cx-env measured it); the ratio sharpens the still of a page
+      // at rest, capped so a wide window at 3x does not become a picture no screen shows.
+      deviceScaleFactor: Math.floor(Math.min(viewport.dpr ?? 1, Math.max(1, MAX_STILL_WIDTH / viewport.width)) * 4) / 4,
       mobile: viewport.mobile,
+      screenWidth: viewport.width,
+      screenHeight: viewport.height,
     })
     await this.#cdp.send('Emulation.setTouchEmulationEnabled', { enabled: viewport.mobile, maxTouchPoints: 5 })
-    if (this.#onFrame) await this.#restart()
+    const userAgent = viewport.userAgent ?? null
+    const identity = `${viewport.mobile ? 'm' : 'd'}:${userAgent ?? '-'}`
+    if (identity === this.#identity) return
+    this.#identity = identity
+    // An empty user agent clears the override. Sites choose their layout at load, so a new identity reloads the page.
+    await this.#cdp.send('Emulation.setUserAgentOverride', { userAgent: userAgent ? USER_AGENTS[userAgent] : '' })
+    if (/^https?:/.test(this.#page.url())) await this.#page.reload({ waitUntil: 'commit' }).catch(() => undefined)
   }
 
-  async startScreencast(onFrame: (frame: DrawerFrame) => void): Promise<void> {
+  async startScreencast(onFrame: (frame: DrawerFrame) => void, settings: ScreencastSettings): Promise<void> {
     this.#onFrame = onFrame
-    await this.#restart()
+    await this.#cdp.send('Page.stopScreencast').catch(() => undefined)
+    await this.#cdp.send('Page.startScreencast', {
+      format: 'jpeg',
+      quality: settings.quality,
+      // maxHeight never binds for a window wider than tall; a tall phone window is bound by its width alone too.
+      maxWidth: settings.maxWidth,
+      maxHeight: Math.max(
+        settings.maxWidth,
+        Math.round((settings.maxWidth * this.#viewport.height) / this.#viewport.width),
+      ),
+      everyNthFrame: 1,
+    })
   }
 
   async stopScreencast(): Promise<void> {
@@ -124,14 +164,132 @@ class PlaywrightDrawerPage implements DrawerPage {
     await this.#cdp.send('Page.stopScreencast').catch(() => undefined)
   }
 
-  async #restart(): Promise<void> {
-    await this.#cdp.send('Page.stopScreencast').catch(() => undefined)
-    await this.#cdp.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: QUALITY,
-      maxWidth: this.#viewport.width,
-      maxHeight: this.#viewport.height,
-      everyNthFrame: 1,
+  async still(format: 'png' | 'jpeg', quality?: number): Promise<Buffer | null> {
+    const shot = await this.#cdp.send('Page.captureScreenshot', {
+      format,
+      ...(quality === undefined ? {} : { quality }),
+      fromSurface: true,
+      // scale 1: the emulated ratio already makes the capture that many times larger.
+      clip: { x: 0, y: 0, width: this.#viewport.width, height: this.#viewport.height, scale: 1 },
+    })
+    return typeof shot.data === 'string' ? Buffer.from(shot.data, 'base64') : null
+  }
+
+  async devtools(sink: ((event: PageEvent) => void) | null): Promise<void> {
+    if (sink === null) {
+      const was = this.#devtools
+      this.#devtools = null
+      // Detaching drops the session's listeners and every domain it enabled, the page keeps running untouched.
+      if (was) await was.cdp.detach().catch(() => undefined)
+      return
+    }
+    if (this.#devtools) {
+      this.#devtools.sink = sink
+      return
+    }
+    // A session of its own, so DevTools going off leaves the screencast's session and its emulation as they were.
+    const cdp = await this.#context.newCDPSession(this.#page)
+    const state = { sink, cdp, overlay: false }
+    this.#devtools = state
+    const emit = (event: PageEvent) => {
+      if (this.#devtools === state) state.sink(event)
+    }
+    const on = cdp.on.bind(cdp)
+    // The page's console and network as DevTools read them, and what each event becomes (engines/browser/devtools.ts).
+    on('Runtime.consoleAPICalled', (p) => emit({ k: 'console', level: p.type, args: p.args.slice(0, 8).map(describe) }))
+    on('Runtime.exceptionThrown', (p) =>
+      emit({
+        k: 'exception',
+        text: p.exceptionDetails.exception?.description ?? p.exceptionDetails.text,
+        url: p.exceptionDetails.url ?? null,
+        line: p.exceptionDetails.lineNumber,
+      }),
+    )
+    on('Network.requestWillBeSent', (p) =>
+      emit({
+        k: 'request',
+        id: p.requestId,
+        method: p.request.method,
+        url: p.request.url,
+        type: p.type ?? 'Other',
+        headers: p.request.headers,
+      }),
+    )
+    on('Network.responseReceived', (p) =>
+      emit({
+        k: 'response',
+        id: p.requestId,
+        status: p.response.status,
+        mime: p.response.mimeType,
+        headers: p.response.headers,
+      }),
+    )
+    on('Network.loadingFinished', (p) => emit({ k: 'finished', id: p.requestId, bytes: p.encodedDataLength }))
+    on('Network.loadingFailed', (p) => emit({ k: 'failed', id: p.requestId, error: p.errorText }))
+    // Bodies are never asked for; the tiny buffers keep Chrome from holding any for this session either. The *ExtraInfo
+    // events, the only ones with the raw Cookie and Set-Cookie headers, are not listened to.
+    await cdp.send('Network.enable', { maxTotalBufferSize: 100_000, maxResourceBufferSize: 50_000, maxPostDataSize: 0 })
+    await cdp.send('Runtime.enable')
+  }
+
+  // DevTools' own session while it is on; the drawer's main one otherwise.
+  get #dt(): CDPSession {
+    return this.#devtools?.cdp ?? this.#cdp
+  }
+
+  async evaluate(expression: string): Promise<{ ok: boolean; text: string }> {
+    try {
+      const reply = await this.#dt.send('Runtime.evaluate', {
+        expression,
+        replMode: true,
+        userGesture: true,
+        awaitPromise: true,
+        timeout: 5000,
+      })
+      if (reply.exceptionDetails) {
+        const text = reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text
+        return { ok: false, text: text.split('\n')[0] ?? text }
+      }
+      return { ok: true, text: describe(reply.result) }
+    } catch (err) {
+      return { ok: false, text: (err as Error)?.message ?? String(err) }
+    }
+  }
+
+  async elements(max: number): Promise<PageNode[]> {
+    const { root } = await this.#dt.send('DOM.getDocument', { depth: -1, pierce: false })
+    const nodes: PageNode[] = []
+    const walk = (node: DomNode, depth: number) => {
+      if (nodes.length >= max) return
+      const row = nodeRow(node, depth)
+      if (row) nodes.push(row)
+      for (const child of node.children ?? []) walk(child, row ? depth + 1 : depth)
+    }
+    walk(root, 0)
+    return nodes
+  }
+
+  async highlight(node: number | null): Promise<void> {
+    const state = this.#devtools
+    if (state === null) return
+    if (node === null) {
+      if (state.overlay) await state.cdp.send('Overlay.hideHighlight').catch(() => undefined)
+      return
+    }
+    if (!state.overlay) {
+      await state.cdp.send('DOM.enable')
+      await state.cdp.send('Overlay.enable')
+      state.overlay = true
+    }
+    await state.cdp.send('Overlay.highlightNode', {
+      backendNodeId: node,
+      highlightConfig: {
+        showInfo: true,
+        contentColor: { r: 111, g: 168, b: 220, a: 0.66 },
+        paddingColor: { r: 147, g: 196, b: 125, a: 0.55 },
+        borderColor: { r: 255, g: 229, b: 153, a: 0.66 },
+        marginColor: { r: 246, g: 178, b: 107, a: 0.66 },
+      },
     })
   }
 
@@ -210,6 +368,58 @@ class PlaywrightDrawerPage implements DrawerPage {
   async close(): Promise<void> {
     await this.#browser.close()
   }
+}
+
+// The parts of CDP's Runtime.RemoteObject and DOM.Node read here (playwright-core does not export its Protocol types).
+type RemoteObject = {
+  type: string
+  subtype?: string
+  value?: unknown
+  unserializableValue?: string
+  description?: string
+}
+type DomNode = {
+  nodeType: number
+  nodeName: string
+  localName: string
+  nodeValue: string
+  backendNodeId: number
+  childNodeCount?: number
+  children?: DomNode[]
+  attributes?: string[]
+}
+
+/** One line for a value of the page: primitives as they are, objects by their description (no deep serialisation). */
+function describe(object: RemoteObject): string {
+  if (object.value !== undefined) {
+    return typeof object.value === 'string' ? object.value : (JSON.stringify(object.value) ?? String(object.value))
+  }
+  return object.unserializableValue ?? object.description ?? object.subtype ?? object.type
+}
+
+// The DOM's node types the elements view shows; the document and fragments only hold them.
+const ELEMENT = 1
+const TEXT = 3
+const COMMENT = 8
+const DOCTYPE = 10
+
+/** A row of the elements view for `node` (its backend id, which stays valid without the DOM domain), or none. */
+function nodeRow(node: DomNode, depth: number): PageNode | null {
+  const base = { id: node.backendNodeId, depth, attrs: [] as string[], text: null, children: node.childNodeCount ?? 0 }
+  if (node.nodeType === ELEMENT) {
+    return {
+      ...base,
+      kind: 'element',
+      name: node.localName || node.nodeName.toLowerCase(),
+      attrs: node.attributes ?? [],
+    }
+  }
+  // Whitespace between tags is layout, not content.
+  if (node.nodeType === TEXT)
+    return node.nodeValue.trim() ? { ...base, kind: 'text', name: '', text: node.nodeValue } : null
+  if (node.nodeType === COMMENT) return { ...base, kind: 'comment', name: '', text: node.nodeValue }
+  if (node.nodeType === DOCTYPE) return { ...base, kind: 'doctype', name: node.nodeName }
+  return null
 }
 
 /** Launches one drawer browser on the pinned headless shell under `root`, verified first (DR560 otherwise). */

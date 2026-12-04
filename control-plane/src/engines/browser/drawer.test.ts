@@ -27,16 +27,11 @@ import { type TestDb, testDb } from '../../test-support/db.ts'
 import { removeDir } from '../../test-support/remove-dir.ts'
 import { mintHubToken, resolveHubServer } from '../hub/tokens.ts'
 import type { BrowserLogin } from './contract.ts'
+import type { PageEvent } from './devtools.ts'
 import { Drawers, type HubChannel } from './drawer.ts'
-import {
-  type DrawerFrame,
-  DrawerHost,
-  type DrawerPage,
-  FramePump,
-  type KeyInput,
-  type MouseInput,
-} from './drawer-host.ts'
-import { FRAME_HEADER_BYTES, type ViewerMessage } from './drawer-protocol.ts'
+import { type DrawerFrame, DrawerHost, type DrawerPage, type KeyInput, type MouseInput } from './drawer-host.ts'
+import { FRAME_FORMAT_PNG, FRAME_HEADER_BYTES, type ViewerMessage } from './drawer-protocol.ts'
+import { DrawerStream, REFINE_IDLE_MS, type ScreencastSettings } from './drawer-stream.ts'
 
 // The browser drawer end to end where a break would be silent or a leak: the control plane relays a person's drawer
 // between a viewer socket and the machine's hub socket, only for a human of the hub's tenant; a login is handed to
@@ -96,6 +91,21 @@ class FakePage implements DrawerPage {
   async stopScreencast() {
     this.onFrame = null
   }
+  async still() {
+    return null
+  }
+  sink: ((event: PageEvent) => void) | null = null
+  async devtools(sink: ((event: PageEvent) => void) | null) {
+    this.sink = sink
+  }
+  async evaluate(expression: string) {
+    this.calls.push(`eval ${expression}`)
+    return { ok: true, text: 'ran' }
+  }
+  async elements() {
+    return []
+  }
+  async highlight() {}
   async mouse(input: MouseInput) {
     this.mice.push(input)
   }
@@ -235,7 +245,7 @@ test('a human drives their drawer through the hub; agents and other tenants neve
   const viewer = await openViewer(s.humanToken, `machine=build-01&url=${encodeURIComponent(`${SITE}/home`)}`)
   await waitFor(() => page.onFrame, 'the screencast to start')
   assert.deepEqual(page.calls, [`goto ${SITE}/home`])
-  page.onFrame?.({ image: Buffer.from('jpeg-bytes'), width: 1280, height: 800 })
+  page.onFrame?.({ image: Buffer.from('jpeg-bytes'), width: 1280, height: 800, release: () => undefined })
   const frame = await waitFor(() => viewer.frames[0], 'a frame')
   assert.equal(frame[0], 1)
   assert.equal(frame.readUInt32BE(1), 1)
@@ -280,6 +290,15 @@ test('a human drives their drawer through the hub; agents and other tenants neve
     'a state after the login',
   )
   assert.equal(states[0]?.title, 'Signed in [secret:login]')
+  // DevTools after a login: what the page logs is redacted, and code is never run in a page that holds the value.
+  sendViewer(viewer, { t: 'devtools', on: true })
+  const sink = await waitFor(() => page.sink, 'DevTools on')
+  sink({ k: 'console', level: 'log', args: ['typed', PASSWORD] })
+  const logged = await waitFor(() => viewer.texts.find((m) => m.t === 'dt' && m.k === 'console'), 'the console line')
+  assert.equal(logged.text, 'typed [secret:login]')
+  sendViewer(viewer, { t: 'dt_eval', expression: 'document.forms[0].password.value' })
+  await waitFor(() => viewer.texts.find((m) => m.code === 'DR366'), 'DR366')
+  assert.ok(!page.calls.some((call) => call.startsWith('eval')))
   assert.ok(!JSON.stringify(viewer.texts).includes(PASSWORD), 'the viewer saw the password')
   const uses = await t.admin
     .selectFrom('secret_uses')
@@ -464,23 +483,111 @@ test('a hub message that is not one of the hub protocol is dropped; an unknown c
   assert.equal(closed, 'DR501')
 })
 
-test('the pump keeps two pictures in flight and sends the newest waiting one', () => {
-  const sent: number[] = []
+// The stream on a fake clock: a viewer whose link carries less gets a cheaper picture, one with room keeps it, and a
+// page at rest ends on one lossless still, which its own repaint does not cancel.
+test('the stream adapts to the viewer link and settles an idle page on a lossless still', async () => {
   let now = 0
-  const pump = new FramePump(
-    (seq, frame) => sent.push(Number(frame.image.toString()) * 100 + seq),
-    () => now,
+  const timers: { at: number; fn: () => void }[] = []
+  const advance = (ms: number) => {
+    now += ms
+    for (const timer of timers.filter((t) => t.at <= now)) {
+      timers.splice(timers.indexOf(timer), 1)
+      timer.fn()
+    }
+  }
+  const runtime = {
+    now: () => now,
+    setTimer: (ms: number, fn: () => void) => {
+      const timer = { at: now + ms, fn }
+      timers.push(timer)
+      return () => {
+        const i = timers.indexOf(timer)
+        if (i >= 0) timers.splice(i, 1)
+      }
+    },
+    every: () => () => undefined,
+  }
+  const streamFor = () => {
+    const sent: { seq: number; format: number; size: number }[] = []
+    const settings: ScreencastSettings[] = []
+    let onFrame: ((frame: DrawerFrame) => void) | null = null
+    const stills: string[] = []
+    const stream = new DrawerStream({
+      page: {
+        startScreencast: async (listener, applied) => {
+          onFrame = listener
+          settings.push(applied)
+        },
+        stopScreencast: async () => undefined,
+        still: async (format) => {
+          stills.push(format)
+          // Taking it repaints the page, which the screencast reports as a picture right away.
+          onFrame?.({ image: Buffer.alloc(10), width: 1280, height: 800, release: () => undefined })
+          return Buffer.from('png-bytes')
+        },
+      },
+      viewport: { width: 1280, height: 800, mobile: false },
+      send: (seq, _w, _h, image, format) => sent.push({ seq, format, size: image.length }),
+      stats: () => undefined,
+      runtime,
+    })
+    const frame = (bytes: number) =>
+      onFrame?.({ image: Buffer.alloc(bytes), width: 1280, height: 800, release: () => undefined })
+    return { stream, sent, settings, stills, frame }
+  }
+  // One second of 30 pictures of 20 KB, each acked `ackMs` after it went out (one ms steps, so acks land on time).
+  const second = async (s: ReturnType<typeof streamFor>, ackMs: number) => {
+    const out = new Map<number, number>()
+    for (let ms = 0; ms < 1000; ms += 1) {
+      if (ms % 33 === 0) s.frame(20 * 1024)
+      for (const { seq } of s.sent) if (!out.has(seq)) out.set(seq, now)
+      for (const [seq, at] of out) {
+        if (at < 0 || now - at < ackMs) continue
+        s.stream.ack(seq)
+        out.set(seq, -1)
+      }
+      advance(1)
+    }
+    s.stream.tick()
+    await new Promise((done) => setImmediate(done))
+  }
+
+  const roomy = streamFor()
+  const narrow = streamFor()
+  await roomy.stream.start()
+  await narrow.stream.start()
+  const start = roomy.stream.tuning
+  // Both start on a 20 ms path; then the narrow viewer's acks queue up to 150 ms behind the pictures.
+  await second(roomy, 20)
+  await second(narrow, 20)
+  for (let i = 0; i < 2; i += 1) {
+    await second(roomy, 20)
+    await second(narrow, 150)
+  }
+  assert.equal(roomy.stream.tuning.maxWidth, start.maxWidth)
+  assert.ok(roomy.stream.tuning.quality >= 55 && roomy.stream.tuning.fps >= start.fps)
+  const cheaper = narrow.stream.tuning
+  assert.ok(cheaper.quality < start.quality, `the queued link kept quality ${cheaper.quality}`)
+  assert.deepEqual(narrow.settings.at(-1), { quality: cheaper.quality, maxWidth: cheaper.maxWidth })
+
+  // At rest: one PNG still REFINE_IDLE_MS after the last picture, and its own repaint does not start another.
+  // (Past the echo window of the still roomy took while the narrow stream ran its last second.)
+  advance(REFINE_IDLE_MS)
+  roomy.frame(20 * 1024)
+  roomy.stills.length = 0
+  const before = roomy.sent.length
+  advance(REFINE_IDLE_MS)
+  await new Promise((done) => setImmediate(done))
+  for (const { seq } of roomy.sent) roomy.stream.ack(seq)
+  advance(REFINE_IDLE_MS * 4)
+  await new Promise((done) => setImmediate(done))
+  assert.deepEqual(roomy.stills, ['png'])
+  assert.deepEqual(
+    roomy.sent.slice(before).map((s) => s.format),
+    [FRAME_FORMAT_PNG],
   )
-  const frame = (n: number) => ({ image: Buffer.from(String(n)), width: 1, height: 1 })
-  for (const n of [1, 2, 3, 4]) pump.push(frame(n))
-  // 1 and 2 went out; 4 replaced 3 while both waited.
-  assert.deepEqual(sent, [101, 202])
-  pump.ack(1)
-  assert.deepEqual(sent, [101, 202, 403])
-  // A lost ack frees the window after a while instead of stalling the picture.
-  now = 5000
-  pump.push(frame(5))
-  assert.deepEqual(sent, [101, 202, 403, 504])
+  await roomy.stream.dispose()
+  await narrow.stream.dispose()
 })
 
 test('the pinned browser streams a page and takes a click', async (ctx) => {

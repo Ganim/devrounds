@@ -442,6 +442,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['proposal', 'state'],
   },
+  DR366: {
+    text: 'DevTools cannot run code in this drawer browser: {reason}.',
+    hint: 'The console, the network and the elements still show. To run code in a page, close the drawer browser (it closes 10 minutes after its last viewer left, or when its hub restarts) and open the page again without applying a login.',
+    httpStatus: 409,
+    keys: ['reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

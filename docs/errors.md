@@ -586,6 +586,14 @@ Proposal {proposal} is {state}; only an open proposal can be applied or dismisse
 
 Read it again in Fluxo → Propostas: a decided proposal stays as it is; the agent can propose again.
 
+## DR366
+
+DevTools cannot run code in this drawer browser: {reason}.
+
+### Fix
+
+The console, the network and the elements still show. To run code in a page, close the drawer browser (it closes 10 minutes after its last viewer left, or when its hub restarts) and open the page again without applying a login.
+
 ## DR401
 
 Missing or invalid API token.
