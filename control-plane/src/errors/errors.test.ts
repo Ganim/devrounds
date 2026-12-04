@@ -14,7 +14,8 @@ import { WORDS } from './words.ts'
 
 const SRC = fileURLToPath(new URL('..', import.meta.url))
 const DOCS = fileURLToPath(new URL('../../../docs/errors.md', import.meta.url))
-const EMIT = /(fail|new DevRoundsError)\(\s*['"](DR\d{3})['"]/g
+// The drawer host (engines/browser/drawer-host.ts) sends its refusals to the viewer with `#error(drawer, 'DRnnn', …)`.
+const EMIT = /(fail|new DevRoundsError|#error)\((?:\s*\w+,)?\s*['"](DR\d{3})['"]/g
 const RUST_EMIT = /DrError::new\(\s*"(DR\d{3})"/g
 
 async function sourceFiles(dir: string): Promise<string[]> {
