@@ -26,6 +26,8 @@ export type Config = {
   authSecret?: string
   webOrigins?: string[]
   appPassword?: string
+  // Remote access through Cloudflare Access (auth/remote-access.ts parseAccessConfig); absent: no public host.
+  access?: unknown
 }
 
 const DEFAULT_PORT = 4992
@@ -82,6 +84,7 @@ export type ServerConfig = Pick<
   | 'otlpEndpoint'
   | 'authSecret'
   | 'webOrigins'
+  | 'access'
 >
 
 function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConfig {
@@ -134,6 +137,8 @@ function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConf
     }
     fields.webOrigins = webOrigins
   }
+  // Parsed by serve (main.ts): a malformed block still names its public hosts, which then refuse every request.
+  if (file.access !== undefined) fields.access = file.access
   const otlpEndpoint = env.DEVROUNDS_OTLP_ENDPOINT ?? file.otlpEndpoint
   if (otlpEndpoint === undefined || otlpEndpoint === '') return fields
   const protocol = typeof otlpEndpoint === 'string' ? URL.parse(otlpEndpoint)?.protocol : undefined

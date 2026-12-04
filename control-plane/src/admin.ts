@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Kysely, sql } from 'kysely'
+import { killSwitchOn, setKillSwitch } from './auth/remote-access.ts'
 import { createUser } from './auth/session.ts'
 import { issueToken, issueTokenIn, revokeToken } from './auth/tokens.ts'
 import { type Config, configPath, defaultLogsRoot, loadConfig } from './config.ts'
@@ -48,7 +49,8 @@ const USAGE = `usage: devrounds-admin <command>
   kek export --to <file>             write a recovery copy of it under a passphrase read from stdin
   kek import --from <file>           restore it from a recovery copy, passphrase from stdin
   service install                    run the control plane as the ${TASK_NAME} scheduled task (Windows) and start it
-  service uninstall                  stop and remove the ${TASK_NAME} scheduled task`
+  service uninstall                  stop and remove the ${TASK_NAME} scheduled task
+  remote off|on|status               kill switch for the public hosts of server.json access (no restart)`
 
 // The scheduler settings and kekFile stay out of the file: their defaults apply until someone sets them.
 type InitialConfig = Omit<Config, 'schedulerPollS' | 'offerTimeoutS' | 'kekFile'>
@@ -419,6 +421,13 @@ export async function main(argv: string[]): Promise<number> {
   if (command === 'service uninstall') {
     await uninstallService()
     console.log(`scheduled task ${TASK_NAME} removed`)
+    return 0
+  }
+  if (command === 'remote off' || command === 'remote on' || command === 'remote status') {
+    const home = dirname(configPath())
+    if (command !== 'remote status') await setKillSwitch(home, command === 'remote off')
+    const off = await killSwitchOn(home)
+    console.log(off ? 'remote access off: public hosts answer DR507' : 'remote access on (needs the access block)')
     return 0
   }
   if (positionals[0] === 'token' && positionals[1] === 'revoke' && positionals.length === 3) {

@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
+import { dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { sql } from 'kysely'
 import { IDEMPOTENCY_TTL_MS, pruneIdempotencyKeys } from './api/idempotency.ts'
 import { buildServer } from './api/server.ts'
+import { parseAccessConfig, RemoteAccess } from './auth/remote-access.ts'
 import { startAuth } from './auth/session.ts'
-import { defaultArtifactsRoot, loadServerConfig } from './config.ts'
+import { configPath, defaultArtifactsRoot, loadServerConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
 import { ModelBatches } from './engines/agent-runtime/batches.ts'
@@ -121,7 +123,13 @@ async function serve(): Promise<void> {
     },
   })
   const artifactsRoot = defaultArtifactsRoot()
+  const accessConfig = parseAccessConfig(config.access)
+  if (accessConfig && !accessConfig.complete) {
+    console.error('server.json access block is incomplete; every request on its public hosts answers DR405')
+  }
+  const remoteAccess = accessConfig ? new RemoteAccess({ config: accessConfig, home: dirname(configPath()) }) : null
   const app = buildServer({
+    remoteAccess,
     db,
     logsRoot: config.logsRoot,
     artifactsRoot,

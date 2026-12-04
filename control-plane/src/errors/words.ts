@@ -454,6 +454,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 403,
     keys: ['tool', 'risk'],
   },
+  DR405: {
+    text: 'A request on a public host needs a valid Cloudflare Access identity.',
+    hint: 'Open DevRounds through its Cloudflare Access URL and sign in with an allowed e-mail; on the machine itself use http://127.0.0.1 or the local https host, which need no Access token.',
+    httpStatus: 403,
+    keys: [],
+  },
   DR450: {
     text: 'Pairing code is invalid, expired or already used.',
     hint: 'Ask a human member for a new code (`devrounds machine pair-code --name <machine>`) and pair within 10 minutes.',
@@ -555,6 +561,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'The service behind {provider} answered an error or did not answer. Read the call with `devrounds hub calls --tool {tool}`; retry once the service answers. HTTP 401 or 403 means its vault secret is wrong or lacks a permission: a human member rotates it with `devrounds secret rotate`.',
     httpStatus: 502,
     keys: ['provider', 'tool', 'reason'],
+  },
+  DR507: {
+    text: 'Remote access is switched off.',
+    hint: 'On the control plane machine, `devrounds-admin remote on` (or delete ~/.devrounds/remote-off) lets public-host requests through again; local requests are never affected.',
+    httpStatus: 503,
+    keys: [],
   },
   DR550: {
     text: 'Executor state at {path} is unusable: {reason}.',

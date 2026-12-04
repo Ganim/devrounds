@@ -602,6 +602,14 @@ Tool {tool} has risk {risk}; a member reads providers from the web with read too
 
 Writes to a provider go through a run whose job type `hub` block allows them; start one with `devrounds run start <jobType>`.
 
+## DR405
+
+A request on a public host needs a valid Cloudflare Access identity.
+
+### Fix
+
+Open DevRounds through its Cloudflare Access URL and sign in with an allowed e-mail; on the machine itself use http://127.0.0.1 or the local https host, which need no Access token.
+
 ## DR450
 
 Pairing code is invalid, expired or already used.
@@ -737,6 +745,14 @@ Provider {provider} failed on {tool}: {reason}.
 ### Fix
 
 The service behind {provider} answered an error or did not answer. Read the call with `devrounds hub calls --tool {tool}`; retry once the service answers. HTTP 401 or 403 means its vault secret is wrong or lacks a permission: a human member rotates it with `devrounds secret rotate`.
+
+## DR507
+
+Remote access is switched off.
+
+### Fix
+
+On the control plane machine, `devrounds-admin remote on` (or delete ~/.devrounds/remote-off) lets public-host requests through again; local requests are never affected.
 
 ## DR550
 

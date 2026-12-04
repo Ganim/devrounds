@@ -6,6 +6,7 @@ import fastifyWebsocket from '@fastify/websocket'
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import type { Kysely } from 'kysely'
 import pkg from '../../package.json' with { type: 'json' }
+import type { RemoteAccess } from '../auth/remote-access.ts'
 import { CLIENT_IP_HEADER, type SessionAuth } from '../auth/session.ts'
 import type { TokenOwner } from '../auth/tokens.ts'
 import { defaultArtifactsRoot, defaultLogsRoot } from '../config.ts'
@@ -92,7 +93,12 @@ export type ServerOptions = {
   // Fans live events out to the web view's streams (live/hub.ts); `serve` starts its LISTEN. Without one the server
   // builds its own, which never LISTENs: its streams get only the events this process publishes.
   live?: LiveHub
+  // Remote access through Cloudflare Access (auth/remote-access.ts); `serve` builds it from server.json's `access`
+  // block. Without one no host is public and nothing changes.
+  remoteAccess?: RemoteAccess | null
 }
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 const DEFAULT_WEB_DIR = fileURLToPath(new URL('../../../web/dist', import.meta.url))
 
@@ -147,6 +153,24 @@ export function buildServer(opts: ServerOptions) {
 
   // Not DR201: that one is about plan keys. A wrong route usually means the CLI and the server versions differ.
   app.setNotFoundHandler(async (request) => fail('DR202', { route: `${request.method} ${request.url}` }))
+
+  // A public-host request (P5-T125) passes the Access check before anything else, health and static files included;
+  // the member auth of each route still follows. Writes and stream opens on it are audited.
+  const remote = opts.remoteAccess ?? null
+  if (remote) {
+    app.addHook('onRequest', async (request) => {
+      if (!remote.isPublicHost(request.headers.host)) return
+      const admission = await remote.admit(request.headers['cf-access-jwt-assertion'])
+      if (!admission.ok) {
+        if (admission.code === 'DR507') fail('DR507')
+        fail('DR405')
+      }
+      const stream = request.headers.upgrade?.toLowerCase() === 'websocket'
+      if (stream || WRITE_METHODS.has(request.method)) {
+        await remote.audit(admission.email, stream ? 'STREAM' : request.method, request.url)
+      }
+    })
+  }
 
   app.get('/api/health', async () => ({ ok: true, version: pkg.version }))
 
