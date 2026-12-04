@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react'
 import type { EsteiraPlanJson, FlowCatalogJson } from '../../../data/contract.ts'
-import type { NodeDoc } from '../flows.ts'
-import { labelsOf } from './edit.ts'
+import { type Kind, kindLabel, type NodeDoc } from '../flows.ts'
+import { labelsOf, type MetaPatch } from './edit.ts'
 import { actorLabel, ago, duration, RUN_STATUS, runRef, SOURCE_LABEL } from './format.ts'
 import {
   type AuditEntry,
@@ -192,6 +192,8 @@ export type NodePanelProps = {
   /** Throws the reason (renameChecked) when the id cannot be used. */
   onRename: (to: string) => void
   onDelete: () => void
+  /** The node becomes a fresh node of another kind (edit.ts changeKind). */
+  onKind: (kind: Kind) => void
   onStart: () => void
   onConnect: (outcome: string, target: string) => void
   onDisconnect: (outcome: string) => void
@@ -205,6 +207,7 @@ export function NodePanel({
   onUpdate,
   onRename,
   onDelete,
+  onKind,
   onStart,
   onConnect,
   onDisconnect,
@@ -270,6 +273,7 @@ export function NodePanel({
   const cases: Case[] = Array.isArray(def.cases) ? (def.cases as Case[]) : []
   const setCase = (at: number, patch: Case) => set({ cases: cases.map((c, j) => (j === at ? { ...c, ...patch } : c)) })
   const jobTypes = catalog.jobTypes.filter((jt) => kind !== 'cleanup' || !jt.agent)
+  const runsJob = kind === 'job' || kind === 'cleanup' || kind === 'enqueue'
   return (
     <div className="est-panel">
       <Section
@@ -301,9 +305,26 @@ export function NodePanel({
             }}
           />
         </Field>
+        {/* cx-env's "Rótulo no canvas" place (a DevRounds node has no label): every kind, the palette's and the
+            DevRounds ones cx-env has no node for. */}
+        <Field label="Tipo" hint="trocar o tipo recomeça a configuração do passo">
+          <select
+            className="est-inp"
+            aria-label="Tipo"
+            value={kind}
+            disabled={ro}
+            onChange={(e) => onKind(e.target.value as Kind)}
+          >
+            {catalog.kinds.map((k) => (
+              <option key={k.kind} value={k.kind}>
+                {TYPE_LABEL[k.kind] ?? kindLabel(k.kind)}
+              </option>
+            ))}
+          </select>
+        </Field>
       </Section>
       <Section title="Configuração">
-        {(kind === 'job' || kind === 'cleanup') && (
+        {runsJob && (
           <>
             <div className="est-row2">
               <Field label="Tipo de job">
@@ -333,7 +354,7 @@ export function NodePanel({
                 <Text mono value={str(def.branch)} disabled={ro} onChange={(v) => set({ branch: v })} />
               </Field>
             )}
-            {kind === 'job' && (
+            {kind !== 'cleanup' && (
               <Field label="Entrada do prompt" hint="o que o prompt do agente lê em {{input.<nome>}}">
                 <Json rows={3} value={def.input ?? {}} disabled={ro} onChange={(v) => set({ input: v ?? undefined })} />
               </Field>
@@ -348,7 +369,7 @@ export function NodePanel({
                   onChange={(v) => set({ queue: v })}
                 />
               </Field>
-              {kind === 'job' && (
+              {kind !== 'cleanup' && (
                 <Field label="Máquina">
                   <Text
                     mono
@@ -360,6 +381,51 @@ export function NodePanel({
                 </Field>
               )}
             </div>
+          </>
+        )}
+        {kind === 'approval' && (
+          <Field label="Pergunta">
+            <Area rows={3} value={str(def.prompt)} disabled={ro} onChange={(v) => set({ prompt: v })} />
+          </Field>
+        )}
+        {kind === 'map' && (
+          <>
+            <Field label="Itens">
+              <Text mono value={str(def.items)} disabled={ro} onChange={(v) => set({ items: v })} />
+            </Field>
+            <div className="est-row2">
+              <Field label="Subfluxo">
+                <Text mono value={str(def.flow)} disabled={ro} onChange={(v) => set({ flow: v })} />
+              </Field>
+              <Field label="Em paralelo">
+                <Num value={num(def.concurrency)} disabled={ro} onChange={(v) => set({ concurrency: v ?? 1 })} />
+              </Field>
+            </div>
+            <Field label="Entrada de cada item">
+              <Json value={def.input ?? {}} disabled={ro} onChange={(v) => set({ input: v ?? undefined })} />
+            </Field>
+          </>
+        )}
+        {kind === 'action' && (
+          <>
+            <Field label="Ação">
+              <input
+                className="est-inp mono"
+                list="est-actions"
+                aria-label="Ação"
+                value={str(def.action)}
+                disabled={ro}
+                onChange={(e) => set({ action: e.target.value })}
+              />
+              <datalist id="est-actions">
+                {catalog.actions.map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Parâmetros (with)">
+              <Json rows={5} value={def.with ?? {}} disabled={ro} onChange={(v) => set({ with: v ?? undefined })} />
+            </Field>
           </>
         )}
         {kind === 'wait' && (
@@ -482,6 +548,11 @@ export function NodePanel({
         {kind === 'finish' && <p className="est-hint">A execução termina aqui.</p>}
         {kind !== 'finish' && (
           <div className="est-row2">
+            {(kind === 'approval' || kind === 'map') && (
+              <Field label="Prazo (s)" hint="obrigatório, com saída timeout">
+                <Num value={num(def.deadline_s)} disabled={ro} onChange={(v) => set({ deadline_s: v })} />
+              </Field>
+            )}
             <Field label="Máx. de voltas" hint="limita um laço">
               <Num value={num(def.max_visits)} disabled={ro} onChange={(v) => set({ max_visits: v })} />
             </Field>
@@ -651,23 +722,38 @@ export function EdgePanel({
 
 /* ---------- Flow panel (nothing selected) ---------- */
 
-// A DevRounds document has no description, priority, dedup or input schema (control-plane src/flows/document.ts),
-// so the flow's section holds its start and the link it requires; and no command removes a flow (its versions are
-// kept), so there is no "Excluir fluxo".
+// cx-env's flow section (F-0067: description, priority, dedup and input schema are fields of a DevRounds document,
+// control-plane src/flows/document.ts) and its "Excluir fluxo", which stores a plan with no document (a DevRounds
+// flow has no built-in, so the button is always there). The link a task must have, a DevRounds field cx-env has
+// not, comes after it.
 export function FlowPanel({
   view,
   graph,
   editable,
   onMeta,
   onRollback,
+  onDelete,
 }: {
   view: EsteiraView | null
   graph: FlowGraph
   editable: boolean
-  onMeta: (patch: { start?: string; requires_link?: string }) => void
+  onMeta: (patch: MetaPatch) => void
   onRollback: (version: string) => void
+  onDelete: () => void
 }) {
+  const meta = graph.meta
   const versions = view?.history.versions ?? []
+  const link = (
+    <Field label="Vínculo exigido" hint="a tarefa precisa dele para rodar">
+      <Text
+        mono
+        value={meta.requires_link ?? ''}
+        disabled={!editable}
+        placeholder="nenhum"
+        onChange={(v) => onMeta({ requires_link: v })}
+      />
+    </Field>
+  )
   return (
     <div className="est-panel">
       <Section
@@ -680,6 +766,14 @@ export function FlowPanel({
           )
         }
       >
+        <Field label="Descrição">
+          <Area
+            rows={3}
+            value={meta.description ?? ''}
+            disabled={!editable}
+            onChange={(v) => onMeta({ description: v })}
+          />
+        </Field>
         <div className="est-row2">
           <Field label="Início">
             <select
@@ -697,16 +791,22 @@ export function FlowPanel({
                 ))}
             </select>
           </Field>
-          <Field label="Vínculo exigido" hint="a tarefa precisa dele para rodar">
-            <Text
-              mono
-              value={graph.meta.requires_link ?? ''}
-              disabled={!editable}
-              placeholder="nenhum"
-              onChange={(v) => onMeta({ requires_link: v })}
-            />
+          <Field label="Prioridade" hint="0 a 50">
+            <Num value={meta.priority} disabled={!editable} onChange={(v) => onMeta({ priority: v })} />
           </Field>
         </div>
+        <Field label="Deduplicação" hint="uma execução viva por chave (ex.: {{input.tag}})">
+          <Text mono value={meta.dedup ?? ''} disabled={!editable} onChange={(v) => onMeta({ dedup: v })} />
+        </Field>
+        <Field label="Entrada (JSON Schema)">
+          <Json
+            rows={5}
+            value={meta.input ?? null}
+            disabled={!editable}
+            onChange={(v) => onMeta({ input: (v ?? undefined) as MetaPatch['input'] })}
+          />
+        </Field>
+        {!view && link}
       </Section>
       {view && (
         <Section title="Versões" aside={<small className="mono">{versions.length}</small>}>
@@ -735,6 +835,12 @@ export function FlowPanel({
             ))}
           </div>
           <AuditList audit={view.history.audit} />
+          {editable && (
+            <button type="button" className="est-btn danger" onClick={onDelete}>
+              Excluir fluxo
+            </button>
+          )}
+          {link}
         </Section>
       )}
     </div>
@@ -779,7 +885,13 @@ export function PlanPanel({
   return (
     <div className="est-panel">
       <Section
-        title={plan.action === 'rollback' ? 'Reversão planejada' : 'Mudança planejada'}
+        title={
+          plan.action === 'rollback'
+            ? 'Reversão planejada'
+            : plan.toVersion === null
+              ? 'Exclusão planejada'
+              : 'Mudança planejada'
+        }
         aside={
           <button type="button" className="est-link" onClick={onClose}>
             fechar
@@ -789,7 +901,7 @@ export function PlanPanel({
         <div className="est-vers mono">
           <span>{plan.fromVersion ?? 'sem versão gravada'}</span>
           <span className="est-arr">→</span>
-          <b>{plan.toVersion}</b>
+          <b>{plan.toVersion ?? 'excluído'}</b>
         </div>
         {plan.errors.length > 0 && (
           <div className="est-errors" role="alert">
@@ -831,7 +943,8 @@ export function PlanPanel({
           disabled={busy || !ok || stale || plan.diff.length === 0}
           onClick={onApply}
         >
-          {plan.action === 'rollback' ? 'Aplicar reversão' : 'Aplicar'} v {plan.toVersion}
+          {plan.action === 'rollback' ? 'Aplicar reversão' : 'Aplicar'}
+          {plan.toVersion ? ` v ${plan.toVersion}` : ''}
         </button>
       </Section>
     </div>

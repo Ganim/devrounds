@@ -1,6 +1,12 @@
 /* cx-env draws these with inline styles (page.html `mountEsteira`, canvas/Inspector.tsx `RunList`, canvas/App.tsx's
    palette hint); features style nothing inline (features/inline-style.test.ts), so they are classes here with the same
    values. */
+/* The page's `.mono { font-size: 12.5px }` (v2.css, linked after app.css) would win over `.est-badge`'s 11px at the
+   same specificity; in cx-env the page's styles come first and the canvas's esteira.css after, so the badge keeps 11px
+   (the header's version badge). */
+.est-badge.mono {
+  font-size: 11px;
+}
 .esteira-host > .empty.est-loading {
   margin: 40px auto;
 }

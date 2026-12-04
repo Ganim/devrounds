@@ -23,6 +23,7 @@ import { useToast } from '../../../ui/index.ts'
 import { catalogOr, type Doc, type Kind, newDoc } from '../flows.ts'
 import {
   addKind,
+  changeKind,
   connect,
   disconnect,
   docToGraph,
@@ -60,16 +61,15 @@ type Mode = 'build' | 'observe'
 type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null
 type PaletteItem = { kind: Kind; agent?: boolean; type: string; family: string; hint: string }
 
-// cx-env's groups and voice, with the DevRounds kinds (control-plane src/flows/document.ts) in place of cx-env's
-// node types: a job of an agent job type is cx-env's agent, any other job its shell; park, which asks a person and
-// waits, takes approval's place under Pessoas.
+// cx-env's palette, item for item (F-0066): each type is a DevRounds kind (control-plane src/flows/document.ts); a job
+// of an agent job type is cx-env's agent, any other job its shell. The DevRounds kinds cx-env has no node for (join,
+// race, cleanup, pull_request, measure, revert, patrol, finish) are reached by the inspector's Tipo.
 const PALETTE: { group: string; items: PaletteItem[] }[] = [
   {
     group: 'Agentes',
     items: [
       { kind: 'job', agent: true, type: 'agent', family: 'agent', hint: 'Claude / classificação' },
       { kind: 'job', agent: false, type: 'shell', family: 'shell', hint: 'script' },
-      { kind: 'cleanup', type: 'cleanup', family: 'shell', hint: 'apaga a worktree' },
     ],
   },
   {
@@ -77,19 +77,16 @@ const PALETTE: { group: string; items: PaletteItem[] }[] = [
     items: [
       { kind: 'branch', type: 'branch', family: 'logic', hint: 'se / senão' },
       { kind: 'wait', type: 'wait', family: 'wait', hint: '+ prazo' },
-      { kind: 'join', type: 'join', family: 'logic', hint: 'espera todos' },
-      { kind: 'race', type: 'race', family: 'logic', hint: 'o primeiro vence' },
+      { kind: 'map', type: 'map', family: 'wait', hint: 'subfluxo × itens' },
     ],
   },
-  { group: 'Pessoas', items: [{ kind: 'park', type: 'park', family: 'park', hint: 'perguntar e esperar' }] },
+  { group: 'Pessoas', items: [{ kind: 'approval', type: 'approval', family: 'gate', hint: 'aprovar / recusar' }] },
   {
     group: 'Ações',
     items: [
-      { kind: 'pull_request', type: 'pull_request', family: 'action', hint: 'rodadas de review' },
-      { kind: 'measure', type: 'measure', family: 'action', hint: 'indicador' },
-      { kind: 'revert', type: 'revert', family: 'action', hint: 'desfaz uma entrega' },
-      { kind: 'patrol', type: 'patrol', family: 'action', hint: 'patrulha' },
-      { kind: 'finish', type: 'finish', family: 'end', hint: 'termina a execução' },
+      { kind: 'action', type: 'action', family: 'action', hint: 'Linear, aviso' },
+      { kind: 'enqueue', type: 'enqueue', family: 'queue', hint: 'fila' },
+      { kind: 'park', type: 'park', family: 'park', hint: 'parar com motivo' },
     ],
   },
 ]
@@ -326,9 +323,11 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
   const addAt = (item: PaletteItem, at: XY) => {
     if (!doc) return
     const jobType =
-      item.kind === 'job' || item.kind === 'cleanup'
+      item.kind === 'job'
         ? (catalog.jobTypes.find((jt) => Boolean(jt.agent) === Boolean(item.agent))?.key ?? '')
-        : ''
+        : item.kind === 'enqueue'
+          ? (catalog.jobTypes[0]?.key ?? '')
+          : ''
     try {
       const { doc: next, id } = addKind(doc, item.kind, jobType, catalog)
       setDoc(next)
@@ -389,19 +388,40 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
       setBusy(false)
     }
   }
+  // Excluir fluxo (F-0067): a plan with no document, applied as any plan (the server refuses it while a trigger,
+  // schedule, patrol or another flow names the flow, DR343).
+  const planDelete = async () => {
+    setBusy(true)
+    try {
+      const res = await writes.plan({ flow: name, doc: null, reason: reason.trim() || 'excluído na Esteira' })
+      setPlan({ plan: res.plan, key: null })
+      setSelected(null)
+      if (!wide) setSheet('inspector')
+    } catch (e) {
+      bad(e)
+    } finally {
+      setBusy(false)
+    }
+  }
   const doApply = async (force: boolean) => {
     if (!plan) return
     setBusy(true)
     try {
       const res = await writes.apply({ flow: name, plan: plan.plan.id, force })
-      toast({ text: `Aplicado: ${name} agora está na versão ${res.version}.`, tone: 'ok' })
+      toast({
+        text: res.version ? `Aplicado: ${name} agora está na versão ${res.version}.` : `${name} foi excluído.`,
+        tone: 'ok',
+      })
       setConfirm(null)
       setPlan(null)
       setReason('')
       drafts.delete(name)
-      // The applied version is read again (the write refreshes the Esteira's reads) and becomes the document.
-      setDoc(null)
-      setLoadedKey(null)
+      if (res.version === null) go('#fluxo/esteira')
+      else {
+        // The applied version is read again (the write refreshes the Esteira's reads) and becomes the document.
+        setDoc(null)
+        setLoadedKey(null)
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === 'DR363') setConfirm({ force: false, needsForce: true })
       else bad(e)
@@ -467,6 +487,7 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           edit((d) => removeNode(d, selNode.id))
           setSelected(null)
         }}
+        onKind={(kind) => edit((d) => changeKind(d, selNode.id, kind, catalog))}
         onStart={() => edit((d) => setStart(d, selNode.id))}
         onConnect={(outcome, target) => edit((d) => connect(d, selNode.id, target, outcome))}
         onDisconnect={(outcome) => edit((d) => disconnect(d, selNode.id, outcome))}
@@ -493,6 +514,19 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
     const r = view.run.run
     const [label, cls] = RUN_STATUS[r.status] ?? [r.status, 'cancelled']
     const total = Object.values(view.run.overlay.nodes).reduce((s, n) => s + n.durationMs, 0)
+    // A running run waiting on an approval node is answered here (F-0066; the server checks member and deadline).
+    const waitingOn = r.status === 'running' ? shown?.nodes.find((n) => n.id === r.node && n.type === 'approval') : null
+    const answer = async (signal: 'approve' | 'reject') => {
+      setBusy(true)
+      try {
+        await writes.signal({ id: r.id, signal })
+        toast({ text: signal === 'approve' ? 'Aprovado.' : 'Recusado.', tone: 'ok' })
+      } catch (e) {
+        bad(e)
+      } finally {
+        setBusy(false)
+      }
+    }
     panel = (
       <div className="est-panel">
         <section className="est-sec">
@@ -525,6 +559,19 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
             </dd>
           </dl>
           {r.error && <p className="est-warn">{r.error}</p>}
+          {waitingOn && (
+            <>
+              <p className="est-hint">{waitingOn.subtitle}</p>
+              <div className="est-opts">
+                <button type="button" className="est-btn pri" disabled={busy} onClick={() => void answer('approve')}>
+                  Aprovar
+                </button>
+                <button type="button" className="est-btn danger" disabled={busy} onClick={() => void answer('reject')}>
+                  Recusar
+                </button>
+              </div>
+            </>
+          )}
           <a className="est-btn" href={`#fluxo/execucoes/${r.id}`}>
             Abrir a execução
           </a>
@@ -540,6 +587,7 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
         editable={editable}
         onMeta={(patch) => edit((d) => setMeta(d, patch))}
         onRollback={(v) => void rollback(v)}
+        onDelete={() => void planDelete()}
       />
     )
   }
@@ -816,14 +864,18 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
       )}
       {confirm && plan && (
         <Modal label="Confirmar" onClose={() => setConfirm(null)}>
-          <h3>{`Aplicar a versão ${plan.plan.toVersion}?`}</h3>
-          <p>
-            O fluxo <b className="mono">{name}</b> passa de{' '}
-            <span className="mono">{plan.plan.fromVersion ?? 'sem versão'}</span> para{' '}
-            <span className="mono">{plan.plan.toVersion}</span> ({plan.plan.diff.length}{' '}
-            {plan.plan.diff.length === 1 ? 'mudança' : 'mudanças'}). Execuções em andamento seguem na versão que
-            fixaram.
-          </p>
+          <h3>{plan.plan.toVersion ? `Aplicar a versão ${plan.plan.toVersion}?` : `Excluir o fluxo ${name}?`}</h3>
+          {plan.plan.toVersion ? (
+            <p>
+              O fluxo <b className="mono">{name}</b> passa de{' '}
+              <span className="mono">{plan.plan.fromVersion ?? 'sem versão'}</span> para{' '}
+              <span className="mono">{plan.plan.toVersion}</span> ({plan.plan.diff.length}{' '}
+              {plan.plan.diff.length === 1 ? 'mudança' : 'mudanças'}). Execuções em andamento seguem na versão que
+              fixaram.
+            </p>
+          ) : (
+            <p>O fluxo sai do registro; execuções em andamento terminam na versão delas.</p>
+          )}
           {confirm.needsForce && (
             <label className="est-check">
               <input
@@ -844,11 +896,11 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
             </button>
             <button
               type="button"
-              className="est-btn pri"
+              className={`est-btn ${plan.plan.toVersion ? 'pri' : 'danger'}`}
               disabled={busy || (confirm.needsForce && !confirm.force)}
               onClick={() => void doApply(confirm.force)}
             >
-              Aplicar
+              {plan.plan.toVersion ? 'Aplicar' : 'Excluir'}
             </button>
           </div>
         </Modal>

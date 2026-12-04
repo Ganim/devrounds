@@ -21,13 +21,19 @@ export const TRIGGER_PREFIX = 'trigger:'
 /**
  * Names of the node types as the canvas prints them: cx-env's for the types both have, and one in the same voice for
  * the DevRounds kinds cx-env has no node for (finish, join, race, pull_request, cleanup, measure, revert, patrol).
+ * `job` is the Tipo select's name for a job node, drawn as an agent or a command by its job type.
  */
 export const TYPE_LABEL: Readonly<Record<string, string>> = {
   agent: 'Agente',
   shell: 'Comando',
   branch: 'Condição',
+  approval: 'Aprovação',
   wait: 'Aguardar',
+  map: 'Subfluxo em lote',
+  action: 'Ação',
+  enqueue: 'Enfileirar',
   park: 'Parar',
+  job: 'Agente / Comando',
   trigger: 'Gatilho',
   end: 'Fim',
   parked: 'Parada',

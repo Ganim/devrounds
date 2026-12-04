@@ -120,5 +120,13 @@ export function useEsteiraWrites() {
         body: { version, reason },
       }),
   })
-  return { plan: plan.write, apply: apply.write, rollback: rollback.write }
+  const signal = useWrite<{ id: string; signal: 'approve' | 'reject' }, FlowRunJson, never>({
+    send: ({ id, signal }) =>
+      write<FlowRunJson>(urlOf(signal === 'approve' ? endpoints.approveFlowRun : endpoints.rejectFlowRun, { id }), {
+        method: 'POST',
+        action: `flow.${signal}`,
+      }),
+    refresh: [queryKeyOf('esteiraFlow').slice(0, 2), queryKeyOf('flowRuns').slice(0, 2)],
+  })
+  return { plan: plan.write, apply: apply.write, rollback: rollback.write, signal: signal.write }
 }

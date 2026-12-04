@@ -594,6 +594,9 @@ export const endpoints = {
   cancelFlowRun: act<FlowRunJson>('/flow-runs/:id/cancel'),
   resumeFlowRun: act<FlowRunJson>('/flow-runs/:id/resume'),
   rerunFlowRun: act<FlowRunJson>('/flow-runs/:id/rerun'),
+  // An open approval node's answer (F-0066): a human member's (DR453), before its deadline (DR319).
+  approveFlowRun: act<FlowRunJson>('/flow-runs/:id/approve'),
+  rejectFlowRun: act<FlowRunJson>('/flow-runs/:id/reject'),
   openWorkTask: act<OpenedTaskJson>('/work-tasks'),
   // Triage (P5-T29): answers, promote and removing an attachment are a human member's (DR453). `attachment` is the
   // file itself (an image shown in the modal, anything else downloaded), never fetched as JSON.

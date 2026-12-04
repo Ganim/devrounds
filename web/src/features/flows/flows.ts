@@ -18,7 +18,16 @@ export type NodeDoc = Record<string, unknown> & {
   next?: Record<string, string>
   branches?: Record<string, string>
 }
-export type Doc = { key: string; start: string; requires_link?: string; nodes: Record<string, NodeDoc> }
+export type Doc = {
+  key: string
+  description?: string
+  priority?: number
+  dedup?: string
+  input?: Record<string, unknown>
+  requires_link?: string
+  start: string
+  nodes: Record<string, NodeDoc>
+}
 
 export const asDoc = (document: FlowDocumentJson): Doc => structuredClone(document) as unknown as Doc
 
@@ -29,7 +38,7 @@ export const newDoc = (key: string): Doc => ({ key, start: 'end', nodes: { end: 
 // control-plane flows/catalog.ts), read off the schemas the plan checks; the web keeps no table of its own.
 export type Kind = CatalogKindJson['kind']
 
-const EMPTY_CATALOG: FlowCatalogJson = { document: [], kinds: [], jobTypes: [] }
+const EMPTY_CATALOG: FlowCatalogJson = { document: [], kinds: [], jobTypes: [], actions: [] }
 export const catalogOr = (catalog: FlowCatalogJson | null | undefined): FlowCatalogJson => catalog ?? EMPTY_CATALOG
 
 /** `pull_request` as `Pull request`. */
@@ -56,7 +65,10 @@ export function labelsOf(node: NodeDoc | undefined, catalog: FlowCatalogJson): s
   return [...new Set([...labels, 'default'])]
 }
 
-/** A body for a new node of `kind`; a job or cleanup node runs `jobType` in the run's `cwd` input. */
+/**
+ * A body for a new node of `kind`; a job, cleanup or enqueue node runs `jobType` in the run's `cwd` input, and an
+ * action node calls the hub tool named by the same argument.
+ */
 function bodyOf(kind: Kind, jobType: string, jt: CatalogJobTypeJson | undefined): NodeDoc {
   switch (kind) {
     case 'job': {
@@ -66,7 +78,15 @@ function bodyOf(kind: Kind, jobType: string, jt: CatalogJobTypeJson | undefined)
       return { kind, job_type: jobType, cwd: '{{input.cwd}}', ...(inputs.length > 0 ? { input } : {}) }
     }
     case 'cleanup':
+    case 'enqueue':
       return { kind, job_type: jobType, cwd: '{{input.cwd}}' }
+    // cx-env esteira-graph.ts defaultNode's values for the kinds ported from it.
+    case 'approval':
+      return { kind, prompt: 'Aprovar?', deadline_s: 86_400 }
+    case 'map':
+      return { kind, items: '{{input.items}}', flow: 'outro-fluxo', concurrency: 1, deadline_s: 3_600 }
+    case 'action':
+      return { kind, action: jobType }
     case 'wait':
       return { kind, duration_s: 60 }
     case 'branch':

@@ -1,5 +1,6 @@
 import type { TSchema } from '@sinclair/typebox'
 import { promptArgCount, promptInputs } from '../engines/agent-runtime/prompt.ts'
+import { listHubProviders } from '../engines/registry.ts'
 import { jobTypeDefs } from '../job-types/service.ts'
 import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
 import {
@@ -82,6 +83,8 @@ export type FlowCatalog = {
   document: CatalogField[]
   kinds: CatalogKind[]
   jobTypes: CatalogJobType[]
+  // The hub tools an action node may call: every provider's but those that publish outside (flows/warnings.ts).
+  actions: string[]
 }
 
 type Json = Record<string, unknown> & { anyOf?: Json[]; const?: unknown; type?: string; description?: string }
@@ -173,6 +176,11 @@ export function flowCatalog(ctx: TenantCtx, projectKey: string): Promise<FlowCat
           def.agent?.result.kind === 'reported' ? { done: def.agent.result.done, park: def.agent.result.park } : null,
       }
     })
-    return { document: fieldsOf(FlowDocument).filter((f) => f.name !== 'nodes'), kinds: nodeKinds(), jobTypes }
+    const actions = listHubProviders()
+      .flatMap((p) => p.tools)
+      .filter((tool) => tool.risk !== 'publish-external')
+      .map((tool) => tool.name)
+      .sort()
+    return { document: fieldsOf(FlowDocument).filter((f) => f.name !== 'nodes'), kinds: nodeKinds(), jobTypes, actions }
   })
 }

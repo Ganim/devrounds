@@ -43,7 +43,12 @@ export function familyOf(n: NodeDoc, catalog: FlowCatalogJson): Family {
     case 'race':
       return 'logic'
     case 'wait':
+    case 'map':
       return 'wait'
+    case 'approval':
+      return 'gate'
+    case 'enqueue':
+      return 'queue'
     case 'park':
       return 'park'
     case 'finish':
@@ -82,6 +87,14 @@ function subtitleOf(n: NodeDoc): string {
       return short(`fluxo ${str(n.flow)}`)
     case 'patrol':
       return short(`patrulha ${str(n.patrol)}`)
+    case 'approval':
+      return short(str(n.prompt) || 'aprovação humana')
+    case 'map':
+      return short(`${str(n.flow)} × ${str(n.items)}`)
+    case 'action':
+      return str(n.action)
+    case 'enqueue':
+      return short(`fila ${str(n.queue) || str(n.job_type)}`)
     default:
       return ''
   }
@@ -140,8 +153,8 @@ export function docToGraph(doc: Doc, triggers: readonly GraphNode[], catalog: Fl
       start: false,
       position: null,
     })
-  const meta = doc.requires_link === undefined ? { key: doc.key } : { key: doc.key, requires_link: doc.requires_link }
-  return { meta, start: doc.start, layoutExtra: {}, nodes, edges }
+  const { start: _start, nodes: _nodes, ...meta } = doc
+  return { meta: meta as FlowGraph['meta'], start: doc.start, layoutExtra: {}, nodes, edges }
 }
 
 /** The document a graph from the server draws (the inverse of docToGraph; the read carries the graph, not the doc). */
@@ -153,19 +166,16 @@ export function graphToDoc(graph: FlowGraph): Doc {
     const next = Object.fromEntries(out.map((e) => [e.label, e.target]))
     nodes[n.id] = { ...(n.def as NodeDoc), ...(out.length > 0 ? { next } : {}) }
   }
-  const doc: Doc = { key: graph.meta.key, start: graph.start, nodes }
-  if (graph.meta.requires_link !== undefined) doc.requires_link = graph.meta.requires_link
-  return doc
+  return { ...(graph.meta as Omit<Doc, 'start' | 'nodes'>), start: graph.start, nodes }
 }
 
-/** The flow's start and required link changed (FlowPanel); an empty link removes it. */
-export function setMeta(doc: Doc, patch: { start?: string; requires_link?: string }): Doc {
-  const next: Doc = { ...doc, start: patch.start ?? doc.start }
-  if ('requires_link' in patch) {
-    if (patch.requires_link) next.requires_link = patch.requires_link
-    else delete next.requires_link
-  }
-  return next
+/** The flow's own fields as FlowPanel edits them (cx-env onMeta); undefined or an empty text removes a field. */
+export type MetaPatch = Partial<Omit<Doc, 'key' | 'nodes'>>
+
+export function setMeta(doc: Doc, patch: MetaPatch): Doc {
+  const next: Record<string, unknown> = { ...doc, ...patch }
+  for (const [k, v] of Object.entries(patch)) if (v === undefined || v === '' || v === null) delete next[k]
+  return next as Doc
 }
 
 // NODE_ID of flows/document.ts.
@@ -198,14 +208,26 @@ export function disconnect(doc: Doc, source: string, outcome: string): Doc {
 
 export const setStart = (doc: Doc, id: string): Doc => ({ ...doc, start: id })
 
-/** A new node of `kind` (a job of `jobType`), and its id. */
+/** A new node of `kind` (a job of `jobType`; an action calls the catalog's first tool), and its id. */
 export function addKind(doc: Doc, kind: Kind, jobType: string, catalog: FlowCatalogJson) {
   return addNode(
     doc,
     kind,
-    jobType,
+    kind === 'action' ? (catalog.actions[0] ?? '') : jobType,
     catalog.jobTypes.find((jt) => jt.key === jobType),
   )
+}
+
+/**
+ * Node `id` as a fresh node of `kind` (the inspector's Tipo, which reaches the DevRounds kinds the palette, cx-env's,
+ * has no item for), keeping its id and edges. A job, cleanup or enqueue keeps the node's job type when it had one.
+ */
+export function changeKind(doc: Doc, id: string, kind: Kind, catalog: FlowCatalogJson): Doc {
+  const old = doc.nodes[id]
+  if (!old || old.kind === kind) return doc
+  const jobType = str(old.job_type) || (catalog.jobTypes[0]?.key ?? '')
+  const { doc: added, id: tmp } = addKind(doc, kind, jobType, catalog)
+  return updateNode(doc, id, added.nodes[tmp])
 }
 
 /** The outcomes to offer for an edge out of `node` (the catalog's labels, flows.ts labelsOf). */

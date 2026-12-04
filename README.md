@@ -76,6 +76,17 @@ hand (a project with no task-to-pr, or work that is not a pull request) is promo
 manual`): its run parks until a person finishes the work and resumes it (`devrounds flow resume <run>`, human members
 only), which finishes the run.
 
+A flow document may also set `description`, `priority` (0 to 50: points its jobs get in the claim order, so they go
+ahead of other flows' jobs in the same queue until those have waited that many minutes), `dedup` (a template over the
+input; a start is refused with DR314 while a running run of the flow has the same rendered key) and `input` (a JSON
+Schema subset; a start whose input does not match is DR101). Besides the job, branch, wait and park kinds, a node may
+be an `approval` (waits for `devrounds flow approve|reject <run> [--reason]`, human members only, and leaves with done,
+rejected, or timeout after `deadline_s`), a `map` (starts one run of `flow` per item, at most `concurrency` at once,
+and leaves with done, red or timeout), an `action` (calls a hub tool that does not publish outside, as the member who
+started the run) or an `enqueue` (queues a job and goes on without waiting for it). The Esteira deletes a flow
+through a plan with no document: it is refused (DR343) while a trigger, schedule, patrol or another flow names it, and
+the versions stay for the runs that used them.
+
 The web view at http://127.0.0.1:4992/ signs in with that email and password (Better Auth, schema `auth`). A session
 cookie writes only from the page itself: a write needs the `x-devrounds-action` header and, when the browser sends
 them, the server's own `Origin` and `Sec-Fetch-Site: same-origin`; anything else is DR402. The CLI and agents use a
