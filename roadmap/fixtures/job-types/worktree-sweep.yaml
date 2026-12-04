@@ -6,10 +6,12 @@
 #   devrounds schedule set worktree-sweep --job-type worktree-sweep --cwd <main checkout> --machine <name> --every 1200
 # The arguments are the Clickmax monorepo's (its lane databases are clickmax_v2_lane<N>, _test and _tpl, in the
 # clickmax-postgres container); another repository drops --lane-db and --postgres-container, or names its own.
+# --project names the project whose pull requests count: a plain job's DEVROUNDS_PROJECT is the executor's, not the
+# project the job runs in.
 key: worktree-sweep
 command:
   program: devrounds
-  args: [worktree, sweep, --lane-db, clickmax_v2_, --postgres-container, clickmax-postgres]
+  args: [worktree, sweep, --project, clickmax, --lane-db, clickmax_v2_, --postgres-container, clickmax-postgres]
 env:
   [
     PATH,

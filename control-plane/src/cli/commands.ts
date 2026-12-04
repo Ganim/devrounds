@@ -2905,6 +2905,7 @@ export const COMMANDS: Spec[] = [
       ).flatMap((r) => r.pullRequests)
       const env = await api.get<{ worktrees: { cwd: string; live: unknown[] }[] }>('/environments')
       const slots = await api.get<SlotsView>('/slots')
+      const steps: string[] = []
       const report = await sweepWorktrees({
         cwd: resolve('.'),
         under: text(inv, 'under') ?? null,
@@ -2913,9 +2914,12 @@ export const COMMANDS: Spec[] = [
         inUse: new Set(env.worktrees.filter((w) => w.live.length > 0).map((w) => normalizeCwd(w.cwd))),
         slots: new Set(slots.slots.map((s) => normalizeCwd(s.path))),
         dryRun: inv.values['dry-run'] === true,
+        // The lane clean and dropdb lines, so the run log shows what devlanes and Docker answered.
+        log: (line) => steps.push(line),
       })
       const mode = report.apply ? '' : 'prévia: '
       const body = [
+        ...steps,
         ...report.candidates.map(
           (c) =>
             `${mode}${c.name} (PR #${c.pr}${c.lane ? `, lane ${c.lane}` : ''}): ${c.outcome ?? (c.skip === null ? 'sairia' : `pulada: ${c.skip}`)}`,

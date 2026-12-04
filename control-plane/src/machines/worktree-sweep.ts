@@ -244,7 +244,7 @@ export async function sweepWorktrees(o: SweepOptions): Promise<SweepReport> {
 
   if (apply) for (const c of candidates) if (c.skip === null) c.outcome = await sweepOne(c, exec, lanesNow, log)
   // After the cleans: a clean whose teardown devlanes skipped leaves its databases to this step.
-  if (o.db) report.orphanDbs = await sweepDatabases(o.db, main.path, apply, exec, lanesNow, log)
+  if (o.db) report.orphanDbs = await sweepDatabases(o.db, main.path, apply, exec, lanesNow)
   return report
 }
 
@@ -281,7 +281,6 @@ async function sweepDatabases(
   apply: boolean,
   exec: SweepExec,
   lanesNow: () => Promise<Lane[] | null>,
-  log: (line: string) => void,
 ): Promise<SweepReport['orphanDbs']> {
   const indices = async () => {
     const lanes = await lanesNow()
@@ -324,7 +323,6 @@ async function sweepDatabases(
       )
       row.outcome = drop.code === 0 ? 'apagado' : `dropdb exit ${drop.code}: ${firstLine(drop.out)}`
     }
-    log(`banco ${orphan.name} (${orphan.why}): ${row.outcome}`)
   }
   return out
 }
