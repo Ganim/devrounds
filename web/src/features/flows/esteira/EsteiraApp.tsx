@@ -12,7 +12,7 @@ import {
   useNodesState,
   useReactFlow,
 } from '@xyflow/react'
-import { type ReactElement, useEffect, useMemo, useState } from 'react'
+import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react'
 import { useEsteiraFlow, useEsteiraFlows } from '../../../data/resources.ts'
 import { ago, duration, RUN_STATUS, runRef, SOURCE_LABEL } from './format.ts'
 import type { FlowGraph, GraphEdge, RunOverlay } from './graph.ts'
@@ -88,9 +88,13 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
     if (flow === null && flows && flows.length > 0)
       go(`#fluxo/esteira/${(flows.find((f) => f.name === 'task-to-pr') ?? flows[0]).name}`)
   }, [flow, flows])
-  // Another flow starts with nothing selected; a run picked switches to observing it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the flow changes, as cx-env's loader does.
-  useEffect(() => setSelected(null), [flow])
+  // Another flow starts with nothing selected (set while rendering, React's way to reset state on a prop); a run
+  // picked switches to observing it.
+  const [selectedFor, setSelectedFor] = useState(flow)
+  if (selectedFor !== flow) {
+    setSelectedFor(flow)
+    setSelected(null)
+  }
   useEffect(() => {
     if (run !== null) setMode('observe')
   }, [run])
@@ -161,9 +165,9 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
 
   // Fit when another flow, mode or run is drawn (not on every read).
   const fitKey = `${flow}:${mode}:${run}:${shown ? 'y' : 'n'}:${vertical}`
-  // biome-ignore lint/correctness/useExhaustiveDependencies: framed once per fitKey, as cx-env does.
+  const fitted = useRef<string | null>(null)
   useEffect(() => {
-    if (!shown) return
+    if (!shown || fitted.current === fitKey) return
     // A run frames the part of the graph it walked (plus its trigger); a whole flow is framed but never below a readable
     // zoom (a wide flow is centred and panned/minimapped rather than shrunk to unreadable cards).
     const walked = overlay
@@ -173,17 +177,16 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
           ...shown.nodes.filter((n) => n.family === 'trigger').map((n) => n.id),
         ]
       : []
-    const t = setTimeout(
-      () =>
-        void rf.fitView(
-          walked.length > 1
-            ? { nodes: walked.map((id) => ({ id })), padding: cxPadding(0.2), maxZoom: 1.1, duration: 0 }
-            : { padding: cxPadding(0.12), minZoom: vertical ? 0.4 : 0.5, maxZoom: 1.1, duration: 0 },
-        ),
-      30,
-    )
+    const t = setTimeout(() => {
+      fitted.current = fitKey
+      void rf.fitView(
+        walked.length > 1
+          ? { nodes: walked.map((id) => ({ id })), padding: cxPadding(0.2), maxZoom: 1.1, duration: 0 }
+          : { padding: cxPadding(0.12), minZoom: vertical ? 0.4 : 0.5, maxZoom: 1.1, duration: 0 },
+      )
+    }, 30)
     return () => clearTimeout(t)
-  }, [fitKey])
+  }, [fitKey, shown, overlay, vertical, rf])
 
   const onNodeClick: NodeMouseHandler<EsteiraNode> = (_, node) => {
     setSelected({ kind: 'node', id: node.id })
@@ -380,9 +383,14 @@ function EsteiraInner({ flow, run }: EsteiraProps) {
       </div>
       {!wide && sheet !== 'none' && (
         <>
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: cx-env's backdrop; the sheet's close button is the keyboard way out. */}
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: same backdrop. */}
-          <div className="est-sheet-back" onClick={() => setSheet('none')} />
+          {/* cx-env's backdrop is a div; a button here (out of the tab order, as V2Shell's) keeps the click a control. */}
+          <button
+            type="button"
+            className="est-sheet-back"
+            aria-label="Fechar"
+            tabIndex={-1}
+            onClick={() => setSheet('none')}
+          />
           <div className="est-sheet" role="dialog" aria-label="Detalhes">
             <div className="est-handle" />
             <button type="button" className="est-sheet-x" aria-label="Fechar" onClick={() => setSheet('none')}>

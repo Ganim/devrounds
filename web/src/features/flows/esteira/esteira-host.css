@@ -6,3 +6,8 @@
 .est-hint.est-noruns {
   padding: 0 16px;
 }
+/* The phone sheet's backdrop is a button here (EsteiraApp.tsx), drawn as cx-env's div. */
+button.est-sheet-back {
+  border: 0;
+  padding: 0;
+}

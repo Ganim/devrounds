@@ -17,12 +17,12 @@ import {
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control comes in `children`, inside the label.
-    <label className="est-fld">
+    // cx-env wraps the control in a <label>; a div keeps the same box without a label whose control lint cannot see.
+    <div className="est-fld">
       <span>{label}</span>
       {children}
       {hint && <small>{hint}</small>}
-    </label>
+    </div>
   )
 }
 
@@ -243,16 +243,12 @@ export function RunList({
 }) {
   if (runs.length === 0) return <p className="est-hint est-noruns">Nenhuma execução deste fluxo ainda.</p>
   return (
-    // biome-ignore lint/a11y/useSemanticElements: cx-env's markup (a list of buttons), copied as is.
-    <div className="est-runs" role="list">
+    <div className="est-runs">
       {runs.map((r) => {
         const [label, cls] = RUN_STATUS[r.status] ?? [r.status, 'cancelled']
         return (
-          // biome-ignore lint/a11y/useSemanticElements: cx-env's markup (a button per list item), copied as is.
-          // biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: same markup.
           <button
             type="button"
-            role="listitem"
             key={r.id}
             className={`est-run${current === r.id ? ' on' : ''}`}
             onClick={() => onPick(r.id)}
