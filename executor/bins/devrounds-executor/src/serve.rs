@@ -16,23 +16,26 @@ use devrounds_core::{
 };
 use devrounds_executor::{
     admission::Admission,
+    binary::InstalledBinary,
     config::{self, HomeLock, STORE_FILE},
     connection::{Connection, Handler},
     disk::{self, Budget, Watch},
     docker,
     handover::{self, HandedHandles, PipeServer, Reply},
+    log_watch::LiveLog,
     memory::{self, Classifier, ProcessReading},
     orphans,
     pty::PtyRelay,
     reclaim::{self, Found},
     runs::{RunLoop, RunLoopDeps, run_log_options},
+    service,
     telemetry::Telemetry,
     toast,
 };
 use devrounds_metrics_windows::WindowsPressure;
 use devrounds_protocol::{
-    ClientMessage, CommandDone, DiskReading, DockerReading, MachineReport, MemoryReading,
-    ReclaimOutcome, ServerMessage,
+    BinaryReading, ClientMessage, CommandDone, DiskReading, DockerReading, MachineReport,
+    MemoryReading, ReclaimOutcome, ServerMessage,
 };
 use devrounds_runner_windows::WindowsRunner;
 use devrounds_store::Store;
@@ -57,6 +60,8 @@ const DISK_TIME: Duration = Duration::from_secs(60);
 const DISK_ENTRIES: u64 = 1_000_000;
 const DISK_PER_TREE: u64 = 250_000;
 const DISK_WORKTREES: usize = 100;
+/// How often the task's copy of the binary is compared with the running one.
+const BINARY_EVERY: Duration = Duration::from_secs(60);
 /// How often the container engine and broker are read.
 const DOCKER_EVERY: Duration = Duration::from_secs(30);
 /// Working directories of offered runs kept for the scan; the oldest goes.
@@ -99,7 +104,10 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         machine_env,
         log_options: run_log_options(),
         telemetry: Telemetry::from_config(config.otlp_endpoint.as_deref()),
-        live: Some(connection.live()),
+        live: Some(LiveLog {
+            queue: connection.live(),
+            watched: connection.watched_logs(),
+        }),
     });
     // Before the session exists, so nothing is offered or admitted ahead of
     // the report; the sweep then skips every orphan, which is still stored.
@@ -152,6 +160,7 @@ pub async fn serve(take_over: bool) -> Result<(), DrError> {
         cwds,
         toast_dir: home.join("toast"),
         docker: docker_readings(docker_config),
+        binary: binary_readings(&home),
         cpu_count: std::thread::available_parallelism()
             .ok()
             .and_then(|count| u32::try_from(count.get()).ok()),
@@ -229,6 +238,8 @@ struct Machine {
     toast_dir: PathBuf,
     /// The latest engine and broker reading (feature `docker`).
     docker: watch::Receiver<Option<DockerReading>>,
+    /// The task's copy against the running image (feature `installed-binary`).
+    binary: watch::Receiver<Option<BinaryReading>>,
     cpu_count: Option<u32>,
     /// What a `Restart` hands the runs over through.
     pipe: Arc<PipeServer>,
@@ -386,6 +397,7 @@ impl Handler for Machine {
             disk: self.unsent_disk(),
             cpu_count: self.cpu_count,
             docker: self.docker.borrow().clone().map(Box::new),
+            binary: self.binary.borrow().clone(),
         }
     }
 
@@ -672,6 +684,39 @@ fn disk_scans(
 
 /// Reads the container engine and broker every [`DOCKER_EVERY`] off the
 /// async threads; the receiver holds the latest reading.
+/// Reads [`InstalledBinary`] at start and every [`BINARY_EVERY`]: an
+/// `upgrade` that could not replace the task's copy shows on the next report
+/// after it. Nothing when this process cannot tell its own image.
+fn binary_readings(home: &Path) -> watch::Receiver<Option<BinaryReading>> {
+    let (tx, rx) = watch::channel(None);
+    let (Ok(running), Ok(target)) = (std::env::current_exe(), service::current_target(home)) else {
+        return rx;
+    };
+    let mut binary = InstalledBinary::new(running, target.exe);
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(BINARY_EVERY);
+        loop {
+            every.tick().await;
+            let read = tokio::task::spawn_blocking(move || {
+                let reading = binary.read();
+                (binary, reading)
+            });
+            let reading;
+            (binary, reading) = match read.await {
+                Ok(read) => read,
+                Err(error) => {
+                    eprintln!("devrounds-executor: installed binary not read: {error}");
+                    return;
+                }
+            };
+            if tx.send(Some(reading)).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
 fn docker_readings(config: docker::Config) -> watch::Receiver<Option<DockerReading>> {
     let (tx, rx) = watch::channel(None);
     let config = Arc::new(config);

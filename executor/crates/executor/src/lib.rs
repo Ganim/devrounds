@@ -2,6 +2,7 @@
 //! admission, isolation, sampling and the run loop.
 
 pub mod admission;
+pub mod binary;
 #[cfg(windows)]
 pub mod config;
 #[cfg(windows)]
@@ -14,6 +15,7 @@ mod environment;
 pub mod handover;
 pub mod isolation;
 pub mod json_set;
+pub mod log_watch;
 pub mod memory;
 #[cfg(windows)]
 pub mod orphans;

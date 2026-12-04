@@ -29,7 +29,7 @@ const RUN_EVENT_KINDS: [&str; 8] = [
     "Orphans",
 ];
 /// Control plane → executor types.
-const SERVER_TYPES: [&str; 13] = [
+const SERVER_TYPES: [&str; 15] = [
     "HelloAck",
     "Offer",
     "Stop",
@@ -43,6 +43,8 @@ const SERVER_TYPES: [&str; 13] = [
     "Restart",
     "Rescan",
     "Reclaim",
+    "LogWatch",
+    "LogUnwatch",
 ];
 
 fn fixtures() -> Vec<(String, String)> {

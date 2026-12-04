@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 22] = [
+pub const FEATURES: [&str; 24] = [
     "seq",
     "steps",
     "log-segments",
@@ -38,6 +38,8 @@ pub const FEATURES: [&str; 22] = [
     "machine-commands",
     "reclaim",
     "docker",
+    "log-watch",
+    "installed-binary",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -84,6 +86,8 @@ pub enum ServerMessage {
     Restart(Restart),
     Rescan(Rescan),
     Reclaim(Reclaim),
+    LogWatch(LogWatch),
+    LogUnwatch(LogUnwatch),
     /// A type this build does not know, sent by a newer control plane; the
     /// executor ignores it.
     #[serde(other)]
@@ -149,6 +153,25 @@ pub struct MachineReport {
     /// report once read. Absent from older executors and before the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker: Option<Box<DockerReading>>,
+    /// Feature `installed-binary`: whether the copy the scheduled task
+    /// starts is the binary running now. Absent from older executors and
+    /// before the first reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<BinaryReading>,
+}
+
+/// The executor's own binary against the scheduled task's copy
+/// (`<home>/bin/devrounds-executor.exe`): an upgrade that could not replace
+/// that copy leaves the next logon running the old build (F-0069), which
+/// `same: false` shows until it is replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinaryReading {
+    /// The image this process runs.
+    pub running: String,
+    /// The task's copy; absent when there is none (no service installed).
+    pub installed: Option<String>,
+    /// True when the task's copy has the running image's bytes.
+    pub same: bool,
 }
 
 /// One reading of the container engine (`devrounds_executor::docker`): its
@@ -633,6 +656,21 @@ pub struct Rescan {
 pub struct Reclaim {
     pub id: String,
     pub pids: Vec<u32>,
+}
+
+/// Feature `log-watch`: someone watches run `run`'s live output, so its new
+/// lines go out as `LogChunk`s. A session that negotiated the feature starts
+/// with no run watched and sends no `LogChunk` for any other; the control
+/// plane sends the watches again after every `HelloAck`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogWatch {
+    pub run: String,
+}
+
+/// Feature `log-watch`: nobody watches run `run`'s live output any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogUnwatch {
+    pub run: String,
 }
 
 /// The answer to the `Restart`, `Rescan` or `Reclaim` of the same `id`:

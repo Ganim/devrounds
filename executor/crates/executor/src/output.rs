@@ -27,6 +27,7 @@ use tokio::{
     task::JoinHandle,
 };
 
+use crate::log_watch::LiveLog;
 use crate::redact::Redactor;
 use crate::steps::{StepChange, Steps, parse_step_marker};
 
@@ -58,9 +59,10 @@ pub struct LineSinks {
     /// Redacts each line before anything else sees it.
     pub redactor: Arc<Redactor>,
     /// The connection's live queue ([`crate::connection::Connection::live`]):
-    /// while the run is alive its new lines go there as `LogChunk`s for the
-    /// web's log tail. `None` sends none.
-    pub live: Option<mpsc::Sender<ClientMessage>>,
+    /// while the run is alive and its session wants it ([`LiveLog::watched`])
+    /// its new lines go there as `LogChunk`s for the web's log tail. `None`
+    /// sends none.
+    pub live: Option<LiveLog>,
 }
 
 /// The task following one run's output. [`OutputTail::finish`] reads what is
@@ -218,7 +220,7 @@ async fn follow(
     store: Store,
     reap: mpsc::UnboundedSender<Reap>,
     mut stopped: oneshot::Receiver<Drain>,
-    live: Option<mpsc::Sender<ClientMessage>>,
+    live: Option<LiveLog>,
 ) -> Followed {
     let mut poll = tokio::time::interval(POLL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -236,6 +238,10 @@ async fn follow(
                 _ = poll.tick() => Drain::Live,
             };
         }
+        // Lines are kept for the live tail only while someone watches the run
+        // (feature `log-watch`): an unwatched run's poll reads into its
+        // segments alone and sends nothing.
+        state.live = live.as_ref().is_some_and(|live| live.watched.wants(&run));
         let name = run.clone();
         let read = tokio::task::spawn_blocking(move || {
             let polled = state.poll(&name, drain);
@@ -254,7 +260,7 @@ async fn follow(
             }
         };
         if let Some(live) = &live {
-            send_live(live, &run, polled.live);
+            send_live(&live.queue, &run, polled.live);
         }
         for change in polled.changes {
             let event = match change {

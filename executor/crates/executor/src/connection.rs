@@ -13,6 +13,7 @@
 use std::{
     collections::VecDeque,
     hash::{BuildHasher, Hasher, RandomState},
+    sync::Arc,
     time::Duration,
 };
 
@@ -32,7 +33,10 @@ use tokio_tungstenite::tungstenite::{
     protocol::{CloseFrame, WebSocketConfig},
 };
 
-use crate::config::{ControlPlaneUrl, ExecutorConfig};
+use crate::{
+    config::{ControlPlaneUrl, ExecutorConfig},
+    log_watch::WatchedLogs,
+};
 
 pub const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
@@ -90,6 +94,7 @@ pub struct Connection {
     connected: watch::Sender<bool>,
     live: mpsc::Sender<ClientMessage>,
     live_queue: Mutex<mpsc::Receiver<ClientMessage>>,
+    watched: Arc<WatchedLogs>,
 }
 
 impl Connection {
@@ -100,6 +105,7 @@ impl Connection {
             connected: watch::Sender::new(false),
             live,
             live_queue: Mutex::new(live_queue),
+            watched: Arc::default(),
         }
     }
 
@@ -113,6 +119,13 @@ impl Connection {
     /// session past `HelloAck`; what is queued when a session ends is dropped.
     pub fn live(&self) -> mpsc::Sender<ClientMessage> {
         self.live.clone()
+    }
+
+    /// The runs whose live output a session wants (feature `log-watch`),
+    /// kept by this connection from its `HelloAck`, `LogWatch` and
+    /// `LogUnwatch` frames.
+    pub fn watched_logs(&self) -> Arc<WatchedLogs> {
+        Arc::clone(&self.watched)
     }
 
     /// Keeps a session to the control plane at `config.url` until the token
@@ -139,6 +152,7 @@ impl Connection {
                 &self.store,
                 &self.connected,
                 &mut live,
+                &self.watched,
             )
             .await;
             self.connected.send_replace(false);
@@ -182,9 +196,11 @@ async fn session<H: Handler>(
     store: &Store,
     connected: &watch::Sender<bool>,
     live: &mut mpsc::Receiver<ClientMessage>,
+    watched: &WatchedLogs,
 ) -> Result<Ended, DrError> {
     // Frames of the session before: the relays they belong to are gone.
     while live.try_recv().is_ok() {}
+    watched.reset();
     let invalid = |reason: String| DrError::new("DR551", json!({ "reason": reason }));
     let mut request = url
         .into_client_request()
@@ -264,8 +280,9 @@ async fn session<H: Handler>(
                     Ok(ServerMessage::Unknown) => {}
                     Ok(message) => {
                         match &message {
-                            ServerMessage::HelloAck(HelloAck { last_seq, .. }) if !acked => {
+                            ServerMessage::HelloAck(HelloAck { last_seq, features, .. }) if !acked => {
                                 acked = true;
+                                watched.acked(features.iter().any(|feature| feature == "log-watch"));
                                 // The first report goes right after the ack.
                                 reports.reset_immediately();
                                 if store.raise_floor(*last_seq).await? {
@@ -303,6 +320,8 @@ async fn session<H: Handler>(
                                     return Ok(Ended::Dropped { acked });
                                 }
                             }
+                            ServerMessage::LogWatch(watch) => watched.watch(&watch.run),
+                            ServerMessage::LogUnwatch(unwatch) => watched.unwatch(&unwatch.run),
                             _ => {}
                         }
                         handler.on_message(message);

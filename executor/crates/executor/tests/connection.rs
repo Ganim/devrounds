@@ -74,6 +74,7 @@ fn report() -> MachineReport {
         disk: None,
         cpu_count: None,
         docker: None,
+        binary: None,
     }
 }
 

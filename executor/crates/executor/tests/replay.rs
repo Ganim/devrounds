@@ -53,6 +53,7 @@ impl Handler for Quiet {
             disk: None,
             cpu_count: None,
             docker: None,
+            binary: None,
         }
     }
 

@@ -230,6 +230,8 @@ fn service(install: bool, unsigned: bool) -> ExitCode {
 /// stops it). `--unsigned` skips the signature check, as for `service install`.
 #[cfg(windows)]
 fn upgrade(binary: std::path::PathBuf, unsigned: bool) -> ExitCode {
+    // 20 s of copies every 500 ms before the held copy is moved aside.
+    const REPLACE_ATTEMPTS: u32 = 40;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use devrounds_executor::handover::{Reply, Request, request};
@@ -292,21 +294,14 @@ fn upgrade(binary: std::path::PathBuf, unsigned: bool) -> ExitCode {
             }
         };
         // The old image is no longer running: the task's copy becomes the new
-        // binary. Retried while the old process's image is still being released.
-        let mut replaced = std::fs::copy(&copy, &target.exe);
-        for _ in 0..20 {
-            if replaced.is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-            replaced = std::fs::copy(&copy, &target.exe);
-        }
-        if let Err(error) = replaced {
-            eprintln!(
-                "devrounds-executor: {} not replaced ({error}); the task's next start runs the old binary",
-                target.exe.display()
-            );
-        }
+        // binary. Not landing fails the upgrade (F-0069): the new executor
+        // runs, but the next logon would start the old build.
+        devrounds_executor::binary::replace_installed(&copy, &target.exe, stamp, REPLACE_ATTEMPTS)
+            .map_err(|reason| {
+                refused(format!(
+                    "pid {new} runs the new binary, but {reason}; the task's next start would run the old one.                      Run `upgrade` again, or `service install` from the new binary"
+                ))
+            })?;
         // Copies of earlier upgrades; the running one is in use and stays.
         if let Ok(entries) = std::fs::read_dir(&bin) {
             for entry in entries.flatten() {

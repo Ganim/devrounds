@@ -122,5 +122,10 @@
     },
     "error": null,
     "broker_error": null
+  },
+  "binary": {
+    "running": "C:\\Users\\dev\\.devrounds\\executor\\bin\\devrounds-executor-1796381629111.exe",
+    "installed": "C:\\Users\\dev\\.devrounds\\executor\\bin\\devrounds-executor.exe",
+    "same": false
   }
 }
