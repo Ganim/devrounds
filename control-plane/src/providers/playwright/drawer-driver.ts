@@ -17,7 +17,7 @@ import { browsersDir, verifiedBinary } from './install.ts'
 // The drawer's browser on playwright-core (engines/browser/drawer-host.ts): the same verified headless shell as the
 // pool, launched on its own for one person, with one context and one page. The picture is CDP's screencast of that
 // page and the input goes in through CDP's Input domain, at the page's own CSS pixels (the viewer maps its pointer to
-// them, web/src/features/browser/stage.ts). Like the pool's contexts, it never accepts downloads nor ignores
+// them, web/src/features/integrations/browser/stage.ts). Like the pool's contexts, it never accepts downloads nor ignores
 // certificate errors.
 
 // The phone presets' user agents (cx-env 44fc265 remote-viewport.ts): the engine stays, only what a site sniffs changes.

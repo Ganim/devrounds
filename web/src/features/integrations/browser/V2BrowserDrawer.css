@@ -1,0 +1,37 @@
+/* The drawer DevTools' Elementos tab (P5-T39): DevRounds-only, cx-env has no counterpart. Rows are .bdev-row (v2.css)
+   indented by depth; hovering one outlines its element in the picture. */
+.bdev-el {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.bdev-el:hover {
+  background: var(--surface2);
+}
+.bdev-el.text {
+  color: var(--text2);
+}
+.bdev-indent {
+  display: inline-block;
+}
+/* cx-env colors a failed status inline; here it is a class. */
+[data-b-status].is-bad {
+  color: var(--warn);
+}
+/* cx-env, under 560 px: the open resolution or quality menu spans the screen under its button; top and max height are
+   computed from the button inline. */
+html[data-ui] .dlg-list.bdlg-menu.is-docked {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  overflow: auto;
+}
+/* The quality menu's separator is an <hr> (cx-env: div role=separator): only the browser's own rule is cleared. */
+.bdlg-menu hr.bm-sep {
+  border: 0;
+}
+.bdev-el.comment,
+.bdev-el.doctype {
+  color: var(--dim);
+}

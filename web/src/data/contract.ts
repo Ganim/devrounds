@@ -7,8 +7,16 @@ import type { AccountMember, AccountView } from '../../../control-plane/src/auth
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
 import type { BudgetView } from '../../../control-plane/src/engines/agent-runtime/budgets.ts'
+import type {
+  DevToolsMessage,
+  ElementRow,
+  NetRow,
+  RedactedHeader,
+} from '../../../control-plane/src/engines/browser/devtools.ts'
 import type { DrawerView } from '../../../control-plane/src/engines/browser/drawer.ts'
 import type { DrawerViewport, ViewerMessage } from '../../../control-plane/src/engines/browser/drawer-protocol.ts'
+import type { StreamStats } from '../../../control-plane/src/engines/browser/drawer-stream.ts'
+import type { StreamMode } from '../../../control-plane/src/engines/browser/stream-tuning.ts'
 import type { HubCallView } from '../../../control-plane/src/engines/hub/calls.ts'
 import type { ProviderView } from '../../../control-plane/src/engines/hub/settings.ts'
 import type {
@@ -383,7 +391,17 @@ export type ArtifactListJson = { artifacts: ArtifactJson[] }
 
 // The browser drawer (P5-T22, engines/browser/drawer.ts): where the caller can open it, and the socket's messages.
 export type DrawerViewJson = DrawerView
-export type { DrawerViewport, ViewerMessage }
+// P5-T39: the drawer's DevTools rows and the stream's once-a-second report (engines/browser/devtools.ts, drawer-stream.ts).
+export type {
+  DevToolsMessage,
+  DrawerViewport,
+  ElementRow,
+  NetRow,
+  RedactedHeader,
+  StreamMode,
+  StreamStats,
+  ViewerMessage,
+}
 // The visual gate (P4-T06, visual/service.ts): targets with their approved baselines and open proposals.
 export type BaselineJson = Wire<BaselineView>
 export type VisualTargetJson = Wire<TargetView>

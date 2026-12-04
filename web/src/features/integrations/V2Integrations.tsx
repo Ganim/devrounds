@@ -14,6 +14,7 @@ import { plural } from '../../ui/v2/format.ts'
 import { htmlOf } from '../../ui/v2/html.tsx'
 import { GOOGLE_MARK, LINEAR_MARK, SLACK_MARK } from '../../ui/v2/logos.ts'
 import { svgOf, V2Icon } from '../../ui/v2/svg.tsx'
+import { V2BrowserDrawer } from './browser/V2BrowserDrawer.tsx'
 import { failingNow, grantedTo, providerSecretOf } from './integrations.ts'
 import './v2-integrations.css'
 
@@ -268,8 +269,15 @@ function buttonOf(i: Item): [string, string] {
 }
 
 // The screen's own state, shared by the title row (filter, search) and the grid; per page, as on the panel.
-type View = { query: string; filter: Filter; menu: string | null; dialog: { id: string; confirm: boolean } | null }
-let view: View = { query: '', filter: 'all', menu: null, dialog: null }
+type View = {
+  query: string
+  filter: Filter
+  menu: string | null
+  dialog: { id: string; confirm: boolean } | null
+  // The browser drawer over the grid (cx-env `data-open-browser`), P5-T39.
+  browser: boolean
+}
+let view: View = { query: '', filter: 'all', menu: null, dialog: null, browser: false }
 const listeners = new Set<() => void>()
 const setView = (patch: Partial<View>) => {
   view = { ...view, ...patch }
@@ -421,6 +429,7 @@ export function V2Integrations() {
           onClose={() => setView({ dialog: null })}
         />
       ) : null}
+      <V2BrowserDrawer open={v.browser} onClose={() => setView({ browser: false })} />
     </>
   )
 }
@@ -491,8 +500,7 @@ function Card({ i, menuOpen }: { i: Item; menuOpen: boolean }) {
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setView({ menu: null })
-                  location.hash = '#/browser'
+                  setView({ menu: null, browser: true })
                 }}
               >
                 <V2Icon name="monitor" />

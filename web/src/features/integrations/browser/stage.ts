@@ -1,18 +1,6 @@
-import type { DrawerViewport } from '../../data/contract.ts'
-
 // The drawer's stage: what the page draws is a picture of the remote page, and what the person does on it goes back
 // as input at the page's own CSS pixels (providers/playwright/drawer-driver.ts), whatever size the picture is shown at.
-
-/** The window sizes the drawer offers; `mobile` turns on touch and the mobile viewport meta on the remote page. */
-export const VIEWPORTS: { value: string; label: string; viewport: DrawerViewport }[] = [
-  { value: 'desktop', label: 'Desktop 1280 × 800', viewport: { width: 1280, height: 800, mobile: false } },
-  { value: 'wide', label: 'Wide 1440 × 900', viewport: { width: 1440, height: 900, mobile: false } },
-  { value: 'tablet', label: 'Tablet 820 × 1180', viewport: { width: 820, height: 1180, mobile: true } },
-  { value: 'phone', label: 'Phone 390 × 844', viewport: { width: 390, height: 844, mobile: true } },
-]
-
-export const viewportOf = (value: string): DrawerViewport =>
-  (VIEWPORTS.find((v) => v.value === value) ?? VIEWPORTS[0]).viewport
+// The window sizes it offers are drawerModel.ts B_VIEWPORTS.
 
 type Box = { left: number; top: number; width: number; height: number }
 
