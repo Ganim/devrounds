@@ -111,6 +111,9 @@ function rememberTab(screen: V2Screen | undefined) {
     // Private mode: the memory lasts this page only.
   }
 }
+// The screens V2Shell draws as a whole V1 page (the early returns below).
+const V1_SCREENS: V2Screen[] = ['architect', 'linear', 'prs', 'triggers', 'flow', 'trace', 'slots', 'system']
+
 const go = (hash: string) => {
   location.hash = hash
 }
@@ -138,14 +141,11 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   // The Configurações modal sits over the screen it was opened from. A V1 screen swaps the whole stylesheet, so under
   // the modal Terminais stands in for it.
   const below = settings ? matchRoute(underHash) : route
+  // Every screen drawn as a V1 page below returns before the modal renders, so each one must be listed here: a missing
+  // one opens `#configuracoes/<section>` over that page with no modal (P5-T59: Computador › Worktrees).
   const v1Below =
     settings &&
-    (below.screen === 'architect' ||
-      below.screen === 'linear' ||
-      below.screen === 'prs' ||
-      below.screen === 'triggers' ||
-      below.settings ||
-      v2Redirect(below) !== null)
+    ((below.screen !== undefined && V1_SCREENS.includes(below.screen)) || below.settings || v2Redirect(below) !== null)
   // An unknown hash lands on Terminais, as in cx-env.
   const shown: Route =
     below.name === null || v1Below ? { name: 'sessions', params: {}, query: below.query, screen: 'terminals' } : below
