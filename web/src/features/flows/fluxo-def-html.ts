@@ -32,7 +32,10 @@ const TRIGGER_STATUS: Record<string, [string, string]> = {
   active: ['ativo', 's-pr'],
   disabled: ['desligado', 's-abort'],
 }
-const TRIGGER_TYPE: Record<string, string> = { event: 'evento' }
+const TRIGGER_TYPE: Record<string, string> = { event: 'evento', schedule: 'agenda' }
+// A flow schedule is no trigger in DevRounds (F-0062): it links to the schedules screen, not to `#gatilhos/<name>`.
+const triggerHref = (tr: { name: string; type: string }) =>
+  tr.type === 'schedule' ? '#configuracoes/agendamentos' : `#gatilhos/${encodeURIComponent(tr.name)}`
 
 const dkDur = (ms: number | null | undefined) => (ms === null || ms === undefined ? '–' : traceDur(ms))
 const dkTotals = (buckets: ReadonlyArray<{ counts: Record<string, number> }>) =>
@@ -230,7 +233,7 @@ export function fluxoDefHtml(
     body:
       s.triggers.length === 0
         ? '<div class="dk-empty">Nenhum gatilho dispara este fluxo.</div>'
-        : `<div class="dk-links">${s.triggers.map((tr) => dkLink(`#gatilhos/${encodeURIComponent(tr.name)}`, TRIGGER_TYPE[tr.type] ?? tr.type, `<span class="mono">${esc(tr.name)}</span>`, flowChip(TRIGGER_STATUS, tr.status))).join('')}</div>`,
+        : `<div class="dk-links">${s.triggers.map((tr) => dkLink(triggerHref(tr), TRIGGER_TYPE[tr.type] ?? tr.type, `<span class="mono">${esc(tr.name)}</span>`, flowChip(TRIGGER_STATUS, tr.status))).join('')}</div>`,
   })
   const reasons = [
     ...Object.entries(s.outcomes).map(([k, n]): [string, number] => [FLOW_OUTCOME[k] ?? k, n]),

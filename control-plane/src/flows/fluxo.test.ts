@@ -99,6 +99,10 @@ test('Fluxo lists the parked runs still waiting on a person, newest of their tas
   const def = await fluxoFlowDefinition(ctx, 'alpha', 'deliver')
   assert.equal(def.recent.length, 3)
   assert.deepEqual(def.byActor, { human: 3 })
+  // F-0062: a park node's runs read "parked"; no job failed, so no failure class; no PR was linked.
+  assert.deepEqual(def.outcomes, { parked: 3 })
+  assert.deepEqual(def.failureClasses, {})
+  assert.equal(def.recent[0]?.pr, null)
   assert.equal(def.definition?.start !== undefined, true)
   await assert.rejects(fluxoFlowDefinition(ctx, 'alpha', 'nobody'), { code: 'DR201' })
   // The Esteira (P5-T114): the graph of the latest version, this project's runs, a run's park lit on its node.

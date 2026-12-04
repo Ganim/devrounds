@@ -1650,12 +1650,16 @@ const FLUXO = (() => {
     ],
     recent: [
       { id: id(1207), status: 'parked', pr: null, tag: 'P5-T80', createdAt: NOW - 3 * H, durationMs: H },
-      { id: id(1206), status: 'done', pr: null, tag: 'P5-T79', createdAt: NOW - 26 * H, durationMs: 52 * MIN },
+      { id: id(1206), status: 'done', pr: 104, tag: 'P5-T79', createdAt: NOW - 26 * H, durationMs: 52 * MIN },
     ],
     byActor: { 'agent:architect': 5, human: 2 },
-    triggers: [{ name: 'task-ready', type: 'event', status: 'active' }],
-    outcomes: {},
-    failureClasses: { 'gate vermelho': 1 },
+    // F-0062: a PR on a recent run, a schedule among the triggers, an outcome code.
+    triggers: [
+      { name: 'task-ready', type: 'event', status: 'active' },
+      { name: 'nightly', type: 'schedule', status: 'disabled' },
+    ],
+    outcomes: { loop_limit: 1 },
+    failureClasses: { check_red: 1 },
     changes: [{ action: 'nova versão', version: '3', at: NOW - 5 * 24 * H, actor: 'agent:architect', reason: null }],
   })
   const drCard = <T extends { id: number }>(x: T) => ({ ...x, id: uuid(x.id) })

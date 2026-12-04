@@ -562,8 +562,11 @@ export function fluxoActivity(ctx: TenantCtx, projectKey: string): Promise<{ aud
 
 // Definição (P5-T82): cx-env's `GET /api/stats/flow/:flow` for its definition screen, fluxoFlowStats plus the parts
 // only that screen reads. The definition is the flow's newest version; a step fails as on the run detail (stepStatus);
-// retentativas are a node's later visits and reruns. DevRounds keeps no run outcome codes, so `outcomes` is empty and
-// "Por que não concluíram" groups the parked and cancelled runs by their reason. Changes are the flow's versions.
+// retentativas are a node's later visits and reruns. Changes are the flow's versions. Where DevRounds differs (F-0062):
+// - A flow run keeps no outcome code, so `outcomes` derives one per run that ended other than done (runOutcome).
+// - `failureClasses` counts the failure class of the job runs behind the failed steps, as cx-env counts its steps'.
+// - Its triggers are the webhook triggers ("evento") and the flow schedules ("agenda") that start it.
+// - A recent run's PR is the number its pull_request node linked, else an `input.pr` it was started with.
 const RECENT = 10
 const CHANGES = 20
 
@@ -582,13 +585,13 @@ export type FluxoFlowDefinition = FluxoFlowStats & {
   recent: Array<{
     id: string
     status: string
-    pr: null
+    pr: number | null
     tag: string | null
     createdAt: number
     durationMs: number | null
   }>
   byActor: Record<string, number>
-  triggers: Array<{ name: string; type: 'event'; status: 'active' | 'disabled' }>
+  triggers: Array<{ name: string; type: 'event' | 'schedule'; status: 'active' | 'disabled' }>
   outcomes: Record<string, number>
   failureClasses: Record<string, number>
   changes: Array<{ action: string; version: string; at: number; actor: string; reason: null }>
@@ -604,6 +607,31 @@ function countBy(keys: string[]): Record<string, number> {
 
 const spanMs = (start: Date | string, end: Date | string | null) =>
   end === null ? null : (ms(end) as number) - (ms(start) as number)
+
+type Step = { kind: string; outcome: string | null; data: unknown; ended_at: Date | null }
+
+/**
+ * Why a run ended other than done, in cx-env's outcome words (flow-format.ts FLOW_OUTCOME): a person's cancel, a node
+ * past its max_visits, an approval or map that was refused or ran out of time; any other park is "parked".
+ */
+function runOutcome(state: string, reason: string | null, steps: Step[]): string {
+  if (state === 'cancelled') return 'cancelled'
+  if (reason !== null && / reached max_visits /.test(reason)) return 'loop_limit'
+  const last = steps
+    .filter((s) => s.ended_at !== null)
+    .sort((a, b) => (ms(b.ended_at) as number) - (ms(a.ended_at) as number))[0]
+  return last?.outcome === 'rejected' || last?.outcome === 'timeout' ? last.outcome : state
+}
+
+/** The PR a run is about: the number its pull_request node linked, else a numeric `input.pr`. */
+function prOf(steps: Step[], input: unknown): number | null {
+  for (const s of steps) {
+    const n = (s.data as { number?: unknown } | null)?.number
+    if (s.kind === 'pull_request' && s.outcome !== 'failed' && typeof n === 'number') return n
+  }
+  const pr = Number((input as Record<string, unknown> | null)?.pr)
+  return Number.isInteger(pr) && pr > 0 ? pr : null
+}
 
 /** One flow's definition screen; a flow with no version and no run in the window answers DR201. */
 export async function fluxoFlowDefinition(
@@ -630,7 +658,17 @@ export async function fluxoFlowDefinition(
       .selectFrom('flow_runs as r')
       .innerJoin('members as m', 'm.id', 'r.created_by')
       .innerJoin('tasks as t', 't.id', 'r.task_id')
-      .select(['r.id', 'r.state', 'r.reason', 'r.started_at', 'r.ended_at', 'm.kind', 'm.name', 't.key as task'])
+      .select([
+        'r.id',
+        'r.state',
+        'r.reason',
+        'r.input',
+        'r.started_at',
+        'r.ended_at',
+        'm.kind',
+        'm.name',
+        't.key as task',
+      ])
       .where('r.project_id', '=', project.id)
       .where('r.flow_key', '=', flow)
       .where('r.started_at', '>=', since)
@@ -642,7 +680,23 @@ export async function fluxoFlowDefinition(
         : await trx
             .selectFrom('flow_node_runs as n')
             .leftJoin('jobs as j', 'j.id', 'n.job_id')
-            .select(['n.node', 'n.kind', 'n.outcome', 'n.started_at', 'n.ended_at', 'n.visit', 'n.rerun', 'j.state'])
+            .select([
+              'n.flow_run_id',
+              'n.node',
+              'n.kind',
+              'n.outcome',
+              'n.data',
+              'n.started_at',
+              'n.ended_at',
+              'n.visit',
+              'n.rerun',
+              'j.state',
+              sql<
+                string | null
+              >`(select r.failure_class from runs r where r.job_id = j.id order by r.attempt desc limit 1)`.as(
+                'failureClass',
+              ),
+            ])
             .where(
               'n.flow_run_id',
               'in',
@@ -650,13 +704,24 @@ export async function fluxoFlowDefinition(
             )
             .where('n.kind', 'not in', ['join', 'race'])
             .execute()
-    const triggers = await trx
-      .selectFrom('triggers')
-      .select(['key', 'enabled'])
-      .where('project_id', '=', project.id)
-      .where('flow_key', '=', flow)
-      .orderBy('key')
-      .execute()
+    const [triggers, schedules] = await Promise.all([
+      trx
+        .selectFrom('triggers')
+        .select(['key', 'enabled'])
+        .where('project_id', '=', project.id)
+        .where('flow_key', '=', flow)
+        .orderBy('key')
+        .execute(),
+      trx
+        .selectFrom('schedules')
+        .select(['key', 'enabled'])
+        .where('project_id', '=', project.id)
+        .where('flow_key', '=', flow)
+        .orderBy('key')
+        .execute(),
+    ])
+    const stepsOf = new Map<string, typeof steps>()
+    for (const s of steps) stepsOf.set(s.flow_run_id, [...(stepsOf.get(s.flow_run_id) ?? []), s])
     const byNode = new Map<string, typeof steps>()
     for (const s of steps) byNode.set(s.node, [...(byNode.get(s.node) ?? []), s])
     const newest = versions[0]
@@ -691,22 +756,27 @@ export async function fluxoFlowDefinition(
       recent: runs.slice(0, RECENT).map((r) => ({
         id: r.id,
         status: r.state,
-        pr: null,
+        pr: prOf(stepsOf.get(r.id) ?? [], r.input),
         tag: r.task,
         createdAt: ms(r.started_at) as number,
         durationMs: spanMs(r.started_at, r.ended_at),
       })),
       byActor: countBy(runs.map((r) => actorKey(r.kind, r.name))),
-      triggers: triggers.map((t) => ({
-        name: t.key,
-        type: 'event' as const,
-        status: t.enabled ? ('active' as const) : ('disabled' as const),
-      })),
-      outcomes: {},
-      failureClasses: countBy(
+      triggers: [
+        ...triggers.map((t) => ({ name: t.key, type: 'event' as const, enabled: t.enabled })),
+        ...schedules.map((t) => ({ name: t.key, type: 'schedule' as const, enabled: t.enabled })),
+      ].map(({ enabled, ...t }) => ({ ...t, status: enabled ? ('active' as const) : ('disabled' as const) })),
+      outcomes: countBy(
         runs
           .filter((r) => r.state === 'parked' || r.state === 'cancelled')
-          .map((r) => (r.reason ?? r.state).slice(0, 80)),
+          .map((r) => runOutcome(r.state, r.reason, stepsOf.get(r.id) ?? [])),
+      ),
+      failureClasses: countBy(
+        steps.flatMap((s) =>
+          s.failureClass !== null && stepStatus(s.kind, s.outcome, s.ended_at !== null, s.state) === 'failed'
+            ? [s.failureClass]
+            : [],
+        ),
       ),
       changes: versions.map((v) => ({
         action: 'nova versão',
