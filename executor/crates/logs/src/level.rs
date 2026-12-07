@@ -1,5 +1,6 @@
-/// Normalized severity ordering used by minimum-level filters.
-pub(crate) fn rank(level: &str) -> Option<u8> {
+/// Normalized severity ordering used by minimum-level filters; `None` for a
+/// level name it does not know.
+pub fn rank(level: &str) -> Option<u8> {
     match level.to_ascii_lowercase().as_str() {
         "trace" | "silly" | "10" => Some(0),
         "debug" | "verbose" | "20" => Some(1),

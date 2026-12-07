@@ -149,3 +149,123 @@ commit = "a9c98390c101c5924737116d400ca674ec2e5a65"
 crate = "workspace/cargo-toml"
 decision = "ported"
 reason = "Already present: the workspace pins base64 0.23 (0.23.1 in Cargo.lock), so nothing to change."
+
+[[reviewed]]
+commit = "6659afd434c935b955878e8571460d87e44df48b"
+crate = "devrounds-core"
+decision = "not_applicable"
+reason = "Release PR: only the upstream package version and CHANGELOG.md change; DevRounds crates carry their own version and no changelog."
+
+[[reviewed]]
+commit = "6659afd434c935b955878e8571460d87e44df48b"
+crate = "devrounds-start-gate"
+decision = "not_applicable"
+reason = "Release PR: only the upstream package version and CHANGELOG.md change; DevRounds crates carry their own version and no changelog."
+
+[[reviewed]]
+commit = "6659afd434c935b955878e8571460d87e44df48b"
+crate = "devrounds-metrics"
+decision = "not_applicable"
+reason = "Release PR: only the upstream package version and CHANGELOG.md change; DevRounds crates carry their own version and no changelog."
+
+[[reviewed]]
+commit = "6659afd434c935b955878e8571460d87e44df48b"
+crate = "devrounds-logs"
+decision = "not_applicable"
+reason = "Release PR: only the upstream package version and CHANGELOG.md change; DevRounds crates carry their own version and no changelog."
+
+[[reviewed]]
+commit = "8dfb06cab014a4e3d6823e2d556e2880987b2351"
+crate = "devrounds-core"
+decision = "not_applicable"
+reason = "Only hides box pairing codes in redact.rs, which the trimmed core copy dropped; the executor has no pairing codes."
+
+[[reviewed]]
+commit = "8dfb06cab014a4e3d6823e2d556e2880987b2351"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "8dfb06cab014a4e3d6823e2d556e2880987b2351"
+crate = "workspace/cargo-toml"
+decision = "not_applicable"
+reason = "Adds data-encoding and zeroize for box pairing codes; zeroize is already a workspace dependency here and the executor does not use data-encoding."
+
+[[reviewed]]
+commit = "526a53aa6e95d04f0e7fcb96a904abe1462b550a"
+crate = "devrounds-logs"
+decision = "ported"
+reason = "level::rank is now public and re-exported as level_rank, so the copy matches upstream. remote.logs itself (box log reads through the client daemon) is not ported: it needs the box and peer-to-peer layer, and P6 reads run logs through the control plane (LogWatch), with no level filter on that path."
+
+[[reviewed]]
+commit = "526a53aa6e95d04f0e7fcb96a904abe1462b550a"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Adds the remote.logs method and its params to proto; LogLine is unchanged and the executor has no remote client daemon."
+
+[[reviewed]]
+commit = "c1136828a87dc67d1e7b3daf13a0025d6d4407a1"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "b65d593621b02eb46a2eae79f2b66bfe516f142c"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "e38987ecc3b1f698c76ac71f873720a640d279e5"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "f5c9709face45dfc040b42dcb300781317294673"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "01d0f23db8061cb6ce3a3e743b78c92a7de927a4"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "7cf3988699d4861704351375d4d294e0df7e2e5d"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "7cf3988699d4861704351375d4d294e0df7e2e5d"
+crate = "workspace/cargo-toml"
+decision = "not_applicable"
+reason = "Adds noq and portmapper for devlanes doctor --p2p, a peer-to-peer connectivity check the executor does not have."
+
+[[reviewed]]
+commit = "a75ba95bdd421c3a374f3bdf8425dbe67af6013e"
+crate = "devrounds-logs/log-line"
+decision = "not_applicable"
+reason = "Changes only daemon methods and events in proto (box side, pairing, logs); the copy took only the LogLine type, which is unchanged."
+
+[[reviewed]]
+commit = "a75ba95bdd421c3a374f3bdf8425dbe67af6013e"
+crate = "workspace/cargo-toml"
+decision = "not_applicable"
+reason = "Adds url to validate remote.relays config entries; the executor has no box relays config."
+
+[[reviewed]]
+commit = "fdd478c5939b92ac79bffb96ae39637237fcd58e"
+crate = "workspace/cargo-toml"
+decision = "not_applicable"
+reason = "Moves rustls to aws-lc-rs for iroh's post-quantum key exchange. The executor keeps ring on purpose (aws-lc-rs needs cmake and NASM on every build machine, see Cargo.toml) and has no iroh."
+
+[[reviewed]]
+commit = "2fbdc22e48d653158c105c66f7860d8b738b59f6"
+crate = "workspace/cargo-toml"
+decision = "not_applicable"
+reason = "Adds iroh and iroh-relay for the peer-to-peer transport; the executor has no peer-to-peer transport."

@@ -25,7 +25,7 @@ mod level;
 mod storage;
 
 pub use framing::{Frame, Framer, MAX_LINE_BYTES, PARTIAL_FLUSH_MS, SGR_RESET};
-pub use level::extract_level;
+pub use level::{extract_level, rank as level_rank};
 use serde::{Deserialize, Serialize};
 pub use storage::{
     IndexEntry, LogOptions, LogReader, SegmentMetadata, UnitLog, line_records, read_segment,
