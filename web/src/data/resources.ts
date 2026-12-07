@@ -856,8 +856,10 @@ export type SessionVerb = keyof typeof SESSION_VERBS
 
 /** Close, resume, interrupt, park or reopen a session (`devrounds session close|resume` and the P5-T30 routes). */
 export function useSessionAction() {
-  const action = useWrite<{ id: string; verb: SessionVerb }, unknown, never>({
-    send: ({ id, verb }) => write(urlOf(SESSION_VERBS[verb], { id }), { method: 'POST', action: `session.${verb}` }),
+  // Every verb answers the session it acted on; "again" answers the new one.
+  const action = useWrite<{ id: string; verb: SessionVerb }, { id: string }, never>({
+    send: ({ id, verb }) =>
+      write<{ id: string }>(urlOf(SESSION_VERBS[verb], { id }), { method: 'POST', action: `session.${verb}` }),
     refresh: [...sessionKeys(), projectKeyOf('runs')],
   })
   return { run: action.write, pending: action.pending, error: action.error }
@@ -1855,7 +1857,14 @@ export function useMemberPref<T>(key: string, fallback: T) {
     send: (value) => sendPref(key, value),
     optimistic: { key: queryKey, apply: (_, value) => value },
   })
-  return { value: pref.data ?? fallback, set: save.write, error: (pref.error as ApiError | null) ?? save.error }
+  // `ready` is the first answer (a value or "unset"): until then `value` is only the fallback, and acting on it (a
+  // routine's day, a layout with no sections) would decide on what the member has not been read yet.
+  return {
+    value: pref.data ?? fallback,
+    ready: pref.isSuccess,
+    set: save.write,
+    error: (pref.error as ApiError | null) ?? save.error,
+  }
 }
 
 /** The signed-in user, or null when this browser has no valid session. */

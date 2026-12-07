@@ -6,6 +6,7 @@ import {
   groupSessions,
   moveToSection,
   reorderLayout,
+  replaceSessions,
   sessionRows,
   slashMatches,
   slashQuery,
@@ -106,4 +107,15 @@ test('dragging one group reorders only its sessions in the shared order', () => 
   assert.deepEqual(reorderLayout({ ...layout, order: [] }, ['b', 'a']).order, ['b', 'a'])
   const moved = moveToSection({ ...layout, sections: [{ id: 's', name: 'S', sessions: ['a'] }] }, 'a', null)
   assert.deepEqual(moved.sections[0].sessions, [])
+})
+
+test('opening a routine again puts each fresh session where the old one was, so the routine does not grow', () => {
+  const layout = {
+    order: ['x', 'a', 'b'],
+    sections: [{ id: 'r', name: 'R', sessions: ['a', 'b'], routine: true }],
+    dismissed: [],
+  }
+  const next = replaceSessions(layout, new Map([['a', 'a2']]))
+  assert.deepEqual(next.sections[0].sessions, ['a2', 'b'])
+  assert.deepEqual(next.order, ['x', 'a2', 'b'])
 })

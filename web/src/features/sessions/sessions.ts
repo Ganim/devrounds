@@ -121,6 +121,20 @@ export function moveToSection(layout: SessionLayout, id: string, to: string | nu
   }
 }
 
+/**
+ * The layout with each session of `replaced` (old id -> the fresh session opened in its place) taking the old one's
+ * place in its section and in the card order. A routine section keeps its size and position: its sessions are the
+ * routine, so adding the new ones beside the old would double it at every opening.
+ */
+export function replaceSessions(layout: SessionLayout, replaced: ReadonlyMap<string, string>): SessionLayout {
+  const swap = (ids: string[]) => ids.map((id) => replaced.get(id) ?? id)
+  return {
+    ...layout,
+    order: swap(layout.order),
+    sections: layout.sections.map((s) => ({ ...s, sessions: swap(s.sessions) })),
+  }
+}
+
 /** The names with session `id` renamed to `name`; a blank name goes back to the default title. */
 export function renamed(names: SessionNames, id: string, name: string): SessionNames {
   const next = { ...names }

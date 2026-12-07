@@ -20,6 +20,7 @@ import {
   EMPTY_LAYOUT,
   moveToSection,
   renamed,
+  replaceSessions,
   type SessionLayout,
   type SessionNames,
   type SessionSection,
@@ -177,25 +178,64 @@ export function V2Terminals({ panelId, intent }: { panelId: string | null; inten
     return done
   }
 
+  // Opens each session of `due` again (a fresh session with the same inputs). Like a launch, each shows as an optimistic
+  // card in its section and takes the old session's place there, so the routine keeps its size instead of doubling.
+  // The layout is read after the awaits: the member may have rearranged it while the sessions opened.
+  const latestLayout = useRef(layout)
+  latestLayout.current = layout
+  const openRoutines = async (due: SessionSection[]): Promise<number> => {
+    const replaced = new Map<string, string>()
+    for (const section of due) {
+      for (const id of section.sessions) {
+        const entry: PendingLaunch = {
+          key: crypto.randomUUID().slice(0, 8),
+          name: projectName ?? 'Novo terminal',
+          at: Date.now(),
+          section: section.id,
+          session: null,
+        }
+        setPending((list) => [...list.filter((p) => Date.now() - p.at < PENDING_DROP_MS), entry])
+        try {
+          const opened = await action.run({ id, verb: 'again' })
+          replaced.set(id, opened.id)
+          setPending((list) => list.map((p) => (p.key === entry.key ? { ...p, session: opened.id } : p)))
+        } catch (err) {
+          setPending((list) => list.filter((p) => p.key !== entry.key))
+          toast({ text: errorText(err), tone: 'danger' })
+        }
+      }
+    }
+    setTimeout(() => redraw((n) => n + 1), LAUNCH_PENDING_MS + 500)
+    if (replaced.size > 0) await saveLayout(replaceSessions(latestLayout.current, replaced))
+    return replaced.size
+  }
+
   // A routine set to open each day opens again on the member's first visit of the day (cx-env autoOpen).
   // The local day (sv-SE writes YYYY-MM-DD): the UTC day turned over at 21h in BRT and reopened the routine at night.
   const today = new Date().toLocaleDateString('sv-SE')
+  // Once per page load and day: the effect below can run again while the day is being saved.
+  const autoOpened = useRef<string | null>(null)
   const autoOpen = () => {
-    const due = layout.sections.filter((s) => s.routine && s.autoOpen && s.sessions.length > 0)
+    if (autoOpened.current === today) return
+    autoOpened.current = today
+    const due = latestLayout.current.sections.filter((s) => s.routine && s.autoOpen && s.sessions.length > 0)
     if (due.length === 0) return
-    void routineDay.set(today).then(async () => {
-      const opened = await run(
-        'again',
-        due.flatMap((s) => s.sessions),
-      )
-      if (opened > 0)
-        toast({ text: `Rotina do dia: ${plural(opened, 'terminal aberto', 'terminais abertos')}.`, tone: 'ok' })
-    })
+    // The day is stamped first: a routine that fails halfway is not opened a second time by a reload.
+    routineDay.set(today).then(
+      async () => {
+        const opened = await openRoutines(due)
+        if (opened > 0)
+          toast({ text: `Rotina do dia: ${plural(opened, 'terminal aberto', 'terminais abertos')}.`, tone: 'ok' })
+      },
+      (err) => toast({ text: `Rotina do dia: ${errorText(err)}`, tone: 'danger' }),
+    )
   }
-  const loaded = sessions.data !== null
+  // Decided only once the sessions and both prefs were read: before that the day reads as '' (opening again a routine
+  // already opened today) and the layout as empty (finding no routine, and nothing re-running when it arrives).
+  const ready = sessions.data !== null && layoutPref.ready && routineDay.ready
   useEffect(() => {
-    if (loaded && routineDay.value !== today) handlers.current.autoOpen()
-  }, [loaded, routineDay.value, today])
+    if (ready && routineDay.value !== today) handlers.current.autoOpen()
+  }, [ready, routineDay.value, today])
   // The effects above run when what they watch changes, with this render's handlers.
   const handlers = useRef({ takeIntent, autoOpen })
   handlers.current = { takeIntent, autoOpen }
@@ -396,7 +436,7 @@ export function V2Terminals({ panelId, intent }: { panelId: string | null; inten
               type="button"
               role="menuitem"
               onClick={pick(async () => {
-                const opened = await run('again', s.sessions)
+                const opened = await openRoutines([s])
                 if (opened > 0)
                   toast({ text: `Rotina: ${plural(opened, 'terminal aberto', 'terminais abertos')}.`, tone: 'ok' })
               })}
