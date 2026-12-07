@@ -14,8 +14,13 @@ pnpm lint
 CPU, 31 here) peaked at 50 Postgres connections and two suites at once exhausted `max_connections` 100 (53300, F-0072).
 8 peaks at 24 connections in 82 s; 4 would peak at 16 but takes 125 s.
 
-`docker/init.sql` creates the databases only when the `devrounds_pg` volume is new; on an existing volume create
-them by hand.
+`docker/init.sql` creates the databases and the `devrounds_owner` role (BYPASSRLS, CREATEROLE, not a superuser; it owns
+them) only when the `devrounds_pg` volume is new. `devrounds-admin migrate` and the test suite connect as that role, never
+as `postgres`. On an existing volume, the suite creates the role by itself on its first run and drops the test databases
+the superuser left (they are rebuilt); a database you keep moves once with
+`devrounds-admin owner init --superuser-url postgres://postgres:<password>@127.0.0.1:15433/<database>`, which hands it
+to the owner role and writes the owner URL to `server.json`. Set `DEVROUNDS_TEST_BOOTSTRAP_DATABASE_URL` when the
+cluster's superuser is not `postgres:postgres`.
 
 Run the control plane on this machine (Windows):
 

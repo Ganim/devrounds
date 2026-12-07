@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'kysely'
-import { migrateToLatest } from '../db/migrate.ts'
+import { migrateToLatest, OWNER_ROLE } from '../db/migrate.ts'
 import { foreignKeysWithoutIndex, tablesWithoutTenantPolicy } from '../test-support/catalog.ts'
 import {
   isolatedTestDb,
@@ -13,6 +13,7 @@ import {
   TEST_DATABASE_URL,
   testDb,
 } from '../test-support/db.ts'
+import { withBootstrap } from '../test-support/test-db-urls.ts'
 import { withTenant } from './scope.ts'
 
 function hashOf(token: Buffer): Buffer {
@@ -131,6 +132,13 @@ test('the app role cannot bypass RLS', async () => {
   assert.deepEqual(rows, [{ rolsuper: false, rolbypassrls: false }])
 })
 
+test('the suite migrates as the owner role: BYPASSRLS and CREATEROLE, not a superuser', async () => {
+  const { admin } = await testDb()
+  const { rows } = await sql<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean; rolcreaterole: boolean }>`
+    select rolname, rolsuper, rolbypassrls, rolcreaterole from pg_roles where rolname = current_user`.execute(admin)
+  assert.deepEqual(rows, [{ rolname: OWNER_ROLE, rolsuper: false, rolbypassrls: true, rolcreaterole: true }])
+})
+
 test('every public table has forced RLS and the tenant policy', async () => {
   const { admin } = await testDb()
   assert.deepEqual(await tablesWithoutTenantPolicy(admin), [])
@@ -229,19 +237,19 @@ test('a link must point to exactly one of task or phase', async () => {
   )
 })
 
-test('migrateToLatest refuses an admin connection that is not a superuser', async () => {
+test('migrateToLatest refuses an admin connection without BYPASSRLS and CREATEROLE', async () => {
   await testDb()
   await assert.rejects(
     migrateToLatest(TEST_DATABASE_URL, { appRole: 'devrounds_test_other', authSecret: TEST_AUTH_SECRET }),
     {
       code: 'DR502',
-      message: /must be a superuser/,
+      message: /must have BYPASSRLS and CREATEROLE/,
     },
   )
 })
 
 test('migrateToLatest refuses the admin role as the app role', async () => {
-  await assert.rejects(migrateToLatest(TEST_ADMIN_URL, { appRole: 'postgres', authSecret: TEST_AUTH_SECRET }), {
+  await assert.rejects(migrateToLatest(TEST_ADMIN_URL, { appRole: OWNER_ROLE, authSecret: TEST_AUTH_SECRET }), {
     code: 'DR502',
     message: /must differ from the admin role/,
   })
@@ -250,10 +258,17 @@ test('migrateToLatest refuses the admin role as the app role', async () => {
 // Roles are cluster-wide while the migration lock is per database, so test runs on two databases of one cluster
 // raced on `alter role`. A role that already matches must not be written at all: an update makes a new row version.
 test('migrateToLatest does not rewrite an app role whose attributes and password already match', async () => {
-  const { admin } = await testDb()
-  const version = async () =>
-    (await sql<{ xmin: string }>`select xmin::text from pg_authid where rolname = ${TEST_APP_ROLE}`.execute(admin))
-      .rows[0]?.xmin
+  await testDb()
+  // pg_authid is superuser-only; reading its row version is the one thing here that needs the bootstrap connection.
+  const version = async () => {
+    let xmin: string | undefined
+    await withBootstrap(async (conn) => {
+      xmin = (
+        await sql<{ xmin: string }>`select xmin::text from pg_authid where rolname = ${TEST_APP_ROLE}`.execute(conn)
+      ).rows[0]?.xmin
+    })
+    return xmin
+  }
   const before = await version()
   await migrateToLatest(TEST_ADMIN_URL, {
     appRole: TEST_APP_ROLE,

@@ -21,7 +21,7 @@ const TABLES = [
   )`,
 ]
 
-// Runs as the owner (superuser), so it sees every tenant's runs. Same window and rounding as learnedNeed: the last
+// Runs as the owner (BYPASSRLS), so it sees every tenant's runs. Same window and rounding as learnedNeed: the last
 // 10 peaks by finished_at desc, id; percentile_cont is cast to numeric so round() goes half up like (a + b + 1) / 2.
 const BACKFILL = `insert into learned_needs (tenant_id, project_id, job_type_id, machine_id, need_bytes, samples)
   select tenant_id, project_id, job_type_id, machine_id,

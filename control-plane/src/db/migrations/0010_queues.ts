@@ -47,7 +47,7 @@ const TABLES = [
   )`,
 ]
 
-// Runs as the owner (superuser), so the backfills see every tenant's rows despite forced RLS.
+// Runs as the owner (BYPASSRLS), so the backfills see every tenant's rows despite forced RLS.
 const JOBS = [
   'alter table jobs alter column machine_id drop not null',
   'alter table jobs add column queue_id uuid',

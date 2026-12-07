@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test'
 import { sql } from 'kysely'
 import { createLogin, removeLogin } from '../admin.ts'
 import { buildServer } from '../api/server.ts'
+import { OWNER_ROLE } from '../db/migrate.ts'
 import { DevRoundsError } from '../errors/error.ts'
 import { addPhase, createProject } from '../planning/service.ts'
 import {
@@ -282,7 +283,7 @@ test('the app role has DML but no DDL on schema auth, and serve never creates it
       has_schema_privilege(${TEST_APP_ROLE}, n.oid, 'USAGE') as usage,
       has_schema_privilege(${TEST_APP_ROLE}, n.oid, 'CREATE') as create
     from pg_namespace n where n.nspname = 'auth'`.execute(t.admin)
-  assert.deepEqual(schema, [{ owner: 'postgres', usage: true, create: false }])
+  assert.deepEqual(schema, [{ owner: OWNER_ROLE, usage: true, create: false }])
 
   const { rows: tables } = await sql<{ table: string; owner: string; dml: boolean; other: boolean }>`
     select c.relname as table, pg_get_userbyid(c.relowner) as owner,
@@ -298,7 +299,7 @@ test('the app role has DML but no DDL on schema auth, and serve never creates it
     tables,
     ['account', 'session', 'user', 'verification'].map((table) => ({
       table,
-      owner: 'postgres',
+      owner: OWNER_ROLE,
       dml: true,
       other: false,
     })),

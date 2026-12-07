@@ -4,7 +4,7 @@ import type { Migration } from 'kysely/migration'
 // The learned need is now the p90 of the last 10 peaks (runs/learned-need.ts says why), so the stored rows, computed as
 // a median, are recomputed at once rather than as each key next finishes a run. percentile_disc(0.9) is the nearest
 // rank, the ceil(0.9 n)-th peak ascending, as p90() in learned-need.ts. Same window as there: the last 10 peaks by
-// finished_at desc, id. Runs as the owner (superuser), so it sees every tenant's rows.
+// finished_at desc, id. Runs as the owner (BYPASSRLS), so it sees every tenant's rows.
 const RECOMPUTE = `update learned_needs n
   set need_bytes = p.need, samples = p.samples, updated_at = now()
   from (

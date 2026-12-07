@@ -3,7 +3,7 @@ import type { Migration } from 'kysely/migration'
 
 // Exact hits per rule of each conventions check, `{rule: {warn, block}}` (conventions/results.ts): violations keeps at
 // most 500, so per-rule indicators counted from it undercount past that and list a rule that fired as silent. Rows
-// recorded before this get the counts of the violations they kept, the best they have. Runs as the owner (superuser),
+// recorded before this get the counts of the violations they kept, the best they have. Runs as the owner (BYPASSRLS),
 // so it sees every tenant's rows.
 const STATEMENTS = [
   `alter table convention_checks add column counts jsonb not null default '{}'::jsonb

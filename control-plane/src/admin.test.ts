@@ -22,7 +22,7 @@ test('init writes a loadable config and refuses to overwrite it without force', 
   // The scheduler settings and kekFile are not written; their defaults come back.
   assert.deepEqual(config, { ...written, schedulerPollS: 15, offerTimeoutS: 120, kekFile: defaultKekFile() })
   assert.equal(config.port, 4992)
-  assert.equal(config.adminDatabaseUrl, 'postgres://postgres:postgres@127.0.0.1:15433/devrounds')
+  assert.equal(config.adminDatabaseUrl, 'postgres://devrounds_owner:devrounds_owner@127.0.0.1:15433/devrounds')
   assert.equal(config.databaseUrl, `postgres://devrounds_app:${config.appPassword}@127.0.0.1:15433/devrounds`)
 
   await assert.rejects(

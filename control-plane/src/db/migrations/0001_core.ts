@@ -171,7 +171,7 @@ export function isolate(table: string, column: string): string[] {
 
 // Why security definer: token lookup happens before the tenant is known, so it must read across tenants.
 // It exposes only the tenant and member of a live token, never the hashes themselves.
-// It sees other tenants only because its owner (the superuser admin) bypasses RLS; migrateToLatest enforces that.
+// It sees other tenants only because its owner (the owner role, BYPASSRLS) bypasses RLS; migrateToLatest enforces that.
 // Qualified names and pg_temp last: otherwise an app session could shadow the tables with temp tables of its own.
 const RESOLVE_TOKEN = `create function resolve_token(hash bytea)
   returns table (tenant_id uuid, member_id uuid, kind text)

@@ -10,7 +10,8 @@ import { issueToken, issueTokenIn, revokeToken } from './auth/tokens.ts'
 import { type Config, configPath, defaultLogsRoot, loadConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
-import { migrateToLatest } from './db/migrate.ts'
+import { APP_ROLE, migrateToLatest, OWNER_ROLE } from './db/migrate.ts'
+import { ownerInit } from './db/owner-init.ts'
 import type { Database } from './db/schema.ts'
 import { explain, fail } from './errors/error.ts'
 import { isMain } from './is-main.ts'
@@ -24,13 +25,14 @@ import { withTenant } from './tenancy/scope.ts'
 // devrounds-admin: operator commands. Every command except `init` and `service` connects with the owner URL from the
 // config.
 
-const APP_ROLE = 'devrounds_app'
 const IMPORT_MEMBER = 'import'
 
 const USAGE = `usage: devrounds-admin <command>
 
   init [--force]                     write ~/.devrounds/server.json with a new app password
   migrate                            migrate the database, set the ${APP_ROLE} password and add authSecret
+  owner init --superuser-url <url>   once: create the ${OWNER_ROLE} role (not a superuser), hand it the database and its
+                                     objects, and write its URL to server.json; the superuser is not kept
   bootstrap --tenant <name> --project <key> --name <project name> --human <name>
                                      create a tenant, its members and project; prints a token once
   project add --tenant <name> --key <key> --name <project name>
@@ -59,7 +61,8 @@ export async function initConfig(path: string, opts: { force: boolean }): Promis
   const appPassword = randomBytes(24).toString('base64url')
   const config: InitialConfig = {
     databaseUrl: `postgres://${APP_ROLE}:${appPassword}@127.0.0.1:15433/devrounds`,
-    adminDatabaseUrl: 'postgres://postgres:postgres@127.0.0.1:15433/devrounds',
+    // The owner role docker/init.sql creates; a database that predates it moves with `owner init`.
+    adminDatabaseUrl: `postgres://${OWNER_ROLE}:${OWNER_ROLE}@127.0.0.1:15433/devrounds`,
     port: 4992,
     logsRoot: defaultLogsRoot(),
     logRetentionDays: 14,
@@ -103,7 +106,7 @@ export async function bootstrap(
   // transaction: a failed bootstrap leaves nothing behind and can simply run again.
   const tenantId = randomUUID()
   return withTenant(admin, tenantId, async (trx) => {
-    // A superuser skips RLS even when it is forced, and the planning service finds keys through RLS alone (its
+    // The owner skips RLS even when it is forced (BYPASSRLS), and the planning service finds keys through RLS alone (its
     // lookups carry no tenant filter), so on the owner connection it would see other tenants' projects. Acting as
     // the app role for this transaction puts the policies back. The role stays on for the token too: the app role
     // has DML on api_tokens, and the insert passes the same tenant policy.
@@ -163,6 +166,26 @@ async function writeAuthSecret(path: string): Promise<string> {
   await writeFile(path, `${JSON.stringify({ ...file, authSecret }, null, 2)}\n`, { mode: 0o600 })
   await restrictToOwner(path)
   return authSecret
+}
+
+// `devrounds-admin owner init`: the database named by the superuser URL moves to the owner role, and server.json
+// switches to the owner URL, so the superuser credential is only ever on the command line. Returns the owner role.
+export async function ownerInitCommand(path: string, superuserUrl: string): Promise<string> {
+  const { ownerUrl } = await ownerInit({
+    superuserUrl,
+    ownerPassword: randomBytes(24).toString('base64url'),
+    appRole: APP_ROLE,
+  })
+  let file: object = {}
+  try {
+    file = JSON.parse(await readFile(path, 'utf8'))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  await writeFile(path, `${JSON.stringify({ ...file, adminDatabaseUrl: ownerUrl }, null, 2)}\n`, { mode: 0o600 })
+  await restrictToOwner(path)
+  return OWNER_ROLE
 }
 
 // `devrounds-admin migrate`: ours, then Better Auth's tables (they need the secret, written first when missing).
@@ -300,6 +323,7 @@ function parseArgv(argv: string[]) {
         email: { type: 'string' },
         to: { type: 'string' },
         from: { type: 'string' },
+        'superuser-url': { type: 'string' },
         help: { type: 'boolean' },
       },
     })
@@ -325,6 +349,14 @@ export async function main(argv: string[]): Promise<number> {
     // Names what this run applied: a bare "up to date" after applying hid which call had migrated the live database (F-0029).
     const applied = await migrate(configPath(), APP_ROLE)
     console.log(applied.length > 0 ? `applied ${applied.join(', ')}` : 'database is up to date')
+    return 0
+  }
+  if (command === 'owner init') {
+    const url = values['superuser-url'] ?? fail('DR101', { path: '--superuser-url', reason: 'is required' })
+    const role = await ownerInitCommand(configPath(), url)
+    console.log(
+      `${role} owns the database; adminDatabaseUrl in ${configPath()} now uses it\nnext: devrounds-admin migrate`,
+    )
     return 0
   }
   if (command === 'login create') {
