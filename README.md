@@ -10,6 +10,10 @@ pnpm typecheck
 pnpm lint
 ```
 
+`pnpm test` runs 8 test files at a time (`--test-concurrency=8`). Each file opens its own pools, so the default (one per
+CPU, 31 here) peaked at 50 Postgres connections and two suites at once exhausted `max_connections` 100 (53300, F-0072).
+8 peaks at 24 connections in 82 s; 4 would peak at 16 but takes 125 s.
+
 `docker/init.sql` creates the databases only when the `devrounds_pg` volume is new; on an existing volume create
 them by hand.
 
