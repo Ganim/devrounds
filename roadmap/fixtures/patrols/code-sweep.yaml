@@ -1,0 +1,30 @@
+# The weekly code sweep of project clickmax (P4-T22): once a week an agent reads the code under `paths` for the focus
+# and reports what it can point at. The patrol keeps only findings with a file reference inside those paths and opens
+# at most max_findings of them, one finding each, keyed patrol:code-sweep:<id> (a problem found again while its
+# finding is open answers that one). Level propose: findings only, a person decides what to fix. The sweep runs
+# read-only with a per-run cost cap (job type code-sweep: max_budget_usd, timeout_s). Needs the flow code-sweep and
+# job type code-sweep. every_s 604800 is 7 days from the arm. Store and arm it with
+#   devrounds jobtype set roadmap/fixtures/job-types/code-sweep.yaml
+#   devrounds flow set roadmap/fixtures/flows/code-sweep.yaml
+#   devrounds patrol set roadmap/fixtures/patrols/code-sweep.yaml --request "every week sweep the servers for tenant isolation gaps"
+#   devrounds patrol show code-sweep   # then a person arms the version, sha and flow version it prints:
+#   devrounds patrol arm code-sweep --version <n> --sha <sha> --flow-version <n>
+key: code-sweep
+title: Weekly sweep for tenant isolation gaps
+flow: code-sweep
+source:
+  kind: code_sweep
+  paths: ["servers/*/src/**", "packages/hermes-core/src/**"]
+  focus: >-
+    Queries and routes that reach an owner's data without scoping it to the caller: a Kysely query on a table with an
+    ownerId column that has no ownerId filter, and a route that loads a record by id without checking that it belongs
+    to the authenticated owner. Skip tests.
+cadence:
+  every_s: 604800
+level: propose
+holds:
+  migrations: ["models/prisma/**"]
+  authz: ["libs/authz/**"]
+  payments: ["servers/payments-api/**", "servers/payments-worker/**"]
+budget:
+  max_findings: 5

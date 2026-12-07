@@ -443,7 +443,19 @@ refuse to start the new version (DR330) until a person arms again. Arming puts t
 `schedule set` refuses `patrol:` keys. A slot missed while the control plane was down fires once. Each sweep opens one finding per source key (an open one
 answers again, so the improvement report and the patrol share findings) and dispatches only new ones.
 Held classes fail closed: an item that names no paths (every metrics item), or a class `holds` does not map, is
-held, and a held item's fix is dispatched with `merge=manual`.
+held, and a held item's fix is dispatched with `merge=manual`. The patrol decides the dispatch's `merge` and `holds`
+from the paths of the finding; the changed files of the pull request the fix agent opens are not checked afterwards,
+so the fix job type tells the agent the held paths and has it park (`needs_human`) instead of editing them.
+
+Two more sources read outside the database. `sentry` (flow `sentry-patrol`) reads the monitor's unresolved errors of
+the last 24 hours through the hub's `sentry` provider and opens one finding per error that is new (first seen since
+yesterday began) or grew by `grow_by` events (default 10) since the last sweep that saw it; the next sweep rewrites the
+evidence of its open finding instead of opening another. `code_sweep` (flow `code-sweep`, job type `code-sweep`) has a
+read-only agent report findings for a `focus` within `paths`; only findings with a file reference inside those paths
+reach a finding, up to `max_findings` a sweep. Error texts and the agent's report reach findings quoted under an
+"UNTRUSTED DATA" line. The Clickmax patrols `livechat` and `whatsapp-email` (level `fix`, act flow `patrol-fix`, job
+type `clickmax-finding-fix`, one pull request a person merges per finding) are stored in `roadmap/fixtures/patrols/`
+and never armed by the repository; arming them is a person's act with the commands in each file's header.
 
 ```
 devrounds flow set roadmap/fixtures/flows/patrol.yaml

@@ -49,6 +49,7 @@ import { removeWorktree, SKIPPED_EXIT } from '../machines/worktree-remove.ts'
 import { SWEEP_OPT_IN, sweepWorktrees } from '../machines/worktree-sweep.ts'
 import { restrictToOwner } from '../owner-only.ts'
 import {
+  DEFAULT_GROW_BY,
   DEFAULT_MAX_DISPATCHES,
   DEFAULT_MAX_FINDINGS,
   DEFAULT_PATROL_FLOW,
@@ -4520,7 +4521,11 @@ const patrolDocLines = (p: PatrolVersionJson): string[] => {
       ? `yesterday's indicators${d.source.kinds ? ` (${d.source.kinds.join(', ')})` : ''}`
       : d.source.kind === 'review_comments'
         ? `yesterday's review comments by ${d.source.authors.join(', ')} on ${d.source.repo}`
-        : `yesterday's commits to ${d.source.repo} ${d.source.branch} touching ${d.source.paths.join(', ')}`
+        : d.source.kind === 'sentry'
+          ? `new or growing monitor errors${d.source.projects ? ` of ${d.source.projects.join(', ')}` : ''}${d.source.text ? ` mentioning ${d.source.text.join(', ')}` : ''} (growing = ${d.source.grow_by ?? DEFAULT_GROW_BY} more events since the last sweep)`
+          : d.source.kind === 'code_sweep'
+            ? `an agent's read of ${d.source.paths.join(', ')} for: ${d.source.focus}`
+            : `yesterday's commits to ${d.source.repo} ${d.source.branch} touching ${d.source.paths.join(', ')}`
   return [
     fmt`title: ${d.title}`,
     fmt`source: ${source}`,

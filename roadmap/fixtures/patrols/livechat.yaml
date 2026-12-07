@@ -1,0 +1,42 @@
+# The live chat patrol of project clickmax (P4-T22, criterion 10): every morning, the monitor's new or growing errors
+# that mention the live chat (title or culprit) become one finding each, and the patrol-fix flow has an agent fix each
+# new one through a pull request a person merges (level fix). Not armed by the repository: arming at level fix is
+# Guilherme's act. `monitoring_projects` in scope is context for the reader; set `source.projects` to the Sentry
+# project slugs of the live chat services once they are known, so
+# other services' errors never reach it. Held classes keep the fix's merge manual and are told to the agent.
+# Needs the sentry provider ready, the flows sentry-patrol and patrol-fix, and the job type clickmax-finding-fix, and
+# the repository linked (`devrounds vcs repo link`). Prepare and arm it with
+#   devrounds jobtype set roadmap/fixtures/job-types/clickmax-finding-fix.yaml
+#   devrounds flow set roadmap/fixtures/flows/patrol-fix.yaml
+#   devrounds flow set roadmap/fixtures/flows/sentry-patrol.yaml
+#   devrounds patrol set roadmap/fixtures/patrols/livechat.yaml --request "monitor the live chat every morning, always fix, follow the flow alone"
+#   devrounds patrol show livechat   # then a person arms the version, sha and flow versions it prints:
+#   devrounds patrol arm livechat --version <n> --sha <sha> --flow-version <n> --act-flow-version <n>
+key: livechat
+title: Live chat errors, fixed through pull requests
+flow: sentry-patrol
+scope:
+  paths:
+    - servers/crm/src/live-sessions/**
+    - servers/crm/src/livechat-automations/**
+    - servers/crm/src/conversations/**
+    - servers/crm/src/events/listeners/livechat-*.ts
+    - events/livechat-events/**
+source:
+  kind: sentry
+  text: [livechat, live-chat, live_session, live-session, livesession]
+cadence:
+  daily_at: "08:15"
+level: fix
+act:
+  flow: patrol-fix
+  input:
+    repo: bilhon-technologies/monorepo
+    repo_path: C:/Users/Guilherme/Code/Clickmax/monorepo
+holds:
+  migrations: ["models/prisma/**"]
+  authz: ["libs/authz/**"]
+  payments: ["servers/payments-api/**", "servers/payments-worker/**"]
+budget:
+  max_findings: 2
+  max_dispatches_per_day: 1

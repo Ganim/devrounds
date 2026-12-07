@@ -1,0 +1,20 @@
+# The Sentry patrol flow (P4-T22): one sweep of a patrol whose source is `sentry`. The action node reads the monitor's
+# unresolved errors that had events in the last 24 hours through the hub (the `sentry` provider and its vault token, run
+# as the person who armed the patrol), and the patrol node turns the new or growing ones into findings: one per error,
+# its evidence refreshed the next day instead of a second finding (patrols/sweep.ts). A read that fails parks the run
+# with the monitor's reason. Store it with
+#   devrounds flow set roadmap/fixtures/flows/sentry-patrol.yaml
+key: sentry-patrol
+start: read
+nodes:
+  read:
+    kind: action
+    action: sentry_search_issues
+    with: { query: "is:unresolved", period: "24h", limit: "50" }
+    next: { done: sweep }
+  sweep:
+    kind: patrol
+    patrol: "{{input.patrol}}"
+    next: { observed: finish, opened: finish, quiet: finish }
+  finish:
+    kind: finish

@@ -1,0 +1,29 @@
+# The fix flow of the Clickmax patrols at level fix (P4-T22): one finding of a patrol, fixed through a pull request a
+# person merges. The agent (clickmax-finding-fix) reports pr_opened with the pull request, which is linked to the
+# finding; needs_human (the finding is not a defect in this repository, or the fix is not small and safe) parks the run
+# for a person with its reason. The patrol's act input gives repo, repo_path, merge and holds. Store it with
+#   devrounds flow set roadmap/fixtures/flows/patrol-fix.yaml
+key: patrol-fix
+start: fix
+nodes:
+  fix:
+    kind: job
+    job_type: clickmax-finding-fix
+    cwd: "{{input.repo_path}}"
+    queue: agents
+    input:
+      task: "{{task.key}}"
+      title: "{{task.title}}"
+      repo: "{{input.repo}}"
+      patrol: "{{input.patrol}}"
+      merge: "{{input.merge}}"
+      holds: "{{input.holds}}"
+    next: { pr_opened: link }
+  link:
+    kind: pull_request
+    provider: github
+    repo: "{{input.repo}}"
+    number: "{{data.pr}}"
+    next: { linked: finish }
+  finish:
+    kind: finish

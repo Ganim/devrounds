@@ -77,7 +77,42 @@ const CommitsSource = Type.Object(
   { additionalProperties: false },
 )
 
-export const SOURCE_KINDS = ['metrics', 'review_comments', 'commits'] as const
+// The unresolved errors of a Sentry-like monitor (the hub's `monitoring` provider; flows/sentry-patrol.yaml reads them
+// before the patrol node): one finding per error that is new (first seen since the start of yesterday) or growing
+// (`grow_by` more events than at the last sweep that saw it). An error that already has an open finding of this patrol
+// updates that finding's evidence instead, whatever it did that day. `projects` keeps the monitor's projects named
+// there; `text` keeps the errors whose title or culprit contains one of the words, without case.
+const SentrySource = Type.Object(
+  {
+    kind: Type.Literal('sentry'),
+    projects: Type.Optional(
+      Type.Array(Type.String({ pattern: '^[a-z0-9][a-z0-9_-]{0,99}$' }), {
+        minItems: 1,
+        maxItems: 20,
+        uniqueItems: true,
+      }),
+    ),
+    text: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 20 })),
+    grow_by: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000000 })),
+  },
+  { additionalProperties: false },
+)
+
+// What an agent found reading the code under `paths` (the flow's job node reports it, flows/code-sweep.yaml): the
+// patrol node keeps a finding only with a file reference inside `paths`, and at most `budget.max_findings` per sweep.
+// The files a finding names are what held classes match, so a finding about a migration waits for a person.
+const CodeSweepSource = Type.Object(
+  {
+    kind: Type.Literal('code_sweep'),
+    paths: Type.Array(Glob, { minItems: 1, maxItems: 50 }),
+    // What to look for, as the agent reads it.
+    focus: Type.String({ minLength: 1, maxLength: 2000 }),
+  },
+  { additionalProperties: false },
+)
+
+export const SOURCE_KINDS = ['metrics', 'review_comments', 'commits', 'sentry', 'code_sweep'] as const
+export const DEFAULT_GROW_BY = 10
 
 export const PatrolDocument = Type.Object(
   {
@@ -100,7 +135,7 @@ export const PatrolDocument = Type.Object(
         { additionalProperties: false },
       ),
     ),
-    source: Type.Union([MetricsSource, ReviewCommentsSource, CommitsSource]),
+    source: Type.Union([MetricsSource, ReviewCommentsSource, CommitsSource, SentrySource, CodeSweepSource]),
     // Exactly one: a wall clock of the tenant time zone, or seconds between runs.
     cadence: Type.Object(
       {
@@ -162,9 +197,13 @@ export function findPatrolIssue(value: unknown): Issue | null {
   // The source against its own kind first: a union's first error names no branch.
   const source = (value as { source?: { kind?: unknown } } | null)?.source
   if (source && typeof source === 'object') {
-    const schema = { metrics: MetricsSource, review_comments: ReviewCommentsSource, commits: CommitsSource }[
-      String(source.kind)
-    ]
+    const schema = {
+      metrics: MetricsSource,
+      review_comments: ReviewCommentsSource,
+      commits: CommitsSource,
+      sentry: SentrySource,
+      code_sweep: CodeSweepSource,
+    }[String(source.kind)]
     if (schema === undefined) return { path: '/source/kind', reason: `must be one of ${SOURCE_KINDS.join(', ')}` }
     const issue = errorOf(schema, source, '/source')
     if (issue) return issue

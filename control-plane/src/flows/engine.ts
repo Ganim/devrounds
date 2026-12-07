@@ -506,7 +506,7 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
             ? await measureFinding(trx, fr, node)
             : node.kind === 'revert'
               ? await revertChange(trx, fr, node)
-              : await sweepPatrol(trx, fr, node)
+              : await sweepPatrol(trx, fr, node, result)
         if ('error' in done) {
           await ended('failed', done.data)
           return endFlowRun(trx, fr, 'parked', `node ${id}: ${done.error}`)

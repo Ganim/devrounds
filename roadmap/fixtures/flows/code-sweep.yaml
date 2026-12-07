@@ -1,0 +1,24 @@
+# The code sweep flow of project clickmax (P4-T22): one sweep of a patrol whose source is `code_sweep`. The job node runs
+# the code-sweep agent (roadmap/fixtures/job-types/code-sweep.yaml) read-only on the checkout; it reads the patrol's
+# paths and focus with `devrounds patrol show` and reports its findings. The patrol node keeps only the findings with a
+# file reference inside the swept paths, and at most the patrol's budget.max_findings of them (patrols/sweep.ts). A
+# sweep that reports no findings is quiet. The checkout is fixed here because a patrol schedule starts the flow with the
+# patrol's key only; another repository gets its own copy of this flow under another key (set `flow` in the patrol).
+# Store it with
+#   devrounds flow set roadmap/fixtures/flows/code-sweep.yaml
+key: code-sweep
+start: scan
+nodes:
+  scan:
+    kind: job
+    job_type: code-sweep
+    cwd: C:/Users/Guilherme/Code/Clickmax/monorepo
+    queue: agents
+    input: { patrol: "{{input.patrol}}" }
+    next: { swept: sweep }
+  sweep:
+    kind: patrol
+    patrol: "{{input.patrol}}"
+    next: { observed: finish, opened: finish, quiet: finish }
+  finish:
+    kind: finish

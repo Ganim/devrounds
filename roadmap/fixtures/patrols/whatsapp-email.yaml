@@ -1,0 +1,38 @@
+# The WhatsApp and email dispatch patrol of project clickmax (P4-T22, criterion 10): every morning, the monitor's new or
+# growing errors that mention the dispatch engine or a message channel become one finding each, and the patrol-fix flow
+# has an agent fix each new one through a pull request a person merges (level fix). Not armed by the repository:
+# arming at level fix is Guilherme's act. Set `source.projects` to the Sentry project slugs of the hermes services once
+# they are known, so other services' errors never reach it. Setup is the livechat patrol's (its header lists the job
+# type and flows). Prepare and arm it with
+#   devrounds patrol set roadmap/fixtures/patrols/whatsapp-email.yaml --request "monitor the WhatsApp and email dispatch every morning, always fix, follow the flow alone"
+#   devrounds patrol show whatsapp-email   # then a person arms the version, sha and flow versions it prints:
+#   devrounds patrol arm whatsapp-email --version <n> --sha <sha> --flow-version <n> --act-flow-version <n>
+key: whatsapp-email
+title: WhatsApp and email dispatch errors, fixed through pull requests
+flow: sentry-patrol
+scope:
+  paths:
+    - packages/hermes-core/src/send-engine/**
+    - packages/hermes-core/src/providers/**
+    - packages/hermes-core/src/queue/**
+    - packages/hermes-core/src/processors/**
+    - servers/hermes-worker/**
+    - servers/hermes-api/src/core/**
+source:
+  kind: sentry
+  text: [hermes, send-engine, whatsapp, waha, gupshup, evolution, postmark, email, smtp]
+cadence:
+  daily_at: "08:30"
+level: fix
+act:
+  flow: patrol-fix
+  input:
+    repo: bilhon-technologies/monorepo
+    repo_path: C:/Users/Guilherme/Code/Clickmax/monorepo
+holds:
+  migrations: ["models/prisma/**"]
+  authz: ["libs/authz/**"]
+  payments: ["servers/payments-api/**", "servers/payments-worker/**"]
+budget:
+  max_findings: 2
+  max_dispatches_per_day: 1

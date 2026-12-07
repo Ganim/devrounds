@@ -1,0 +1,20 @@
+# The Sentry patrol of project clickmax (P4-T22): every morning, the monitor's unresolved errors with events in the last
+# 24 hours that are new (first seen since the start of yesterday) or growing (10 more events than at the last sweep)
+# become one finding each, keyed patrol:sentry:<short id>. The next day the same error, while its finding is open,
+# updates that finding's evidence instead of opening another. Level propose: it opens the findings and starts nothing; a
+# person decides what to fix. Needs the hub's sentry provider ready (`devrounds provider list`) and the flow
+# sentry-patrol. Store and arm it with
+#   devrounds flow set roadmap/fixtures/flows/sentry-patrol.yaml
+#   devrounds patrol set roadmap/fixtures/patrols/sentry.yaml --request "every morning open a card for each new or growing Sentry error"
+#   devrounds patrol show sentry   # then a person arms the version, sha and flow version it prints:
+#   devrounds patrol arm sentry --version <n> --sha <sha> --flow-version <n>
+key: sentry
+title: New or growing Sentry errors
+flow: sentry-patrol
+source:
+  kind: sentry
+cadence:
+  daily_at: "08:00"
+level: propose
+budget:
+  max_findings: 5
