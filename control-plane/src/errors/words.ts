@@ -604,6 +604,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 503,
     keys: [],
   },
+  DR508: {
+    text: 'The database is behind this code: {count} migration(s) not applied, first {first}.',
+    hint: 'Run `devrounds-admin migrate` with the owner URL, then start the control plane again. A server that ran without them answered every request that touches the new columns with DR501.',
+    httpStatus: 500,
+    keys: ['count', 'first'],
+  },
   DR550: {
     text: 'Executor state at {path} is unusable: {reason}.',
     hint: 'Make {path} usable only by the account running the executor (or move it away to start fresh), then try again.',

@@ -2366,7 +2366,11 @@ const webhookCommands: Spec[] = [
         body.push(
           fmt`${name} last ${p.at ?? 'never'} · ok ${p.okAt ?? 'never'}${p.error ? ` · failing ${p.error.code}` : ''}${overdue}`,
         )
-        if (p.error) failures.push(fmt`${name} failing with ${p.error.code}`)
+        if (p.error) {
+          // The reason (already redacted of vault values) is what tells a full backlog from a missing permission.
+          const reason = typeof p.error.data.reason === 'string' ? `: ${p.error.data.reason}` : ''
+          failures.push(fmt`${name} failing with ${p.error.code}${reason}`)
+        }
         if (p.overdue) failures.push(fmt`${name} overdue: last pass ${p.at}, every ${p.everyS} s; is serve running?`)
       }
       body.push(fmt`24h ${s.deliveries24h} deliveries, ${s.unverified24h} unverified`)

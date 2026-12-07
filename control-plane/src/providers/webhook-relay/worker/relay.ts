@@ -138,6 +138,22 @@ async function authorized(request: Request, env: RelayEnv): Promise<boolean> {
   return header.startsWith('Bearer ') && (await sameSecret(header.slice(7), env.RELAY_TOKEN))
 }
 
+// The control plane refuses an answer over 4 MiB (engines/hub/http.ts), and 100 pull request deliveries of ~50 KiB
+// base64 pass it: the pull then failed forever on the same backlog (F-0106). An answer stops at this many body bytes,
+// always holding the oldest delivery (one is at most MAX_BODY_BYTES, so about 1.4 MiB encoded).
+export const MAX_PULL_BYTES = 2 * 1024 * 1024
+
+function withinBudget(rows: StoredDelivery[]): StoredDelivery[] {
+  let size = 0
+  const kept: StoredDelivery[] = []
+  for (const row of rows) {
+    size += row.body.length
+    if (kept.length > 0 && size > MAX_PULL_BYTES) break
+    kept.push(row)
+  }
+  return kept
+}
+
 /** The relay's answer to `request`. */
 export async function handleRelay(
   request: Request,
@@ -152,7 +168,7 @@ export async function handleRelay(
   if (request.method === 'GET' && url.pathname === '/deliveries') {
     const asked = Number(url.searchParams.get('limit') ?? MAX_PULL)
     const limit = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, MAX_PULL) : MAX_PULL
-    return json(200, { deliveries: await store.list(limit) })
+    return json(200, { deliveries: withinBudget(await store.list(limit)) })
   }
   if (request.method === 'POST' && url.pathname === '/deliveries/ack') {
     let ids: unknown

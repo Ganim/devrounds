@@ -100,6 +100,7 @@ export const ERROR_CODES = [
   'DR505',
   'DR506',
   'DR507',
+  'DR508',
   'DR550',
   'DR551',
   'DR552',

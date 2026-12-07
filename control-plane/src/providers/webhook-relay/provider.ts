@@ -7,6 +7,7 @@ import {
   WEBHOOKS_ENGINE,
   type WebhookRelay,
 } from '../../engines/webhooks/contract.ts'
+import { DevRoundsError } from '../../errors/error.ts'
 import { statusReason } from '../http-errors.ts'
 import { MAX_PULL } from './worker/relay.ts'
 
@@ -31,6 +32,9 @@ const Pulled = Type.Object({
   ),
 })
 
+// The batch size the last answer fit in, per relay address.
+const narrowed = new Map<string, number>()
+
 const auth = async (io: HubIo) => ({ authorization: `Bearer ${await io.secret(SECRET)}` })
 const base = (io: HubIo) => String(io.config.url).replace(/\/+$/, '')
 
@@ -51,15 +55,31 @@ export const webhookRelay: WebhookRelay = {
   defaults: {},
   notReady: (config) => (config.url === undefined ? 'config url (the relay address) is not set' : null),
   async pull(io, limit): Promise<RelayDelivery[]> {
-    const answer = await io.http({
-      method: 'GET',
-      url: `${base(io)}/deliveries?limit=${limit}`,
-      headers: await auth(io),
-    })
+    const url = base(io)
+    let asked = Math.min(limit, narrowed.get(url) ?? limit)
+    let answer: Awaited<ReturnType<HubIo['http']>>
+    for (;;) {
+      try {
+        answer = await io.http({ method: 'GET', url: `${url}/deliveries?limit=${asked}`, headers: await auth(io) })
+        break
+      } catch (err) {
+        // A relay that does not cap its answer by bytes (the first deployment) sends more than the hub client
+        // reads once a backlog of large deliveries builds up; asking for fewer is the only way past it (F-0106).
+        if (asked > 1 && err instanceof DevRoundsError && String(err.data.reason).startsWith('answer over')) {
+          asked = Math.ceil(asked / 2)
+          narrowed.set(url, asked)
+          continue
+        }
+        throw err
+      }
+    }
     if (answer.status >= 400) io.failure(statusReason(answer.status, answer.body))
     const wrong = Value.Errors(Pulled, answer.body).First()
     if (wrong) io.failure(`the relay answered a bad shape at ${wrong.path || '/'}: ${wrong.message}`)
-    return (answer.body as typeof Pulled.static).deliveries.map((d) => ({
+    const { deliveries } = answer.body as typeof Pulled.static
+    // A short answer means the backlog is gone: the next pull asks for the whole batch again.
+    if (deliveries.length < asked) narrowed.delete(url)
+    return deliveries.map((d) => ({
       id: d.id,
       source: d.source,
       receivedAt: d.received_at,

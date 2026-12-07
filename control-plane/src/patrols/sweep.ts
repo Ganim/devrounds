@@ -16,6 +16,7 @@ import {
   DEFAULT_MAX_FINDINGS,
   heldClasses,
   holdsInForce,
+  matchedClasses,
   matchingPaths,
   type PatrolDocument,
 } from './document.ts'
@@ -32,10 +33,14 @@ import {
 //    budget.max_dispatches_per_day today. A finding found again is not dispatched again: its first dispatch, or the
 //    person it waits for, owns it.
 //
-// Held classes gate the merge, which is where a change stops being reviewable. The dispatched flow gets input `merge`:
-// auto only at fix-and-merge and only when no held class applies to the item (patrols/document.ts heldClasses, which
-// fails closed: an item that names no paths, or a class `holds` does not map, is held). Otherwise manual: a person
-// merges the pull request, as at level fix. Input `holds` lists the classes in force for the agent.
+// Held classes act twice (decision of F-0109, 07/12/2026). Dispatch: an item whose paths a mapped glob of `holds` puts
+// in a class in force (matchedClasses) is not dispatched at all and waits for a person, whatever the level; the agent
+// that would fix it carries the person's own code host token, so `merge: manual` alone would rest on its prompt. An
+// item that names no paths (a Sentry error, a metric: P4-T22 criterion 10 needs those dispatched at level fix) is
+// dispatched, because what it will touch is unknown, not known to be held. Merge: the dispatched flow gets input
+// `merge`, auto only at fix-and-merge and only when no held class applies to the item (heldClasses, which fails
+// closed: an item that names no paths, or a class `holds` does not map, is held). Otherwise manual: a person merges
+// the pull request, as at level fix. Input `holds` lists the classes in force for the agent.
 // No DevRounds flow merges by itself yet; the node that does (P4-T17 and later) must check `merge` and the pull
 // request's changed files against heldClasses before merging, because an item's paths are what it is about, not
 // what its fix changed.
@@ -541,6 +546,7 @@ export async function sweepPatrol(trx: Trx, fr: FlowRunRow, node: PatrolNode, la
   const opened: string[] = []
   const seen: string[] = []
   const held: { finding: string; classes: string[] }[] = []
+  const withheld: { finding: string; classes: string[] }[] = []
   const updated: string[] = []
   const waiting: string[] = []
   const dispatched: Dispatch[] = []
@@ -568,6 +574,13 @@ export async function sweepPatrol(trx: Trx, fr: FlowRunRow, node: PatrolNode, la
     if (!acts || doc.act === undefined) continue
     const classes = heldClasses(doc, item.paths)
     if (classes.length > 0) held.push({ finding: finding.key, classes })
+    // Nothing is dispatched for a change a mapped glob puts in a held class: it waits for a person at every level,
+    // and not only at the merge, because the agent that would fix it holds the person's own code host token.
+    const certain = matchedClasses(doc, item.paths)
+    if (certain.length > 0) {
+      withheld.push({ finding: finding.key, classes: certain })
+      continue
+    }
     if (dispatches >= maxDispatches) {
       waiting.push(finding.key)
       continue
@@ -603,6 +616,6 @@ export async function sweepPatrol(trx: Trx, fr: FlowRunRow, node: PatrolNode, la
       else failed.push({ finding: finding.key, error: `${err.code} ${explain(err.code, err.data).text}` })
     }
   }
-  const data = { ...base, opened, seen, updated, held, waiting, dispatched, failed, deferred }
+  const data = { ...base, opened, seen, updated, held, withheld, waiting, dispatched, failed, deferred }
   return { label: opened.length > 0 ? 'opened' : 'quiet', data }
 }

@@ -802,6 +802,14 @@ Remote access is switched off.
 
 On the control plane machine, `devrounds-admin remote on` (or delete ~/.devrounds/remote-off) lets public-host requests through again; local requests are never affected.
 
+## DR508
+
+The database is behind this code: {count} migration(s) not applied, first {first}.
+
+### Fix
+
+Run `devrounds-admin migrate` with the owner URL, then start the control plane again. A server that ran without them answered every request that touches the new columns with DR501.
+
 ## DR550
 
 Executor state at {path} is unusable: {reason}.

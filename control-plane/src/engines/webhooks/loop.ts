@@ -189,12 +189,13 @@ export class WebhookLoop {
         await relay.ack((await intakeIo(db, vault, tenantId, relay, 'webhook-ack')).io, acks)
         redact = relayIo.redact()
         if (blocked !== null) throw blocked
-        if (pulled.length < PULL_BATCH) break
+        // Not "fewer than a batch": a relay caps an answer by bytes too, so a short one can leave a backlog behind.
+        if (pulled.length === 0) break
       }
       await recordStatus(db, tenantId, 'pull', null)
     } catch (err) {
       const error = errorOf(err, redact)
-      this.#o.log.warn({ tenant: tenantId, code: error.code }, 'webhook pull failed')
+      this.#o.log.warn({ tenant: tenantId, code: error.code, reason: error.data.reason }, 'webhook pull failed')
       await recordStatus(db, tenantId, 'pull', error).catch((e) =>
         this.#o.log.error({ err: e, tenant: tenantId }, 'webhook status write failed'),
       )
@@ -314,7 +315,10 @@ export class WebhookLoop {
         // One repository's failure (its installation gone, the host down) does not stop the others.
         const error = errorOf(err, redact)
         firstError ??= error
-        this.#o.log.warn({ tenant: tenantId, repo, code: error.code }, 'webhook reconciliation failed')
+        this.#o.log.warn(
+          { tenant: tenantId, repo, code: error.code, reason: error.data.reason },
+          'webhook reconciliation failed',
+        )
       }
     }
     await recordStatus(db, tenantId, 'reconcile', firstError).catch((e) =>

@@ -264,6 +264,15 @@ export function heldClasses(doc: PatrolDocument, paths: readonly string[]): stri
   })
 }
 
+/**
+ * The held classes in force that a mapped glob puts `paths` in: what a patrol knows the item is about, as opposed to
+ * heldClasses, which also holds what it cannot tell. An item with no paths, or only paths outside every mapped glob,
+ * gives none (P4-T22 criterion 6: the dispatch is withheld only on this evidence).
+ */
+export function matchedClasses(doc: PatrolDocument, paths: readonly string[]): string[] {
+  return holdsInForce(doc).filter((name) => matchingPaths(doc.holds?.[name] ?? [], paths).length > 0)
+}
+
 /** The paths one of `globs` matches, compared with forward slashes and without case. */
 export function matchingPaths(globs: readonly string[], paths: readonly string[]): string[] {
   const regexes = globs.map(globRegex)

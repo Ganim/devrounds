@@ -875,6 +875,45 @@ test('the weekly code sweep keeps only findings that point inside its paths, and
   )
 })
 
+test('at level fix a finding about a held class is not dispatched; one with unknown paths is, with merge manual (F-0109)', async () => {
+  const { tenant, ctx } = await tenantWith('clickmax')
+  await putJobType(ctx, 'clickmax', readJobTypeFile(await fixture('job-types/code-sweep.yaml')))
+  await putJobType(ctx, 'clickmax', readJobTypeFile(await fixture('job-types/clickmax-finding-fix.yaml')))
+  await putFlow(ctx, 'clickmax', parseFlowFile(await fixture('flows/code-sweep.yaml')))
+  await putFlow(ctx, 'clickmax', parseFlowFile(await fixture('flows/patrol-fix.yaml')))
+  const doc = await patrolFixture('code-sweep')
+  await putAndArm(ctx, 'clickmax', {
+    ...doc,
+    level: 'fix',
+    act: { flow: 'patrol-fix', input: { repo: 'acme/clickmax', repo_path: 'C:/src/clickmax' } },
+  })
+  const { flowRun } = await runPatrol(ctx, 'clickmax', 'code-sweep')
+  const agentRun = await t.admin
+    .selectFrom('runs as r')
+    .innerJoin('flow_node_runs as n', 'n.job_id', 'r.job_id')
+    .select('r.id')
+    .where('n.flow_run_id', '=', flowRun)
+    .executeTakeFirstOrThrow()
+  const gap = (id: string, path: string) => ({
+    id,
+    title: `Gap ${id}`,
+    detail: id,
+    refs: [{ path, line: 3 }],
+  })
+  await reportResult(tenant, ctx, agentRun.id, 'swept', {
+    findings: [gap('charge', 'servers/payments-api/src/charge.ts'), gap('send', 'servers/crm/src/send.ts')],
+  })
+  const swept = await sweep(ctx, 'clickmax', flowRun)
+  assert.deepEqual(swept.data.opened, ['F-0001', 'F-0002'])
+  assert.deepEqual(swept.data.withheld, [{ finding: 'F-0001', classes: ['payments'] }])
+  assert.deepEqual(
+    (swept.data.dispatched as { finding: string }[]).map((d) => d.finding),
+    ['F-0002'],
+  )
+  const [fix] = await flowRunsOf(tenant.tenantId, 'patrol-fix')
+  assert.equal((fix.input as Record<string, string>).merge, 'manual')
+})
+
 test('a sweep whose agent reported nothing parks the run instead of opening findings', async () => {
   const { tenant, ctx } = await tenantWith('clickmax')
   await putJobType(ctx, 'clickmax', readJobTypeFile(await fixture('job-types/code-sweep.yaml')))

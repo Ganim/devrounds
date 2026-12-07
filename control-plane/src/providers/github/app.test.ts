@@ -5,7 +5,14 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import type { HubIo, ProviderRequest } from '../../engines/hub/contract.ts'
 import { httpFor } from '../../engines/hub/http.ts'
-import { APP_EVENTS, APP_PERMISSIONS, appManifest, installationToken, PRIVATE_KEY_SECRET } from './app.ts'
+import {
+  APP_EVENTS,
+  APP_PERMISSIONS,
+  appManifest,
+  grantedPermissions,
+  installationToken,
+  PRIVATE_KEY_SECRET,
+} from './app.ts'
 
 // The App's whole grant, as P4 design §2.G 34 lists it. Changing APP_PERMISSIONS or APP_EVENTS must change this test
 // in the same reviewed diff (T17 adds `actions: write` that way).
@@ -36,6 +43,15 @@ test('the App manifest asks for exactly the design permissions and events', () =
   assert.deepEqual([...APP_EVENTS].sort(), [...DESIGN_EVENTS].sort())
   assert.equal(manifest.hook_attributes.url, 'https://relay.test/h')
   assert.equal(manifest.public, false)
+})
+
+test('a token asks only for what the installation holds, so a permission added to the App later cannot fail it (F-0106)', () => {
+  // Installed before contents:write joined the manifest, with two extras the manifest never asked for.
+  const held = { ...DESIGN_PERMISSIONS, contents: 'read', actions: 'write', deployments: 'write' }
+  assert.deepEqual(grantedPermissions(held), { ...DESIGN_PERMISSIONS, contents: 'read' })
+  const { metadata: _dropped, ...withoutMetadata } = held
+  assert.equal('metadata' in grantedPermissions(withoutMetadata), false)
+  assert.deepEqual(grantedPermissions(undefined), DESIGN_PERMISSIONS)
 })
 
 test('an installation token is minted for one repository with only the manifest permissions, signed by the App', async () => {

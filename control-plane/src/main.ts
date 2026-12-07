@@ -10,6 +10,7 @@ import { startAuth } from './auth/session.ts'
 import { configPath, defaultArtifactsRoot, loadServerConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
+import { assertMigrated } from './db/pending.ts'
 import { ModelBatches } from './engines/agent-runtime/batches.ts'
 import { CredentialLoop } from './engines/credentials/loop.ts'
 import { pruneExpiredArtifacts } from './engines/storage/artifacts.ts'
@@ -44,6 +45,13 @@ async function loadKek(path: string) {
 async function serve(): Promise<void> {
   const config = await loadServerConfig()
   const db = createDb(config.databaseUrl)
+  try {
+    // First: a database behind the code made every query on a new column fail with DR501 until someone migrated (F-0107).
+    await assertMigrated(db)
+  } catch (err) {
+    await db.destroy()
+    throw err
+  }
   // Before the gateway listens, as a HelloAck pokes the scheduler and a tick expires offers: an offer still pending
   // was made by an earlier process, and its executor may have answered while no control plane was up to hear it.
   // Each gets a full timeout again instead of being withdrawn and requeued at the first tick.

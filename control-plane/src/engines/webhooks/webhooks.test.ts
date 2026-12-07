@@ -250,6 +250,25 @@ test('deliveries are pulled, verified again, stored once and routed to a flow; t
   }
 })
 
+test('a backlog bigger than the answer cap drains in several answers instead of failing the pull forever (F-0106)', async () => {
+  const s = await setup()
+  // 8 deliveries of ~800 KB: together over the 4 MiB the control plane reads from one answer.
+  const body = Buffer.alloc(600_000, 'x').toString('base64')
+  for (let i = 0; i < 8; i++) {
+    await s.store.put({
+      id: `github:big-${i}`,
+      source: 'github',
+      received_at: new Date(Date.now() + i).toISOString(),
+      headers: { 'x-github-event': 'ping', 'x-github-delivery': `big-${i}`, 'x-hub-signature-256': 'sha256=0' },
+      body,
+    })
+  }
+  await loop().pullOnce()
+  assert.equal(s.store.size, 0)
+  const status = await webhookStatus({ db: t.db, tenantId: s.tenant.tenantId })
+  assert.equal(status.pull.error, null)
+})
+
 test('a trigger fires at most throttle_per_h times an hour per pull request; a live run is not started again', async () => {
   const s = await setup()
   await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(9, 'bbb1') })

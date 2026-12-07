@@ -42,6 +42,22 @@ type PullRow = {
 // The pull request of the run's task this run measures: one no other flow run measured (a fix that was measured and
 // reverted stays out of the next attempt's measure), a merged one first, then the newest event.
 async function measuredPull(trx: Trx, fr: FlowRunRow): Promise<PullRow | undefined> {
+  // The one this run's pull_request node linked (the newest, after a rerun): a task that had an earlier merged pull
+  // request would otherwise be measured on that older merge instead of this fix (F-0108). A run that linked none
+  // (a person linked it by hand) falls back to the task's pull requests.
+  const linkedRun = await trx
+    .selectFrom('flow_node_runs')
+    .select('data')
+    .where('flow_run_id', '=', fr.id)
+    .where('kind', '=', 'pull_request')
+    .orderBy('seq', 'desc')
+    .limit(1)
+    .executeTakeFirst()
+  const linked = (linkedRun?.data ?? {}) as { provider?: unknown; repo?: unknown; number?: unknown }
+  const pinned =
+    typeof linked.provider === 'string' && typeof linked.repo === 'string' && typeof linked.number === 'number'
+      ? { provider: linked.provider, repo: linked.repo, number: linked.number }
+      : undefined
   return trx
     .selectFrom('pull_requests as p')
     .select([
@@ -56,6 +72,12 @@ async function measuredPull(trx: Trx, fr: FlowRunRow): Promise<PullRow | undefin
       'p.last_event_at',
     ])
     .where('p.task_id', '=', fr.task_id)
+    .$if(pinned !== undefined, (q) =>
+      q
+        .where('p.provider', '=', pinned?.provider as string)
+        .where('p.repo', '=', pinned?.repo as string)
+        .where('p.number', '=', pinned?.number as number),
+    )
     .where(({ not, exists, selectFrom }) =>
       not(
         exists(

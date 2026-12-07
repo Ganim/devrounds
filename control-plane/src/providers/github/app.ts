@@ -53,9 +53,27 @@ export function appManifest(opts: { name: string; url: string; webhookUrl: strin
   }
 }
 
+const rank = (level: string | undefined) => (level === 'write' || level === 'admin' ? 2 : level === 'read' ? 1 : 0)
+
+/**
+ * APP_PERMISSIONS cut to what the installation granted. GitHub answers 422 to a token that asks for more than the
+ * installation holds, and a permission the App gained after a person installed it stays ungranted until that person
+ * approves it: asking for the whole manifest then lost every token, reads included (F-0106). The calls that need the
+ * missing permission fail on their own, with GitHub's 403.
+ */
+export function grantedPermissions(granted: Record<string, string> | undefined): Record<string, string> {
+  if (!granted) return { ...APP_PERMISSIONS }
+  const out: Record<string, string> = {}
+  for (const [name, level] of Object.entries(APP_PERMISSIONS)) {
+    const held = rank(granted[name])
+    if (held === 0) continue
+    out[name] = held >= rank(level) ? level : 'read'
+  }
+  return out
+}
+
 /** Where a set of permissions differs from APP_PERMISSIONS: what it adds or raises, and what it lacks. */
 export function permissionDrift(permissions: Record<string, string>): { extra: string[]; missing: string[] } {
-  const rank = (level: string | undefined) => (level === 'write' || level === 'admin' ? 2 : level === 'read' ? 1 : 0)
   const extra = Object.entries(permissions)
     .filter(([name, level]) => rank(level) > rank(APP_PERMISSIONS[name]))
     .map(([name, level]) => `${name}:${level}`)
@@ -106,8 +124,8 @@ const tokens = new Map<string, Cached>()
 
 /**
  * An installation token for `repo` (owner/name) from the App `config.app_id`: found through the repository's
- * installation, minted for that one repository with exactly APP_PERMISSIONS. A GitHub refusal is DR506 naming its
- * status, e.g. 404 when the App is not installed on the repository, 422 when the installation lacks a permission.
+ * installation, minted for that one repository with APP_PERMISSIONS cut to what the installation granted. A GitHub
+ * refusal is DR506 naming its status, e.g. 404 when the App is not installed on the repository.
  */
 export async function installationToken(io: HubIo, repo: string, now = Date.now()): Promise<string> {
   const appId = String(io.config.app_id)
@@ -119,13 +137,18 @@ export async function installationToken(io: HubIo, repo: string, now = Date.now(
   const jwt = appJwt(io, appId, pem, Math.floor(now / 1000))
   const found = await io.http({ method: 'GET', url: `${base}/repos/${repo}/installation`, headers: apiHeaders(jwt) })
   if (found.status >= 400) io.failure(`installation of ${repo}: ${statusReason(found.status, found.body)}`)
-  const installation = (found.body as { id?: unknown } | null)?.id
+  const { id: installation, permissions: granted } = (found.body ?? {}) as { id?: unknown; permissions?: unknown }
   if (typeof installation !== 'number') io.failure(`installation of ${repo}: no id in the answer`)
   const minted = await io.http({
     method: 'POST',
     url: `${base}/app/installations/${installation}/access_tokens`,
     headers: apiHeaders(jwt),
-    body: { repositories: [repo.split('/')[1]], permissions: { ...APP_PERMISSIONS } },
+    body: {
+      repositories: [repo.split('/')[1]],
+      permissions: grantedPermissions(
+        typeof granted === 'object' && granted !== null ? (granted as Record<string, string>) : undefined,
+      ),
+    },
   })
   if (minted.status >= 400) io.failure(`token for ${repo}: ${statusReason(minted.status, minted.body)}`)
   const { token, expires_at } = (minted.body ?? {}) as { token?: unknown; expires_at?: unknown }

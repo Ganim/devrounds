@@ -512,7 +512,10 @@ refuse to start the new version (DR330) until a person arms again. Arming puts t
 `schedule set` refuses `patrol:` keys. A slot missed while the control plane was down fires once. Each sweep opens one finding per source key (an open one
 answers again, so the improvement report and the patrol share findings) and dispatches only new ones.
 Held classes fail closed: an item that names no paths (every metrics item), or a class `holds` does not map, is
-held, and a held item's fix is dispatched with `merge=manual`. The patrol decides the dispatch's `merge` and `holds`
+held, and a held item's fix is dispatched with `merge=manual`. A finding whose paths a mapped glob of `holds` puts in a
+class in force is not dispatched at all at any level (`withheld` in the sweep's data): it stays open for a person.
+An item with no paths is dispatched, because what its fix touches is unknown rather than known to be held; its merge is
+manual. The patrol decides the dispatch's `merge` and `holds`
 from the paths of the finding; the changed files of the pull request the fix agent opens are not checked afterwards,
 so the fix job type tells the agent the held paths and has it park (`needs_human`) instead of editing them.
 

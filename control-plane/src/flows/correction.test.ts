@@ -347,3 +347,40 @@ test('a fix that lowered its indicator waits for its window, then closes the fin
     ['add_task', 'flow_run_start', 'finding_measured', 'check_criterion', 'transition', 'transition', 'flow_run_end'],
   )
 })
+
+test('the measurement is of the pull request this run linked, not an older merged one of the same task (F-0108)', async () => {
+  const s = await setup()
+  await s.history(20, 60, 8 * DAY_MS, 1.5 * DAY_MS)
+  await s.history(20, 30, 0.9 * DAY_MS, 0.1 * DAY_MS)
+  const { key } = await s.finding()
+  // An earlier attempt's pull request, merged a month ago and touched more recently than the new one.
+  const task = await s.t.admin
+    .selectFrom('tasks')
+    .select(['id', 'project_id'])
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('key', '=', key)
+    .executeTakeFirstOrThrow()
+  await s.t.admin
+    .insertInto('pull_requests')
+    .values({
+      tenant_id: s.tenant.tenantId,
+      project_id: task.project_id,
+      provider: 'github',
+      repo: 'acme/devrounds',
+      number: 3,
+      task_id: task.id,
+      state: 'merged',
+      merged_at: new Date(Date.now() - 30 * DAY_MS),
+      merge_commit_sha: 'b'.repeat(40),
+      last_event_at: new Date(Date.now() + 60_000),
+    })
+    .execute()
+  let view = await startFlowRun(s.ctx, projectKey, 'correction', { task: key, input: s.input })
+  await s.report(s.waitingRun(view), 'pr_opened', { pr: 9 })
+  await s.merge(9, 1 * DAY_MS)
+  await s.recheck()
+  view = await s.show(view.id)
+  assert.equal(view.state, 'done')
+  const [m] = await findingMeasurements(s.ctx, projectKey, key)
+  assert.deepEqual([m.pullRequest.number, m.verdict], [9, 'improved'])
+})

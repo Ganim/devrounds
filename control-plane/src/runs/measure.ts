@@ -99,7 +99,18 @@ export const MEASURE_DEFAULTS: MeasureOptions = {
 // Fewer samples on either side say more about noise than about the change (the report's own floor).
 export const MIN_SIDE_SAMPLES = STEP_MIN_SAMPLES
 
-export type Window = { value: number | null; samples: number; from: string; to: string }
+export type Window = {
+  value: number | null
+  samples: number
+  from: string
+  to: string
+  // Step indicators count finished steps only; this is how many runs of the job type ended in the window, so a change
+  // that stopped them finishing is told from one that stopped them running.
+  ended?: number
+  // Class indicators: the share of the job type's runs that failed with any class, to tell a failure that went away
+  // from one that moved to another class.
+  failures?: number | null
+}
 
 export type Measured = {
   indicator: string
@@ -111,13 +122,17 @@ export type Measured = {
   verdict: MeasurementVerdict | 'pending'
 }
 
+const endedRun = (projectId: string) =>
+  sql`r.project_id = ${projectId} and r.finished_at is not null and r.cached_from_run_id is null
+    and r.state <> 'skipped'`
+const ofJobTypeRun = (projectId: string, jobType: string) => sql`r.job_type_id in (
+    select id from job_types where project_id = ${projectId} and key = ${jobType})`
+
 // The samples of `i` in the project as (at, v): `at` when it ended, `v` the value. Steps give milliseconds (the
 // median is the value); the rates give 1 or 0 per run (the mean is the share).
 function samples(i: Indicator, projectId: string) {
-  const ended = sql`r.project_id = ${projectId} and r.finished_at is not null and r.cached_from_run_id is null
-    and r.state <> 'skipped'`
-  const ofJobType = (jobType: string) => sql`r.job_type_id in (
-    select id from job_types where project_id = ${projectId} and key = ${jobType})`
+  const ended = endedRun(projectId)
+  const ofJobType = (jobType: string) => ofJobTypeRun(projectId, jobType)
   switch (i.kind) {
     case 'step': {
       if (i.step === 'run') {
@@ -138,7 +153,8 @@ function samples(i: Indicator, projectId: string) {
       return sql`select r.finished_at as at, (r.cause = 'retry')::int as v
         from runs r where ${ended} and ${ofJobType(i.jobType)}`
     case 'class':
-      return sql`select r.finished_at as at, (r.state = 'failed' and r.failure_class = ${i.failureClass})::int as v
+      return sql`select r.finished_at as at, (r.state = 'failed' and r.failure_class = ${i.failureClass})::int as v,
+          (r.state = 'failed')::int as w
         from runs r where ${ended} and ${ofJobType(i.jobType)}`
     case 'unclassified':
       return sql`select r.finished_at as at, (r.failure_class = 'unclassified')::int as v
@@ -149,8 +165,11 @@ function samples(i: Indicator, projectId: string) {
 type Row = {
   before_value: number | null
   before_n: string
+  before_failures: number | null
   after_value: number | null
   after_n: string
+  after_failures: number | null
+  after_ended: string | null
   before_from: Date
   now: Date
   days: number
@@ -160,7 +179,9 @@ type Row = {
  * Indicator `i` of the project in the `o.baselineDays` before `mergedAt` and from `mergedAt` until now, and the
  * verdict: pending until the after window is complete (o.minSamples samples or o.minDays local days), insufficient
  * when a side has fewer than MIN_SIDE_SAMPLES samples or nothing to go down from (a value of 0 before), improved when
- * after is at most before less o.thresholdPct percent, not_improved otherwise.
+ * after is at most before less o.thresholdPct percent, not_improved otherwise. Two cases read as not_improved though
+ * the value alone says otherwise (verdictOf): a step whose runs kept ending but no longer finished, and a failure class
+ * whose failures moved to another class.
  */
 export async function measureIndicator(
   trx: Trx,
@@ -176,15 +197,24 @@ export async function measureIndicator(
       ? sql`percentile_cont(0.5::float8) within group (order by v) filter (where ${side})`
       : sql`avg(v) filter (where ${side})`
   }
+  // Only a class indicator carries the share of every failure next to its own.
+  const total = i.kind === 'class' ? sql`x.w::float8` : sql`null::float8`
+  const endedAfter =
+    i.kind === 'step'
+      ? sql`(select count(*) from runs r where ${endedRun(projectId)} and ${ofJobTypeRun(projectId, i.jobType)}
+          and r.finished_at >= (select merged from bounds) and r.finished_at < (select now_ from bounds))`
+      : sql`null::bigint`
   const { rows } = await sql<Row>`
     with bounds as (select ${mergedAt}::timestamptz as merged,
         ${mergedAt}::timestamptz - make_interval(days => ${o.baselineDays}) as from_, now() as now_),
     picked as (
-      select x.v::float8 as v, x.at >= b.merged as is_after
+      select x.v::float8 as v, ${total} as w, x.at >= b.merged as is_after
       from (${samples(i, projectId)}) x, bounds b
       where x.at >= b.from_ and x.at < b.now_
     )
     select ${stat(false)} as before_value, count(*) filter (where not is_after) as before_n,
+      avg(w) filter (where not is_after) as before_failures, avg(w) filter (where is_after) as after_failures,
+      ${endedAfter} as after_ended,
       ${stat(true)} as after_value, count(*) filter (where is_after) as after_n,
       (select from_ from bounds) as before_from, (select now_ from bounds) as now,
       ((select now_ from bounds) at time zone ${timeZone})::date
@@ -197,12 +227,15 @@ export async function measureIndicator(
     samples: Number(r.before_n),
     from: iso(r.before_from),
     to: iso(mergedAt),
+    ...(i.kind === 'class' && { failures: r.before_failures === null ? null : Number(r.before_failures) }),
   }
   const after: Window = {
     value: r.after_value === null ? null : Number(r.after_value),
     samples: Number(r.after_n),
     from: iso(mergedAt),
     to: iso(r.now),
+    ...(i.kind === 'step' && { ended: Number(r.after_ended) }),
+    ...(i.kind === 'class' && { failures: r.after_failures === null ? null : Number(r.after_failures) }),
   }
   const days = Number(r.days)
   return { indicator: i.key, before, after, days, verdict: verdictOf(before, after, days, o) }
@@ -211,15 +244,29 @@ export async function measureIndicator(
 /** The verdict of two windows (measureIndicator's rules). */
 export function verdictOf(before: Window, after: Window, days: number, o: MeasureOptions): Measured['verdict'] {
   if (after.samples < o.minSamples && days < o.minDays) return 'pending'
-  if (before.samples < MIN_SIDE_SAMPLES || after.samples < MIN_SIDE_SAMPLES) return 'insufficient'
+  if (before.samples < MIN_SIDE_SAMPLES) return 'insufficient'
+  if (after.samples < MIN_SIDE_SAMPLES) {
+    // Runs kept ending but almost none finished: the change made the thing worse (a step that now fails), which is
+    // the opposite of too few samples (F-0108). Runs that stopped coming say nothing, so they stay unmeasured.
+    const worse = before.value !== null && before.value > 0 && (after.ended ?? 0) >= MIN_SIDE_SAMPLES
+    return worse ? 'not_improved' : 'insufficient'
+  }
   if (before.value === null || after.value === null || before.value <= 0) return 'insufficient'
-  return after.value <= before.value * (1 - o.thresholdPct / 100) ? 'improved' : 'not_improved'
+  if (after.value > before.value * (1 - o.thresholdPct / 100)) return 'not_improved'
+  // A class share that fell while the job type fails as often as before only moved its failures to another class:
+  // the total must fall by at least half of what the class did.
+  const { failures: failuresBefore } = before
+  const { failures: failuresAfter } = after
+  if (failuresBefore != null && failuresAfter != null) {
+    if (failuresBefore - failuresAfter < (before.value - after.value) / 2) return 'not_improved'
+  }
+  return 'improved'
 }
 
 /** The two windows as one line: `<what> <before> -> <after> (<change>), threshold <n> %`. */
 export function measuredText(i: Indicator, m: Measured, thresholdPct: number): string {
   const show = (w: Window) => {
-    if (w.value === null) return `none (${w.samples} samples)`
+    if (w.value === null) return `none (${w.samples} samples${w.ended ? `, ${w.ended} runs ended` : ''})`
     const value = i.kind === 'step' ? `${(w.value / 1000).toFixed(1)} s` : `${(w.value * 100).toFixed(1)} %`
     return `${value} over ${w.samples} samples`
   }
