@@ -26,7 +26,9 @@
     "reclaim",
     "docker",
     "log-watch",
-    "installed-binary"
+    "installed-binary",
+    "run-files",
+    "run-result"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41,

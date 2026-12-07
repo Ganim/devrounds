@@ -178,6 +178,8 @@ struct Ending {
     visible_windows: u32,
     tail: Vec<String>,
     summary: Option<String>,
+    // Boxed: an Ending is the Err of the run steps, and clippy caps that.
+    result: Option<Box<serde_json::Value>>,
 }
 
 impl Ending {
@@ -188,6 +190,21 @@ impl Ending {
                 *line = redactor.redact(line);
             }
             self.summary = self.summary.map(|summary| redactor.redact(&summary));
+            // Redacted as text: a value cut across a JSON escape is not
+            // found, so the result is only as safe as the program's own
+            // care; the marker stays valid JSON in any string.
+            self.result = self.result.map(|result| {
+                let text = result.to_string();
+                let redacted = redactor.redact(&text);
+                if redacted == text {
+                    result
+                } else {
+                    Box::new(
+                        serde_json::from_str(&redacted)
+                            .unwrap_or_else(|_| serde_json::Value::String(redacted)),
+                    )
+                }
+            });
         }
         self
     }
@@ -205,6 +222,7 @@ impl Ending {
             visible_windows: 0,
             tail: Vec::new(),
             summary,
+            result: None,
         }
     }
 }
@@ -558,6 +576,7 @@ async fn report_finished(shared: &Shared, run: &str, ending: Ending) {
             visible_windows: ending.visible_windows,
             tail: ending.tail,
             summary: ending.summary,
+            result: ending.result.map(|result| *result),
         },
     )
     .await;
@@ -823,6 +842,16 @@ async fn prepare(
                 Some(format!("json_set {reason}")),
             )
         })?;
+        crate::run_io::write_files(&run_dir, &job.files).map_err(|reason| {
+            Ending::before_start(
+                FinishReason::SpawnFailed,
+                Some(format!("run files refused: {reason}")),
+            )
+        })?;
+        if job.expect_result {
+            crate::run_io::prepare_out(&run_dir)
+                .map_err(|reason| Ending::before_start(FinishReason::Infra, Some(reason)))?;
+        }
         if let Some(session) = &job.agent_session {
             session_launch(&mut spec, session, &secrets, &run_dir)?;
         }
@@ -1114,6 +1143,7 @@ async fn follow(
         visible_windows,
         tail,
         summary: stall_summary,
+        result: None,
     };
     match report {
         Ok(ExitReport { outcome, swept, .. }) => {
@@ -1123,6 +1153,27 @@ async fn follow(
         Err(error) => {
             ending.reason = FinishReason::Infra;
             ending.summary = Some(format!("the run's exit could not be read: {error}"));
+        }
+    }
+    // Only a run that succeeded owes a result; a failed one keeps the failure
+    // the job type's rules classify, not a missing file.
+    if job.expect_result && ending.reason == FinishReason::Exited && ending.exit_code == Some(0) {
+        let run_dir = shared.runs_dir.join(run);
+        let id = run.to_owned();
+        let read = tokio::task::spawn_blocking(move || crate::run_io::read_result(&id, &run_dir))
+            .await
+            .unwrap_or_else(|error| {
+                Err(DrError::new(
+                    "DR562",
+                    serde_json::json!({ "run": run, "reason": format!("read failed: {error}") }),
+                ))
+            });
+        match read {
+            Ok(result) => ending.result = Some(Box::new(result)),
+            Err(error) => {
+                ending.reason = FinishReason::Infra;
+                ending.summary = Some(error.to_string());
+            }
         }
     }
     Outcome::Ended(ending)

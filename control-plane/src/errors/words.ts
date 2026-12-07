@@ -664,4 +664,10 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 500,
     keys: ['what', 'reason'],
   },
+  DR562: {
+    text: 'Run {run} wrote an invalid result file: {reason}.',
+    hint: 'The job type expects out/result.json under $DEVROUNDS_RUN_DIR to hold one JSON value of at most 64 KiB. Make the command write it before it exits 0.',
+    httpStatus: 500,
+    keys: ['run', 'reason'],
+  },
 }

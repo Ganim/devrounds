@@ -36,6 +36,7 @@ const COLUMNS = [
   'environment',
   'agent',
   'stall_s',
+  'expect_result',
   'hub',
   'terminal',
   'service',
@@ -61,6 +62,7 @@ type JobTypeRow = {
   environment: unknown
   agent: unknown
   stall_s: number | null
+  expect_result: boolean
   hub: unknown
   terminal: unknown
   service: unknown
@@ -85,6 +87,7 @@ export function toDef(row: JobTypeRow): JobTypeDef {
     environment: row.environment as JobTypeEnvironment | null,
     agent: row.agent as AgentDef | null,
     stall_s: row.stall_s,
+    expect_result: row.expect_result,
     hub: row.hub as JobTypeHub | null,
     terminal: row.terminal as JobTypeTerminal | null,
     service: row.service as JobTypeService | null,
@@ -175,6 +178,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
       environment: def.environment === null ? null : JSON.stringify(def.environment),
       agent: def.agent === null ? null : JSON.stringify(def.agent),
       stall_s: def.stall_s,
+      expect_result: def.expect_result,
       hub: def.hub === null ? null : JSON.stringify(def.hub),
       terminal: def.terminal === null ? null : JSON.stringify(def.terminal),
       service: def.service === null ? null : JSON.stringify(def.service),

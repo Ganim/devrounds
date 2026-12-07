@@ -133,6 +133,8 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
             agent_session: None,
             pty: None,
             json_set: Vec::new(),
+            files: Vec::new(),
+            expect_result: false,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
@@ -684,6 +686,144 @@ async fn an_environment_probe_reading_rides_on_run_started() {
             error.contains("devrounds-no-such-probe could not start"),
             "{error}"
         );
+    })
+    .await
+    .expect("bounded");
+}
+
+/// An offer of `tree-fixture` with run files and, when `expect_result`, a result.
+fn offer_with_io(
+    run: &str,
+    args: &[&str],
+    cwd: &Path,
+    files: Vec<devrounds_core::RunFile>,
+    expect_result: bool,
+) -> ServerMessage {
+    let ServerMessage::Offer(mut offered) = offer(run, fixture(), args, cwd, 600) else {
+        unreachable!()
+    };
+    offered.job.files = files;
+    offered.job.expect_result = expect_result;
+    ServerMessage::Offer(offered)
+}
+
+fn run_file(path: &str, content: &str) -> devrounds_core::RunFile {
+    use base64::Engine as _;
+    devrounds_core::RunFile {
+        path: path.to_owned(),
+        content_b64: base64::engine::general_purpose::STANDARD.encode(content),
+    }
+}
+
+/// Files of the job are under `in/` of the run's directory when the program
+/// starts, and its `out/result.json` comes back on `RunFinished`.
+#[tokio::test]
+async fn run_files_land_under_in_and_the_result_returns_on_run_finished() {
+    tokio::time::timeout(LIMIT, async {
+        let h = harness(AdmissionConfig::default()).await;
+        h.runs.handle(offer_with_io(
+            "run-io",
+            &[
+                "--print-in",
+                "dir/input.txt",
+                "--write-result",
+                r#"{"sum":3}"#,
+            ],
+            h.home.path(),
+            vec![run_file("dir/input.txt", "hello from in")],
+            true,
+        ));
+        let events = until_finished(&h.store, "run-io").await;
+        let RunEvent::RunFinished {
+            reason,
+            exit_code,
+            tail,
+            result,
+            ..
+        } = finished(&events)
+        else {
+            unreachable!()
+        };
+        assert_eq!((reason, exit_code), (FinishReason::Exited, Some(0)));
+        assert_eq!(tail, ["hello from in"]);
+        assert_eq!(result, Some(serde_json::json!({ "sum": 3 })));
+    })
+    .await
+    .expect("bounded");
+}
+
+/// A run that exits 0 without a result file, or with one that is not JSON,
+/// ends infra with DR562; a run that failed keeps its own exit.
+#[tokio::test]
+async fn a_missing_or_invalid_result_fails_the_run_with_dr562() {
+    tokio::time::timeout(LIMIT, async {
+        let h = harness(AdmissionConfig::default()).await;
+        for (run, args) in [
+            ("run-no-result", vec!["--print", "1"]),
+            ("run-bad-result", vec!["--write-result", "{nope"]),
+        ] {
+            h.runs
+                .handle(offer_with_io(run, &args, h.home.path(), Vec::new(), true));
+            let events = until_finished(&h.store, run).await;
+            let RunEvent::RunFinished {
+                reason,
+                summary,
+                result,
+                ..
+            } = finished(&events)
+            else {
+                unreachable!()
+            };
+            assert_eq!(reason, FinishReason::Infra, "{run}");
+            assert!(
+                summary.is_some_and(|text| text.starts_with("DR562 ")),
+                "{run}"
+            );
+            assert_eq!(result, None);
+        }
+
+        h.runs.handle(offer_with_io(
+            "run-red",
+            &["--exit", "1"],
+            h.home.path(),
+            Vec::new(),
+            true,
+        ));
+        let events = until_finished(&h.store, "run-red").await;
+        let RunEvent::RunFinished {
+            reason, exit_code, ..
+        } = finished(&events)
+        else {
+            unreachable!()
+        };
+        assert_eq!((reason, exit_code), (FinishReason::Exited, Some(1)));
+    })
+    .await
+    .expect("bounded");
+}
+
+/// Files that could leave `in/` are refused before the program starts.
+#[tokio::test]
+async fn a_run_file_outside_in_fails_the_run_before_it_starts() {
+    tokio::time::timeout(LIMIT, async {
+        let h = harness(AdmissionConfig::default()).await;
+        h.runs.handle(offer_with_io(
+            "run-escape",
+            &["--print", "1"],
+            h.home.path(),
+            vec![run_file("../escape.txt", "x")],
+            false,
+        ));
+        let events = until_finished(&h.store, "run-escape").await;
+        assert!(!kinds(&events).contains(&"RunStarted"), "{events:?}");
+        let RunEvent::RunFinished {
+            reason, summary, ..
+        } = finished(&events)
+        else {
+            unreachable!()
+        };
+        assert_eq!(reason, FinishReason::SpawnFailed);
+        assert!(summary.is_some_and(|text| text.contains("../escape.txt")));
     })
     .await
     .expect("bounded");

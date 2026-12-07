@@ -118,7 +118,7 @@ const REPORT = {
 }
 
 // The executor's side of a session, over Node's global WebSocket, past HelloAck.
-async function executor(token: string) {
+async function executor(token: string, features: readonly string[] = FEATURES) {
   // Node's WebSocket (undici) takes `{ headers }`; the DOM lib's type only knows protocols.
   const ws = new WebSocket(`ws://${host}/api/executor/connect`, {
     headers: { authorization: `Bearer ${token}` },
@@ -134,7 +134,7 @@ async function executor(token: string) {
     while (inbox.length === 0) await new Promise<void>((resolve) => (wake = resolve))
     return inbox.shift() as Message
   }
-  ws.send(JSON.stringify({ type: 'Hello', protocol: 1, version: '0.1.0', features: [...FEATURES], boot_id: 'boot-1' }))
+  ws.send(JSON.stringify({ type: 'Hello', protocol: 1, version: '0.1.0', features: [...features], boot_id: 'boot-1' }))
   const ack = await next()
   assert.equal(ack.type, 'HelloAck')
   // Placeable from its first report on.
@@ -447,6 +447,61 @@ test('an ungranted secret fails the run DR403 before any Offer; granted, the Off
   // The stored file too: the colored copy of a redacted line is dropped, not kept beside it.
   const stored = zstdDecompressSync(await readFile(segmentFile(join(scratch, 'logs'), ctx.tenantId, granted.id, 1)))
   assert.ok(!stored.includes(canary) && !stored.includes(basic), stored.toString())
+  exec.close()
+})
+
+test('run files go in the Offer and the result the executor returns is stored; one the column cannot hold fails the run infra', async () => {
+  const { ctx, machine } = await setup()
+  await putJobType(ctx, projectKey, {
+    key: 'extract',
+    command: { program: 'node', args: ['extract.js'] },
+    expect_result: true,
+  })
+  const exec = await executor(machine.token)
+  const extract = (files?: { path: string; content_b64: string }[]) =>
+    enqueueRun(ctx, { projectKey, jobTypeKey: 'extract', machineName: 'build-01', cwd: 'C:\\work', files })
+  const params = { path: 'input/params.json', content_b64: Buffer.from('{"a":1}').toString('base64') }
+
+  const first = await extract([params])
+  const offer = await exec.next()
+  assert.equal(offer.run, first.id)
+  assert.deepEqual((offer.job as { files: unknown; expect_result: unknown }).files, [params])
+  assert.equal((offer.job as { expect_result: unknown }).expect_result, true)
+  await running(exec, first.id)
+  await exec.event({ ...finished(first.id), result: { total: 3, items: ['a', 'b'] } })
+  const done = await runView(ctx, first.id)
+  assert.equal(done.state, 'finished')
+  assert.deepEqual(done.result, { label: 'result', data: { total: 3, items: ['a', 'b'] } })
+
+  // 30 000 digits are 60 000 bytes compact (under the executor's 64 KiB) and 90 000 as jsonb text (over the column's).
+  const second = await extract()
+  assert.equal((await exec.next()).run, second.id)
+  await running(exec, second.id)
+  await exec.event({ ...finished(second.id), result: Array.from({ length: 30_000 }, () => 1) })
+  const over = await runView(ctx, second.id)
+  assert.equal(over.state, 'failed')
+  assert.equal(over.outcome.failureClass, 'infra')
+  assert.match(over.outcome.failureSummary ?? '', /^DR562 Run .* wrote an invalid result file: its result is \d+ bytes/)
+  assert.equal(over.result, null)
+  exec.close()
+})
+
+test('a run with files or an expected result is refused when its executor lacks the feature', async () => {
+  const { ctx, machine } = await setup()
+  await putJobType(ctx, projectKey, {
+    key: 'extract',
+    command: { program: 'node', args: ['extract.js'] },
+    expect_result: true,
+  })
+  const exec = await executor(
+    machine.token,
+    FEATURES.filter((feature) => feature !== 'run-result'),
+  )
+  const run = await enqueueRun(ctx, { projectKey, jobTypeKey: 'extract', machineName: 'build-01', cwd: 'C:\\work' })
+  const failed = await waitForRun(ctx, run.id, 5)
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.outcome.failureClass, 'environment')
+  assert.match(failed.outcome.failureSummary ?? '', /protocol feature run-result/)
   exec.close()
 })
 

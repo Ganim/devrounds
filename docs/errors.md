@@ -881,3 +881,11 @@ The worktree sweep could not read {what}: {reason}.
 ### Fix
 
 Nothing was removed in this pass. Check that git, devlanes and Docker answer on that machine from the repository of the job (`git worktree list`, `devlanes lane ls`, `docker ps`); the next scheduled pass runs again.
+
+## DR562
+
+Run {run} wrote an invalid result file: {reason}.
+
+### Fix
+
+The job type expects out/result.json under $DEVROUNDS_RUN_DIR to hold one JSON value of at most 64 KiB. Make the command write it before it exits 0.

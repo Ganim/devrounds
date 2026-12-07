@@ -9,6 +9,7 @@ import type { Watcher } from '../executor/live-logs.ts'
 import { EnvValues, JobArgs, readJobTypeFile } from '../job-types/file.ts'
 import { getJobType, listJobTypes, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
+import { MAX_FILES } from '../jobs/files.ts'
 import { run } from '../planning/resolve.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
@@ -32,6 +33,7 @@ const JobTypeParams = Type.Object({ key: Key, jobType: Key })
 const RunParams = Type.Object({ key: Key, id: Key })
 // The agent output budget (cli/output.ts BODY_BUDGET): one page is one CLI screen.
 const LOG_PAGE_BYTES = 16384
+const RUN_BODY_LIMIT = 2 * 1024 * 1024
 // A run in these states is held by its machine (runs_placed_machine_check), the only one that may feed its live log.
 const PLACED = ['offered', 'admitted', 'running']
 
@@ -78,6 +80,8 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
   app.post(
     '/runs',
     {
+      // 1 MiB of files in base64 is about 1.4 MiB; jobs/files.ts holds the real limit.
+      bodyLimit: RUN_BODY_LIMIT,
       schema: {
         params: Type.Object({ key: Key }),
         headers: Headers,
@@ -91,13 +95,22 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
             args: Type.Optional(JobArgs),
             env: Type.Optional(EnvValues),
             input: Type.Optional(JobInput),
+            files: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  { path: Type.String({ maxLength: 200 }), content_b64: Type.String({ maxLength: RUN_BODY_LIMIT }) },
+                  { additionalProperties: false },
+                ),
+                { maxItems: MAX_FILES },
+              ),
+            ),
           },
           { additionalProperties: false },
         ),
       },
     },
     (request, reply) => {
-      const { jobType, cwd, machine, queue, task, args, env, input } = request.body
+      const { jobType, cwd, machine, queue, task, args, env, input, files } = request.body
       // The Offer comes from the scheduler, woken at the commit, so a replayed key offers nothing again.
       return mutateIdempotent(db, request, reply, (ctx) =>
         enqueueRun(ctx, {
@@ -110,6 +123,7 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
           args,
           env,
           input,
+          files,
         }),
       )
     },

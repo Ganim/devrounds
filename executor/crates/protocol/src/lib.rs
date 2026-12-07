@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 24] = [
+pub const FEATURES: [&str; 26] = [
     "seq",
     "steps",
     "log-segments",
@@ -40,6 +40,8 @@ pub const FEATURES: [&str; 24] = [
     "docker",
     "log-watch",
     "installed-binary",
+    "run-files",
+    "run-result",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -405,6 +407,10 @@ pub enum RunEvent {
         /// Last output lines.
         tail: Vec<String>,
         summary: Option<String>,
+        /// Feature `run-result`: the parsed `out/result.json` of a run whose
+        /// job asked for one (`JobSpec::expect_result`) and that exited 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
     },
     /// Runs found from a previous executor process at start.
     Orphans {

@@ -379,6 +379,20 @@ function pairs(inv: Invocation, name: string): Record<string, string> | undefine
   )
 }
 
+// The `--file <path in run>=<local file>` options as the run's files; the control plane checks the paths and sizes.
+async function runFiles(given: Record<string, string> | undefined): Promise<{ path: string; content_b64: string }[]> {
+  return Promise.all(
+    Object.entries(given ?? {}).map(async ([path, local]) => ({
+      path,
+      content_b64: (
+        await readFile(local).catch((err: NodeJS.ErrnoException) =>
+          fail('DR101', { path: `--file ${path}`, reason: `${local} cannot be read (${err.code ?? err.message})` }),
+        )
+      ).toString('base64'),
+    })),
+  )
+}
+
 // A dollar amount for a budget cap; `none` removes the cap.
 function usd(inv: Invocation, name: string): number | null {
   const value = text(inv, name)
@@ -1061,6 +1075,7 @@ function runShow(r: RunJson): Result {
       agent.result === null ? 'result: none' : fmt`result: ${agent.result.label} ${JSON.stringify(agent.result.data)}`,
     )
   }
+  if (r.result) body.push(fmt`result: ${r.result.label} ${JSON.stringify(r.result.data)}`)
   if (r.steps.length > 0) {
     body.push('steps:')
     for (const s of r.steps)
@@ -3158,11 +3173,12 @@ export const COMMANDS: Spec[] = [
     path: ['run', 'start'],
     usage:
       'run start <jobType> --cwd <path> [--machine <name>] [--queue <key>] [--task <key>] [--arg <a>]... ' +
-      '[--env NAME=value]... [--input key=value]...   queue a run; the scheduler offers it to a machine with room, ' +
-      '--machine pins it; --arg and --env need a job type that allows them (args_from_job, job_env); --input fills ' +
-      "an agent job type's {{input.<key>}}",
+      '[--env NAME=value]... [--input key=value]... [--file <path in run>=<local file>]...   queue a run; the ' +
+      'scheduler offers it to a machine with room, --machine pins it; --arg and --env need a job type that allows ' +
+      "them (args_from_job, job_env); --input fills an agent job type's {{input.<key>}}; --file puts a local file " +
+      'under in/ of the run directory ($DEVROUNDS_RUN_DIR, at most 1 MiB in all)',
     args: 1,
-    options: { machine: str, cwd: str, queue: str, task: str, arg: many, env: many, input: many },
+    options: { machine: str, cwd: str, queue: str, task: str, arg: many, env: many, input: many, file: many },
     run: async (inv, connect) => {
       const api = await connect()
       const jobType = arg(inv, 0, '<jobType>')
@@ -3177,6 +3193,7 @@ export const COMMANDS: Spec[] = [
         args: list(inv, 'arg'),
         env: pairs(inv, 'env'),
         input: pairs(inv, 'input'),
+        files: await runFiles(pairs(inv, 'file')),
       }
       const r = await api.send<RunJson>('POST', '/runs', body)
       // The run is placed later, so the machine printed is the pin, if any.

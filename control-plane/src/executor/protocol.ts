@@ -32,6 +32,8 @@ export const FEATURES = [
   'docker',
   'log-watch',
   'installed-binary',
+  'run-files',
+  'run-result',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -92,6 +94,11 @@ const JobSpec = Type.Object({
       }),
     ),
   ),
+  // Feature run-files: files the executor writes under in/ of the run's directory before the run starts
+  // (jobs/files.ts); content is base64.
+  files: Type.Optional(Type.Array(Type.Object({ path: Type.String(), content_b64: Type.String() }))),
+  // Feature run-result: the run leaves out/result.json, returned on RunFinished (job type expect_result).
+  expect_result: Type.Optional(Type.Boolean()),
 })
 
 export type AgentSessionSpec = NonNullable<Static<typeof JobSpec>['agent_session']>
@@ -235,6 +242,8 @@ export const RUN_EVENTS = {
     visible_windows: U32,
     tail: Type.Array(Type.String()),
     summary: Nullable(Type.String()),
+    // Feature run-result: the parsed out/result.json of a run that exited 0 and expected one (at most 64 KiB).
+    result: Type.Optional(Type.Unknown()),
   }),
   Orphans: Type.Object({
     kind: Type.Literal('Orphans'),

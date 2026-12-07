@@ -12,7 +12,7 @@ pub mod runtime;
 mod stop;
 
 pub use error::DrError;
-pub use job::{AgentSession, JobSpec, JsonSet, Probe, PtySpec};
+pub use job::{AgentSession, JobSpec, JsonSet, Probe, PtySpec, RunFile};
 pub use runtime::*;
 pub use stop::StopSignal;
 #[cfg(windows)]

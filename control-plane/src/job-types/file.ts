@@ -135,6 +135,9 @@ export const JobTypeFileSchema = Type.Object(
     agent: Type.Optional(Type.Union([AgentSchema, Type.Null()])),
     // Seconds without output growth and CPU after which the executor stops the run, class stalled (feature stall).
     stall_s: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 604800 }), Type.Null()])),
+    // The run leaves its result in `out/result.json` of its run directory (`DEVROUNDS_RUN_DIR`), at most 64 KiB of
+    // JSON; the executor returns it (feature run-result) and a run that exits 0 without a valid one fails.
+    expect_result: Type.Optional(Type.Boolean()),
     // Names of the machine's environment variables the run may see; values never leave the machine.
     env: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
     // A job may append arguments to command.args (its `args`).
@@ -189,6 +192,7 @@ export type JobTypeDef = {
   environment: JobTypeEnvironment | null
   agent: AgentDef | null
   stall_s: number | null
+  expect_result: boolean
   hub: JobTypeHub | null
   terminal: JobTypeTerminal | null
   service: JobTypeService | null
@@ -361,6 +365,7 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
     environment: file.environment ?? null,
     agent,
     stall_s: file.stall_s ?? null,
+    expect_result: file.expect_result ?? false,
     hub: file.hub
       ? {
           serve: file.hub.serve === true,

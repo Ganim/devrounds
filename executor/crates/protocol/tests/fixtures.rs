@@ -181,6 +181,52 @@ fn environment_fields_are_optional() {
 }
 
 #[test]
+/// Features `run-files` and `run-result` are additive both ways: an Offer
+/// without files or a result flag and a RunFinished without a result, as the
+/// peers before them send them, decode to none, and none is not written out.
+fn run_files_and_result_are_optional() {
+    let all = fixtures();
+    let without = |name: &str, path: &str, fields: &[&str]| {
+        let text = &all
+            .iter()
+            .find(|(fixture, _)| fixture == name)
+            .expect(name)
+            .1;
+        let mut value: Value = serde_json::from_str(text).expect("fixture is JSON");
+        for field in fields {
+            value[path]
+                .as_object_mut()
+                .expect(path)
+                .remove(*field)
+                .expect(field);
+        }
+        value
+    };
+    let offer = without("Offer", "job", &["files", "expect_result"]);
+    let message = decode_server(&offer.to_string()).expect("Offer");
+    let ServerMessage::Offer(decoded) = &message else {
+        panic!("expected an Offer, got {message:?}");
+    };
+    assert!(decoded.job.files.is_empty() && !decoded.job.expect_result);
+    let again: Value =
+        serde_json::from_str(&encode_server(&message).expect("encode")).expect("JSON");
+    assert_eq!(again, offer);
+
+    let finished = without("Event.RunFinished", "event", &["result"]);
+    let message = decode_client(&finished.to_string()).expect("RunFinished");
+    let ClientMessage::Event(event) = &message else {
+        panic!("expected an event, got {message:?}");
+    };
+    assert!(
+        matches!(&event.event, RunEvent::RunFinished { result: None, .. }),
+        "{event:?}"
+    );
+    let again: Value =
+        serde_json::from_str(&encode_client(&message).expect("encode")).expect("JSON");
+    assert_eq!(again, finished);
+}
+
+#[test]
 /// The Offer fixture carries `secret_env`; its Debug never prints a value,
 /// and a control plane that predates feature `secret-env` sends none.
 fn offer_secret_env_reads_hides_its_value_and_defaults_to_empty() {

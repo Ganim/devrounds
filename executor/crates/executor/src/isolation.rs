@@ -11,6 +11,10 @@ use devrounds_protocol::SecretEnv;
 /// Name of the variable that tells a run which run it is.
 pub const RUN_ID_VAR: &str = "DEVROUNDS_RUN_ID";
 
+/// Name of the variable holding the run's directory, with `in/` (feature
+/// `run-files`) and `out/` (feature `run-result`) inside.
+pub const RUN_DIR_VAR: &str = "DEVROUNDS_RUN_DIR";
+
 /// Variables an agent session process gets from the machine even when its job
 /// type does not list them. The session process is the executor itself, so
 /// what it needs is the executor's concern, not the job type author's: without
@@ -111,6 +115,11 @@ impl Isolation for NoneIsolation {
         }
         // Last, so no `env_set` entry in any spelling can replace it.
         set_ignoring_case(&mut env, RUN_ID_VAR, run);
+        // Only a run with files or a result needs it, so other runs keep the
+        // environment their job type listed.
+        if !job.files.is_empty() || job.expect_result {
+            set_ignoring_case(&mut env, RUN_DIR_VAR, &run_dir.display().to_string());
+        }
 
         Ok(LaunchSpec {
             program: job.program.clone(),

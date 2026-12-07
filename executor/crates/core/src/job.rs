@@ -50,6 +50,25 @@ pub struct JobSpec {
     /// provider, so the executor names no tool. Absent: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub json_set: Vec<JsonSet>,
+    /// Feature `run-files`: files the executor writes under `in/` of the
+    /// run's directory before the run starts (at most 1 MiB in all). The run
+    /// finds the directory in `DEVROUNDS_RUN_DIR`. Absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<RunFile>,
+    /// Feature `run-result`: the run writes `out/result.json` in the run's
+    /// directory and the executor returns it on `RunFinished` (at most 64
+    /// KiB). A run that exits 0 without a valid file fails. Absent: the run
+    /// has no result and `out/` is not looked at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expect_result: bool,
+}
+
+/// One file of [`JobSpec::files`]: `path` is relative to `in/`, with `/`
+/// separators and no `..`; the content travels as base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunFile {
+    pub path: String,
+    pub content_b64: String,
 }
 
 /// One value of [`JobSpec::json_set`]: `value` at `path` (object keys from

@@ -52,6 +52,10 @@
 //!   as is, in base64 (alone and inside `user:<value>`, so at another byte
 //!   alignment), percent-encoded and as hex, on stdout and stderr, then as a
 //!   step name; nothing when it is unset (the secret redaction tests).
+//! - `--print-in NAME`: the leader prints the text of `in/NAME` in the
+//!   directory `DEVROUNDS_RUN_DIR` names (run files tests).
+//! - `--write-result TEXT`: the leader writes `TEXT` as it is to
+//!   `out/result.json` there (run result tests).
 //!
 //! Exits 2 on an unknown or malformed argument.
 
@@ -148,6 +152,8 @@ struct Args {
     raw: Vec<u8>,
     fail_once: Option<PathBuf>,
     print_encoded: Option<String>,
+    print_in: Option<String>,
+    write_result: Option<String>,
     /// Set on the children this program starts.
     child: bool,
 }
@@ -198,6 +204,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         raw: Vec::new(),
         fail_once: None,
         print_encoded: None,
+        print_in: None,
+        write_result: None,
         child: false,
     };
     let mut args = args.into_iter();
@@ -237,6 +245,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--raw-hex" => parsed.raw = hex(&flag, &value()?)?,
             "--fail-once" => parsed.fail_once = Some(PathBuf::from(value()?)),
             "--print-encoded" => parsed.print_encoded = Some(value()?),
+            "--print-in" => parsed.print_in = Some(value()?),
+            "--write-result" => parsed.write_result = Some(value()?),
             "--child" => parsed.child = true,
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -359,7 +369,19 @@ async fn run(args: Args) -> io::Result<u8> {
 
 /// What the leader prints: environment, lines, steps, the breakaway result.
 fn leader_output(args: &Args) -> io::Result<()> {
+    let run_dir = || {
+        std::env::var_os("DEVROUNDS_RUN_DIR")
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("DEVROUNDS_RUN_DIR is not set"))
+    };
+    if let Some(text) = &args.write_result {
+        std::fs::write(run_dir()?.join("out").join("result.json"), text)?;
+    }
     let mut out = io::stdout().lock();
+    if let Some(name) = &args.print_in {
+        let text = std::fs::read_to_string(run_dir()?.join("in").join(name))?;
+        writeln!(out, "{text}")?;
+    }
     if args.print_env {
         let mut vars: Vec<(String, String)> = std::env::vars().collect();
         vars.sort();

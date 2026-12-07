@@ -251,6 +251,17 @@ export interface JobTypesTable {
   terminal: NullableJson
   // JobTypeService (job-types/file.ts): kept running per machine by scheduler/services.ts; null: not a service (0051).
   service: NullableJson
+  // The run leaves out/result.json, which the executor returns on RunFinished (0076).
+  expect_result: Generated<boolean>
+}
+
+// The bytes a job's runs start with under in/ (0076, jobs/files.ts).
+export interface JobFilesTable {
+  id: Generated<string>
+  tenant_id: string
+  job_id: string
+  path: string
+  content: Buffer
 }
 
 export interface JobsTable {
@@ -1388,6 +1399,7 @@ export interface Database {
   pairing_codes: PairingCodesTable
   job_types: JobTypesTable
   jobs: JobsTable
+  job_files: JobFilesTable
   queues: QueuesTable
   schedules: SchedulesTable
   services: ServicesTable

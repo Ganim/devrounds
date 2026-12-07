@@ -36,6 +36,7 @@ pub mod pty;
 pub mod reclaim;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod redact;
+pub mod run_io;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod runs;
 #[cfg(any(windows, target_os = "linux"))]

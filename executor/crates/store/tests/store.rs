@@ -210,6 +210,8 @@ fn job(variable: &str) -> JobSpec {
         agent_session: None,
         pty: None,
         json_set: Vec::new(),
+        files: Vec::new(),
+        expect_result: false,
     }
 }
 

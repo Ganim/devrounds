@@ -13,6 +13,7 @@ import { formatTraceParent, parseTraceParent, type Telemetry } from '../telemetr
 import { type ClassifyRule, classifyRun } from './classify.ts'
 import { int4, int8 } from './int-columns.ts'
 import { updateLearnedNeed } from './learned-need.ts'
+import { storeFileResult } from './result.ts'
 import { nextRunState, type RunTransition, TERMINAL } from './states.ts'
 import { loadRunView, type RunView, requireRunId } from './view.ts'
 
@@ -418,7 +419,14 @@ export async function applyRunEvent(
           },
         )
         // An agent run ends by its result, usage and session, read from its agent_events (engines/agent-runtime).
-        const result = (await settleAgentRun(trx, ctx.tenantId, runId, event.reason, classified)) ?? classified
+        const settled = (await settleAgentRun(trx, ctx.tenantId, runId, event.reason, classified)) ?? classified
+        // A result the column cannot hold ends the run infra, as the executor does for one it could not read.
+        const oversize =
+          event.result === undefined ? null : await storeFileResult(trx, ctx.tenantId, runId, event.result)
+        const result =
+          oversize === null
+            ? settled
+            : ({ state: 'failed', failureClass: 'infra', failureSummary: oversize } satisfies typeof settled)
         await update({
           ...move(END[result.state]),
           exit_code: event.exit_code,

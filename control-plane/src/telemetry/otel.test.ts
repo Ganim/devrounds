@@ -103,5 +103,6 @@ function finishedView(id: string, at: Date, later: Date): RunView {
     steps: [],
     delays: [],
     agent: null,
+    result: null,
   }
 }

@@ -60,6 +60,8 @@ export type RunView = {
   delays: { at: Date; reason: DelayReason; needBytes: number; availableBytes: number | null; position: number }[]
   // Null for a run of a plain command job type (engines/agent-runtime).
   agent: AgentRunView | null
+  // What a job type with expect_result left in out/result.json; null for an agent run (its result is in `agent`).
+  result: { label: string; data: unknown } | null
 }
 
 export type AgentRunView = {
@@ -232,5 +234,6 @@ export async function loadRunView(trx: Trx, runId: string, projectKey?: string):
                   },
             result: result ? { label: result.label, data: result.data } : null,
           },
+    result: row.job_type_agent === null && result ? { label: result.label, data: result.data } : null,
   }
 }

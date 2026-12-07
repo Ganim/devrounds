@@ -16,6 +16,7 @@ import { assertQueueRoom } from '../tenancy/limits.ts'
 import { validate } from '../validate.ts'
 import { BatchInput, type BatchJob } from './batch-file.ts'
 import { findCachedRun } from './cache.ts'
+import { checkRunFiles, insertJobFiles, type RunFileInput } from './files.ts'
 import { checkGraph } from './graph.ts'
 
 export type EnqueueInput = {
@@ -31,6 +32,8 @@ export type EnqueueInput = {
   env?: Record<string, string>
   // Values an agent job type's prompt reads as {{input.<key>}}; only an agent job type takes them.
   input?: Record<string, string>
+  // Files the run finds under `in/` of its run directory (feature run-files), by path below it.
+  files?: RunFileInput[]
   // The caller's key of the job's inputs; a recent finished run with it answers for the job (cache.ts).
   cacheKey?: string
   // An agent permission mode over the job type's; set only by the control plane (a launch with the project's
@@ -184,6 +187,7 @@ async function firstRunOf(trx: Trx, projectId: string, values: JobValues, eligib
  * it), then wakes the scheduler at commit. A cache hit (cacheKey) ends at once and wakes nobody.
  */
 export function enqueueRun(ctx: Ctx, i: EnqueueInput): Promise<RunView> {
+  const files = checkRunFiles(i.files ?? [])
   return run(ctx, async (trx) => {
     const project = await findProject(trx, i.projectKey)
     const values = await resolver(trx, project.id, { services: true })(i)
@@ -203,6 +207,7 @@ export function enqueueRun(ctx: Ctx, i: EnqueueInput): Promise<RunView> {
       })
       .returning('id')
       .executeTakeFirstOrThrow()
+    await insertJobFiles(trx, ctx.tenantId, job.id, files)
     const { id } = await trx
       .insertInto('runs')
       .values({

@@ -18,6 +18,7 @@ import {
   sameEnvName,
   secretEnvName,
 } from '../job-types/file.ts'
+import { loadJobFiles, type RunFileInput } from '../jobs/files.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { LoginConflictError, type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
@@ -50,6 +51,7 @@ function offerRows(trx: Trx) {
       'runs.agent_session_id',
       'runs.resumed_from_run_id',
       'runs.machine_id',
+      'jobs.id as job_id',
       'jobs.cwd',
       'jobs.args as job_args',
       'jobs.env as job_env',
@@ -67,6 +69,7 @@ function offerRows(trx: Trx) {
       'job_types.environment',
       'job_types.agent',
       'job_types.stall_s',
+      'job_types.expect_result',
       'job_types.secrets',
       'job_types.hub',
       'job_types.terminal',
@@ -109,6 +112,7 @@ function offerOf(
   traceParent: string | null,
   agent: AgentDispatch | null,
   secretEnv: SecretEnv[],
+  files: RunFileInput[],
 ): Offer {
   const terminal = row.terminal as JobTypeTerminal | null
   // Wrapped after the job's (or the provider's) args are appended, so they reach the run's own command.
@@ -133,6 +137,8 @@ function offerOf(
       ...(terminal ? { pty: { cols: terminal.cols, rows: terminal.rows } } : {}),
       ...(agent?.session ? { agent_session: agent.session } : {}),
       ...(agent?.jsonSet?.length ? { json_set: agent.jsonSet } : {}),
+      ...(files.length > 0 ? { files } : {}),
+      ...(row.expect_result ? { expect_result: true } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -349,6 +355,24 @@ async function missingHub(trx: Trx, row: OfferRow, hub: JobTypeHub): Promise<Ref
   return { failureClass: 'environment', summary: `${err.code} ${text} ${hint}` }
 }
 
+const NO_RUN_FILES_SUMMARY = "the machine's executor predates run files (protocol feature run-files); update it"
+const NO_RUN_RESULT_SUMMARY = "the machine's executor predates the run result (protocol feature run-result); update it"
+
+/**
+ * The files the run starts with, or why this executor cannot take the run. One without the features would run the job
+ * with no `in/` files, or drop the result its job type expects, and the run would end wrong with no sign of why.
+ */
+async function runFilesOf(trx: Trx, row: OfferRow, dispatch: DispatchContext): Promise<RunFileInput[] | Refusal> {
+  if (row.expect_result && !dispatch.features.includes('run-result')) {
+    return { failureClass: 'environment', summary: NO_RUN_RESULT_SUMMARY }
+  }
+  const files = await loadJobFiles(trx, row.job_id)
+  if (files.length > 0 && !dispatch.features.includes('run-files')) {
+    return { failureClass: 'environment', summary: NO_RUN_FILES_SUMMARY }
+  }
+  return files
+}
+
 /**
  * The run's secrets and hub token, or why it cannot go to this executor (sessionRefusal, secretEnvOf,
  * credentialRefusal, hubTokenEnv).
@@ -420,6 +444,8 @@ export async function claimedOffer(
 ): Promise<{ offer: Offer | null; changed: string[] }> {
   const row = await offerRows(trx).where('runs.id', '=', runId).executeTakeFirstOrThrow()
   const agent = await agentCommand(trx, row)
+  const files = await runFilesOf(trx, row, dispatch)
+  if ('summary' in files) return { offer: null, changed: await refuseRun(trx, tenantId, runId, files) }
   const secrets = await dispatchSecrets(trx, tenantId, row, agent, dispatch)
   if ('summary' in secrets) return { offer: null, changed: await refuseRun(trx, tenantId, runId, secrets) }
   const traceParent = telemetry?.runDispatched({ id: runId, jobType: row.key }) ?? null
@@ -431,7 +457,7 @@ export async function claimedOffer(
       .where('id', '=', runId)
       .execute()
   }
-  return { offer: offerOf(row, memoryNeed, traceParent, agent, secrets.env), changed: [] }
+  return { offer: offerOf(row, memoryNeed, traceParent, agent, secrets.env, files), changed: [] }
 }
 
 /**
@@ -460,6 +486,11 @@ export function pendingOffers(
     for (const row of rows) {
       // Resolved again, so a grant revoked since the claim ends the run instead of reaching the machine.
       const agent = await agentCommand(trx, row)
+      const files = await runFilesOf(trx, row, dispatch)
+      if ('summary' in files) {
+        changed.push(...(await refuseRun(trx, ctx.tenantId, row.id, files)))
+        continue
+      }
       const secrets = await dispatchSecrets(trx, ctx.tenantId, row, agent, dispatch)
       if ('summary' in secrets) {
         changed.push(...(await refuseRun(trx, ctx.tenantId, row.id, secrets)))
@@ -470,7 +501,7 @@ export function pendingOffers(
         row.memory_need === null
           ? await learnedNeed(trx, row.project_id, row.job_type_id, machineId)
           : BigInt(row.memory_need)
-      offers.push(offerOf(row, need, runTraceParent(row), agent, secrets.env))
+      offers.push(offerOf(row, need, runTraceParent(row), agent, secrets.env, files))
     }
     return { offers, changed }
   })
