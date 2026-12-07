@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import fastifyStatic from '@fastify/static'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import fastifyWebsocket from '@fastify/websocket'
-import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify'
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions, type RouteOptions } from 'fastify'
 import type { Kysely } from 'kysely'
 import pkg from '../../package.json' with { type: 'json' }
 import type { RemoteAccess } from '../auth/remote-access.ts'
@@ -97,6 +97,9 @@ export type ServerOptions = {
   // Remote access through Cloudflare Access (auth/remote-access.ts); `serve` builds it from server.json's `access`
   // block. Without one no host is public and nothing changes.
   remoteAccess?: RemoteAccess | null
+  // Called for every route as it is registered, root ones included; the cross-tenant suite lists them with it, so a
+  // new route cannot slip past it (tenancy/cross-tenant.test.ts).
+  onRoute?: (route: RouteOptions) => void
 }
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -136,6 +139,7 @@ export function buildServer(opts: ServerOptions) {
     ajv: { customOptions: { removeAdditional: false } },
   }).withTypeProvider<TypeBoxTypeProvider>()
 
+  if (opts.onRoute) app.addHook('onRoute', opts.onRoute)
   app.decorateRequest('owner', null)
   app.decorate('sessionAuth', opts.sessionAuth ?? null)
 

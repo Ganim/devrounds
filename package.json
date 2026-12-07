@@ -14,6 +14,7 @@
     "lint": "biome check --error-on-warnings .",
     "devlanes-sync": "node scripts/devlanes-sync.ts",
     "e2e": "node scripts/e2e/executor.e2e.ts",
+    "e2e:cross-tenant": "node scripts/e2e/cross-tenant.e2e.ts",
     "footprint": "node scripts/footprint.ts",
     "gen:errors": "node scripts/gen-error-docs.ts",
     "db:up": "docker compose up -d"
