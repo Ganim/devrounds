@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { sql } from 'kysely'
 import { IDEMPOTENCY_TTL_MS, pruneIdempotencyKeys } from './api/idempotency.ts'
@@ -17,6 +17,7 @@ import { WebhookLoop } from './engines/webhooks/loop.ts'
 import { explain, fail } from './errors/error.ts'
 import { Sessions } from './executor/gateway.ts'
 import { LiveHub } from './live/hub.ts'
+import { AutoReviewLoop } from './notifications/auto-review.ts'
 import { PushLoop } from './notifications/loop.ts'
 import { pruneLogSegments } from './runs/log-store.ts'
 import { Scheduler } from './scheduler/scheduler.ts'
@@ -128,6 +129,17 @@ async function serve(): Promise<void> {
       error: (data, message) => app.log.error(data, message),
     },
   })
+  // Posts the RFR of pull requests that reached "waiting for review" (notifications/auto-review.ts). Idle unless the
+  // file `auto-rfr-on` exists beside server.json, so it never doubles the posts of a cx-env that still does them.
+  const autoReview = new AutoReviewLoop({
+    db,
+    vault,
+    flagFile: join(dirname(configPath()), 'auto-rfr-on'),
+    log: {
+      warn: (data, message) => app.log.warn(data, message),
+      error: (data, message) => app.log.error(data, message),
+    },
+  })
   const artifactsRoot = defaultArtifactsRoot()
   const accessConfig = parseAccessConfig(config.access)
   if (accessConfig && !accessConfig.complete) {
@@ -178,6 +190,7 @@ async function serve(): Promise<void> {
     await webhooks.stop()
     await credentials.stop()
     await push.stop()
+    await autoReview.stop()
     await live.stop()
     // The 'disconnect' listener below keeps the IPC channel, and so this process, alive until it is closed.
     process.off('disconnect', stop)
@@ -210,6 +223,7 @@ async function serve(): Promise<void> {
   webhooks.start()
   credentials.start()
   push.start()
+  autoReview.start()
   await prune()
 }
 

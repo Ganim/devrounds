@@ -72,7 +72,7 @@ async function pullRequestOf(trx: Trx, projectKey: string, id: string) {
 type PullRequestRow = Awaited<ReturnType<typeof pullRequestOf>>['pr']
 
 /** The task key the pull request is linked to, else the one its title carries (the PRs screen's TAG). */
-const keyOf = (pr: { task: string | null; title: string | null }) =>
+export const keyOf = (pr: { task: string | null; title: string | null }) =>
   pr.task ?? (pr.title ?? '').match(TASK_KEY)?.[0] ?? null
 
 async function postsOf(trx: Trx, pullRequestId: string, headSha: string | null): Promise<ReviewPost[]> {
