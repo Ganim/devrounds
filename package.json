@@ -10,7 +10,7 @@
     "test": "node --test \"control-plane/src/**/*.test.ts\" \"web/src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "test:executor": "node scripts/test-executor.ts",
     "lint:executor": "cd executor && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
-    "typecheck": "tsc -p control-plane && tsc -p web",
+    "typecheck": "node scripts/typecheck.ts",
     "lint": "biome check --error-on-warnings .",
     "devlanes-sync": "node scripts/devlanes-sync.ts",
     "e2e": "node scripts/e2e/executor.e2e.ts",
