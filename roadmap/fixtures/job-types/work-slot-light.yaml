@@ -1,7 +1,8 @@
 # The work slots' `stop` and `health` verbs (control-plane/src/slots/service.ts jobTypeOf): the same command as work-slot
 # with a small need, so a stop or a reading is not held in the RAM queue behind a refresh (work-slot's 6000 MB, and its
-# learned need is the p90 of every verb it ran). Needs no env_set of its own: the control plane passes the template-DB
-# variables below from work-slot's env_set. Without this job type the verbs run as work-slot.
+# learned need is the p90 of every verb it ran). The template-DB variables below come from work-slot's env_set, which
+# the control plane passes per run; the project is this type's own env_set. Without this job type the verbs run as
+# work-slot.
 key: work-slot-light
 command:
   program: devrounds
@@ -26,6 +27,10 @@ env:
     DEVROUNDS_PROJECT,
   ]
 need_mb: 256
+# The executor's own environment has no DEVROUNDS_PROJECT, so without this the CLI falls back to the project of
+# ~/.devrounds/config.json and every stop or health reading fails with DR201 "No slot <name> found".
+env_set:
+  DEVROUNDS_PROJECT: clickmax
 environment: { provider: devlanes, mode: status }
 timeout_s: 900
 classify:

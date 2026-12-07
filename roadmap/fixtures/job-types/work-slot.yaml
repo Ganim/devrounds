@@ -35,6 +35,15 @@ env:
     DEVROUNDS_PROJECT,
   ]
 need_mb: 6000
+# The Clickmax values live here, not only in the database: `jobtype set` replaces env_set, and re-applying this file
+# without them (07/12) left every slot verb on the CLI's default project (DR201 "No slot found"), no branch prefix
+# and no template DB.
+env_set:
+  DEVROUNDS_PROJECT: clickmax
+  DEVROUNDS_BRANCH_PREFIX: ganim/
+  DEVROUNDS_SLOT_PG_CONTAINER: clickmax-postgres
+  DEVROUNDS_SLOT_REDIS_CONTAINER: clickmax-redis
+  DEVROUNDS_SLOT_ENV_PULL: pnpm denv pull
 # The lane reading the Slots screen draws from (environments/): each verb reads its folder's lane when it starts, and
 # the tick's health reading keeps it at most one interval old. `stop` and `health` run as work-slot-light, so they are
 # not admitted by this need.

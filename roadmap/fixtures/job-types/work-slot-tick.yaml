@@ -20,6 +20,8 @@ env:
     DEVROUNDS_TOKEN,
     DEVROUNDS_PROJECT,
   ]
+env_set:
+  DEVROUNDS_PROJECT: clickmax
 timeout_s: 120
 classify:
   - class: infra
