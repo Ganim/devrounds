@@ -539,6 +539,22 @@ devrounds visual approve <baseline>
 devrounds visual reject <baseline> --reason "<why>"
 ```
 
+## Agent login per project
+
+A `claude-code` run uses the machine's own login (`CLAUDE_CONFIG_DIR`, `~/.claude`) unless its project has its own,
+which expires with no one watching. Two vault secrets are the alternatives, each granted to the provider: `anthropic-api-key`
+(an API key, delivered as `ANTHROPIC_API_KEY`, the name `anthropic-api` reads too) and `claude-oauth-token` (a personal
+account's token from `claude setup-token`, delivered as `CLAUDE_CODE_OAUTH_TOKEN`). The project's own secret beats the
+tenant's; two logins at the same scope refuse the run (class `environment`) instead of picking one. A secret not granted
+to `claude-code` is not its login. Configurações › Projeto shows which one applies ("Login do agente").
+
+```
+devrounds secret set anthropic-api-key --scope project --project <p> --from-stdin
+devrounds secret grant anthropic-api-key --provider claude-code --scope project --project <p>
+```
+
+(`claude-oauth-token` the same way.) Values stay out of logs like any run secret.
+
 ## Terminal sessions
 
 A job type with a `terminal` block runs its agent interactively in a hidden pseudo console (executor feature `pty`,

@@ -545,9 +545,32 @@ export type RunSecretsInput = {
 
 /**
  * One secret a run asks for: the job type's own, or with `provider` one its agent runtime's manifest names, which is
- * checked against a grant to that provider instead of the job type (P4 design §2.A 4).
+ * checked against a grant to that provider instead of the job type (P4 design §2.A 4). `optional` (a provider's only):
+ * the secrets so marked are alternative logins of the agent runtime, at most one of which a run gets (see
+ * resolveRunSecrets); none present or granted is not an error, the run uses the machine's login.
  */
-export type RunSecretWant = JobTypeSecret & { provider?: string }
+export type RunSecretWant = JobTypeSecret & { provider?: string; optional?: boolean }
+
+/** Two logins of one scope would both reach the run: refused rather than choosing one, which could bill the wrong account. */
+export class LoginConflictError extends Error {
+  constructor(names: readonly string[]) {
+    super(`more than one agent login is set at the same scope (${names.join(', ')}); remove all but one`)
+  }
+}
+
+/**
+ * Keeps one login among the optional wants found: a project's own login beats the tenant's (a project on an API key
+ * is not billed to the tenant's personal account), and two at the same scope throw LoginConflictError.
+ */
+function dropShadowedLogins(found: { want: RunSecretWant; row: SecretRow }[]): void {
+  const logins = found.filter((entry) => entry.want.optional)
+  const ofProject = logins.filter((entry) => entry.row.project_id !== null)
+  const kept = ofProject.length > 0 ? ofProject : logins
+  if (kept.length > 1) throw new LoginConflictError(kept.map((entry) => entry.want.name))
+  for (const entry of logins) {
+    if (!kept.includes(entry)) found.splice(found.indexOf(entry), 1)
+  }
+}
 
 /**
  * The values run `runId` gets for the secrets it asks for (its job type's, and its agent runtime's), as
@@ -566,7 +589,11 @@ export async function resolveRunSecrets(
   const found: { want: RunSecretWant; row: SecretRow }[] = []
   for (const want of input.wanted) {
     const row = await runSecret(trx, input.projectId, want)
+    if (!row && want.optional) continue
     if (!row) fail('DR201', { kind: 'secret', key: want.name })
+    // A tenant may hold the same name for another provider (anthropic-api-key for anthropic-api): without a grant to
+    // this runtime it is not its login, and must not turn its runs into a DR403.
+    if (want.optional && !(await isGranted(trx, row.id, { kind: 'provider', provider: want.provider ?? '' }))) continue
     // A login is granted to the same job type subject, for the hub to type into one site (engines/browser/logins.ts).
     // In the run's environment the agent would read it whole, which is what the hub keeps it from.
     if (row.kind === 'browser_login') {
@@ -586,6 +613,7 @@ export async function resolveRunSecrets(
     }
     found.push({ want, row })
   }
+  dropShadowedLogins(found)
   const env: SecretEnv[] = []
   const resolved: Resolved[] = []
   // Every value first: a DR505 halfway leaves no use row for a run that got nothing.

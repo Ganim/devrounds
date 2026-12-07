@@ -64,7 +64,9 @@ credentials from the vault).
 - The executor's machine token file in its home: it authenticates the executor that the vault would be read through.
 - The SSH authentication and commit-signing keys: git transport and signatures belong to the machine's user, and the
   repo requires signed commits.
-- The agent runtime's own login (`CLAUDE_CONFIG_DIR` OAuth). An API key or gateway token for the runtime
+- The machine's own agent login (`CLAUDE_CONFIG_DIR` OAuth) is only the fallback: a project's agent login is a vault
+  secret, `anthropic-api-key` or `claude-oauth-token` (from `claude setup-token`), granted to the `claude-code`
+  provider; the project's beats the tenant's, two at one scope refuse the run. A gateway token
   (`ANTHROPIC_AUTH_TOKEN`) is a vault secret injected through the job type's `secrets`.
 - Guilherme's human token in `~/.devrounds/guilherme-human-token.txt`, readable by every process of his user, agents
   included. He delegated approvals (conventions versions, plans, secret grants, `provider set`, `jobtype set`) to the

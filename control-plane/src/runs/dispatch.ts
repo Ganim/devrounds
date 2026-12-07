@@ -20,7 +20,7 @@ import {
 } from '../job-types/file.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
-import { type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
+import { LoginConflictError, type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { parseTraceParent, type Telemetry } from '../telemetry/otel.ts'
 import { learnedNeed } from './learned-need.ts'
@@ -161,6 +161,7 @@ export function runSecretWants(
       as: secret.as ?? secretEnvName(secret.name),
       environment: 'default',
       provider: provider?.id,
+      ...(secret.optional ? { optional: true } : {}),
     })),
   ]
   const taken = [...RESERVED_VARS, ...explicit]
@@ -188,12 +189,14 @@ async function secretEnvOf(
   const provider = runtime ? { id: runtime.manifest.id, secrets: runtime.manifest.secrets } : null
   const wanted = runSecretWants(row.secrets as JobTypeSecret[], provider, Object.keys(explicitEnv(row, agent)))
   if ('summary' in wanted) return wanted
-  if (wanted.length === 0) {
+  const carriesSecrets = dispatch.features.includes('secret-env')
+  // Optional wants (the runtime's alternative logins) never make an older executor unfit: it keeps the machine login.
+  if (wanted.length === 0 || (!carriesSecrets && wanted.every((want) => want.optional))) {
     // Remembered empty, so the gateway does not look up uses for each of its log segments.
     dispatch.vault.remember(row.id, [])
     return { env: [] }
   }
-  if (!dispatch.features.includes('secret-env')) return { failureClass: 'environment', summary: NO_SECRET_ENV }
+  if (!carriesSecrets) return { failureClass: 'environment', summary: NO_SECRET_ENV }
   try {
     const { env } = await resolveRunSecrets(trx, dispatch.vault, tenantId, {
       runId: row.id,
@@ -206,6 +209,7 @@ async function secretEnvOf(
     })
     return { env }
   } catch (err) {
+    if (err instanceof LoginConflictError) return { failureClass: 'environment', summary: err.message }
     if (!(err instanceof DevRoundsError) || !['DR201', 'DR320', 'DR403', 'DR458', 'DR505'].includes(err.code)) throw err
     const failureClass = err.code === 'DR505' ? 'infra' : 'environment'
     return { failureClass, summary: `${err.code} ${explain(err.code, err.data).text}` }

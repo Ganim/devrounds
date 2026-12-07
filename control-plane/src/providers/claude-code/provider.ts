@@ -273,7 +273,16 @@ export const claudeCode: CliRuntimeProvider = {
     version: '1.0.0',
     contract: AGENT_RUNTIME_CONTRACT,
     capabilities: ['resume', 'json-schema', 'max-budget', 'terminal'],
-    secrets: [],
+    // The project's own login for the agent, so its runs never depend on the machine's `~/.claude` (CLAUDE_CONFIG_DIR),
+    // whose login expires. Alternatives, at most one per scope, the project's beating the tenant's (resolveRunSecrets):
+    // an API key (same vault name as the anthropic-api provider) or a personal account's token from `claude setup-token`.
+    // With neither granted to this provider the run falls back to the machine's login. To activate, per project:
+    //   devrounds secret set <name> --scope project --project <p>
+    //   devrounds secret grant <name> --provider claude-code --scope project
+    secrets: [
+      { name: 'anthropic-api-key', as: 'ANTHROPIC_API_KEY', optional: true },
+      { name: 'claude-oauth-token', as: 'CLAUDE_CODE_OAUTH_TOKEN', optional: true },
+    ],
     tools: [],
   },
   program: 'claude',

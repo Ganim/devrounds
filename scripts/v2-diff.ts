@@ -2780,7 +2780,25 @@ const drSecrets = INTEGRATIONS.flatMap((i) =>
       unused: false,
       grants: [{ kind: 'provider', subject: i.dr, createdBy: 'fixture', createdAt: SINCE }],
     })),
-)
+).concat([
+  // Configurações › Projeto reads the agent login off the vault list: this project's API key, granted to claude-code.
+  {
+    name: 'anthropic-api-key',
+    project: FIXTURE.key,
+    environment: 'default',
+    kind: 'value',
+    version: 1,
+    createdBy: 'fixture',
+    createdAt: SINCE,
+    rotatedBy: null,
+    rotatedAt: null,
+    expiresAt: null,
+    managedBy: null,
+    lastUsedAt: null,
+    unused: false,
+    grants: [{ kind: 'provider', subject: 'claude-code', createdBy: 'fixture', createdAt: SINCE }],
+  },
+])
 
 // Métricas (#metricas[/<tab>], P5-T64): one delivery report of 30 days ending today, served to both sides as is (cx-env
 // `/api/stats/delivery`, DevRounds `/stats/delivery`), with every section populated so each chart kind is drawn.

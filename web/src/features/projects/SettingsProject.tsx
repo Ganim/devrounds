@@ -1,9 +1,17 @@
-import { useProjects, useSessionDefaults } from '../../data/resources.ts'
+import { useProjects, useSecrets, useSessionDefaults } from '../../data/resources.ts'
 import { plural } from '../../ui/v2/format.ts'
 import { SettingsBadge, type SettingsSectionProps } from '../../ui/v2/settings.tsx'
 import { SettingsStack } from '../../ui/v2/settings-rows.tsx'
 import { V2Icon } from '../../ui/v2/svg.tsx'
+import { type AgentLogin, agentLoginOf } from './agent-login.ts'
 import { LaunchFields, useForgetLaunch } from './LaunchSettings.tsx'
+
+const LOGIN_LABEL: Record<AgentLogin, string> = {
+  'api-key': 'chave de API',
+  account: 'conta pessoal',
+  machine: 'máquina',
+  conflict: 'conflito: dois logins no mesmo escopo',
+}
 
 // Configurações › Projeto (P5 IA spec §4, P5-T68): what "Novo terminal" opens in one click in the project the header
 // points at, as fields that save on change, and what the project is. The modal's header switches the project.
@@ -15,6 +23,7 @@ export function ProjectSection({ project }: SettingsSectionProps) {
   const saved = defaults.data?.defaults ?? null
   const last = defaults.data?.launch ?? null
   const shown = projects.find((p) => p.key === project)
+  const login = agentLoginOf(useSecrets().data ?? [], project)
   const state = saved ? 'Definido' : last ? 'Repete o último' : 'Sem terminal ainda'
   return (
     <SettingsStack>
@@ -76,6 +85,8 @@ export function ProjectSection({ project }: SettingsSectionProps) {
             </dd>
             <dt>Execuções rodando</dt>
             <dd>{shown.running > 0 ? shown.running : 'nenhuma'}</dd>
+            <dt>Login do agente</dt>
+            <dd className={login === 'conflict' ? 't-warn' : undefined}>{LOGIN_LABEL[login]}</dd>
           </dl>
         ) : null}
       </article>

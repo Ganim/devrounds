@@ -12,7 +12,15 @@ import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import { kekFromBytes } from './kek.ts'
 import { forms, redactor } from './redact.ts'
-import { grantSecret, listSecrets, type RunSecretWant, resolveRunSecrets, runRedactor, setSecret } from './service.ts'
+import {
+  grantSecret,
+  LoginConflictError,
+  listSecrets,
+  type RunSecretWant,
+  resolveRunSecrets,
+  runRedactor,
+  setSecret,
+} from './service.ts'
 import { Vault } from './vault.ts'
 
 const VALUE = 'dr-canary-0b9e4f7a1c35d628'
@@ -146,6 +154,32 @@ test("an agent runtime's secret needs a grant to its provider, not to the job ty
   assert.deepEqual(env, [{ name: 'ANTHROPIC_API_KEY', secret: 'anthropic-key', value: OTHER }])
   const uses = await admin.selectFrom('secret_uses').select('provider').where('run_id', '=', runId).execute()
   assert.deepEqual(uses, [{ provider: 'claude-code' }])
+})
+
+test("an agent's login is the project's, else the tenant's, else the machine's; two at one scope are refused", async () => {
+  const { human, resolveFor } = await setup()
+  const vault = new Vault(kekFromBytes(randomBytes(32)))
+  const inProject = { project: 'devrounds', environment: 'default' }
+  const logins = [
+    { name: 'anthropic-api-key', as: 'ANTHROPIC_API_KEY' },
+    { name: 'claude-oauth-token', as: 'CLAUDE_CODE_OAUTH_TOKEN' },
+  ].map((login) => ({ ...login, environment: 'default', provider: 'claude-code', optional: true }))
+  const envOf = async () => (await resolveFor(vault, logins)).env.map(({ name }) => name)
+
+  assert.deepEqual(await envOf(), [], 'no login: the machine keeps its own')
+  // Held by the tenant for another provider (anthropic-api), not granted to this one: not its login.
+  await setSecret(human, vault, { name: 'anthropic-api-key', scope: tenantWide, value: VALUE })
+  assert.deepEqual(await envOf(), [])
+  await grantSecret(human, 'anthropic-api-key', tenantWide, { provider: 'claude-code' })
+  assert.deepEqual(await envOf(), ['ANTHROPIC_API_KEY'])
+
+  await setSecret(human, vault, { name: 'claude-oauth-token', scope: inProject, value: OTHER })
+  await grantSecret(human, 'claude-oauth-token', inProject, { provider: 'claude-code' })
+  assert.deepEqual(await envOf(), ['CLAUDE_CODE_OAUTH_TOKEN'], "the project's login replaces the tenant's")
+
+  await setSecret(human, vault, { name: 'anthropic-api-key', scope: inProject, value: VALUE })
+  await grantSecret(human, 'anthropic-api-key', inProject, { provider: 'claude-code' })
+  await assert.rejects(envOf(), LoginConflictError)
 })
 
 // A login handed over while the run is not remembered yet must survive the database read that remembers it.
