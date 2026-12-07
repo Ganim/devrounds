@@ -12,6 +12,7 @@ import {
   roundFlowOf,
   runActions,
   shipNodes,
+  startInput,
 } from './work.ts'
 
 // Why: the board is the owner's daily view of every card in flight. A wrong rule puts a parked run (someone must act)
@@ -194,4 +195,13 @@ test('a numbered reply answers each question on its own, anything else answers a
   assert.deepEqual(answersOf('2) b\n1) a', 2), ['a', 'b'])
   assert.deepEqual(answersOf('1. only the first', 2), ['1. only the first', '1. only the first'])
   assert.deepEqual(answersOf('go ahead', 3), ['go ahead', 'go ahead', 'go ahead'])
+})
+
+// Why: the server refuses a start whose templates read an input nobody gave (DR101); the play button must give the repo
+// of the newest run, or of a pull request, and say what is missing instead of failing on every click.
+test('a start takes each input from the newest run, repo from a pull request, and names what is missing', () => {
+  const runs: { input: Record<string, string> }[] = [{ input: {} }, { input: { repo: 'acme/web' } }]
+  assert.deepEqual(startInput(['repo'], runs, null), { input: { repo: 'acme/web' }, missing: [] })
+  assert.deepEqual(startInput(['repo'], [], 'acme/app'), { input: { repo: 'acme/app' }, missing: [] })
+  assert.deepEqual(startInput(['repo', 'branch'], [], null), { input: {}, missing: ['repo', 'branch'] })
 })

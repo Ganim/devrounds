@@ -163,6 +163,26 @@ function placeOf(
   return pr ? { column: 'pr', note: null } : { column: 'done', note: null }
 }
 
+/**
+ * The input a start of the delivery flow on a task with no run gives: each name the document reads, from the newest
+ * board run that has it, and `repo` from `fallbackRepo` (a linked pull request's repository) when no run has one.
+ * `missing` names what stays unset, so the start is refused with a reason instead of a DR101 from the server.
+ */
+export function startInput(
+  names: string[],
+  runs: { input: Record<string, string> }[],
+  fallbackRepo: string | null,
+): { input: Record<string, string>; missing: string[] } {
+  const input: Record<string, string> = {}
+  const missing: string[] = []
+  for (const name of names) {
+    const value = runs.find((r) => r.input[name])?.input[name] ?? (name === 'repo' ? fallbackRepo : null)
+    if (value) input[name] = value
+    else missing.push(name)
+  }
+  return { input, missing }
+}
+
 /** The repository a run works on: its `repo` input (task-to-pr's), or null for a flow that takes none. */
 export const repoOf = (run: FlowBoardRunJson | null): string | null => run?.input.repo ?? null
 

@@ -178,7 +178,8 @@ export function V2Terminals({ panelId, intent }: { panelId: string | null; inten
   }
 
   // A routine set to open each day opens again on the member's first visit of the day (cx-env autoOpen).
-  const today = new Date().toISOString().slice(0, 10)
+  // The local day (sv-SE writes YYYY-MM-DD): the UTC day turned over at 21h in BRT and reopened the routine at night.
+  const today = new Date().toLocaleDateString('sv-SE')
   const autoOpen = () => {
     const due = layout.sections.filter((s) => s.routine && s.autoOpen && s.sessions.length > 0)
     if (due.length === 0) return

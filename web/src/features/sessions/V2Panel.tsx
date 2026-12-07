@@ -67,8 +67,34 @@ import {
 
 const TURNS_PAGE = 40
 const V2_RADIUS = 22
-// Drafts per session for this page load, as cx-env keeps one per terminal.
-const drafts = new Map<string, string>()
+// One draft per session, kept in localStorage so a reload keeps what was typed, as cx-env does (`cx-env.drafts`).
+const DRAFTS_KEY = 'devrounds.drafts'
+const readDrafts = (): Record<string, string> => {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? '{}')
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+const drafts = {
+  get: (id: string): string | undefined => readDrafts()[id],
+  set: (id: string, value: string) => {
+    try {
+      localStorage.setItem(DRAFTS_KEY, JSON.stringify({ ...readDrafts(), [id]: value }))
+    } catch {
+      // Storage full or blocked: the draft lives only in the field.
+    }
+  },
+  delete: (id: string) => {
+    const { [id]: _gone, ...rest } = readDrafts()
+    try {
+      localStorage.setItem(DRAFTS_KEY, JSON.stringify(rest))
+    } catch {
+      // As in set.
+    }
+  },
+}
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const uiZoom = () => Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
@@ -803,9 +829,13 @@ ${request}`,
       setDismissed(text)
       return
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      void submit()
+    // As cx-env: Enter sends, Shift+Enter breaks the line. A touch keyboard has no Shift, so there Enter stays a line
+    // break and the send button sends; Ctrl/Cmd+Enter sends everywhere. Never during IME composition.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      if (e.ctrlKey || e.metaKey || !matchMedia('(pointer: coarse) and (hover: none)').matches) {
+        e.preventDefault()
+        void submit()
+      }
     }
   }
 
