@@ -211,6 +211,8 @@ type Api = {
   hub(): Api
   // Under `/api/blueprints` (the catalog and the write that starts a project from one).
   blueprints(): Api
+  // Under `/api/modules` (the modules a project has, and proposing one more).
+  modules(): Api
   // Under `/api` itself: the tenant's webhook intake (`/webhooks`) and code host state (`/vcs`).
   tenant(): Api
   // The configured project's key (--project overrides it).
@@ -310,6 +312,7 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string, restart?: 
     secrets: () => apiFor(config, timeoutMs, '/secrets', restart),
     providers: () => apiFor(config, timeoutMs, '/providers', restart),
     blueprints: () => apiFor(config, timeoutMs, '/blueprints', restart),
+    modules: () => apiFor(config, timeoutMs, '/modules', restart),
     hub: () => apiFor(config, timeoutMs, '/hub', restart),
     tenant: () => apiFor(config, timeoutMs, '', restart),
     project: config.project,
@@ -1968,6 +1971,15 @@ type BlueprintJson = {
   options: Record<string, { values: string[]; default: string; description: string }>
 }
 
+type ModuleJson = {
+  id: string
+  version: number
+  title: string
+  description: string
+  requires: string[]
+  options: BlueprintJson['options']
+}
+
 const blueprintCommands: Spec[] = [
   {
     path: ['blueprint', 'list'],
@@ -1990,10 +2002,19 @@ const blueprintCommands: Spec[] = [
     options: {},
     run: async (inv, connect) => {
       const key = arg(inv, 0, '<key>')
-      const b = await (await connect()).blueprints().get<BlueprintJson>(path(key))
+      const api = (await connect()).blueprints()
+      const b = await api.get<BlueprintJson>(path(key))
+      const { modules } = await api.get<{ modules: ModuleJson[] }>(path(key, 'modules'))
       const body = [fmt`${b.key} v${b.version}  ${b.title}`, b.description]
       for (const [name, o] of Object.entries(b.options)) {
         body.push(fmt`  --option ${name}=<${o.values.join('|')}> (default ${o.default})  ${o.description}`)
+      }
+      for (const m of modules) {
+        const needs = m.requires.length > 0 ? fmt` (needs ${m.requires.join(', ')})` : ''
+        body.push(fmt`  --module ${m.id} v${m.version}${needs}  ${m.title}: ${m.description}`)
+        for (const [name, o] of Object.entries(m.options)) {
+          body.push(fmt`    --option ${m.id}.${name}=<${o.values.join('|')}> (default ${o.default})  ${o.description}`)
+        }
       }
       return {
         failures: [],
@@ -2006,10 +2027,10 @@ const blueprintCommands: Spec[] = [
     path: ['project', 'new'],
     usage:
       'project new --blueprint <key> --key <project key> --name <name> --repo <owner/name> [--option k=v]... ' +
-      '[--provider <id>]   start a project from a blueprint in an empty repository: first commit, plan, job types, ' +
-      'conventions (human members only)',
+      '[--module <id>]... [--provider <id>]   start a project from a blueprint in an empty repository: first commit, ' +
+      'plan, job types, conventions (human members only); a module option is `--option <module>.<name>=v`',
     args: 0,
-    options: { blueprint: str, key: str, name: str, repo: str, option: many, provider: str },
+    options: { blueprint: str, key: str, name: str, repo: str, option: many, module: many, provider: str },
     run: async (inv, connect) => {
       const blueprint = text(inv, 'blueprint') ?? fail('DR101', { path: '--blueprint', reason: 'is required' })
       const key = text(inv, 'key') ?? fail('DR101', { path: '--key', reason: 'is required' })
@@ -2021,6 +2042,7 @@ const blueprintCommands: Spec[] = [
         blueprint: string
         version: number
         options: Record<string, string>
+        modules: { id: string; version: number }[]
         repo: string
         commit: string
         files: number
@@ -2030,6 +2052,7 @@ const blueprintCommands: Spec[] = [
         name,
         repo,
         ...(inv.values.option !== undefined && { options: pairs(inv, 'option') }),
+        ...(inv.values.module !== undefined && { modules: inv.values.module }),
         ...(text(inv, 'provider') !== undefined && { provider: text(inv, 'provider') }),
       })
       return {
@@ -2039,8 +2062,86 @@ const blueprintCommands: Spec[] = [
           fmt`options ${Object.entries(made.options)
             .map(([k, v]) => `${k}=${v}`)
             .join(' ')}`,
+          ...made.modules.map((m) => fmt`module ${m.id} v${m.version}`),
         ],
         next: `devrounds gate run ${made.gateFile} --cwd <checkout of ${made.repo}> --project ${made.project} --wait`,
+      }
+    },
+  },
+  {
+    path: ['project', 'module', 'add'],
+    usage:
+      'project module add <id> [--option k=v]... [--provider <id>] [--dry-run --out <dir>]   propose a module of the ' +
+      "project's blueprint as a pull request that only adds files (human members only); --dry-run writes the files " +
+      'under --out instead and touches no repository',
+    args: 1,
+    options: { option: many, provider: str, 'dry-run': { type: 'boolean' }, out: str },
+    run: async (inv, connect) => {
+      const id = arg(inv, 0, '<id>')
+      const dryRun = inv.values['dry-run'] === true
+      const out = text(inv, 'out')
+      if (dryRun !== (out !== undefined)) {
+        fail('DR101', { path: dryRun ? '--out' : '--dry-run', reason: '--dry-run and --out go together' })
+      }
+      const api = await connect()
+      const added = await api.modules().send<{
+        module: string
+        version: number
+        options: Record<string, string>
+        files: { path: string; content: string }[]
+        proposal?: { branch: string; commit: string; pullRequest: number; url: string }
+      }>('POST', '/', {
+        project: api.project,
+        module: id,
+        ...(inv.values.option !== undefined && { options: pairs(inv, 'option') }),
+        ...(dryRun && { dryRun }),
+        ...(text(inv, 'provider') !== undefined && { provider: text(inv, 'provider') }),
+      })
+      if (out !== undefined) {
+        for (const file of added.files) {
+          const target = resolve(out, ...file.path.split('/'))
+          await mkdir(dirname(target), { recursive: true })
+          await writeFile(target, file.content)
+        }
+        return {
+          failures: [],
+          body: [fmt`wrote ${added.files.length} files of module ${added.module} v${added.version} under ${out}`],
+          next: `devrounds project module add ${shellArg(id)}`,
+        }
+      }
+      const proposal = added.proposal
+      return {
+        failures: [],
+        body: [
+          fmt`module ${added.module} v${added.version} proposed: ${added.files.length} files on ${proposal?.branch ?? ''}, commit ${proposal?.commit ?? ''}`,
+          fmt`pull request #${proposal?.pullRequest ?? 0} ${proposal?.url ?? ''}`,
+        ],
+        next: 'devrounds project module list',
+      }
+    },
+  },
+  {
+    path: ['project', 'module', 'list'],
+    usage: 'project module list   the modules of the project and the pull request of a proposed one',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const { modules } = await api
+        .modules()
+        .get<{ modules: { module: string; version: number; state: string; pullRequest: number | null }[] }>('/', {
+          project: api.project,
+        })
+      return {
+        failures: [],
+        body:
+          modules.length > 0
+            ? modules.map(
+                (m) =>
+                  fmt`${m.module} v${m.version} ${m.state}${m.pullRequest === null ? '' : fmt` · pull request #${m.pullRequest}`}`,
+              )
+            : ['no modules'],
+        next: 'devrounds project module add <id>',
       }
     },
   },
@@ -4885,16 +4986,20 @@ function failureOutput(err: unknown): { output: AgentOutput; exitCode: number } 
   // generic hint stays kind-neutral, so the way out goes here.
   const conventionsMissing = err instanceof ApiError && code === 'DR201' && err.data.kind === 'conventions'
   const noActiveVersion = conventionsMissing && !/^\d+$/.test(String(err.data.key))
+  // A module the blueprint does not have becomes a roadmap task on DevRounds's own project (P7 design §2.B 11).
+  const moduleMissing = err instanceof ApiError && code === 'DR201' && err.data.kind === 'module'
   const next =
     exitCode === 5 || projectMissing || err instanceof LoginNeeded
       ? LOGIN_NEXT
       : exitCode === 2
         ? 'devrounds --help'
-        : noActiveVersion
-          ? 'devrounds conventions propose <file.yaml> --cwd <repo> --task <key>'
-          : conventionsMissing
-            ? 'devrounds conventions show'
-            : 'devrounds plan show'
+        : moduleMissing
+          ? `devrounds task add ${shellArg(`module-${String(err.data.key)}`)} --title ${shellArg(`Module ${String(err.data.key)}`)} --project devrounds`
+          : noActiveVersion
+            ? 'devrounds conventions propose <file.yaml> --cwd <repo> --task <key>'
+            : conventionsMissing
+              ? 'devrounds conventions show'
+              : 'devrounds plan show'
   return { output: { failures: [`${code} ${words.text}`, `hint: ${words.hint}`], body: [], next }, exitCode }
 }
 

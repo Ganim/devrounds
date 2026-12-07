@@ -100,6 +100,16 @@ export type RepoWriter = {
   createInitialCommit(io: HubIo, repo: string, files: RepoFile[], message: string): Promise<string>
   /** One commit on `branch` (a `devrounds/*` name, else refused) on top of the default branch's head; its sha. */
   commitFiles(io: HubIo, repo: string, branch: string, files: RepoFile[], message: string): Promise<string>
+  /** The file paths of the default branch's head, never their contents; DR506 when the host truncates the listing. */
+  listTree(io: HubIo, repo: string): Promise<string[]>
+  /** A pull request from `branch` (a `devrounds/*` name, else refused) to the default branch; the open one if it exists. */
+  openPullRequest(
+    io: HubIo,
+    repo: string,
+    branch: string,
+    title: string,
+    body: string,
+  ): Promise<{ number: number; url: string }>
 }
 
 export type HubProvider = {

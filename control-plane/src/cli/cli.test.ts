@@ -1489,3 +1489,55 @@ test('flow set, run, show and cancel over the server; a second run for one sourc
   const both = await run(['flow', 'run', 'loop', '--finding', 'linear:FLOWS-7', '--task', 'P4-T16'])
   assert.equal(both.exitCode, 2, both.stderr)
 })
+
+test('a module the blueprint lacks answers DR201 with a roadmap next step, and a dry run writes the files', async (t) => {
+  const db = await testDb()
+  const mine = await db.newTenant()
+  await createProject({ db: db.db, tenantId: mine.tenantId, actor: mine.human }, { key: 'alpha', name: 'Alpha' })
+  const project = await db.admin
+    .selectFrom('projects')
+    .select('id')
+    .where('tenant_id', '=', mine.tenantId)
+    .where('key', '=', 'alpha')
+    .executeTakeFirstOrThrow()
+  await db.admin
+    .insertInto('project_blueprints')
+    .values({
+      tenant_id: mine.tenantId,
+      project_id: project.id,
+      blueprint: 'web-app',
+      version: 1,
+      options: JSON.stringify({ web: 'none' }),
+      repo: 'acme/alpha',
+      commit_sha: 'abcdef1',
+      render_sha: 'a'.repeat(64),
+      created_by: mine.human.id,
+    })
+    .execute()
+  const token = await createToken(db.admin, mine.tenantId, 'human', 'human')
+  const env = { DEVROUNDS_URL: url, DEVROUNDS_TOKEN: token, DEVROUNDS_PROJECT: 'alpha' }
+
+  const missing = await cli(['project', 'module', 'add', 'billing'], env)
+  assert.equal(missing.code, 3, missing.out)
+  assert.match(missing.out, /^DR201 No module billing found\./)
+  assert.match(
+    missing.out,
+    /\nnext: devrounds task add module-billing --title \S*Module billing\S* --project devrounds\n$/,
+  )
+
+  const shown = await cli(['blueprint', 'show', 'web-app'], env)
+  assert.equal(shown.code, 0, shown.out)
+  assert.match(shown.out, /--module login v1/)
+  assert.match(shown.out, /--option login\.signup=<invite-only\|open>/)
+
+  const dir = await scratch('module-dry-')
+  t.after(() => removeDir(dir))
+  const dry = await cli(['project', 'module', 'add', 'login', '--dry-run', '--out', dir], env)
+  assert.equal(dry.code, 0, dry.out)
+  assert.match(
+    await readFile(join(dir, 'src', 'modules', 'login', 'index.ts'), 'utf8'),
+    /export default function create/,
+  )
+  const half = await cli(['project', 'module', 'add', 'login', '--dry-run'], env)
+  assert.equal(half.code, 2, half.out)
+})

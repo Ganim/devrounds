@@ -41,6 +41,7 @@ import { liveRoutes } from './live-routes.ts'
 import { machineRoutes } from './machine-routes.ts'
 import { mailCalendarConsentRoutes, mailCalendarRoutes } from './mail-calendar-routes.ts'
 import { messagingRoutes } from './messaging-routes.ts'
+import { moduleRoutes } from './module-routes.ts'
 import { notificationRoutes, pushRoutes } from './notification-routes.ts'
 import { patrolRoutes } from './patrol-routes.ts'
 import { prefRoutes } from './pref-routes.ts'
@@ -267,6 +268,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(usageRoutes, { prefix: '/api/usage', db: opts.db })
   app.register(projectListRoutes, { prefix: '/api/projects', db: opts.db })
   app.register(blueprintRoutes, { prefix: '/api/blueprints', db: opts.db, vault })
+  app.register(moduleRoutes, { prefix: '/api/modules', db: opts.db, vault })
   app.register(executorRoutes, {
     prefix: '/api/executor',
     db: opts.db,

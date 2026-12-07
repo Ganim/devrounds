@@ -15,7 +15,9 @@ conventions in `devrounds/conventions.yaml` enforce this.
 
 ## Modules
 
-Modules DevRounds installed, one registration line each in `src/app.ts` under `// devrounds:modules routes`.
+A module is a folder `src/modules/<id>/` with an `index.ts` that `src/modules.ts` loads at start: it adds its routes
+and its own migrations and edits no other file. DevRounds adds one through a pull request
+(`devrounds project module add <id>`). Installed with the first commit:
 
 <!-- devrounds:modules begin -->
 {{modules}}

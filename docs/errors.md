@@ -610,6 +610,14 @@ Repository {repo} cannot start a project: {reason}.
 
 A project starts from a blueprint in an empty repository that has the DevRounds GitHub App installed. Create an empty repository (no README, no license), install the App on it, and run `devrounds project new` again.
 
+## DR369
+
+Module {module} would overwrite {path}.
+
+### Fix
+
+A module only adds files. Move or rename the existing file, or render the module with `--dry-run --out <dir>` and copy the files you want by hand.
+
 ## DR401
 
 Missing or invalid API token.

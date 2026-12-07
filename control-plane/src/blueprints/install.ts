@@ -24,7 +24,10 @@ export const ProjectNewInput = Type.Object(
     name: Type.String({ minLength: 1, maxLength: 200 }),
     blueprint: Type.String({ minLength: 1, maxLength: 50 }),
     repo: Type.String({ pattern: '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$' }),
+    // The blueprint's options by name, and a module's as `<module>.<name>`.
     options: Type.Optional(Type.Record(Type.String(), Type.String())),
+    // Modules for the first commit, in install order.
+    modules: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 50 }), { maxItems: 20 })),
     // The code host provider; optional while the control plane has exactly one that can write.
     provider: Type.Optional(Type.String({ minLength: 1, maxLength: 50 })),
   },
@@ -38,6 +41,7 @@ export type ProjectNewResult = {
   blueprint: string
   version: number
   options: Record<string, string>
+  modules: { id: string; version: number; options: Record<string, string> }[]
   repo: string
   commit: string
   files: number
@@ -64,6 +68,25 @@ function repoProvider(id: string | undefined) {
     })
   }
   return findRepoProvider(chosen) ?? fail('DR201', { kind: 'repository provider', key: chosen })
+}
+
+/** The options split into the blueprint's own and each listed module's (`login.signup=open` goes to login). */
+export function splitOptions(options: Record<string, string> = {}, modules: string[] = []) {
+  const own: Record<string, string> = {}
+  const byModule = new Map<string, Record<string, string>>(modules.map((id) => [id, {}]))
+  for (const [name, value] of Object.entries(options)) {
+    const dot = name.indexOf('.')
+    if (dot < 0) {
+      own[name] = value
+      continue
+    }
+    const target = byModule.get(name.slice(0, dot))
+    if (target === undefined) {
+      fail('DR101', { path: `/options/${name}`, reason: `names module ${name.slice(0, dot)}, which is not listed` })
+    }
+    target[name.slice(dot + 1)] = value
+  }
+  return { own, byModule }
 }
 
 /** Everything the install reads out of the rendered tree, parsed and checked before anything is written. */
@@ -93,9 +116,15 @@ export async function installSet(blueprint: Blueprint, rendered: Rendered, key: 
 export async function projectNew(ctx: Ctx, vault: Vault, input: ProjectNewInput): Promise<ProjectNewResult> {
   requireHuman(ctx, 'start a project')
   const blueprint = await loadBlueprint(input.blueprint)
+  const split = splitOptions(input.options, input.modules)
   const rendered = await renderBlueprint(
     blueprint,
-    { key: input.key, name: input.name, options: input.options },
+    {
+      key: input.key,
+      name: input.name,
+      options: split.own,
+      modules: (input.modules ?? []).map((id) => ({ id, options: split.byModule.get(id) })),
+    },
     catalogAt(),
   )
   const set = await installSet(blueprint, rendered, input.key)
@@ -131,11 +160,26 @@ export async function projectNew(ctx: Ctx, vault: Vault, input: ProjectNewInput)
         created_by: ctx.actor.id,
       })
       .execute()
+    for (const module of rendered.modules) {
+      await trx
+        .insertInto('project_modules')
+        .values({
+          tenant_id: ctx.tenantId,
+          project_id: project.id,
+          module: module.id,
+          version: module.version,
+          options: JSON.stringify(module.options),
+          state: 'installed',
+          installed_by: ctx.actor.id,
+        })
+        .execute()
+    }
     return {
       project: input.key,
       blueprint: blueprint.key,
       version: blueprint.version,
       options: rendered.options,
+      modules: rendered.modules,
       repo: input.repo,
       commit,
       files: rendered.files.length,

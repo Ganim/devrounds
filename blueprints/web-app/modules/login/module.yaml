@@ -1,0 +1,24 @@
+# Email and password sign-in for the generated app (P7 design §2.B 10): the pattern DevRounds uses for its own web login,
+# on Better Auth. It identifies the people of this app; it is not an identity provider for DevRounds. The module only
+# adds files under src/modules/login/ (src/modules.ts finds them) and creates its tables at start.
+id: login
+version: 1
+title: Login
+description: Email and password sign-in with sessions, a members table, a sign-in rate limit and an origin check.
+requires: []
+options:
+  signup:
+    values: [invite-only, open]
+    default: invite-only
+    description: invite-only keeps sign-up closed, so people are created by the owner; open lets anyone sign up through the API.
+dependencies: [better-auth]
+env: [AUTH_SECRET, APP_ORIGIN]
+files:
+  - { path: src/modules/login/auth.ts }
+  - { path: src/modules/login/index.ts }
+  - { path: src/modules/login/login.test.ts }
+  - { path: src/modules/login/settings.ts }
+checklist:
+  - Set AUTH_SECRET to a random value of at least 32 characters, outside the repository
+  - Set APP_ORIGIN to the address the app is served from when it is not http://127.0.0.1:3000
+  - Read the tables the module creates at start (members, session, account, verification) before the first deploy

@@ -10,6 +10,7 @@
       "!executor/target",
       "!.shots",
       "!blueprints/*/template",
+      "!blueprints/*/modules/*/files",
       "!control-plane/.blueprint-check",
       "!control-plane/mods/*/.claude-plugin/types",
       "!web/src/ui/v1/*.css",

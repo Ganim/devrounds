@@ -29,6 +29,7 @@ files:
   - { path: src/db/schema.ts }
   - { path: src/health.test.ts }
   - { path: src/main.ts }
+  - { path: src/modules.ts }
   - { path: src/routes/health.ts }
   - { path: src/services/health.ts }
   - { path: src/services/index.ts }

@@ -460,6 +460,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['repo', 'reason'],
   },
+  DR369: {
+    text: 'Module {module} would overwrite {path}.',
+    hint: 'A module only adds files. Move or rename the existing file, or render the module with `--dry-run --out <dir>` and copy the files you want by hand.',
+    httpStatus: 409,
+    keys: ['module', 'path'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

@@ -38,6 +38,23 @@ async function withApi(repoState: 'empty' | 'filled', run: (io: HubIo, seen: See
       if (path === '/repos/acme/app/git/ref/heads/main') return answer(200, { object: { sha: 'head-1' } })
       if (path === '/repos/acme/app/git/commits/head-1') return answer(200, { tree: { sha: 'tree-0' } })
       if (path === '/repos/acme/app/git/refs') return answer(201, {})
+      if (path.startsWith('/repos/acme/app/git/trees/main')) {
+        return answer(200, {
+          truncated: false,
+          tree: [
+            { path: 'src', type: 'tree' },
+            { path: 'src/app.ts', type: 'blob' },
+          ],
+        })
+      }
+      if (path === '/repos/acme/app/pulls' && req.method === 'POST') {
+        return repoState === 'empty'
+          ? answer(422, { message: 'A pull request already exists' })
+          : answer(201, { number: 7, html_url: 'https://github.test/acme/app/pull/7' })
+      }
+      if (path.startsWith('/repos/acme/app/pulls?')) {
+        return answer(200, [{ number: 5, html_url: 'https://github.test/acme/app/pull/5' }])
+      }
       return answer(200, {})
     })
   })
@@ -134,5 +151,22 @@ test('a file path outside the repository is refused before any write', async () 
       /not a relative path/,
     )
     assert.deepEqual(writes(seen), [])
+  })
+})
+
+test('the tree listing is file paths only, and a pull request is opened only from a devrounds/* branch', async () => {
+  await withApi('filled', async (io, seen) => {
+    assert.deepEqual(await githubRepoWriter.listTree(io, 'acme/app'), ['src/app.ts'])
+    await assert.rejects(githubRepoWriter.openPullRequest(io, 'acme/app', 'main', 't', 'b'), /devrounds\/\* branch/)
+    assert.equal(writes(seen).length, 0)
+    const pull = await githubRepoWriter.openPullRequest(io, 'acme/app', 'devrounds/module-login', 'Add login', 'body')
+    assert.deepEqual(pull, { number: 7, url: 'https://github.test/acme/app/pull/7' })
+  })
+})
+
+test('a second proposal for a branch answers the pull request that is already open', async () => {
+  await withApi('empty', async (io) => {
+    const pull = await githubRepoWriter.openPullRequest(io, 'acme/app', 'devrounds/module-login', 'Add login', 'body')
+    assert.deepEqual(pull, { number: 5, url: 'https://github.test/acme/app/pull/5' })
   })
 })

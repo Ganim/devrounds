@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
-import { listBlueprints, loadBlueprint } from '../blueprints/catalog.ts'
+import { listBlueprints, listModules, loadBlueprint } from '../blueprints/catalog.ts'
 import { ProjectNewInput, projectNew } from '../blueprints/install.ts'
 import type { Database } from '../db/schema.ts'
 import type { Vault } from '../secrets/vault.ts'
@@ -24,6 +24,10 @@ export const blueprintRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; 
     const { key, version, title, description, options } = await loadBlueprint(request.params.key)
     return { key, version, title, description, options }
   })
+
+  app.get('/:key/modules', { schema: { params: Type.Object({ key: Key }) } }, async (request) => ({
+    modules: await listModules((await loadBlueprint(request.params.key)).key),
+  }))
 
   // Human only (projectNew answers DR453 to an agent). The body is the project's key, name and repository; the
   // blueprint is the path.

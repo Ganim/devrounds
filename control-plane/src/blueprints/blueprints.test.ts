@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { DevRoundsError } from '../errors/error.ts'
-import { type Blueprint, listBlueprints, loadBlueprint } from './catalog.ts'
+import { type Blueprint, catalogAt, listBlueprints, listModules, loadBlueprint, loadModule } from './catalog.ts'
 import { installSet } from './install.ts'
 import { type Rendered, renderBlueprint, resolveOptions, substitute } from './render.ts'
 
@@ -25,10 +25,25 @@ const tsc = join(repo, 'node_modules', 'typescript', 'bin', 'tsc')
 // children: it reports to the parent and exits 0 even when its tests fail, so the rendered tests would never be checked.
 const { NODE_TEST_CONTEXT: _context, ...childEnv } = process.env
 
-function combinations(blueprint: Blueprint): Record<string, string>[] {
+function combinations(owner: Pick<Blueprint, 'options'>): Record<string, string>[] {
   let all: Record<string, string>[] = [{}]
-  for (const [name, option] of Object.entries(blueprint.options)) {
+  for (const [name, option] of Object.entries(owner.options)) {
     all = all.flatMap((chosen) => option.values.map((value) => ({ ...chosen, [name]: value })))
+  }
+  return all
+}
+
+type Selection = { id: string; options: Record<string, string> }[]
+
+// No module, then each module alone with every combination of its options (a module that needs another comes after
+// the ones it needs, so the combinations of a module with `requires` include them in order).
+async function moduleSelections(blueprint: Blueprint): Promise<Selection[]> {
+  const all: Selection[] = [[]]
+  for (const { id } of await listModules(blueprint.key)) {
+    const module = await loadModule(blueprint.key, id)
+    const needs: Selection = []
+    for (const required of module.requires) needs.push({ id: required, options: {} })
+    for (const options of combinations(module)) all.push([...needs, { id, options }])
   }
   return all
 }
@@ -69,24 +84,27 @@ test('every blueprint renders for every option combination and its own checks pa
   for (const summary of blueprints) {
     const blueprint = await loadBlueprint(summary.key)
     for (const options of combinations(blueprint)) {
-      await t.test(`${blueprint.key} ${JSON.stringify(options)}`, async () => {
-        const rendered = await renderBlueprint(blueprint, { key: 'sample-app', name: 'Sample App', options })
-        for (const file of rendered.files) assert.ok(!/\{\{/.test(file.content), `${file.path} keeps a variable`)
-        // What project new installs parses, checks and examples included.
-        await installSet(blueprint, rendered, 'sample-app')
-        const dir = await mkdtemp(join(scratchRoot, 'app-'))
-        try {
-          await write(dir, rendered)
-          if (rendered.files.some((f) => f.path.startsWith('web/'))) await linkWebPackages(dir)
-          await check('biome', dir, [biome, 'check', '--error-on-warnings', '.'])
-          await check('tsc', dir, [tsc, '-p', '.'])
-          if (rendered.files.some((f) => f.path === 'web/tsconfig.json'))
-            await check('tsc web', dir, [tsc, '-p', 'web'])
-          await check('node --test', dir, ['--test', 'src/**/*.test.ts'])
-        } finally {
-          await rm(dir, { recursive: true, force: true })
-        }
-      })
+      for (const modules of await moduleSelections(blueprint)) {
+        const label = `${blueprint.key} ${JSON.stringify(options)} ${JSON.stringify(modules)}`
+        await t.test(label, async () => {
+          const rendered = await renderBlueprint(blueprint, { key: 'sample-app', name: 'Sample App', options, modules })
+          for (const file of rendered.files) assert.ok(!/\{\{/.test(file.content), `${file.path} keeps a variable`)
+          // What project new installs parses, checks and examples included.
+          await installSet(blueprint, rendered, 'sample-app')
+          const dir = await mkdtemp(join(scratchRoot, 'app-'))
+          try {
+            await write(dir, rendered)
+            if (rendered.files.some((f) => f.path.startsWith('web/'))) await linkWebPackages(dir)
+            await check('biome', dir, [biome, 'check', '--error-on-warnings', '.'])
+            await check('tsc', dir, [tsc, '-p', '.'])
+            if (rendered.files.some((f) => f.path === 'web/tsconfig.json'))
+              await check('tsc web', dir, [tsc, '-p', 'web'])
+            await check('node --test', dir, ['--test', 'src/**/*.test.ts'])
+          } finally {
+            await rm(dir, { recursive: true, force: true })
+          }
+        })
+      }
     }
   }
 })
@@ -132,4 +150,61 @@ test('a variable outside the closed set is a template defect, and a bad option o
   await assert.rejects(renderBlueprint(blueprint, { key: 'ok-key', name: 'it`s' }), /DR101/)
   await assert.rejects(loadBlueprint('nope'), /DR201/)
   await assert.rejects(loadBlueprint('../web-app'), /DR201/)
+})
+
+test('an unknown module is DR201, and a module never overwrites a file of the blueprint or of another module', async () => {
+  const blueprint = await loadBlueprint('web-app')
+  await assert.rejects(
+    renderBlueprint(blueprint, { key: 'sample-app', name: 'Sample App', modules: [{ id: 'nope' }] }),
+    (err) => err instanceof DevRoundsError && err.code === 'DR201' && err.data.kind === 'module',
+  )
+  await assert.rejects(loadModule('web-app', '../login'), /DR201/)
+
+  // A catalog of its own whose module adds a file the blueprint already has.
+  const root = await mkdtemp(join(scratchRoot, 'catalog-'))
+  try {
+    const put = async (path: string, content: string) => {
+      await mkdir(dirname(join(root, path)), { recursive: true })
+      await writeFile(join(root, path), content)
+    }
+    await put(
+      'tiny/blueprint.yaml',
+      [
+        'key: tiny',
+        'version: 1',
+        'title: Tiny',
+        'description: One file.',
+        'options: {}',
+        'files:',
+        '  - { path: a.txt }',
+        'install: { plan: a.txt, conventions: a.txt, gate: a.txt, job_types: [] }',
+      ].join('\n'),
+    )
+    await put('tiny/template/a.txt', 'blueprint file')
+    await put(
+      'tiny/modules/clash/module.yaml',
+      [
+        'id: clash',
+        'version: 1',
+        'title: Clash',
+        'description: Adds a file the blueprint owns.',
+        'requires: []',
+        'options: {}',
+        'dependencies: []',
+        'env: []',
+        'files:',
+        '  - { path: a.txt }',
+        'checklist: []',
+      ].join('\n'),
+    )
+    await put('tiny/modules/clash/files/a.txt', 'module file')
+    const catalog = catalogAt(root)
+    const tiny = await loadBlueprint('tiny', catalog)
+    await assert.rejects(
+      renderBlueprint(tiny, { key: 'sample-app', name: 'Sample App', modules: [{ id: 'clash' }] }, catalog),
+      (err) => err instanceof DevRoundsError && err.code === 'DR369' && err.data.path === 'a.txt',
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

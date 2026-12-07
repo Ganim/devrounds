@@ -281,6 +281,20 @@ export interface ProjectBlueprintsTable {
   created_at: Generated<Date>
 }
 
+// A module of the project's blueprint, proposed by pull request or installed at the start (0079_project_modules).
+export interface ProjectModulesTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  module: string
+  version: number
+  options: Json
+  state: 'proposed' | 'installed'
+  pr_number: number | null
+  installed_by: string
+  created_at: Generated<Date>
+}
+
 export interface JobsTable {
   id: Generated<string>
   tenant_id: string
@@ -1418,6 +1432,7 @@ export interface Database {
   jobs: JobsTable
   job_files: JobFilesTable
   project_blueprints: ProjectBlueprintsTable
+  project_modules: ProjectModulesTable
   queues: QueuesTable
   schedules: SchedulesTable
   services: ServicesTable

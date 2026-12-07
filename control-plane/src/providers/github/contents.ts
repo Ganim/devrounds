@@ -119,4 +119,43 @@ async function commitFiles(
   return sha
 }
 
-export const githubRepoWriter: RepoWriter = { isEmpty, createInitialCommit, commitFiles }
+async function listTree(io: HubIo, repo: string): Promise<string[]> {
+  const info = await ok(io, repo, 'GET', '')
+  const base = text(info.default_branch, 'default_branch', io)
+  const tree = await ok(io, repo, 'GET', `/git/trees/${encodeURIComponent(base)}?recursive=1`)
+  // A truncated listing would miss files, and a module's overwrite check must not pass on a partial one.
+  if (tree.truncated === true) io.failure(`the file listing of ${repo} is too large to check`)
+  const entries = (tree.tree ?? []) as { path?: unknown; type?: unknown }[]
+  return entries.filter((e) => e.type === 'blob' && typeof e.path === 'string').map((e) => e.path as string)
+}
+
+async function openPullRequest(
+  io: HubIo,
+  repo: string,
+  branch: string,
+  title: string,
+  body: string,
+): Promise<{ number: number; url: string }> {
+  if (!isOurBranch(branch)) return io.failure(`${branch} is not a devrounds/* branch; the App writes only to those`)
+  const info = await ok(io, repo, 'GET', '')
+  const base = text(info.default_branch, 'default_branch', io)
+  const owner = repo.split('/')[0] as string
+  const made = await call(io, repo, 'POST', '/pulls', { title, head: branch, base, body })
+  if (made.status === 422) {
+    // 422 is also "a pull request already exists for this branch": a repeated proposal reuses the open one.
+    const open = (await ok(
+      io,
+      repo,
+      'GET',
+      `/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
+    )) as unknown
+    const first = (Array.isArray(open) ? open[0] : undefined) as Json | undefined
+    if (first === undefined) return io.failure(`pull request for ${branch}: ${statusReason(made.status, made.body)}`)
+    return { number: Number(first.number), url: text(first.html_url, 'pull request url', io) }
+  }
+  if (made.status >= 400) io.failure(`POST /pulls: ${statusReason(made.status, made.body)}`)
+  const pull = (made.body ?? {}) as Json
+  return { number: Number(pull.number), url: text(pull.html_url, 'pull request url', io) }
+}
+
+export const githubRepoWriter: RepoWriter = { isEmpty, createInitialCommit, commitFiles, listTree, openPullRequest }
