@@ -1,16 +1,18 @@
 # Worktrees › Excluir (P5-T91): one run per folder, from the Worktrees screen's batch (queue `worktrees`). Its job args
 # are the folder and, for a merged one, `--pr-head <sha>`; its cwd is the folder's parent, because Windows does not
-# remove a folder a process runs in. `devrounds worktree remove` checks the folder again right before it goes
-# (control-plane/src/machines/worktree-remove.ts) and needs no control plane, so no DEVROUNDS_* variables; git needs
-# HOME to find its config.
+# remove a folder a process runs in. `devrounds worktree remove` checks the folder again right before it goes, cleans
+# its devlanes lane first (control-plane/src/machines/worktree-sweep.ts removeWithLane; the folder's devlanes.yaml is
+# what `lane clean` reads, so the lane and its databases leak if the folder goes first) and needs no control plane, so
+# no DEVROUNDS_* variables; git needs HOME to find its config, devlanes the user's profile to find its daemon.
 key: worktree-delete
 command:
   program: devrounds
   args: [worktree, remove]
 args_from_job: true
 env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, HOME]
-timeout_s: 600
-# Exit 3: a check kept the folder (its reason is the run's last line), which the screen lists as pulada.
+# A lane clean runs the project's teardown (containers, databases), up to the sweep's 15 minutes.
+timeout_s: 1200
+# Exit 3: a check or the lane clean kept the folder (its reason is the run's last line), which the screen lists as pulada.
 # Exit 2: arguments the CLI refuses.
 classify:
   - class: check_red

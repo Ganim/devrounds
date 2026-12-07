@@ -45,8 +45,8 @@ import { normalizeCwd, parseGateFile } from '../gates/file.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../gates/indicators.ts'
 import { parseJobTypeFile } from '../job-types/file.ts'
 import { parseBatchFile } from '../jobs/batch-file.ts'
-import { removeWorktree, SKIPPED_EXIT } from '../machines/worktree-remove.ts'
-import { SWEEP_OPT_IN, sweepWorktrees } from '../machines/worktree-sweep.ts'
+import { SKIPPED_EXIT } from '../machines/worktree-remove.ts'
+import { removeWithLane, SWEEP_OPT_IN, sweepWorktrees } from '../machines/worktree-sweep.ts'
 import { restrictToOwner } from '../owner-only.ts'
 import {
   DEFAULT_GROW_BY,
@@ -3129,16 +3129,25 @@ export const COMMANDS: Spec[] = [
     // Local to the machine, no API: the worktree-delete job runs it (machines/worktree-remove.ts).
     path: ['worktree', 'remove'],
     usage:
-      'worktree remove <path> [--pr-head <sha>]   removes a linked worktree checked clean (exit 3 when a check keeps it); with --pr-head, only without commits after it, and its local branch too',
+      'worktree remove <path> [--pr-head <sha>]   cleans the devlanes lane of the worktree, then removes the linked worktree checked clean (exit 3 when a check or the lane clean keeps it); with --pr-head, only without commits after it, and its local branch too',
     args: 1,
     options: { 'pr-head': str },
     run: async (inv) => {
       const path = arg(inv, 0, '<path>')
-      const result = await removeWorktree(path, { prHead: text(inv, 'pr-head') })
-      if (!result.removed) return { failures: [], body: [`pulada: ${result.reason}`], next: '', exitCode: SKIPPED_EXIT }
+      const steps: string[] = []
+      const result = await removeWithLane(
+        path,
+        { prHead: text(inv, 'pr-head') },
+        { keepLive: false, log: (line) => steps.push(line) },
+      )
+      if (!result.removed)
+        return { failures: [], body: [...steps, `pulada: ${result.reason}`], next: '', exitCode: SKIPPED_EXIT }
       return {
         failures: [],
-        body: [`apagada: ${path}${result.branch ? ` e a branch ${result.branch}` : ''}`],
+        body: [
+          ...steps,
+          `apagada: ${path}${result.lane ? ` com a lane ${result.lane}` : ''}${result.branch ? ` e a branch ${result.branch}` : ''}`,
+        ],
         next: '',
       }
     },

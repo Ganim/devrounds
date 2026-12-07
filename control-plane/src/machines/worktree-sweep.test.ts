@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { normalizeCwd } from '../gates/file.ts'
-import { orphanDatabases, SWEEP_OPT_IN, type SweepExec, sweepWorktrees } from './worktree-sweep.ts'
+import { orphanDatabases, removeWithLane, SWEEP_OPT_IN, type SweepExec, sweepWorktrees } from './worktree-sweep.ts'
 
 // The sweep deletes folders, branches, lanes and databases on its own, on a schedule: what it keeps and the order it
 // goes in (lane before folder, a kept folder's lane untouched) run on a real repository. devlanes and Docker are faked.
@@ -180,4 +180,29 @@ test('orphan databases are only lane-numbered names of the prefix whose lane is 
     ).map((d) => d.name),
     ['x_lane2_test', 'x_lane12_tpl'],
   )
+})
+
+test('Excluir cleans the lane from inside the folder before the folder goes, and a kept folder keeps its lane', async () => {
+  const clean = join(wts, 'manual')
+  git(main, 'worktree', 'add', '-b', 'manual', clean)
+  const wip = join(wts, 'manual-wip')
+  git(main, 'worktree', 'add', '-b', 'manual-wip', wip)
+  await writeFile(join(wip, 'wip.txt'), 'wip\n')
+  const lanes = [
+    { index: 6, path: clean, state: 'running' },
+    { index: 7, path: wip, state: 'running' },
+  ]
+  const m = fakeMachine(lanes, [])
+  const io = { exec: m.exec, keepLive: false }
+  const kept = await removeWithLane(wip, {}, io)
+  assert.deepEqual(kept, { removed: false, reason: 'tem mudança não commitada' })
+  assert.equal(m.calls.filter((c) => c.args[1] === 'clean').length, 0)
+  // keepLive false: the lane's running unit does not stop a person's delete.
+  const gone = await removeWithLane(clean, {}, io)
+  assert.deepEqual(gone, { removed: true, branch: null, lane: 'p@6' })
+  assert.deepEqual(
+    m.calls.filter((c) => c.args[1] === 'clean').map((c) => [c.args[2], normalizeCwd(c.cwd), c.folderThere]),
+    [['p@6', normalizeCwd(clean), true]],
+  )
+  assert.equal(existsSync(clean), false)
 })

@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fail } from '../errors/error.ts'
 import { normalizeCwd } from '../gates/file.ts'
-import { keepReason, removeWorktree } from './worktree-remove.ts'
+import { keepReason, type RemoveOptions, removeWorktree } from './worktree-remove.ts'
 
 // Post-merge sweep (P5-T123, cx-env src/ui/worktree-sweep.ts): `devrounds worktree sweep`, run on the machine by the
 // worktree-sweep job type on a schedule from the repository's main checkout. A worktree whose branch has a merged pull
@@ -248,31 +248,62 @@ export async function sweepWorktrees(o: SweepOptions): Promise<SweepReport> {
   return report
 }
 
+export type LaneRemoval =
+  | { removed: true; branch: string | null; lane: string | null }
+  | { removed: false; reason: string }
+
+/**
+ * Removes a worktree the way cx-env does (worktrees.ts): its devlanes lane first, from inside the folder, then the
+ * folder. Removing the folder alone leaks the lane and its databases, because `lane clean` needs the folder's
+ * devlanes.yaml. The sweep (`keepLive`) also keeps a lane with a unit up; a person who clicked Excluir has said the
+ * lane may go, and `lane clean` stops its units. The checks run again first, so a kept folder keeps its lane too.
+ */
+export async function removeWithLane(
+  path: string,
+  o: RemoveOptions,
+  io: { exec?: SweepExec; log?: (line: string) => void; lanesNow?: () => Promise<Lane[] | null>; keepLive: boolean },
+): Promise<LaneRemoval> {
+  const exec = io.exec ?? execDefault
+  const log = io.log ?? (() => {})
+  const dir = resolve(path)
+  const keep = await keepReason(dir, o)
+  if (keep !== null) return { removed: false, reason: keep }
+  // An unreadable listing keeps the folder: removing it without knowing its lane is the leak this function prevents.
+  const lanes = await (
+    io.lanesNow ??
+    (async () => {
+      const r = await exec('devlanes', ['lane', 'ls', '--json'], { cwd: dir, timeoutMs: QUICK_TIMEOUT_MS })
+      return r.code === 0 ? parseLanes(r.stdout) : null
+    })
+  )()
+  if (lanes === null) return { removed: false, reason: 'devlanes lane ls não respondeu: a lane não pôde ser conferida' }
+  const lane = lanes.find((l) => l.path !== '' && normalizeCwd(l.path) === normalizeCwd(dir))
+  if (lane && io.keepLive && lane.live.length > 0)
+    return { removed: false, reason: `lane ${lane.reference} de pé: ${lane.live.slice(0, 4).join(', ')}` }
+  if (lane && lane.index > 0) {
+    // From the worktree, while its devlanes.yaml is still there: devlanes reads the teardown from it.
+    const clean = await exec('devlanes', ['lane', 'clean', lane.reference, '--yes', '--output', 'agent'], {
+      cwd: dir,
+      timeoutMs: CLEAN_TIMEOUT_MS,
+    })
+    log(`${basename(dir)}: devlanes lane clean ${lane.reference} exit ${clean.code}: ${firstLine(clean.out)}`)
+    // The folder stays when the clean fails, so the next pass can clean the lane from it.
+    if (clean.code !== 0 && !TEARDOWN_SKIPPED.test(clean.out))
+      return { removed: false, reason: `devlanes lane clean ${lane.reference} falhou` }
+  }
+  const removed = await removeWorktree(dir, o)
+  return removed.removed ? { ...removed, lane: lane?.reference ?? null } : removed
+}
+
 async function sweepOne(
   c: SweepCandidate,
   exec: SweepExec,
   lanesNow: () => Promise<Lane[] | null>,
   log: (line: string) => void,
 ): Promise<string> {
-  // The lane goes before the folder, so the folder's checks are read again first.
-  const keep = await keepReason(c.path, { prHead: c.prHead })
-  if (keep !== null) return `pulada: ${keep}`
-  const lane = (await lanesNow())?.find((l) => l.path !== '' && normalizeCwd(l.path) === normalizeCwd(c.path))
-  if (lane && lane.live.length > 0) return `pulada: lane ${lane.reference} de pé: ${lane.live.slice(0, 4).join(', ')}`
-  if (lane && lane.index > 0) {
-    // From the worktree, while its devlanes.yaml is still there: devlanes reads the teardown from it.
-    const clean = await exec('devlanes', ['lane', 'clean', lane.reference, '--yes', '--output', 'agent'], {
-      cwd: c.path,
-      timeoutMs: CLEAN_TIMEOUT_MS,
-    })
-    log(`${c.name}: devlanes lane clean ${lane.reference} exit ${clean.code}: ${firstLine(clean.out)}`)
-    // The folder stays when the clean fails, so the next pass can clean the lane from it.
-    if (clean.code !== 0 && !TEARDOWN_SKIPPED.test(clean.out))
-      return `pulada: devlanes lane clean ${lane.reference} falhou`
-  }
-  const removed = await removeWorktree(c.path, { prHead: c.prHead })
-  if (!removed.removed) return `pulada: ${removed.reason}`
-  return `${lane ? `lane ${lane.reference} limpa, ` : ''}apagada${removed.branch ? ` com a branch ${removed.branch}` : ''}`
+  const r = await removeWithLane(c.path, { prHead: c.prHead }, { exec, lanesNow, log, keepLive: true })
+  if (!r.removed) return `pulada: ${r.reason}`
+  return `${r.lane ? `lane ${r.lane} limpa, ` : ''}apagada${r.branch ? ` com a branch ${r.branch}` : ''}`
 }
 
 async function sweepDatabases(
