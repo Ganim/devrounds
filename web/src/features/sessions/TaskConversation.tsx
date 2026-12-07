@@ -79,11 +79,14 @@ export function TaskTerminals({ tag }: { tag: string }) {
 export function TaskThread({ tag, presence, ran }: { tag: string; presence: string; ran: boolean }) {
   const { mine, target, names } = useTaskSessions(tag)
   const shown = target ?? mine[0] ?? null
+  // cx-env's task agent: with no terminal open, the task's own agent resumes its session and answers here.
   const warn =
     target === null
-      ? `<div class="banner warn">${NONE_ONLINE}: abra uma sessão na task para conversar daqui.</div>`
+      ? mine.length > 0
+        ? `<div class="banner warn">${NONE_ONLINE}: a mensagem reabre a última sessão da task, que retoma a conversa e responde aqui.</div>`
+        : `<div class="banner warn">${NONE_ONLINE}: abra uma sessão na task para conversar daqui.</div>`
       : ''
-  const empty = `<div class="empty">${ran ? 'Nenhuma conversa de terminal: o trabalho foi feito pelas execuções.' : 'Nenhum turno sobre esta task ainda.'} ${target ? 'Escreva abaixo: vira um prompt no terminal da task, que responde aqui.' : ''}</div>`
+  const empty = `<div class="empty">${ran ? 'Nenhuma conversa de terminal: o trabalho foi feito pelas execuções.' : 'Nenhum turno sobre esta task ainda.'} ${target ? 'Escreva abaixo: vira um prompt no terminal da task, que responde aqui.' : mine.length > 0 ? 'Escreva abaixo: reabre a última sessão da task e vira um prompt nela.' : ''}</div>`
   return (
     <>
       {htmlOf(`<div class="groupname bt-convh">Conversa da task</div>${warn}${presence}`)}
@@ -145,11 +148,15 @@ function ThreadOf({ s, title, empty }: { s: SessionJson; title: string; empty: s
   )
 }
 
-/** The composer under the third column: to the task's open session, or a disabled field when there is none. */
+/**
+ * The composer under the third column: to the task's open session; with none open, to the newest ended one, which the
+ * message reopens (the agent resumes its own conversation); a disabled field when the task never had a session.
+ */
 export function TaskComposer({ tag, fill }: { tag: string; fill: RefObject<(text: string) => void> }) {
-  const { target, names } = useTaskSessions(tag)
-  if (!target) return <OfflineComposer />
-  return <TargetLoader key={target.id} id={target.id} title={v2Title(target, names)} fill={fill} />
+  const { mine, target, names } = useTaskSessions(tag)
+  const to = target ?? mine[0] ?? null
+  if (!to) return <OfflineComposer />
+  return <TargetLoader key={to.id} id={to.id} title={v2Title(to, names)} fill={fill} />
 }
 
 function TargetLoader({ id, title, fill }: { id: string; title: string; fill: RefObject<(text: string) => void> }) {
@@ -192,11 +199,14 @@ function TargetComposer({
   const [voiceOpen, setVoiceOpen] = useState(false)
   // cx-env askTaskAgent: a busy agent asks first; Esperar keeps the text in the field.
   const [held, setHeld] = useState<string | null>(null)
+  const reopens = s.state === 'ended'
   const send = async (body: string) => {
     if (s.state === 'working') {
       setHeld(body)
       return false as const
     }
+    // An ended session takes no instruction: reopen it first, in a new run that resumes the agent's conversation.
+    if (reopens) await action.run({ id: s.id, verb: 'reopen' })
     await instruct.send({ kind: 'prompt', body })
   }
   const interruptAndSend = async (body: string) => {
@@ -219,13 +229,21 @@ function TargetComposer({
       toast({ text: `Não consegui trocar o Whisper: ${errorText(err)}`, tone: 'danger' })
     })
   })
-  const bar = `<span class="to">para <b>${esc(title)}</b></span>${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${contextMini(s)}`
+  const bar = `<span class="to">para <b>${esc(title)}</b>${reopens ? ' (reabre a sessão)' : ''}</span>${voicePick(speech.status?.transcribers ?? [], speech.transcriber)}${contextMini(s)}`
   return (
     <>
       <div className="compose-bar" id="compose-bar" ref={barRef}>
         {htmlOf(bar)}
       </div>
-      <Composer s={s} builtins={jobType?.commands ?? []} send={send} fill={fill} clear={clear} />
+      <Composer
+        s={s}
+        builtins={jobType?.commands ?? []}
+        send={send}
+        fill={fill}
+        clear={clear}
+        reopens={reopens}
+        placeholder={reopens ? 'Reabre a sessão do agente da task e envia' : undefined}
+      />
       <V2Dialog
         open={held !== null}
         onClose={() => setHeld(null)}

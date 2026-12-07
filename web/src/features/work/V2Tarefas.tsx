@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { FlowRunSummaryJson, PlanView, PullRequestJson, TaskView } from '../../data/contract.ts'
+import { useStartDelivery } from '../../data/delivery.ts'
 import type { ApiError } from '../../data/http.ts'
 import { usePlanWrites } from '../../data/planning.ts'
 import {
@@ -81,7 +82,7 @@ import {
   triesHtml,
 } from './board-task.ts'
 import { TaskProps, TaskTitle } from './TaskProps.tsx'
-import { DEFAULT_FLOW, inputNamesOf, roundFlowOf, shipNodes, startInput } from './work.ts'
+import { DEFAULT_FLOW, inputNamesOf, roundFlowOf, shipNodes } from './work.ts'
 import './tarefas.css'
 
 // cx-env V2's Tarefas screen (page-v2.html @7d69dd2 `kanbanScreen`, `kbCard`, `kbConflictBar`, `kbBulkBar`,
@@ -1186,8 +1187,7 @@ function TaskPanel({
   // The merge box (cx-env prStrip in bt-prbox): every PR of the task, merged ones too for the stage line.
   const allPulls = usePullRequests(PULLS).data?.pullRequests ?? []
   const pulls = allPulls.filter((p) => p.task === id)
-  const deliveryDoc = useFlow(DEFAULT_FLOW).data?.document ?? null
-  const boardRuns = useFlowBoard(DEFAULT_FLOW).data?.runs ?? []
+  const delivery = useStartDelivery(id)
   const mergedPr = pulls.find((p) => p.state === 'merged') ?? null
   const methodPref = useMemberPref<string>(MERGE_METHOD_PREF, 'squash')
   const fill = useRef<(text: string) => void>(() => undefined)
@@ -1365,23 +1365,13 @@ function TaskPanel({
               className="iconbtn playbtn"
               title={`Executar ${id}: inicia o fluxo ${DEFAULT_FLOW} nesta task`}
               aria-label={`Executar ${id}`}
-              disabled={writes.start.pending}
-              onClick={() => {
-                // The flow's templates (task-to-pr reads input.repo) must all be set, or the server refuses with DR101.
-                const { input, missing } = startInput(
-                  deliveryDoc ? inputNamesOf(deliveryDoc) : [],
-                  boardRuns,
-                  allPulls[0]?.repo ?? null,
-                )
-                if (missing.length > 0) {
-                  toast({ text: `Executar: falta ${missing.join(', ')} para iniciar ${DEFAULT_FLOW}.`, tone: 'danger' })
-                  return
-                }
-                void writes.start
-                  .write({ flow: DEFAULT_FLOW, task: id, input })
+              disabled={delivery.pending}
+              onClick={() =>
+                void delivery
+                  .start()
                   .then(() => toast({ text: `${id} em execução.`, tone: 'ok' }))
                   .catch((err) => toast({ text: `Executar: ${errorText(err)}`, tone: 'danger' }))
-              }}
+              }
             >
               <V2Icon name="play" />
             </button>

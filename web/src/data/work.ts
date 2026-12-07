@@ -56,7 +56,44 @@ export function useArchitectWrites() {
       write(urlOf(endpoints.closeBoardItem, { task, verb }), { method: 'POST', action: `board.${verb}` }),
     refresh: refreshed(),
   })
-  return { add, launch, autoRun, close }
+  // "Executar grupo": each member of the group starts its delivery flow, one after the other so the first refusal
+  // (DR322, DR453) stops the rest and names the item.
+  const runGroup = useWrite<{ tasks: string[]; flow: string }, { started: string[] }, never>({
+    send: async ({ tasks, flow }) => {
+      const started: string[] = []
+      for (const task of tasks) {
+        try {
+          await write(urlOf(endpoints.promoteTask, { task }), {
+            method: 'POST',
+            action: 'triage.promote',
+            body: { flow },
+          })
+        } catch (err) {
+          throw Object.assign(err as Error, { message: `${task}: ${(err as Error).message}` })
+        }
+        started.push(task)
+      }
+      return { started }
+    },
+    refresh: refreshed(),
+  })
+  // "Anexar": the item goes as a prompt to the open session of the task its plan names, and its own task starts.
+  const attach = useWrite<{ session: string; task: string; body: string }, unknown, never>({
+    send: async ({ session, task, body }) => {
+      await write(urlOf(endpoints.instructSession, { id: session }), {
+        method: 'POST',
+        action: 'session.send',
+        body: { kind: 'prompt', body },
+      })
+      return write(urlOf(endpoints.transitionTask, { task }), {
+        method: 'POST',
+        action: 'task.transition',
+        body: { to: 'in_progress', reason: 'Enviada a um terminal pelo quadro Agentes' },
+      })
+    },
+    refresh: refreshed(),
+  })
+  return { add, launch, autoRun, close, runGroup, attach }
 }
 
 export function useWorkWrites() {

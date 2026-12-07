@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { CriterionView, PlanView, TaskView } from '../../data/contract.ts'
+import { DEFAULT_FLOW, useStartDelivery } from '../../data/delivery.ts'
 import type { ApiError } from '../../data/http.ts'
 import { usePlanWrites } from '../../data/planning.ts'
-import { useEvents, useRuns, useTaskSessions } from '../../data/resources.ts'
+import { useEvents, useRuns, useTaskFlowRuns, useTaskSessions } from '../../data/resources.ts'
 import { lastReportText } from '../../lib/sessions.ts'
 import { useToast } from '../../ui/index.ts'
 import { cssVar } from '../../ui/v2/css-var.ts'
@@ -160,6 +161,7 @@ function TaskBody({
           </button>
         ))}
       </fieldset>
+      {task.state !== 'done' && task.state !== 'cancelled' ? <PlayTask taskKey={task.key} /> : null}
       {asking ? (
         <ReasonField
           to={asking}
@@ -228,6 +230,32 @@ function TaskBody({
 
       <Activity taskKey={task.key} />
     </PlanDialog>
+  )
+}
+
+// ▶ of the Tarefas panel (cx-env linearPlayTask) on the Plano's task: shown while no run is live on it, so a task no
+// run ever picked up can be started from where it was planned.
+function PlayTask({ taskKey }: { taskKey: string }) {
+  const runs = useTaskFlowRuns(taskKey)
+  const delivery = useStartDelivery(taskKey)
+  const toast = useToast()
+  if (!runs.data || runs.data.some((r) => r.state === 'running')) return null
+  return (
+    <button
+      type="button"
+      className="btn sm cta"
+      title={`Executar ${taskKey}: inicia o fluxo ${DEFAULT_FLOW} nesta task`}
+      disabled={delivery.pending}
+      onClick={() =>
+        void delivery
+          .start()
+          .then(() => toast({ text: `${taskKey} em execução.`, tone: 'ok' }))
+          .catch((err) => toast({ text: `Executar: ${refusalText(err)}`, tone: 'danger' }))
+      }
+    >
+      <V2Icon name="play" />
+      Executar
+    </button>
   )
 }
 

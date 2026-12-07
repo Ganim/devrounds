@@ -15,8 +15,8 @@ import type { Tone } from '../../lib/tones.ts'
 // plus the T- tasks no run has picked up yet. Nothing here is stored: the column is read from the runs, the pull
 // request and the task each time, so the board can never disagree with `devrounds flow runs`.
 
-/** The flow the board follows unless the URL names another (`?flow=`). */
-export const DEFAULT_FLOW = 'task-to-pr'
+// Shared with the Plano's ▶, which a feature may not import from here: they live in lib/delivery.ts.
+export { DEFAULT_FLOW, inputNamesOf, startInput } from '../../lib/delivery.ts'
 /** The project flow a triage turn runs (planning/triage.ts TRIAGE_FLOW); a project without one triages by hand. */
 export const TRIAGE_FLOW = 'triage'
 /** Work tasks (planning/findings.ts WORK_KEY_PREFIX): the ones the triage column offers to start. */
@@ -55,14 +55,6 @@ export function shipNodes(doc: FlowDocumentJson): Set<string> {
 export function roundFlowOf(doc: FlowDocumentJson): string | null {
   for (const node of Object.values(doc.nodes)) if (node.kind === 'pull_request' && node.flow) return node.flow
   return null
-}
-
-/** The run input the document's templates read (`{{input.repo}}`), in order of first use: what a start must give. */
-export function inputNamesOf(doc: FlowDocumentJson): string[] {
-  const names = new Set<string>()
-  for (const [, name] of JSON.stringify(doc.nodes).matchAll(/\{\{\s*input\.([A-Za-z0-9_]{1,64})\s*\}\}/g))
-    names.add(name)
-  return [...names]
 }
 
 /**
@@ -161,26 +153,6 @@ function placeOf(
     return { column: task.key.startsWith(WORK_PREFIX) ? 'triage' : 'done', note }
   }
   return pr ? { column: 'pr', note: null } : { column: 'done', note: null }
-}
-
-/**
- * The input a start of the delivery flow on a task with no run gives: each name the document reads, from the newest
- * board run that has it, and `repo` from `fallbackRepo` (a linked pull request's repository) when no run has one.
- * `missing` names what stays unset, so the start is refused with a reason instead of a DR101 from the server.
- */
-export function startInput(
-  names: string[],
-  runs: { input: Record<string, string> }[],
-  fallbackRepo: string | null,
-): { input: Record<string, string>; missing: string[] } {
-  const input: Record<string, string> = {}
-  const missing: string[] = []
-  for (const name of names) {
-    const value = runs.find((r) => r.input[name])?.input[name] ?? (name === 'repo' ? fallbackRepo : null)
-    if (value) input[name] = value
-    else missing.push(name)
-  }
-  return { input, missing }
 }
 
 /** The repository a run works on: its `repo` input (task-to-pr's), or null for a flow that takes none. */

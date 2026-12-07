@@ -161,10 +161,17 @@ function RoutePill({ item }: { item: BoardItemJson }) {
         Pergunta para você
       </span>
     )
-  if (!item.proposedRoute) return null
+  const route = item.proposedRoute
+  if (!route) return null
+  const label =
+    route.kind === 'group'
+      ? `Grupo ${route.groupId}`
+      : route.kind === 'attach'
+        ? `Anexar a ${route.task}`
+        : 'Terminal novo'
   return (
-    <span className="bpill" title={item.proposedRoute.reason}>
-      Terminal novo
+    <span className="bpill" title={route.reason}>
+      {label}
     </span>
   )
 }
@@ -172,7 +179,8 @@ function RoutePill({ item }: { item: BoardItemJson }) {
 function ItemBody({ item, closed }: { item: BoardItemJson; closed: boolean }) {
   const toast = useV1Toast()
   const { answer, promote } = useTriageWrites(item.id)
-  const { close } = useArchitectWrites()
+  const { close, runGroup, attach } = useArchitectWrites()
+  const board = useArchitectBoard().data?.items ?? []
   const [busy, setBusy] = useState<string | null>(null)
   const [, redraw] = useState(0)
   const doing = async (key: string, work: () => Promise<unknown>, ok: string | null, label: string) => {
@@ -201,6 +209,42 @@ function ItemBody({ item, closed }: { item: BoardItemJson; closed: boolean }) {
   )
   const route = item.proposedRoute
   const runnable = route && (item.status === 'triaged' || item.status === 'plan_ready')
+  // cx-env runs a group item as its whole group; here that is every member still waiting to run.
+  const members =
+    route?.kind === 'group'
+      ? board
+          .filter(
+            (i) =>
+              i.proposedRoute?.kind === 'group' &&
+              i.proposedRoute.groupId === route.groupId &&
+              (i.status === 'triaged' || i.status === 'plan_ready'),
+          )
+          .map((i) => i.id)
+      : []
+  const runRoute = () => {
+    if (route?.kind === 'group')
+      return doing(
+        'run',
+        () => runGroup.write({ tasks: members, flow: 'task-to-pr' }),
+        `Grupo ${route.groupId}: ${plural(members.length, 'item', 'itens')} em execução.`,
+        'Executar grupo',
+      )
+    if (route?.kind === 'attach') {
+      const body = [item.title, item.text, item.plan ? `Plano:\n${item.plan}` : ''].filter(Boolean).join('\n\n')
+      return doing(
+        'run',
+        () => attach.write({ session: route.sessionId, task: item.id, body }),
+        `Item enviado ao terminal de ${route.task}.`,
+        'Anexar',
+      )
+    }
+    return doing(
+      'run',
+      () => promote.write({ flow: 'task-to-pr' }),
+      'Terminal aberto para executar a rota.',
+      'Executar rota',
+    )
+  }
   const actions = closed ? null : item.status === 'answered' || item.status === 'needs_input' ? (
     <div className="bact">
       {discard}
@@ -238,20 +282,8 @@ function ItemBody({ item, closed }: { item: BoardItemJson; closed: boolean }) {
     <div className="bact">
       {discard}
       {runnable ? (
-        <button
-          type="button"
-          className="btn sm primary"
-          disabled={busy !== null}
-          onClick={() =>
-            doing(
-              'run',
-              () => promote.write({ flow: 'task-to-pr' }),
-              'Terminal aberto para executar a rota.',
-              'Executar rota',
-            )
-          }
-        >
-          Executar rota
+        <button type="button" className="btn sm primary" disabled={busy !== null} onClick={() => void runRoute()}>
+          {route.kind === 'group' ? 'Executar grupo' : 'Executar rota'}
         </button>
       ) : null}
     </div>

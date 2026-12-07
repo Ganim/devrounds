@@ -4,6 +4,7 @@ import type { FlowRunState, ItemKind, PullRequestCi, PullRequestState } from '..
 import { fail } from '../errors/error.ts'
 import { inputNames } from '../flows/document.ts'
 import { latestFlowDocument, startFlowRunIn } from '../flows/service.ts'
+import { TERMINAL } from '../runs/states.ts'
 import { validate } from '../validate.ts'
 import { openWorkTask } from './findings.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from './resolve.ts'
@@ -30,6 +31,13 @@ export type BoardStatus =
   | 'done'
   | 'discarded'
 
+export type BoardRoute =
+  | { kind: 'new'; reason: string }
+  // Items of the same group run together ("Executar grupo" promotes each member).
+  | { kind: 'group'; groupId: string; reason: string }
+  // The item goes to a terminal already working on `task`, as a prompt in its newest open session.
+  | { kind: 'attach'; task: string; sessionId: string; reason: string }
+
 export type BoardMessage = { role: 'user' | 'triager'; text: string; at: number }
 
 export type BoardItem = {
@@ -47,8 +55,9 @@ export type BoardItem = {
   thread: BoardMessage[]
   // The newest plan's body (cx-env's "Plano" fold on a feature).
   plan: string | null
-  // A plan ready to deliver proposes the delivery flow: cx-env's "Terminal novo" route.
-  proposedRoute: { kind: 'new'; reason: string } | null
+  // A plan ready to deliver proposes a route (cx-env's pill): "Terminal novo" (the delivery flow), "Grupo <id>" or
+  // "Anexar a <terminal>". See routeOf for how the triager's plan picks the last two.
+  proposedRoute: BoardRoute | null
   // The newest delivery (non-triage) run on the task.
   run: { id: string; status: FlowRunState } | null
   pr: {
@@ -90,6 +99,32 @@ export type BoardItemInput = Static<typeof BoardItemInput>
 
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null)
 
+// The triager picks the route in its plan, as cx-env's triager does: a line `Route: group <id>` or
+// `Route: attach <task key>` (the first one wins). No line, or an attach to a task with no open session, is a new
+// terminal: a route to nothing would leave the item with no way to run.
+const ROUTE_LINE = /^\s*route:\s*(group|attach)\s+([A-Za-z0-9._-]+)\s*$/im
+
+export function routeOf(planBody: string, openSession: (task: string) => string | null): BoardRoute {
+  const asked = ROUTE_LINE.exec(planBody)
+  if (asked?.[1].toLowerCase() === 'group')
+    return {
+      kind: 'group',
+      groupId: asked[2],
+      reason: `O plano agrupa este item em "${asked[2]}": os itens do grupo rodam juntos.`,
+    }
+  if (asked?.[1].toLowerCase() === 'attach') {
+    const sessionId = openSession(asked[2])
+    if (sessionId)
+      return {
+        kind: 'attach',
+        task: asked[2],
+        sessionId,
+        reason: `O plano manda este item para o terminal que já trabalha em ${asked[2]}.`,
+      }
+  }
+  return { kind: 'new', reason: 'O plano está pronto: o fluxo de entrega abre um terminal novo para ele.' }
+}
+
 function statusOf(
   state: string,
   kind: ItemKind | null,
@@ -102,6 +137,8 @@ function statusOf(
   if (state === 'cancelled') return 'discarded'
   if (pr?.state === 'open') return 'pr_open'
   if (delivery) return 'in_terminal'
+  // An item sent to a terminal ("Anexar") starts its task without a flow run.
+  if (state === 'in_progress') return 'in_terminal'
   if (triageRunning) return kind === 'question' ? 'answering' : 'planning'
   if (!plan) return 'new'
   if (plan.questions > 0) return plan.answered ? 'triaged' : 'needs_input'
@@ -193,6 +230,29 @@ export function architectBoard(ctx: TenantCtx, projectKey: string): Promise<Arch
       .orderBy('id')
       .execute()
 
+    // The newest open session of each task a plan may attach to (an ended one takes no prompt).
+    const wanted = new Set<string>()
+    for (const p of plans) {
+      const asked = ROUTE_LINE.exec(p.body)
+      if (asked?.[1].toLowerCase() === 'attach') wanted.add(asked[2])
+    }
+    const openSessions =
+      wanted.size === 0
+        ? []
+        : await trx
+            .selectFrom('sessions as s')
+            .innerJoin('runs as r', 'r.id', 's.run_id')
+            .innerJoin('jobs as j', 'j.id', 's.job_id')
+            .innerJoin('tasks as k', 'k.id', 'j.task_id')
+            .select(['s.id', 'k.key'])
+            .where('s.project_id', '=', project.id)
+            .where('k.key', 'in', [...wanted])
+            .where('s.state', '!=', 'ended')
+            .where('r.state', 'not in', TERMINAL)
+            .orderBy('s.created_at', 'desc')
+            .execute()
+    const openSession = (task: string) => openSessions.find((s) => s.key === task)?.id ?? null
+
     const items = tasks.map((t): BoardItem => {
       const span = events.find((e) => e.task_id === t.id)
       const versions = plans.filter((p) => p.task_id === t.id)
@@ -234,9 +294,7 @@ export function architectBoard(ctx: TenantCtx, projectKey: string): Promise<Arch
         thread,
         plan: newest?.body ?? null,
         proposedRoute:
-          status === 'plan_ready' || status === 'triaged'
-            ? { kind: 'new', reason: 'O plano está pronto: o fluxo de entrega abre um terminal novo para ele.' }
-            : null,
+          status === 'plan_ready' || status === 'triaged' ? routeOf(newest?.body ?? '', openSession) : null,
         run: delivery ? { id: delivery.id, status: delivery.state } : null,
         pr: pull
           ? {

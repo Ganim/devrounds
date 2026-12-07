@@ -744,9 +744,12 @@ export function Composer({
   fill,
   clear,
   placeholder,
+  reopens,
 }: {
   s: SessionDetailJson
   builtins: { name: string; description: string }[]
+  /** An ended session still takes a message: `send` reopens it first (the task panel's agent with no terminal open). */
+  reopens?: boolean
   /** false: not sent and not an error (a busy agent held it), so the text goes back to the field without a toast. */
   send: (body: string) => Promise<unknown>
   fill: RefObject<(text: string) => void>
@@ -762,7 +765,7 @@ export function Composer({
   const [active, setActive] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const [uploading, setUploading] = useState(0)
-  const ended = s.state === 'ended'
+  const ended = s.state === 'ended' && !reopens
   const setText = (value: string) => {
     setTextState(value)
     setActive(0)
