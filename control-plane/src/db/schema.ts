@@ -266,7 +266,7 @@ export interface JobFilesTable {
   content: Buffer
 }
 
-// The blueprint a project started from (0078_project_blueprints).
+// The blueprint a project started from (0080_project_blueprints).
 export interface ProjectBlueprintsTable {
   id: Generated<string>
   tenant_id: string
@@ -281,7 +281,7 @@ export interface ProjectBlueprintsTable {
   created_at: Generated<Date>
 }
 
-// A module of the project's blueprint, proposed by pull request or installed at the start (0079_project_modules).
+// A module of the project's blueprint, proposed by pull request or installed at the start (0081_project_modules).
 export interface ProjectModulesTable {
   id: Generated<string>
   tenant_id: string
