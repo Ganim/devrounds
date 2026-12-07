@@ -56,6 +56,12 @@ Invariants derived from `MANIFESTO.md`. Change them only together with it, with 
   `.git` with its 8.3 name `git~N` in `conventions/file.ts` (`targetPathIssue`): data the engine skips or refuses, not
   an adapter naming a tool. Added in P3.
 
+## Accepted P6 exceptions
+
+- `#[allow(unsafe_code)]` on `executor/crates/sys-linux/src/lib.rs` for the one `pre_exec` block in `spawn.rs`: the
+  child writes `0` to `cgroup.procs` and calls `setsid` before exec, so no descendant ever runs outside the run's
+  cgroup. SAFETY comment on the block. `spawn.rs` is also the one `src/` file that may use `Command`.
+
 ## Accepted P4 exceptions
 
 Credentials outside the vault (`devrounds secret list`) in P4. Moving them is P6 work (cloud machines get deploy

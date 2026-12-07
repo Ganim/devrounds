@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use devrounds_core::DrError;
+#[cfg(target_os = "linux")]
+use devrounds_sys_linux::security::{self, Problem};
+#[cfg(windows)]
 use devrounds_sys_windows::security::{self, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -298,6 +301,19 @@ pub(crate) fn unusable(path: &Path, reason: &str) -> DrError {
     )
 }
 
+#[cfg(target_os = "linux")]
+fn describe(problem: &Problem) -> String {
+    match problem {
+        Problem::NotADirectory => "not a directory".to_owned(),
+        Problem::NotAFile => "not a regular file".to_owned(),
+        Problem::Link => "a symbolic link".to_owned(),
+        Problem::Owner(uid) => format!("owned by another user (uid {uid})"),
+        Problem::Mode(mode) => format!("group or others have access (mode {:o})", mode & 0o777),
+        Problem::HardLinks(count) => format!("has {count} names (hard links)"),
+    }
+}
+
+#[cfg(windows)]
 fn describe(problem: &Problem) -> String {
     match problem {
         Problem::NotADirectory => "not a directory".to_owned(),

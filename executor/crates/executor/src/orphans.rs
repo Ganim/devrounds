@@ -20,13 +20,14 @@ use std::{
 };
 
 use devrounds_core::{DrError, ProcessIdentity};
-use devrounds_runner_windows::{WindowsRunner, stop_orphan};
 use devrounds_store::{Store, StoredRun};
-use devrounds_sys_windows::proc;
 use serde_json::json;
 use tokio::sync::watch;
 
-use crate::output::{SegmentOptions, orphan_segment_event, recover_orphan_log};
+use crate::{
+    output::{SegmentOptions, orphan_segment_event, recover_orphan_log},
+    platform::{self, Runner, proc},
+};
 
 /// The grace a killed orphan gets, as a stop of a supervised run does.
 const ORPHAN_GRACE: Duration = Duration::from_secs(10);
@@ -170,7 +171,7 @@ fn newest_change(path: &Path, depth: u32) -> Option<SystemTime> {
 /// What following an orphan needs from the run loop.
 pub(crate) struct OrphanDeps<'a> {
     pub store: &'a Store,
-    pub runner: &'a WindowsRunner,
+    pub runner: &'a Runner,
     pub log_options: &'a SegmentOptions,
     /// The run loop's highest seq acked by an `Ack` frame.
     pub live_ack: watch::Receiver<u64>,
@@ -266,7 +267,7 @@ async fn stop_asked(stopped: &mut watch::Receiver<bool>) {
 }
 
 /// Ends the orphan's recorded tree, off the async threads.
-async fn kill(runner: &WindowsRunner, stored: &StoredRun) {
+async fn kill(runner: &Runner, stored: &StoredRun) {
     let run = stored.run_id.clone();
     let Some(identity) = &stored.identity else {
         tracing::warn!(%run, "stop of an orphan with no recorded process ignored");
@@ -278,17 +279,16 @@ async fn kill(runner: &WindowsRunner, stored: &StoredRun) {
         start_time: identity.start_time,
     };
     let members = stored.members.clone();
-    let helper = runner.console_helper().cloned();
-    let runtimes = runner.runtimes().clone();
+    let runner = runner.clone();
     let stopped = tokio::task::spawn_blocking(move || {
-        stop_orphan(helper.as_ref(), &runtimes, leader, &members, ORPHAN_GRACE)
+        platform::stop_orphan(runner, leader, &members, ORPHAN_GRACE)
     })
     .await;
     match stopped {
-        Ok(stop) => tracing::warn!(
+        Ok((running, terminated)) => tracing::warn!(
             %run,
-            running = stop.running,
-            terminated = stop.terminated,
+            running,
+            terminated,
             "orphan stopped by its job type's policy"
         ),
         Err(error) => tracing::error!(%run, %error, "orphan stop failed"),

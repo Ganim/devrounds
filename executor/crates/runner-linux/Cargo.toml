@@ -1,0 +1,25 @@
+[package]
+name = "devrounds-runner-linux"
+description = "cgroup v2 runner for executor-owned units on Linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The crate is empty on other platforms.
+[target.'cfg(target_os = "linux")'.dependencies]
+async-trait.workspace = true
+devrounds-core = { path = "../core" }
+devrounds-sys-linux = { path = "../sys-linux" }
+rustix = { workspace = true, features = ["process"] }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+devrounds-test-fixtures = { path = "../test-fixtures" }
+tempfile.workspace = true

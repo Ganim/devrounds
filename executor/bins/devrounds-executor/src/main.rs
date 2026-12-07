@@ -1,14 +1,21 @@
 //! `devrounds-executor`: runs DevRounds jobs on this machine.
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 #[cfg(windows)]
 mod serve;
+#[cfg(target_os = "linux")]
+#[path = "serve_linux.rs"]
+mod serve;
 
+#[cfg(not(target_os = "linux"))]
 const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run | supervise | attach <run> \
                      | service install [--unsigned]|uninstall | upgrade <binary> [--unsigned] | version";
+#[cfg(target_os = "linux")]
+const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run \
+                     | service install [--user <name>] [--memory-max <size>] [--cpu-quota <percent>]|uninstall | version";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -33,8 +40,12 @@ fn main() -> ExitCode {
             println!("devrounds-executor {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Some("pair") => pair(args.collect()),
+        #[cfg(target_os = "linux")]
+        Some("run") if args.next().is_none() => run(),
+        #[cfg(target_os = "linux")]
+        Some("service") => service(args.collect()),
         #[cfg(windows)]
         Some("run") => {
             let (mut supervised, mut take_over) = (false, false);
@@ -220,6 +231,77 @@ fn service(install: bool, unsigned: bool) -> ExitCode {
     }
 }
 
+/// `service install [--user <name>] [--memory-max <size>] [--cpu-quota <percent>]`
+/// writes the systemd service and the slice that bounds it and its runs, then
+/// enables and starts the service (needs root); `service uninstall` stops and
+/// removes them. The service runs as `--user`, else the account that ran
+/// `sudo`, else root.
+#[cfg(target_os = "linux")]
+fn service(args: Vec<OsString>) -> ExitCode {
+    use devrounds_executor::systemd::{self, Install};
+    let invalid = |reason: &str| {
+        devrounds_core::DrError::new("DR551", serde_json::json!({ "reason": reason }))
+    };
+    let mut args = args.into_iter().map(OsString::into_string);
+    let verb = args.next().and_then(Result::ok);
+    let done = match verb.as_deref() {
+        Some("install") => {
+            let mut user = std::env::var("SUDO_USER")
+                .ok()
+                .filter(|user| !user.is_empty() && user != "root");
+            let mut memory_max = systemd::DEFAULT_MEMORY_MAX.to_owned();
+            let mut cpu_quota = systemd::DEFAULT_CPU_QUOTA.to_owned();
+            while let Some(flag) = args.next() {
+                let value = args.next().and_then(Result::ok);
+                match (flag.as_deref(), value) {
+                    (Ok("--user"), Some(value)) => user = Some(value),
+                    (Ok("--memory-max"), Some(value)) => memory_max = value,
+                    (Ok("--cpu-quota"), Some(value)) => cpu_quota = value,
+                    _ => return usage(),
+                }
+            }
+            devrounds_executor::config::executor_home().and_then(|home| {
+                // A service without a pairing would restart a failing `run` forever.
+                runtime()?.block_on(devrounds_executor::config::load_pairing(&home))?;
+                let exe = std::env::current_exe()
+                    .map_err(|error| invalid(&format!("current executable: {error}")))?;
+                let install = Install {
+                    exe,
+                    home,
+                    user,
+                    memory_max,
+                    cpu_quota,
+                };
+                systemd::install(std::path::Path::new(systemd::UNIT_DIR), &install, true)?;
+                Ok(Some(install))
+            })
+        }
+        Some("uninstall") if args.next().is_none() => {
+            systemd::uninstall(std::path::Path::new(systemd::UNIT_DIR), true).map(|()| None)
+        }
+        _ => return usage(),
+    };
+    match done {
+        Ok(Some(install)) => {
+            println!(
+                "{} installed and started in {}\nexe: {}\nhome: {}\nlimits: MemoryMax={} CPUQuota={}",
+                systemd::SERVICE,
+                systemd::SLICE,
+                install.exe.display(),
+                install.home.display(),
+                install.memory_max,
+                install.cpu_quota
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(None) => {
+            println!("{} removed", systemd::SERVICE);
+            ExitCode::SUCCESS
+        }
+        Err(error) => fail(&error),
+    }
+}
+
 /// `upgrade <binary>`: replaces the running executor of this home by
 /// `binary` without stopping its runs (`devrounds_executor::handover`).
 /// Copies `binary` into `<home>/bin` under a new name, asks the running `run`
@@ -346,7 +428,7 @@ fn check_signed(exe: &std::path::Path) -> Result<(), devrounds_core::DrError> {
     ))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn runtime() -> Result<tokio::runtime::Runtime, devrounds_core::DrError> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -374,7 +456,7 @@ fn attach(run: &str) -> ExitCode {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn fail(error: &devrounds_core::DrError) -> ExitCode {
     eprintln!("{error}\nsee docs/errors.md");
     ExitCode::from(exit_code(error.code))
@@ -382,7 +464,7 @@ fn fail(error: &devrounds_core::DrError) -> ExitCode {
 
 /// `pair --url <url> --code <code>`: pairs this machine into the tenant that
 /// made the code.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn pair(args: Vec<OsString>) -> ExitCode {
     let mut url = None;
     let mut code = None;
@@ -432,6 +514,19 @@ fn pair(args: Vec<OsString>) -> ExitCode {
 /// until the token is revoked or a newer session of this machine takes over.
 #[cfg(windows)]
 fn run(take_over: bool) -> ExitCode {
+    serve_forever(serve::serve(take_over))
+}
+
+/// `run` on Linux: there is no hand-over to take over from.
+#[cfg(target_os = "linux")]
+fn run() -> ExitCode {
+    serve_forever(serve::serve())
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn serve_forever(
+    serving: impl std::future::Future<Output = Result<(), devrounds_core::DrError>>,
+) -> ExitCode {
     let served = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -441,7 +536,7 @@ fn run(take_over: bool) -> ExitCode {
                 serde_json::json!({ "reason": format!("tokio runtime: {error}") }),
             )
         })
-        .and_then(|runtime| runtime.block_on(serve::serve(take_over)));
+        .and_then(|runtime| runtime.block_on(serving));
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -453,7 +548,7 @@ fn run(take_over: bool) -> ExitCode {
 
 /// The CLI exit codes of AGENTS.md by code range: 1 conflict, 2 input,
 /// 3 not found, 5 auth, 6 internal.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn exit_code(code: &str) -> u8 {
     match code.as_bytes().get(2) {
         Some(b'1') => 2,

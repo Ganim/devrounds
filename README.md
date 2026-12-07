@@ -154,6 +154,34 @@ past 10 MB, 14 days kept). One `supervise` runs per home; a second one exits at 
 does; runs keep going and the next `run` reports them as orphans. `service uninstall` stops and removes the task and the
 copy, and keeps the home; run it from the build, not from the installed copy, which cannot delete itself.
 
+### Linux executor
+
+The same binary builds on Linux (cgroup v2, systemd) with the same toolchain: `cd executor && cargo build --release`.
+It pairs as above and installs as a systemd service, as root:
+
+```
+devrounds-executor service install [--user <account>] [--memory-max 4G] [--cpu-quota 200%]
+devrounds-executor service uninstall
+```
+
+`service install` writes `devrounds.slice` (the `MemoryMax` and `CPUQuota` for the executor and all its runs together,
+4G and 200% by default) and `devrounds-executor.service` (`Slice=devrounds.slice`, `Delegate=yes`,
+`KillMode=process`, `DEVROUNDS_EXECUTOR_HOME` from the paired home), then enables and starts it. The service is
+delegated its cgroup: the executor moves into `<cgroup>/executor`, and every run gets its own cgroup under
+`<cgroup>/runs`, so the slice limits bound the runs too. A run's process tree, peak memory (`memory.peak`), CPU time
+and hard stop (`cgroup.kill`) all come from its cgroup, which a daemonized or reparented descendant cannot leave.
+
+`KillMode=process` keeps runs alive across an executor restart or upgrade. There is no hand-over on Linux: the next
+executor finds them through the store (pid, start time, boot id) and reports them as orphans, and the control plane's
+orphan policy ends them. The Hello message leaves out the features this platform lacks (`adopt`, `agent-session`,
+`memory-categories`, `pty`, `disk-scan`, `notify`, `machine-commands`, `reclaim`, `installed-binary`); `docker` stays.
+Memory pressure comes from PSI and `MemAvailable`.
+
+The cgroup tests (`cargo test -p devrounds-runner-linux --test cgroup`) need a delegated cgroup v2 with the memory, cpu
+and pids controllers and the test process alone in it; without one they print why and pass. On a Windows host run the
+suite in a privileged container (`--privileged --cgroupns=private`) on a Linux filesystem: the `devrounds-logs` tests
+fail with `NotFound` on a Windows bind mount. Whether the limits hold on the services VPS is checked there.
+
 `devrounds run start <jobType> --cwd <path>` queues a run (`--machine <name>` pins it, `--queue <key>` picks a queue);
 it never fails because no executor is connected. The control plane's scheduler offers queued runs to connected machines
 that sent a `MachineReport` in the last 30 s, the one with the most free memory first, as long as the run's learned

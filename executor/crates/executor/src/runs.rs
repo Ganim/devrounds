@@ -21,7 +21,6 @@ use devrounds_logs::LogOptions;
 use devrounds_protocol::{
     EnvironmentReading, FinishReason, Offer, Orphan, RunEvent, RunJob, SecretEnv, ServerMessage,
 };
-use devrounds_runner_windows::{ExitReport, UnitHandles, WindowsRunner, WindowsUnit};
 use devrounds_store::{HandedRun, RunIdentity, Store, StoredRun};
 use tokio::sync::{mpsc, watch};
 
@@ -34,6 +33,7 @@ use crate::{
     log_watch::LiveLog,
     orphans::{OrphanDeps, follow_orphan},
     output::{LineSinks, LogCursor, OutputTail},
+    platform::{ExitReport, Runner, Unit, UnitHandles},
     redact::Redactor,
     stall::{STALL_EVERY, StallWatch},
     telemetry::{RunTimes, RunTrace, Telemetry},
@@ -49,7 +49,7 @@ const WINDOWS_EVERY: Duration = Duration::from_secs(1);
 pub struct RunLoopDeps {
     pub store: Store,
     pub admission: Arc<Admission>,
-    pub runner: WindowsRunner,
+    pub runner: Runner,
     /// The connection's `connected` flag.
     pub connected: watch::Receiver<bool>,
     /// Each run writes into `<runs_dir>/<run id>`.
@@ -89,7 +89,7 @@ pub struct RunLoop {
 struct Shared {
     store: Store,
     admission: Arc<Admission>,
-    runner: WindowsRunner,
+    runner: Runner,
     connected: watch::Receiver<bool>,
     runs_dir: PathBuf,
     machine_env: Arc<BTreeMap<String, String>>,
@@ -985,7 +985,7 @@ async fn follow(
     shared: &Shared,
     run: &str,
     job: &JobSpec,
-    unit: Arc<WindowsUnit>,
+    unit: Arc<Unit>,
     start: Start,
     Launch {
         output,
@@ -1190,7 +1190,7 @@ impl Drop for JobEntry<'_> {
 async fn hand(
     shared: &Shared,
     run: &str,
-    unit: &WindowsUnit,
+    unit: &Unit,
     sampler: Sampler,
     tail: OutputTail,
     redactor: Arc<Redactor>,

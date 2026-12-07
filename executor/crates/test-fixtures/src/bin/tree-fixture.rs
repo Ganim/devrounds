@@ -64,10 +64,50 @@ use std::{
 };
 
 /// `CREATE_BREAKAWAY_FROM_JOB`.
+#[cfg(windows)]
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 /// `ERROR_ACCESS_DENIED`, which `CreateProcess` returns when the job does
 /// not allow breakaway.
+#[cfg(windows)]
 const ERROR_ACCESS_DENIED: i32 = 5;
+
+/// What `--ctrl-c` listens to: Ctrl-C on Windows; SIGINT and SIGTERM on Unix,
+/// the two signals a stop sends first.
+struct Interrupts {
+    #[cfg(windows)]
+    ctrl_c: tokio::signal::windows::CtrlC,
+    #[cfg(unix)]
+    interrupt: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    terminate: tokio::signal::unix::Signal,
+}
+
+impl Interrupts {
+    fn install() -> io::Result<Self> {
+        #[cfg(windows)]
+        return Ok(Self {
+            ctrl_c: tokio::signal::windows::ctrl_c()?,
+        });
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            Ok(Self {
+                interrupt: signal(SignalKind::interrupt())?,
+                terminate: signal(SignalKind::terminate())?,
+            })
+        }
+    }
+
+    async fn recv(&mut self) -> Option<()> {
+        #[cfg(windows)]
+        return self.ctrl_c.recv().await;
+        #[cfg(unix)]
+        tokio::select! {
+            signal = self.interrupt.recv() => signal,
+            signal = self.terminate.recv() => signal,
+        }
+    }
+}
 
 /// What to do on Ctrl-C.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,7 +284,7 @@ async fn run(args: Args) -> io::Result<u8> {
     }
     // Installed first, so a stop arriving while the tree starts is handled.
     let mut ctrl_c = match args.ctrl_c {
-        Some(_) => Some(tokio::signal::windows::ctrl_c()?),
+        Some(_) => Some(Interrupts::install()?),
         None => None,
     };
     let memory = allocate(args.alloc_mb, args.touch);
@@ -450,6 +490,13 @@ fn start_child(args: &Args, lifetime: Option<Duration>) -> io::Result<()> {
 
 /// Tries to start a child outside this process's job; `denied`, `allowed`
 /// or the unexpected error.
+#[cfg(unix)]
+fn try_breakaway() -> String {
+    // No job to break away from: a cgroup cannot be left by a child.
+    "unsupported".into()
+}
+
+#[cfg(windows)]
 fn try_breakaway() -> String {
     use std::os::windows::process::CommandExt;
     let exe = match std::env::current_exe() {

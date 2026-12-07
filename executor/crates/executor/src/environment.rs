@@ -8,8 +8,9 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use devrounds_core::{LaunchSpec, Probe, RunOutput, StopPolicy};
 use devrounds_protocol::EnvironmentReading;
-use devrounds_runner_windows::{ExitReport, WindowsRunner};
 use serde_json::Value;
+
+use crate::platform::{ExitReport, Runner};
 
 /// A probe only reads state; one still running after this is stopped and the
 /// run starts without its reading, so a hung probe delays a run (and a stop
@@ -23,7 +24,7 @@ const MAX_OUTPUT: u64 = 1024 * 1024;
 /// returns what it printed. Never fails the run: every problem is the
 /// reading's `error`.
 pub(crate) async fn read(
-    runner: &WindowsRunner,
+    runner: &Runner,
     probe: &Probe,
     cwd: &Path,
     env: &BTreeMap<String, String>,

@@ -40,5 +40,14 @@ devrounds-sys-windows = { path = "../sys-windows" }
 devrounds-test-fixtures = { path = "../test-fixtures" }
 tempfile.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+devrounds-metrics-linux = { path = "../metrics-linux" }
+devrounds-runner-linux = { path = "../runner-linux" }
+devrounds-sys-linux = { path = "../sys-linux" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+devrounds-test-fixtures = { path = "../test-fixtures" }
+tempfile.workspace = true
+
 [lints]
 workspace = true

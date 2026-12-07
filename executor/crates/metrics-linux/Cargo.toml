@@ -1,0 +1,19 @@
+[package]
+name = "devrounds-metrics-linux"
+description = "cgroup run collector and PSI pressure source for devrounds-metrics"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate is empty on other platforms, so its dependencies are Linux-only too.
+[target.'cfg(target_os = "linux")'.dependencies]
+async-trait.workspace = true
+devrounds-core = { path = "../core" }
+devrounds-metrics = { path = "../metrics" }
+devrounds-sys-linux = { path = "../sys-linux" }
+tokio.workspace = true
+
+[lints]
+workspace = true

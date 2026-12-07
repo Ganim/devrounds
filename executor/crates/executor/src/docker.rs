@@ -13,7 +13,6 @@
 //! or `broker_error`, and the rest of the reading stays.
 
 use std::{
-    io::Read,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -138,7 +137,11 @@ pub fn read(config: &Config) -> DockerReading {
 /// flash.
 #[cfg(windows)]
 fn run(command: &str, args: &[&str]) -> Result<String, String> {
-    use std::{collections::BTreeMap, io::PipeReader, os::windows::io::AsHandle};
+    use std::{
+        collections::BTreeMap,
+        io::{PipeReader, Read},
+        os::windows::io::AsHandle,
+    };
 
     use devrounds_sys_windows::spawn::{self, CreationFlags, Spawn, Stdio, Stream};
 
@@ -206,10 +209,35 @@ fn run(command: &str, args: &[&str]) -> Result<String, String> {
     Err(clip(line))
 }
 
-/// Off Windows there is no spawn to start the CLI with.
-#[cfg(not(windows))]
+/// The CLI's stdout, or what went wrong, as on Windows; started through
+/// sys-linux, the one place processes start.
+#[cfg(target_os = "linux")]
+fn run(command: &str, args: &[&str]) -> Result<String, String> {
+    let done = devrounds_sys_linux::spawn::capture(command, args, COMMAND_TIMEOUT)
+        .map_err(|error| clip(&format!("{command} did not start: {error}")))?
+        .ok_or_else(|| {
+            format!(
+                "{command} {} did not answer in {} s",
+                args.first().copied().unwrap_or(""),
+                COMMAND_TIMEOUT.as_secs()
+            )
+        })?;
+    if done.code == Some(0) {
+        return Ok(done.stdout);
+    }
+    let line = done
+        .stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("exited with an error");
+    Err(clip(line))
+}
+
+/// Other systems have no spawn to start the CLI with.
+#[cfg(not(any(windows, target_os = "linux")))]
 fn run(command: &str, _args: &[&str]) -> Result<String, String> {
-    Err(format!("{command} is read only on Windows"))
+    Err(format!("{command} is read only on Windows and Linux"))
 }
 
 fn clip(text: &str) -> String {

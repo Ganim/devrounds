@@ -26,6 +26,16 @@ devrounds-sys-windows = { path = "../../crates/sys-windows" }
 serde_json.workspace = true
 tokio.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+devrounds-core = { path = "../../crates/core" }
+devrounds-metrics-linux = { path = "../../crates/metrics-linux" }
+devrounds-protocol = { path = "../../crates/protocol" }
+devrounds-runner-linux = { path = "../../crates/runner-linux" }
+devrounds-store = { path = "../../crates/store" }
+devrounds-sys-linux = { path = "../../crates/sys-linux" }
+serde_json.workspace = true
+tokio.workspace = true
+
 [lints]
 workspace = true
 

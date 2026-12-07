@@ -12,14 +12,14 @@ use std::{
 
 use devrounds_core::{ProcessIdentity, gate::StartSlot};
 use devrounds_metrics::{JobTotals, RunSample, RunSummary, RunTracker, Sample, Subject, unix_ms};
-use devrounds_metrics_windows::WindowsSource;
 use devrounds_protocol::RunJob;
-use devrounds_runner_windows::WindowsUnit;
 use devrounds_store::Store;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
 };
+
+use crate::platform::{self, RunSource, Unit};
 
 /// Sampling period while the run holds an unreleased start slot: the gate
 /// decides on these readings.
@@ -34,7 +34,7 @@ pub const MEMBERS_EVERY: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 pub struct Sampler {
     run: String,
-    unit: Arc<WindowsUnit>,
+    unit: Arc<Unit>,
     started_ms: u64,
     stop: oneshot::Sender<()>,
     task: JoinHandle<RunTracker>,
@@ -55,7 +55,7 @@ impl Sampler {
     /// the summary afterwards.
     pub fn spawn(
         run: impl Into<String>,
-        unit: Arc<WindowsUnit>,
+        unit: Arc<Unit>,
         slot: Option<StartSlot>,
         tx: mpsc::UnboundedSender<Sample>,
     ) -> Self {
@@ -69,7 +69,7 @@ impl Sampler {
     /// orphaned run from these, since its job cannot be reopened.
     pub fn spawn_recording(
         run: impl Into<String>,
-        unit: Arc<WindowsUnit>,
+        unit: Arc<Unit>,
         slot: Option<StartSlot>,
         tx: mpsc::UnboundedSender<Sample>,
         store: Store,
@@ -79,7 +79,7 @@ impl Sampler {
 
     fn spawn_inner(
         run: String,
-        unit: Arc<WindowsUnit>,
+        unit: Arc<Unit>,
         slot: Option<StartSlot>,
         tx: mpsc::UnboundedSender<Sample>,
         store: Option<Store>,
@@ -163,7 +163,7 @@ struct Outputs {
 /// `slot` and `tx`.
 async fn sample_loop(
     run: String,
-    unit: Arc<WindowsUnit>,
+    unit: Arc<Unit>,
     slot: Option<StartSlot>,
     tx: mpsc::UnboundedSender<Sample>,
     mut stopped: oneshot::Receiver<()>,
@@ -171,7 +171,7 @@ async fn sample_loop(
     Outputs { store, job }: Outputs,
 ) -> RunTracker {
     // One source per run: its CPU cache holds only this run's members.
-    let source = WindowsSource::new();
+    let source = platform::run_source(&unit);
     let mut first = true;
     let mut recorded: Option<(Instant, Vec<ProcessIdentity>)> = None;
     loop {
@@ -244,8 +244,8 @@ fn held(slot: &Option<StartSlot>) -> Option<&StartSlot> {
 /// none is alive or they cannot be read.
 async fn read(
     run: &str,
-    source: &WindowsSource,
-    unit: &WindowsUnit,
+    source: &RunSource,
+    unit: &Unit,
 ) -> Option<(RunSample, Vec<ProcessIdentity>)> {
     let members = match unit.job_members().await {
         Ok(members) => members,

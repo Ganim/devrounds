@@ -63,6 +63,42 @@ const LIVE_QUEUE: usize = 256;
 const CLOSE_TOKEN: u16 = 4401;
 const CLOSE_REPLACED: u16 = 4409;
 
+/// Features a Linux executor does not speak: a run is never handed to a
+/// successor (`adopt`), it has no session-mode agent, pseudo console, toast,
+/// disk scan, machine commands (`reclaim`, restart), memory categories or
+/// installed-binary check. The control plane then never sends their frames.
+#[cfg(target_os = "linux")]
+const LINUX_UNSUPPORTED: [&str; 9] = [
+    "adopt",
+    "agent-session",
+    "memory-categories",
+    "pty",
+    "disk-scan",
+    "notify",
+    "machine-commands",
+    "reclaim",
+    "installed-binary",
+];
+
+/// The features offered in `Hello`: [`FEATURES`] less what this OS lacks.
+fn features() -> Vec<String> {
+    FEATURES
+        .iter()
+        .filter(|feature| {
+            #[cfg(target_os = "linux")]
+            {
+                !LINUX_UNSUPPORTED.contains(feature)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = feature;
+                true
+            }
+        })
+        .map(|feature| (*feature).to_owned())
+        .collect()
+}
+
 /// What a session feeds and is fed by.
 pub trait Handler: Send {
     /// This boot's id, sent in `Hello`.
@@ -222,10 +258,7 @@ async fn session<H: Handler>(
     let hello = ClientMessage::Hello(Hello {
         protocol: PROTOCOL,
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        features: FEATURES
-            .iter()
-            .map(|feature| (*feature).to_owned())
-            .collect(),
+        features: features(),
         boot_id: handler.boot_id(),
         acked_through: Some(acked_through),
         adopted: handler.adopted(),

@@ -187,12 +187,15 @@ dependencies = [
  "devrounds-core",
  "devrounds-logs",
  "devrounds-metrics",
+ "devrounds-metrics-linux",
  "devrounds-metrics-windows",
  "devrounds-protocol",
  "devrounds-pty",
+ "devrounds-runner-linux",
  "devrounds-runner-windows",
  "devrounds-start-gate",
  "devrounds-store",
+ "devrounds-sys-linux",
  "devrounds-sys-windows",
  "devrounds-test-fixtures",
  "futures-util",
@@ -214,11 +217,14 @@ dependencies = [
  "devrounds-agent-session",
  "devrounds-core",
  "devrounds-executor",
+ "devrounds-metrics-linux",
  "devrounds-metrics-windows",
  "devrounds-protocol",
  "devrounds-pty",
+ "devrounds-runner-linux",
  "devrounds-runner-windows",
  "devrounds-store",
+ "devrounds-sys-linux",
  "devrounds-sys-windows",
  "serde_json",
  "tempfile",
@@ -249,6 +255,17 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "devrounds-metrics-linux"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "devrounds-core",
+ "devrounds-metrics",
+ "devrounds-sys-linux",
+ "tokio",
 ]
 
 [[package]]
@@ -287,6 +304,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "devrounds-runner-linux"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "devrounds-core",
+ "devrounds-sys-linux",
+ "devrounds-test-fixtures",
+ "rustix",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -332,6 +364,15 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+]
+
+[[package]]
+name = "devrounds-sys-linux"
+version = "0.1.0"
+dependencies = [
+ "devrounds-core",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]

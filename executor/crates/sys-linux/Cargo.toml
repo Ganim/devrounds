@@ -1,0 +1,19 @@
+[package]
+name = "devrounds-sys-linux"
+description = "Safe wrappers over the cgroup v2, procfs and process calls the DevRounds executor uses on Linux"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The crate is empty on other platforms, so its dependencies are Linux-only too.
+[target.'cfg(target_os = "linux")'.dependencies]
+devrounds-core = { path = "../core" }
+rustix = { workspace = true, features = ["process", "param"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true
