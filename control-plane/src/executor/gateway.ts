@@ -4,9 +4,11 @@ import type { FastifyBaseLogger } from 'fastify'
 import type { Kysely } from 'kysely'
 import type { WebSocket } from 'ws'
 import { bearer } from '../auth/tokens.ts'
+import { defaultArtifactsRoot } from '../config.ts'
 import { toDevRoundsError } from '../convert-error.ts'
 import type { Database } from '../db/schema.ts'
 import { ingestAgentSegment } from '../engines/agent-runtime/engine.ts'
+import { putRunPatch } from '../engines/storage/artifacts.ts'
 import { DevRoundsError, fail } from '../errors/error.ts'
 import { type PairingLimiter, redeemPairingCode, resolveMachineToken } from '../machines/pairing.ts'
 import { CLOSE_REVOKED, recordHello, recordReport } from '../machines/service.ts'
@@ -198,6 +200,8 @@ type GatewayOptions = {
   pingMs?: number
   // Redacts the secret values resolved for a run from its output; without one the vault has no KEK.
   vault?: Vault
+  // Where the storage providers keep local bytes; the patch a run captured is stored as an artifact there.
+  artifactsRoot?: string
 }
 
 // Moves machines.last_seq to `seq`, only while it is below: the row lock and condition keep a replaced session still
@@ -238,8 +242,11 @@ async function applyEvent(
   reply: (message: ControlPlaneMessage) => void,
   telemetry: Telemetry | null,
   vault: Vault,
+  artifactsRoot: string,
 ) {
   try {
+    // The patch of a RunFinished applied now, redacted with the run's secrets inside the transaction.
+    let patch: string | undefined
     const applied = await withTenant(ctx.db, ctx.tenantId, async (trx) => {
       const none = { changed: [] as string[], replies: [] as ControlPlaneMessage[] }
       let { event } = message
@@ -265,8 +272,10 @@ async function applyEvent(
           ...event,
           tail: event.tail.map(redactor),
           summary: event.summary === null ? null : redactor(event.summary),
+          capture: event.capture === undefined ? undefined : redactor(event.capture),
         }
       }
+      if (event.kind === 'RunFinished') patch = event.capture
       const at = new Date(message.at)
       if (event.kind === 'Orphans') {
         const { stops, changed } = await applyOrphans({ ...ctx, trx }, machineId, event, at, log)
@@ -278,6 +287,9 @@ async function applyEvent(
     for (const message of applied.replies) reply(message)
     // After the commit, so a waiting `GET /runs/:id?wait` reads the new state.
     for (const run of applied.changed) runEvents.emit('changed', run)
+    if (patch && message.event.kind === 'RunFinished' && applied.changed.length > 0) {
+      await storePatch(ctx, vault, artifactsRoot, message.event.run, patch, log)
+    }
     // Only for a RunFinished applied now, never for a repeat of one already applied.
     if (telemetry && message.event.kind === 'RunFinished' && applied.changed.length > 0) {
       await reportFinished(ctx, telemetry, message.event.run, log)
@@ -287,6 +299,41 @@ async function applyEvent(
     if (!(err instanceof DevRoundsError) || err.code.startsWith('DR5')) throw err
     const run = 'run' in message.event ? message.event.run : undefined
     await skipEvent(ctx, { code: err.code, machineId, seq: message.seq, run }, log)
+  }
+}
+
+/**
+ * Keeps the patch a finished run captured as its private artifact. After the commit, because the bytes go to a storage
+ * provider; a failure is logged and swallowed, as a replay of the event would be skipped by seq anyway and a missing
+ * patch never changes how the run ended. A crash between the commit and the upload loses the patch.
+ */
+async function storePatch(
+  ctx: LogCtx,
+  vault: Vault,
+  artifactsRoot: string,
+  runId: string,
+  patch: string,
+  log: FastifyBaseLogger,
+) {
+  try {
+    const owner = await withTenant(ctx.db, ctx.tenantId, (trx) =>
+      trx
+        .selectFrom('runs as r')
+        .innerJoin('jobs as j', 'j.id', 'r.job_id')
+        .select(['j.project_id', 'j.task_id', 'j.created_by'])
+        .where('r.id', '=', runId)
+        .executeTakeFirstOrThrow(),
+    )
+    await putRunPatch(ctx.db, vault, artifactsRoot, {
+      tenantId: ctx.tenantId,
+      projectId: owner.project_id,
+      runId,
+      taskId: owner.task_id,
+      memberId: owner.created_by,
+      bytes: Buffer.from(patch, 'utf8'),
+    })
+  } catch (err) {
+    log.warn({ err, run: runId }, 'run patch not stored')
   }
 }
 
@@ -312,6 +359,7 @@ function serveSession(
 ) {
   const { db, sessions } = opts
   const vault = opts.vault ?? new Vault(null)
+  const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot()
   let machine: { tenantId: string; machineId: string } | undefined
   let session: Session | undefined
   // From HelloAck on: the last seq applied for this machine, as of this session.
@@ -437,7 +485,9 @@ function serveSession(
     if (message.type === 'Event') {
       const event = message
       const { machineId } = machine
-      await sequenced(event.seq, () => applyEvent(ctx, machineId, event, log, reply, opts.telemetry ?? null, vault))
+      await sequenced(event.seq, () =>
+        applyEvent(ctx, machineId, event, log, reply, opts.telemetry ?? null, vault, artifactsRoot),
+      )
     }
     // Terminal output for the viewers of a run of this machine (executor/terminals.ts); not sequenced, a relay that
     // breaks starts again with a snapshot.

@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, watch};
 use crate::{
     Sampler,
     admission::{Admission, AdmissionStep, DelayReason},
+    capture,
     connection::MAX_MESSAGE,
     environment,
     isolation::{Isolation, NoneIsolation, PrepareError},
@@ -178,8 +179,17 @@ struct Ending {
     visible_windows: u32,
     tail: Vec<String>,
     summary: Option<String>,
-    // Boxed: an Ending is the Err of the run steps, and clippy caps that.
-    result: Option<Box<serde_json::Value>>,
+    // Boxed: an Ending is the Err of the run steps, and clippy caps its size.
+    returned: Box<Returned>,
+}
+
+/// What a run hands back besides how it ended.
+#[derive(Default)]
+struct Returned {
+    /// Feature `run-result`.
+    result: Option<serde_json::Value>,
+    /// Feature `capture`.
+    capture: Option<String>,
 }
 
 impl Ending {
@@ -190,19 +200,19 @@ impl Ending {
                 *line = redactor.redact(line);
             }
             self.summary = self.summary.map(|summary| redactor.redact(&summary));
+            let returned = &mut self.returned;
+            returned.capture = returned.capture.take().map(|patch| redactor.redact(&patch));
             // Redacted as text: a value cut across a JSON escape is not
             // found, so the result is only as safe as the program's own
             // care; the marker stays valid JSON in any string.
-            self.result = self.result.map(|result| {
+            returned.result = returned.result.take().map(|result| {
                 let text = result.to_string();
                 let redacted = redactor.redact(&text);
                 if redacted == text {
                     result
                 } else {
-                    Box::new(
-                        serde_json::from_str(&redacted)
-                            .unwrap_or_else(|_| serde_json::Value::String(redacted)),
-                    )
+                    serde_json::from_str(&redacted)
+                        .unwrap_or_else(|_| serde_json::Value::String(redacted))
                 }
             });
         }
@@ -222,7 +232,7 @@ impl Ending {
             visible_windows: 0,
             tail: Vec::new(),
             summary,
-            result: None,
+            returned: Box::default(),
         }
     }
 }
@@ -576,7 +586,8 @@ async fn report_finished(shared: &Shared, run: &str, ending: Ending) {
             visible_windows: ending.visible_windows,
             tail: ending.tail,
             summary: ending.summary,
-            result: ending.result.map(|result| *result),
+            result: ending.returned.result,
+            capture: ending.returned.capture,
         },
     )
     .await;
@@ -779,6 +790,17 @@ async fn run_offer(
         }
         None => None,
     };
+    // What the job's capture reads its patch with, taken before the spec goes
+    // to the runner. `None` for the outputs when a before command failed.
+    let capture = match &job.capture {
+        Some(capture) => {
+            let run_dir = shared.runs_dir.join(&run);
+            let before =
+                capture::run_before(&shared.runner, capture, &spec.cwd, &spec.env, &run_dir).await;
+            before.map(|before| (capture, before, spec.cwd.clone(), spec.env.clone()))
+        }
+        None => None,
+    };
     let launch = Launch {
         output: spec.output.clone(),
         environment,
@@ -799,7 +821,7 @@ async fn run_offer(
     };
     times.started = Some(SystemTime::now());
     shared.running.fetch_add(1, Ordering::SeqCst);
-    let outcome = follow(
+    let mut outcome = follow(
         shared,
         &run,
         &job,
@@ -810,6 +832,11 @@ async fn run_offer(
     )
     .await;
     shared.running.fetch_sub(1, Ordering::SeqCst);
+    if let (Outcome::Ended(ending), Some((capture, before, cwd, env))) = (&mut outcome, capture) {
+        let run_dir = shared.runs_dir.join(&run);
+        ending.returned.capture =
+            capture::run_after(&shared.runner, capture, &before, &cwd, &env, &run_dir).await;
+    }
     outcome
 }
 
@@ -1143,7 +1170,7 @@ async fn follow(
         visible_windows,
         tail,
         summary: stall_summary,
-        result: None,
+        returned: Box::default(),
     };
     match report {
         Ok(ExitReport { outcome, swept, .. }) => {
@@ -1169,7 +1196,7 @@ async fn follow(
                 ))
             });
         match read {
-            Ok(result) => ending.result = Some(Box::new(result)),
+            Ok(result) => ending.returned.result = Some(result),
             Err(error) => {
                 ending.reason = FinishReason::Infra;
                 ending.summary = Some(error.to_string());

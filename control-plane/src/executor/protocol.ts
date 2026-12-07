@@ -34,6 +34,7 @@ export const FEATURES = [
   'installed-binary',
   'run-files',
   'run-result',
+  'capture',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -99,6 +100,14 @@ const JobSpec = Type.Object({
   files: Type.Optional(Type.Array(Type.Object({ path: Type.String(), content_b64: Type.String() }))),
   // Feature run-result: the run leaves out/result.json, returned on RunFinished (job type expect_result).
   expect_result: Type.Optional(Type.Boolean()),
+  // Feature capture: commands run in cwd before and after the run; the last `after` one's stdout returns on
+  // RunFinished as the run's patch. `{before.N}` in an after argument is the N-th before command's output.
+  capture: Type.Optional(
+    Type.Object({
+      before: Type.Array(Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })),
+      after: Type.Array(Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })),
+    }),
+  ),
 })
 
 export type AgentSessionSpec = NonNullable<Static<typeof JobSpec>['agent_session']>
@@ -244,6 +253,8 @@ export const RUN_EVENTS = {
     summary: Nullable(Type.String()),
     // Feature run-result: the parsed out/result.json of a run that exited 0 and expected one (at most 64 KiB).
     result: Type.Optional(Type.Unknown()),
+    // Feature capture: the patch the job's capture commands printed, redacted by the executor (at most 5 MiB).
+    capture: Type.Optional(Type.String()),
   }),
   Orphans: Type.Object({
     kind: Type.Literal('Orphans'),

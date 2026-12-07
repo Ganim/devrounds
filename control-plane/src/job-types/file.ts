@@ -99,6 +99,26 @@ export type JobTypeTerminal = {
   children: { max: number; job_types: string[] }
 }
 
+// Run capture (P7 design §2.C 21, feature capture): the executor runs `before` in the run's cwd before the run and
+// `after` once it ended; the stdout of the last `after` command is the run's patch, stored as a private, redacted
+// `patch` artifact. An `after` argument `{before.N}` is the trimmed stdout of the N-th `before` command (the commit a
+// diff starts from). Best effort: a failing command means no patch and never changes the run's outcome.
+const CaptureCommand = Type.Object(
+  { program: Type.String({ minLength: 1 }), args: Type.Optional(Type.Array(Type.String())) },
+  { additionalProperties: false },
+)
+const CaptureSchema = Type.Object(
+  {
+    before: Type.Optional(Type.Array(CaptureCommand, { maxItems: 8 })),
+    after: Type.Array(CaptureCommand, { minItems: 1, maxItems: 8 }),
+  },
+  { additionalProperties: false },
+)
+export type JobTypeCapture = {
+  before: { program: string; args: string[] }[]
+  after: { program: string; args: string[] }[]
+}
+
 // A service job type (P4 design §2.B 9, scheduler/services.ts): `run start --machine` turns it on for that machine,
 // and the control plane then keeps one live run of it there, starting a new run whenever one ends, until a person
 // stops a run of it. `always` restarts after any end, `on-failure` not after a clean exit. A run that ends within
@@ -138,6 +158,7 @@ export const JobTypeFileSchema = Type.Object(
     // The run leaves its result in `out/result.json` of its run directory (`DEVROUNDS_RUN_DIR`), at most 64 KiB of
     // JSON; the executor returns it (feature run-result) and a run that exits 0 without a valid one fails.
     expect_result: Type.Optional(Type.Boolean()),
+    capture: Type.Optional(Type.Union([CaptureSchema, Type.Null()])),
     // Names of the machine's environment variables the run may see; values never leave the machine.
     env: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
     // A job may append arguments to command.args (its `args`).
@@ -193,6 +214,7 @@ export type JobTypeDef = {
   agent: AgentDef | null
   stall_s: number | null
   expect_result: boolean
+  capture: JobTypeCapture | null
   hub: JobTypeHub | null
   terminal: JobTypeTerminal | null
   service: JobTypeService | null
@@ -366,6 +388,12 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
     agent,
     stall_s: file.stall_s ?? null,
     expect_result: file.expect_result ?? false,
+    capture: file.capture
+      ? {
+          before: (file.capture.before ?? []).map((c) => ({ program: c.program, args: c.args ?? [] })),
+          after: file.capture.after.map((c) => ({ program: c.program, args: c.args ?? [] })),
+        }
+      : null,
     hub: file.hub
       ? {
           serve: file.hub.serve === true,

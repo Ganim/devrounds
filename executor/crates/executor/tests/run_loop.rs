@@ -135,6 +135,7 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
             json_set: Vec::new(),
             files: Vec::new(),
             expect_result: false,
+            capture: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
@@ -747,6 +748,59 @@ async fn run_files_land_under_in_and_the_result_returns_on_run_finished() {
         assert_eq!((reason, exit_code), (FinishReason::Exited, Some(0)));
         assert_eq!(tail, ["hello from in"]);
         assert_eq!(result, Some(serde_json::json!({ "sum": 3 })));
+    })
+    .await
+    .expect("bounded");
+}
+
+/// The job's last `after` command prints the patch that returns on
+/// `RunFinished`; a failing `before` command means no patch and a run that
+/// still ends as it ran.
+#[tokio::test]
+async fn capture_returns_the_last_after_command_output_and_never_fails_the_run() {
+    tokio::time::timeout(LIMIT, async {
+        let h = harness(AdmissionConfig::default()).await;
+        let command = |args: &[&str]| devrounds_core::Probe {
+            program: fixture(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        };
+        for (run, before_exit, expected) in [
+            ("run-capture", "0", Some("line 1\nline 2")),
+            ("run-capture-red", "1", None),
+        ] {
+            let ServerMessage::Offer(mut offered) =
+                offer(run, fixture(), &["--print", "1"], h.home.path(), 600)
+            else {
+                unreachable!()
+            };
+            offered.job.capture = Some(devrounds_core::Capture {
+                before: vec![command(&["--exit", before_exit])],
+                after: vec![command(&["--print", "2"])],
+            });
+            h.runs.handle(ServerMessage::Offer(offered));
+            let events = until_finished(&h.store, run).await;
+            let RunEvent::RunFinished {
+                reason,
+                exit_code,
+                capture,
+                ..
+            } = finished(&events)
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                (reason, exit_code),
+                (FinishReason::Exited, Some(0)),
+                "{run}"
+            );
+            assert_eq!(
+                capture
+                    .as_deref()
+                    .map(|patch| patch.replace("\r\n", "\n").trim_end().to_owned()),
+                expected.map(str::to_owned),
+                "{run}"
+            );
+        }
     })
     .await
     .expect("bounded");

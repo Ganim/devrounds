@@ -39,7 +39,11 @@
       }
     ],
     "files": [{ "path": "input/params.json", "content_b64": "eyJhIjoxfQ==" }],
-    "expect_result": true
+    "expect_result": true,
+    "capture": {
+      "before": [{ "program": "git", "args": ["rev-parse", "HEAD"] }],
+      "after": [{ "program": "git", "args": ["diff", "--binary", "{before.0}"] }]
+    }
   },
   "memory_need": 536870912,
   "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",

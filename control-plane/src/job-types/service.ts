@@ -7,6 +7,7 @@ import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../plannin
 import type { ClassifyRule } from '../runs/classify.ts'
 import {
   findJobTypeIssue,
+  type JobTypeCapture,
   type JobTypeDef,
   type JobTypeFile,
   type JobTypeHub,
@@ -37,6 +38,7 @@ const COLUMNS = [
   'agent',
   'stall_s',
   'expect_result',
+  'capture',
   'hub',
   'terminal',
   'service',
@@ -63,6 +65,7 @@ type JobTypeRow = {
   agent: unknown
   stall_s: number | null
   expect_result: boolean
+  capture: unknown
   hub: unknown
   terminal: unknown
   service: unknown
@@ -88,6 +91,7 @@ export function toDef(row: JobTypeRow): JobTypeDef {
     agent: row.agent as AgentDef | null,
     stall_s: row.stall_s,
     expect_result: row.expect_result,
+    capture: row.capture as JobTypeCapture | null,
     hub: row.hub as JobTypeHub | null,
     terminal: row.terminal as JobTypeTerminal | null,
     service: row.service as JobTypeService | null,
@@ -179,6 +183,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
       agent: def.agent === null ? null : JSON.stringify(def.agent),
       stall_s: def.stall_s,
       expect_result: def.expect_result,
+      capture: def.capture === null ? null : JSON.stringify(def.capture),
       hub: def.hub === null ? null : JSON.stringify(def.hub),
       terminal: def.terminal === null ? null : JSON.stringify(def.terminal),
       service: def.service === null ? null : JSON.stringify(def.service),

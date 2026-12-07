@@ -61,6 +61,22 @@ pub struct JobSpec {
     /// has no result and `out/` is not looked at.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub expect_result: bool,
+    /// Feature `capture`: commands run in `cwd` before and after the run, the
+    /// last `after` one's stdout returning on `RunFinished` as the run's patch.
+    /// The control plane takes them from the job type's data, so the executor
+    /// names no tool. Absent: nothing is captured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<Capture>,
+}
+
+/// The commands of [`JobSpec::capture`]. An `after` argument `{before.N}` is
+/// the trimmed stdout of the N-th `before` command (from 0).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capture {
+    #[serde(default)]
+    pub before: Vec<Probe>,
+    #[serde(default)]
+    pub after: Vec<Probe>,
 }
 
 /// One file of [`JobSpec::files`]: `path` is relative to `in/`, with `/`

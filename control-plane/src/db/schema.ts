@@ -253,6 +253,8 @@ export interface JobTypesTable {
   service: NullableJson
   // The run leaves out/result.json, which the executor returns on RunFinished (0076).
   expect_result: Generated<boolean>
+  // JobTypeCapture (job-types/file.ts): commands whose output becomes the run's patch; null: no capture (0077).
+  capture: NullableJson
 }
 
 // The bytes a job's runs start with under in/ (0076, jobs/files.ts).
@@ -1179,7 +1181,7 @@ export interface PullRequestReviewSettingsTable {
   updated_at: Generated<Date>
 }
 
-export type ArtifactKind = 'screenshot' | 'video' | 'trace' | 'har' | 'diff' | 'baseline' | 'file'
+export type ArtifactKind = 'screenshot' | 'video' | 'trace' | 'har' | 'diff' | 'baseline' | 'file' | 'patch'
 export type ArtifactVisibility = 'private' | 'unlisted'
 
 export interface ArtifactsTable {

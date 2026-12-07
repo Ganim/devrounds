@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 26] = [
+pub const FEATURES: [&str; 27] = [
     "seq",
     "steps",
     "log-segments",
@@ -42,6 +42,7 @@ pub const FEATURES: [&str; 26] = [
     "installed-binary",
     "run-files",
     "run-result",
+    "capture",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -411,6 +412,10 @@ pub enum RunEvent {
         /// job asked for one (`JobSpec::expect_result`) and that exited 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result: Option<Value>,
+        /// Feature `capture`: what the job's last `after` capture command
+        /// printed (at most 5 MiB, cut with a marker line), redacted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture: Option<String>,
     },
     /// Runs found from a previous executor process at start.
     Orphans {

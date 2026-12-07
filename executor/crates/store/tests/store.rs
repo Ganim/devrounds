@@ -212,6 +212,7 @@ fn job(variable: &str) -> JobSpec {
         json_set: Vec::new(),
         files: Vec::new(),
         expect_result: false,
+        capture: None,
     }
 }
 

@@ -56,6 +56,7 @@ test('a job type file round-trips through the project', async () => {
     agent: null,
     stall_s: null,
     expect_result: false,
+    capture: null,
     hub: null,
     terminal: null,
     service: null,

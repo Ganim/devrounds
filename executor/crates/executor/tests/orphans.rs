@@ -131,6 +131,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
             json_set: Vec::new(),
             files: Vec::new(),
             expect_result: false,
+            capture: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,
@@ -564,6 +565,7 @@ async fn an_offer_for_a_run_already_known_is_ignored() {
                 tail: Vec::new(),
                 summary: None,
                 result: None,
+                capture: None,
             })
             .await
             .expect("append");

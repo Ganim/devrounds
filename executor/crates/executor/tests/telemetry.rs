@@ -168,6 +168,7 @@ mod live {
                     json_set: Vec::new(),
                     files: Vec::new(),
                     expect_result: false,
+                    capture: None,
                 },
                 memory_need: DEFAULT_MEMORY_NEED,
                 trace_parent: Some(format!("00-{TRACE_ID}-{DISPATCH_SPAN}-01")),

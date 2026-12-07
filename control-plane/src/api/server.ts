@@ -275,6 +275,7 @@ export function buildServer(opts: ServerOptions) {
     scheduler: opts.scheduler,
     pingMs: opts.pingMs,
     vault,
+    artifactsRoot,
   })
 
   const webDir = opts.webDir ?? DEFAULT_WEB_DIR

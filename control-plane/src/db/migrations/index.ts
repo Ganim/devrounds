@@ -77,6 +77,7 @@ import { fluxoAlertsProposals } from './0075_fluxo_alerts_proposals.ts'
 import { tenantLimits } from './0076_tenant_limits.ts'
 import { unlistedArtifactLookup } from './0077_unlisted_artifact_lookup.ts'
 import { runFilesResult } from './0078_run_files_result.ts'
+import { runCapture } from './0079_run_capture.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -162,5 +163,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0076_tenant_limits': tenantLimits(options),
     '0077_unlisted_artifact_lookup': unlistedArtifactLookup(options),
     '0078_run_files_result': runFilesResult,
+    '0079_run_capture': runCapture,
   }
 }

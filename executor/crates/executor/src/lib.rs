@@ -10,6 +10,8 @@
 pub mod admission;
 pub mod binary;
 #[cfg(any(windows, target_os = "linux"))]
+mod capture;
+#[cfg(any(windows, target_os = "linux"))]
 pub mod config;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod connection;

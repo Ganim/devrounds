@@ -23,6 +23,7 @@ import { kekFromBytes } from '../secrets/kek.ts'
 import { grantSecret, setSecret } from '../secrets/service.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
+import { withTenant } from '../tenancy/scope.ts'
 import { TEST_DATABASE_URL, type TestDb, testDb } from '../test-support/db.ts'
 import { gatewayEnv, runEvents, runSecretWants, stopRun, waitForRun } from './dispatch.ts'
 import { readRunLog, segmentFile } from './log-store.ts'
@@ -64,7 +65,16 @@ before(async () => {
   scratch = await mkdtemp(join(REPO_ROOT, '.superpowers', 'tmp', 'dispatch-'))
   // Woken by each enqueue's NOTIFY and by the gateway; the poll never comes within a test.
   scheduler = new Scheduler({ db: t.db, sessions, offerTimeoutS: 120, pollMs: 600_000, telemetry, vault, log: console })
-  app = buildServer({ db: t.db, logger: false, sessions, scheduler, logsRoot: join(scratch, 'logs'), telemetry, vault })
+  app = buildServer({
+    db: t.db,
+    logger: false,
+    sessions,
+    scheduler,
+    logsRoot: join(scratch, 'logs'),
+    artifactsRoot: join(scratch, 'artifacts'),
+    telemetry,
+    vault,
+  })
   await app.listen({ port: 0, host: '127.0.0.1' })
   host = `127.0.0.1:${(app.server.address() as AddressInfo).port}`
   await scheduler.start(TEST_DATABASE_URL)
@@ -502,6 +512,53 @@ test('a run with files or an expected result is refused when its executor lacks 
   assert.equal(failed.state, 'failed')
   assert.equal(failed.outcome.failureClass, 'environment')
   assert.match(failed.outcome.failureSummary ?? '', /protocol feature run-result/)
+  exec.close()
+})
+
+test('capture commands go in the Offer; the patch the run returns is stored as a private patch artifact', async () => {
+  const { ctx, machine, tenant } = await setup()
+  await putJobType(ctx, projectKey, {
+    key: 'edit',
+    command: { program: 'node', args: ['edit.js'] },
+    capture: {
+      before: [{ program: 'git', args: ['rev-parse', 'HEAD'] }],
+      after: [{ program: 'git', args: ['diff', '{before.0}'] }],
+    },
+  })
+  const exec = await executor(machine.token)
+  const run = await enqueueRun(ctx, { projectKey, jobTypeKey: 'edit', machineName: 'build-01', cwd: 'C:\\work' })
+  const offer = await exec.next()
+  assert.deepEqual((offer.job as { capture: unknown }).capture, {
+    before: [{ program: 'git', args: ['rev-parse', 'HEAD'] }],
+    after: [{ program: 'git', args: ['diff', '{before.0}'] }],
+  })
+  await running(exec, run.id)
+  await exec.event({ ...finished(run.id), capture: 'diff --git a/a.txt b/a.txt\n+hello\n' })
+  const stored = await withTenant(t.db, tenant.tenantId, (trx) =>
+    trx.selectFrom('artifacts').select(['kind', 'visibility', 'name', 'bytes']).where('run_id', '=', run.id).execute(),
+  )
+  assert.deepEqual(stored, [
+    { kind: 'patch', visibility: 'private', name: `run-${run.id.slice(0, 8)}.patch`, bytes: '34' },
+  ])
+  exec.close()
+})
+
+test('a run whose job type captures is refused when its executor lacks the feature', async () => {
+  const { ctx, machine } = await setup()
+  await putJobType(ctx, projectKey, {
+    key: 'edit',
+    command: { program: 'node', args: ['edit.js'] },
+    capture: { after: [{ program: 'git', args: ['diff'] }] },
+  })
+  const exec = await executor(
+    machine.token,
+    FEATURES.filter((feature) => feature !== 'capture'),
+  )
+  const run = await enqueueRun(ctx, { projectKey, jobTypeKey: 'edit', machineName: 'build-01', cwd: 'C:\\work' })
+  const failed = await waitForRun(ctx, run.id, 5)
+  assert.equal(failed.state, 'failed')
+  assert.equal(failed.outcome.failureClass, 'environment')
+  assert.match(failed.outcome.failureSummary ?? '', /protocol feature capture/)
   exec.close()
 })
 

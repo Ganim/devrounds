@@ -52,6 +52,7 @@ fn job(cwd: &str, env_allow: &[&str]) -> JobSpec {
         json_set: Vec::new(),
         files: Vec::new(),
         expect_result: false,
+        capture: None,
     }
 }
 

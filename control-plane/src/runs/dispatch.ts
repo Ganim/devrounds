@@ -11,6 +11,7 @@ import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { AgentSessionSpec, ControlPlaneMessage } from '../executor/protocol.ts'
 import {
+  type JobTypeCapture,
   type JobTypeHub,
   type JobTypeSecret,
   type JobTypeTerminal,
@@ -70,6 +71,7 @@ function offerRows(trx: Trx) {
       'job_types.agent',
       'job_types.stall_s',
       'job_types.expect_result',
+      'job_types.capture',
       'job_types.secrets',
       'job_types.hub',
       'job_types.terminal',
@@ -139,6 +141,7 @@ function offerOf(
       ...(agent?.jsonSet?.length ? { json_set: agent.jsonSet } : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(row.expect_result ? { expect_result: true } : {}),
+      ...(row.capture ? { capture: row.capture as JobTypeCapture } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -358,6 +361,8 @@ async function missingHub(trx: Trx, row: OfferRow, hub: JobTypeHub): Promise<Ref
 const NO_RUN_FILES_SUMMARY = "the machine's executor predates run files (protocol feature run-files); update it"
 const NO_RUN_RESULT_SUMMARY = "the machine's executor predates the run result (protocol feature run-result); update it"
 
+const NO_CAPTURE_SUMMARY = "the machine's executor predates run capture (protocol feature capture); update it"
+
 /**
  * The files the run starts with, or why this executor cannot take the run. One without the features would run the job
  * with no `in/` files, or drop the result its job type expects, and the run would end wrong with no sign of why.
@@ -365,6 +370,9 @@ const NO_RUN_RESULT_SUMMARY = "the machine's executor predates the run result (p
 async function runFilesOf(trx: Trx, row: OfferRow, dispatch: DispatchContext): Promise<RunFileInput[] | Refusal> {
   if (row.expect_result && !dispatch.features.includes('run-result')) {
     return { failureClass: 'environment', summary: NO_RUN_RESULT_SUMMARY }
+  }
+  if (row.capture && !dispatch.features.includes('capture')) {
+    return { failureClass: 'environment', summary: NO_CAPTURE_SUMMARY }
   }
   const files = await loadJobFiles(trx, row.job_id)
   if (files.length > 0 && !dispatch.features.includes('run-files')) {

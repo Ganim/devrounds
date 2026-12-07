@@ -28,7 +28,8 @@
     "log-watch",
     "installed-binary",
     "run-files",
-    "run-result"
+    "run-result",
+    "capture"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41,

@@ -127,6 +127,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
             json_set: Vec::new(),
             files: Vec::new(),
             expect_result: false,
+            capture: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

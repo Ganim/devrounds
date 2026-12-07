@@ -15,6 +15,7 @@
     "visible_windows": 0,
     "tail": ["error: build failed"],
     "summary": null,
-    "result": { "total": 3, "items": ["a", "b"] }
+    "result": { "total": 3, "items": ["a", "b"] },
+    "capture": "diff --git a/a.txt b/a.txt\n"
   }
 }

@@ -674,3 +674,66 @@ export async function pruneExpiredArtifacts(
     }
   }
 }
+
+export type RunPatch = {
+  tenantId: string
+  projectId: string
+  runId: string
+  taskId: string | null
+  memberId: string
+  bytes: Buffer
+}
+
+/**
+ * Stores the patch an executor captured from a run (P7-T06, feature capture) as the run's private `patch` artifact,
+ * named `run-<first 8 of the run id>.patch`. Written only here: the hub upload never takes the kind, so a `patch` is
+ * always a run's own capture. Not a hub call, so no hub_calls row. The caller redacted `bytes` already. Empty bytes
+ * store nothing (a run that changed nothing has no patch); DR315 when no private provider is ready, DR506 when the
+ * provider fails.
+ */
+export async function putRunPatch(
+  db: Kysely<Database>,
+  vault: Vault,
+  dataDir: string,
+  patch: RunPatch,
+): Promise<string | null> {
+  if (patch.bytes.length === 0) return null
+  const { tenantId, projectId, runId } = patch
+  const name = `run-${runId.slice(0, 8)}.patch`
+  const { provider, settings } = await withTenant(db, tenantId, (trx) => pick(trx, 'private', projectId))
+  const who: Who = { runId, projectId, taskId: patch.taskId, memberId: patch.memberId }
+  const resolved: Resolved[] = []
+  const io = ioFor(db, vault, tenantId, provider, settings, ARTIFACT_TOOL.name, who, dataDir, resolved, [])
+  const key = objectKey(tenantId, 'private', name)
+  await provider.put(key, patch.bytes, contentTypeOf(name), io)
+  try {
+    return await withTenant(db, tenantId, async (trx) => {
+      const row = await trx
+        .insertInto('artifacts')
+        .values({
+          tenant_id: tenantId,
+          project_id: projectId,
+          run_id: runId,
+          task_id: patch.taskId,
+          kind: 'patch',
+          name,
+          content_type: contentTypeOf(name),
+          sha256: createHash('sha256').update(patch.bytes).digest('hex'),
+          bytes: patch.bytes.length,
+          provider: provider.manifest.id,
+          object_key: key,
+          visibility: 'private',
+          url: null,
+          created_by: patch.memberId,
+          expires_at: sql<Date>`now() + make_interval(days => ${lifetimeDays('private')})`,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      return row.id
+    })
+  } catch (err) {
+    // An object without a row would never expire: take it back, then report what failed.
+    await provider.delete(key, io).catch(() => undefined)
+    throw err
+  }
+}
