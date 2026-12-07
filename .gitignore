@@ -6,5 +6,7 @@ dist/
 executor/target/
 executor/.devlanes-cache/
 .shots/
+# Where the blueprint meta-test renders a project to check it (control-plane/src/blueprints/blueprints.test.ts).
+control-plane/.blueprint-check/
 # Claude Code writes the plugin API types beside a mod it loads.
 control-plane/mods/*/.claude-plugin/types/

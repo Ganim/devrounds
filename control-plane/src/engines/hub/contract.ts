@@ -86,6 +86,22 @@ export function tool<Input extends TObject>(definition: HubTool<Input>): HubTool
   return definition as unknown as HubTool
 }
 
+export type RepoFile = { path: string; content: string }
+
+/**
+ * What a code host may be asked to write for the control plane itself, outside any run (P7 design §2.A 5, §2.B 9):
+ * blueprints start a project in an empty repository, and a module proposal goes to a `devrounds/*` branch. The
+ * provider refuses every other write before sending a request. Text files only. Failures are DR506 through `io`.
+ */
+export type RepoWriter = {
+  /** True when the repository has no commit. */
+  isEmpty(io: HubIo, repo: string): Promise<boolean>
+  /** The first commit of an empty repository, on its default branch, as the only commit; its sha. Refuses a non-empty one. */
+  createInitialCommit(io: HubIo, repo: string, files: RepoFile[], message: string): Promise<string>
+  /** One commit on `branch` (a `devrounds/*` name, else refused) on top of the default branch's head; its sha. */
+  commitFiles(io: HubIo, repo: string, branch: string, files: RepoFile[], message: string): Promise<string>
+}
+
 export type HubProvider = {
   manifest: ProviderManifest
   where: 'control-plane'
@@ -98,6 +114,8 @@ export type HubProvider = {
   // The vault secret its `<id>_merge_pull_request` tool merges with: a person's own code host token, read only for
   // the member who stored it (engines/webhooks/merge.ts). Absent, the provider cannot merge from the web.
   mergeToken?: string
+  // The writes it offers the control plane (blueprints, module proposals); absent, projects cannot start from it.
+  repo?: RepoWriter
 }
 
 /** True when `risk` is at most `max`; publish-external is never below a max (it needs allow_publish). */

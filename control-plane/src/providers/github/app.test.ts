@@ -11,7 +11,7 @@ import { APP_EVENTS, APP_PERMISSIONS, appManifest, installationToken, PRIVATE_KE
 // in the same reviewed diff (T17 adds `actions: write` that way).
 const DESIGN_PERMISSIONS = {
   metadata: 'read',
-  contents: 'read',
+  contents: 'write',
   pull_requests: 'write',
   issues: 'write',
   checks: 'read',

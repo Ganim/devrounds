@@ -75,6 +75,7 @@ export const ERROR_CODES = [
   'DR365',
   'DR366',
   'DR367',
+  'DR368',
   'DR401',
   'DR402',
   'DR403',
@@ -111,6 +112,7 @@ export const ERROR_CODES = [
   'DR560',
   'DR561',
   'DR562',
+  'DR563',
 ] as const
 
 export type ErrorCode = (typeof ERROR_CODES)[number]

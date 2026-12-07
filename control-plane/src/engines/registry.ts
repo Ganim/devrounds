@@ -25,6 +25,7 @@ import {
   type HubProvider,
   type HubTool,
   MACHINE_FAMILIES,
+  type RepoWriter,
 } from './hub/contract.ts'
 import { MAIL_CALENDAR_CONTRACT, MAIL_CALENDAR_ENGINE, type MailCalendarProvider } from './mail-calendar/contract.ts'
 import { checkManifest } from './manifest.ts'
@@ -118,6 +119,19 @@ export function listHubProviders(): HubProvider[] {
 
 export function findHubProvider(id: string): HubProvider | undefined {
   return hubProviders.get(id)
+}
+
+/** The code host provider `id` that can write for the control plane (HubProvider.repo), or undefined. */
+export function findRepoProvider(id: string): (HubProvider & { repo: RepoWriter }) | undefined {
+  const found = hubProviders.get(id)
+  return found?.repo ? (found as HubProvider & { repo: RepoWriter }) : undefined
+}
+
+/** The ids of the providers that can write for the control plane, sorted. */
+export function repoProviderIds(): string[] {
+  return listHubProviders()
+    .filter((provider) => provider.repo)
+    .map((provider) => provider.manifest.id)
 }
 
 /** The provider and definition of hub tool `name`, or undefined. */

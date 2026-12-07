@@ -266,6 +266,21 @@ export interface JobFilesTable {
   content: Buffer
 }
 
+// The blueprint a project started from (0078_project_blueprints).
+export interface ProjectBlueprintsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  blueprint: string
+  version: number
+  options: Json
+  repo: string
+  commit_sha: string
+  render_sha: string
+  created_by: string
+  created_at: Generated<Date>
+}
+
 export interface JobsTable {
   id: Generated<string>
   tenant_id: string
@@ -1402,6 +1417,7 @@ export interface Database {
   job_types: JobTypesTable
   jobs: JobsTable
   job_files: JobFilesTable
+  project_blueprints: ProjectBlueprintsTable
   queues: QueuesTable
   schedules: SchedulesTable
   services: ServicesTable

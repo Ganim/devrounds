@@ -1,0 +1,17 @@
+# The first plan of {{project_name}}, imported by `devrounds project new`. Edit it in DevRounds from now on.
+project:
+  key: {{project_key}}
+  name: "{{project_name}}"
+phases:
+  - key: P0
+    title: Foundation
+    goal: The app runs locally, its checks are green and every change goes through the gate.
+    criteria:
+      - The gate (typecheck, lint, test) passes on the main branch
+      - The app starts against the local database and answers GET /health
+    tasks:
+      - key: P0-T01
+        title: Run the app locally
+        criteria:
+          - docker compose up starts the database and pnpm dev starts the app
+          - GET /health answers database true

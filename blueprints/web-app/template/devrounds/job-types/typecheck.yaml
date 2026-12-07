@@ -1,0 +1,17 @@
+# The type check of {{project_name}}. A package the code imports but node_modules lacks is a checkout not installed:
+# environment, not a red check.
+key: typecheck
+command:
+  program: pnpm
+  args: [typecheck]
+env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP]
+# The job never installs before the script.
+env_set:
+  pnpm_config_verify_deps_before_run: "false"
+timeout_s: 900
+classify:
+  - class: environment
+    exit_codes: [1, 2]
+    log_pattern: "error TS2307: Cannot find module '(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^']*)?'"
+  - class: check_red
+    exit_codes: [1, 2]

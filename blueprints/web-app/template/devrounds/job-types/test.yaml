@@ -1,0 +1,15 @@
+# The tests of {{project_name}}. They need no database: the app's tests build it with fake services.
+key: test
+command:
+  program: pnpm
+  args: [test]
+env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP]
+env_set:
+  pnpm_config_verify_deps_before_run: "false"
+timeout_s: 900
+classify:
+  - class: environment
+    exit_codes: [1]
+    log_pattern: "Cannot find module '(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^']*)?'"
+  - class: check_red
+    exit_codes: [1]

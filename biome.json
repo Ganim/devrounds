@@ -9,6 +9,8 @@
       "!**/dist",
       "!executor/target",
       "!.shots",
+      "!blueprints/*/template",
+      "!control-plane/.blueprint-check",
       "!control-plane/mods/*/.claude-plugin/types",
       "!web/src/ui/v1/*.css",
       "!web/src/ui/v2/*.css",

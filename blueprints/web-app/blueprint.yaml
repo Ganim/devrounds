@@ -1,0 +1,55 @@
+# A web app on DevRounds's own stack (P7 design §2.A 2): Fastify, Kysely, Postgres, TypeBox, node:test, biome, and
+# optionally React built with esbuild. `template/` is the repository tree; a file with `when` is written only for that
+# option, and two entries may name the same `path` when their `when` are exclusive (the file differs per option).
+key: web-app
+version: 1
+title: Web app
+description: Fastify API with Kysely on Postgres and an optional React front end, with DevRounds's checks wired in.
+options:
+  web:
+    values: [react, none]
+    default: react
+    description: react adds a web/ package (React 19 built with esbuild); none is an API only.
+files:
+  - { path: .gitignore }
+  - { path: README.md }
+  - { path: AGENTS.md }
+  - { path: biome.json }
+  - { path: docker-compose.yml }
+  - { path: tsconfig.json }
+  - { path: package.json, from: package.react.json, when: { web: react } }
+  - { path: package.json, from: package.none.json, when: { web: none } }
+  - { path: pnpm-workspace.yaml, from: pnpm-workspace.react.yaml, when: { web: react } }
+  - { path: src/api-types.ts }
+  - { path: src/app.ts }
+  - { path: src/boundaries.test.ts }
+  - { path: src/config.ts }
+  - { path: src/db/connect.ts }
+  - { path: src/db/migrate.ts }
+  - { path: src/db/schema.ts }
+  - { path: src/health.test.ts }
+  - { path: src/main.ts }
+  - { path: src/routes/health.ts }
+  - { path: src/services/health.ts }
+  - { path: src/services/index.ts }
+  - { path: web/build.ts, when: { web: react } }
+  - { path: web/index.html, when: { web: react } }
+  - { path: web/package.json, when: { web: react } }
+  - { path: web/src/App.tsx, when: { web: react } }
+  - { path: web/src/main.tsx, when: { web: react } }
+  - { path: web/tsconfig.json, when: { web: react } }
+  - { path: devrounds/conventions.yaml }
+  - { path: devrounds/gate.yaml }
+  - { path: devrounds/plan.yaml }
+  - { path: devrounds/job-types/lint.yaml }
+  - { path: devrounds/job-types/test.yaml }
+  - { path: devrounds/job-types/typecheck.yaml }
+# What `project new` installs into DevRounds, read from the rendered tree (so the repository and the project agree).
+install:
+  plan: devrounds/plan.yaml
+  conventions: devrounds/conventions.yaml
+  gate: devrounds/gate.yaml
+  job_types:
+    - devrounds/job-types/typecheck.yaml
+    - devrounds/job-types/lint.yaml
+    - devrounds/job-types/test.yaml

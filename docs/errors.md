@@ -602,6 +602,14 @@ Tenant limit {limit} reached: {used} of {max}.
 
 Only the operator raises it: `devrounds-admin tenant limit set --tenant <name> --key {limit} --max <n>`. `devrounds usage` shows what the tenant used today and each limit; a limit on requests per minute or on queued jobs clears by itself as the load drops.
 
+## DR368
+
+Repository {repo} cannot start a project: {reason}.
+
+### Fix
+
+A project starts from a blueprint in an empty repository that has the DevRounds GitHub App installed. Create an empty repository (no README, no license), install the App on it, and run `devrounds project new` again.
+
 ## DR401
 
 Missing or invalid API token.
@@ -889,3 +897,11 @@ Run {run} wrote an invalid result file: {reason}.
 ### Fix
 
 The job type expects out/result.json under $DEVROUNDS_RUN_DIR to hold one JSON value of at most 64 KiB. Make the command write it before it exits 0.
+
+## DR563
+
+Blueprint file {file} cannot be rendered: {reason}.
+
+### Fix
+
+This is a defect of the blueprint, not of the request. Report it; blueprints/blueprints.test.ts renders every blueprint and should have caught it.

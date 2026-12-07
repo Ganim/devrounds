@@ -454,6 +454,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 429,
     keys: ['limit', 'used', 'max'],
   },
+  DR368: {
+    text: 'Repository {repo} cannot start a project: {reason}.',
+    hint: 'A project starts from a blueprint in an empty repository that has the DevRounds GitHub App installed. Create an empty repository (no README, no license), install the App on it, and run `devrounds project new` again.',
+    httpStatus: 409,
+    keys: ['repo', 'reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',
@@ -669,5 +675,11 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'The job type expects out/result.json under $DEVROUNDS_RUN_DIR to hold one JSON value of at most 64 KiB. Make the command write it before it exits 0.',
     httpStatus: 500,
     keys: ['run', 'reason'],
+  },
+  DR563: {
+    text: 'Blueprint file {file} cannot be rendered: {reason}.',
+    hint: 'This is a defect of the blueprint, not of the request. Report it; blueprints/blueprints.test.ts renders every blueprint and should have caught it.',
+    httpStatus: 500,
+    keys: ['file', 'reason'],
   },
 }

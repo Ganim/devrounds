@@ -1,0 +1,9 @@
+# The checks of {{project_name}}: devrounds gate run devrounds/gate.yaml --cwd <checkout> --wait
+key: {{project_key}}
+checks:
+  - ref: typecheck
+    job_type: typecheck
+  - ref: lint
+    job_type: lint
+  - ref: test
+    job_type: test

@@ -209,6 +209,8 @@ type Api = {
   // Under `/api/providers` (the tenant's hub providers) and `/api/hub` (the audit of hub calls).
   providers(): Api
   hub(): Api
+  // Under `/api/blueprints` (the catalog and the write that starts a project from one).
+  blueprints(): Api
   // Under `/api` itself: the tenant's webhook intake (`/webhooks`) and code host state (`/vcs`).
   tenant(): Api
   // The configured project's key (--project overrides it).
@@ -307,6 +309,7 @@ function apiFor(config: CliConfig, timeoutMs: number, scope?: string, restart?: 
     machines: () => apiFor(config, timeoutMs, '/machines', restart),
     secrets: () => apiFor(config, timeoutMs, '/secrets', restart),
     providers: () => apiFor(config, timeoutMs, '/providers', restart),
+    blueprints: () => apiFor(config, timeoutMs, '/blueprints', restart),
     hub: () => apiFor(config, timeoutMs, '/hub', restart),
     tenant: () => apiFor(config, timeoutMs, '', restart),
     project: config.project,
@@ -1957,6 +1960,92 @@ const visualCommands: Spec[] = [
 
 // The integration hub (engines/hub): providers and their settings, and the audit of calls. Never a value: calls show
 // argument names with digests, providers the names of the secrets they still lack.
+type BlueprintJson = {
+  key: string
+  version: number
+  title: string
+  description: string
+  options: Record<string, { values: string[]; default: string; description: string }>
+}
+
+const blueprintCommands: Spec[] = [
+  {
+    path: ['blueprint', 'list'],
+    usage: 'blueprint list   the blueprints a project can start from',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const { blueprints } = await (await connect()).blueprints().get<{ blueprints: BlueprintJson[] }>('/')
+      return {
+        failures: [],
+        body: blueprints.map((b) => fmt`${b.key} v${b.version}  ${b.title}: ${b.description}`),
+        next: blueprints[0] ? `devrounds blueprint show ${blueprints[0].key}` : 'devrounds --help',
+      }
+    },
+  },
+  {
+    path: ['blueprint', 'show'],
+    usage: 'blueprint show <key>   a blueprint with its options and their values',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<key>')
+      const b = await (await connect()).blueprints().get<BlueprintJson>(path(key))
+      const body = [fmt`${b.key} v${b.version}  ${b.title}`, b.description]
+      for (const [name, o] of Object.entries(b.options)) {
+        body.push(fmt`  --option ${name}=<${o.values.join('|')}> (default ${o.default})  ${o.description}`)
+      }
+      return {
+        failures: [],
+        body,
+        next: `devrounds project new --blueprint ${key} --key <key> --name <name> --repo <owner/name>`,
+      }
+    },
+  },
+  {
+    path: ['project', 'new'],
+    usage:
+      'project new --blueprint <key> --key <project key> --name <name> --repo <owner/name> [--option k=v]... ' +
+      '[--provider <id>]   start a project from a blueprint in an empty repository: first commit, plan, job types, ' +
+      'conventions (human members only)',
+    args: 0,
+    options: { blueprint: str, key: str, name: str, repo: str, option: many, provider: str },
+    run: async (inv, connect) => {
+      const blueprint = text(inv, 'blueprint') ?? fail('DR101', { path: '--blueprint', reason: 'is required' })
+      const key = text(inv, 'key') ?? fail('DR101', { path: '--key', reason: 'is required' })
+      const name = text(inv, 'name') ?? fail('DR101', { path: '--name', reason: 'is required' })
+      const repo = text(inv, 'repo') ?? fail('DR101', { path: '--repo', reason: 'is required' })
+      const api = await connect()
+      const made = await api.blueprints().send<{
+        project: string
+        blueprint: string
+        version: number
+        options: Record<string, string>
+        repo: string
+        commit: string
+        files: number
+        gateFile: string
+      }>('POST', path(blueprint, 'projects'), {
+        key,
+        name,
+        repo,
+        ...(inv.values.option !== undefined && { options: pairs(inv, 'option') }),
+        ...(text(inv, 'provider') !== undefined && { provider: text(inv, 'provider') }),
+      })
+      return {
+        failures: [],
+        body: [
+          fmt`project ${made.project} started from ${made.blueprint} v${made.version} in ${made.repo}: ${made.files} files, commit ${made.commit}`,
+          fmt`options ${Object.entries(made.options)
+            .map(([k, v]) => `${k}=${v}`)
+            .join(' ')}`,
+        ],
+        next: `devrounds gate run ${made.gateFile} --cwd <checkout of ${made.repo}> --project ${made.project} --wait`,
+      }
+    },
+  },
+]
+
 const hubCommands: Spec[] = [
   {
     // Upload is the artifact_put hub tool a run calls (engines/storage/tool.ts), never this CLI: a member token holds
@@ -4460,6 +4549,7 @@ export const COMMANDS: Spec[] = [
     },
   },
   ...secretCommands,
+  ...blueprintCommands,
   ...hubCommands,
   ...visualCommands,
   ...webhookCommands,

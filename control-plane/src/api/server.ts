@@ -29,6 +29,7 @@ import type { Telemetry } from '../telemetry/otel.ts'
 import { accountRoutes } from './account-routes.ts'
 import { agentRoutes } from './agent-routes.ts'
 import { artifactRoutes, artifactUploadRoutes, unlistedArtifactRoutes } from './artifact-routes.ts'
+import { blueprintRoutes } from './blueprint-routes.ts'
 import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
 import { clientAddress, NO_PROXY, type ProxyTrust } from './client-address.ts'
 import { conventionRoutes } from './convention-routes.ts'
@@ -265,6 +266,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(accountRoutes, { prefix: '/api/account', db: opts.db })
   app.register(usageRoutes, { prefix: '/api/usage', db: opts.db })
   app.register(projectListRoutes, { prefix: '/api/projects', db: opts.db })
+  app.register(blueprintRoutes, { prefix: '/api/blueprints', db: opts.db, vault })
   app.register(executorRoutes, {
     prefix: '/api/executor',
     db: opts.db,

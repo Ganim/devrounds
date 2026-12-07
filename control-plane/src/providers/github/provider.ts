@@ -2,6 +2,7 @@ import { type Static, Type } from '@sinclair/typebox'
 import { HUB_CONTRACT, type HubProvider, tool } from '../../engines/hub/contract.ts'
 import { statusReason } from '../http-errors.ts'
 import { apiBase, apiHeaders, DEFAULT_API_URL, PRIVATE_KEY_SECRET } from './app.ts'
+import { githubRepoWriter } from './contents.ts'
 import { rest, TOKEN_SECRET } from './rest.ts'
 import { CLIENT_SECRET, USER_REFRESH_SECRET } from './user-token.ts'
 import { WEBHOOK_SECRET } from './webhooks.ts'
@@ -283,4 +284,5 @@ export const github: HubProvider = {
   defaults: { url: DEFAULT_API_URL },
   tools: TOOLS,
   mergeToken: MERGE_TOKEN_SECRET,
+  repo: githubRepoWriter,
 }

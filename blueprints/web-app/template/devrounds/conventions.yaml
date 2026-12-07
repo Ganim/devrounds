@@ -1,0 +1,52 @@
+# The rules of {{project_name}} (layers), approved when the project starts. Each rule has the file that proves it.
+targets:
+  - path: AGENTS.md
+rules:
+  - key: layers.routes-no-db
+    section: Layers
+    title: Routes reach data through services
+    why: A route that queries the database skips the service rules (validation, transactions) and cannot be tested with fake services.
+    paths: ["src/routes/**"]
+    check:
+      kind: pattern
+      forbid: "from '\\.\\./db/"
+    severity: block
+    examples:
+      bad: ["import { connect } from '../db/connect.ts'"]
+      good: ["import type { Services } from '../services/index.ts'"]
+    evidence:
+      - path: src/boundaries.test.ts
+        excerpt: "routes reach data through services"
+        role: source
+  - key: layers.db-lowest
+    section: Layers
+    title: The db layer imports no service or route
+    why: Services and routes depend on db; the other direction closes a cycle.
+    paths: ["src/db/**"]
+    check:
+      kind: pattern
+      forbid: "from '\\.\\./(services|routes)/"
+    severity: block
+    examples:
+      bad: ["import { healthService } from '../services/health.ts'"]
+      good: ["import type { Database } from './schema.ts'"]
+    evidence:
+      - path: src/boundaries.test.ts
+        excerpt: "db is the lowest layer"
+        role: source
+  - key: layers.services-no-routes
+    section: Layers
+    title: Services never import routes
+    why: Routes call services; a service importing a route makes the HTTP layer part of the domain.
+    paths: ["src/services/**"]
+    check:
+      kind: pattern
+      forbid: "from '\\.\\./routes/"
+    severity: block
+    examples:
+      bad: ["import { healthRoutes } from '../routes/health.ts'"]
+      good: ["import type { HealthResponse } from '../api-types.ts'"]
+    evidence:
+      - path: src/boundaries.test.ts
+        excerpt: "services never call routes"
+        role: source

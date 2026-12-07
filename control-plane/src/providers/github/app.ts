@@ -13,7 +13,8 @@ import { statusReason } from '../http-errors.ts'
 
 export const APP_PERMISSIONS: Readonly<Record<string, 'read' | 'write'>> = Object.freeze({
   metadata: 'read',
-  contents: 'read',
+  // Write only for contents.ts: the first commit of an empty repository and `devrounds/*` branches (P7 design §2.A 5).
+  contents: 'write',
   pull_requests: 'write',
   // Labels and the ready label swap go through the issues API.
   issues: 'write',
