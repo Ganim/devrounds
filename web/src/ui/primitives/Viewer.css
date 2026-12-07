@@ -74,21 +74,22 @@
   border-radius: var(--radius-md);
   background: var(--surface-1);
 }
-.dr-viewer__table .dr-table {
+/* `table.md` is a message's pipe table (ui/v2/md.ts) opened from its frame. */
+.dr-viewer__table :is(.dr-table, table.md) {
   border-collapse: separate;
   border-spacing: 0;
 }
-.dr-viewer__table .dr-table th {
+.dr-viewer__table :is(.dr-table, table.md) th {
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--panel);
 }
-.dr-viewer__table .dr-table td {
+.dr-viewer__table :is(.dr-table, table.md) td {
   white-space: normal;
 }
 /* The first column is usually the key (an id, a name): one line, so rows scan down it. */
-.dr-viewer__table .dr-table td:first-child {
+.dr-viewer__table :is(.dr-table, table.md) td:first-child {
   white-space: nowrap;
   font-weight: 600;
 }

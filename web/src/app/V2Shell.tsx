@@ -17,6 +17,7 @@ import { formatBytes } from '../lib/format.ts'
 import { useToast } from '../ui/index.ts'
 import type { V2IconName } from '../ui/v2/icons.ts'
 import { V2Defs, V2Icon } from '../ui/v2/svg.tsx'
+import { ExpandedTable } from './ExpandedTable.tsx'
 import { useEscapeLayer } from './layers.ts'
 import {
   matchRoute,
@@ -236,6 +237,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
       <V2Nav route={shown} onSignOut={onSignOut} />
       <V2Projects onSwitch={switchProject} />
       <V2Inbox />
+      <ExpandedTable />
       {settings ? (
         <SettingsModal
           section={settings.section}
