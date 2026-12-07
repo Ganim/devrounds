@@ -5,7 +5,7 @@ import { callHref, countLabel, itemHref } from '../features/notifications/notifi
 import { useToast } from '../ui/index.ts'
 import { ago, plural } from '../ui/v2/format.ts'
 import { V2_ICONS } from '../ui/v2/icons.ts'
-import { CALENDAR_LOGO, MAIL_LOGO, SLACK_MARK } from '../ui/v2/logos.ts'
+import { CALENDAR_LOGO, LINEAR_MARK, MAIL_LOGO, SLACK_MARK } from '../ui/v2/logos.ts'
 import { svgOf } from '../ui/v2/svg.tsx'
 
 // The notification dock at the bottom right (P5-T51), a copy of cx-env page-v2.html @7d69dd2 `v2InboxHtml`: one
@@ -18,6 +18,7 @@ import { svgOf } from '../ui/v2/svg.tsx'
 // mark as on the panel; DevRounds' own sources take the panel glyph closest to them, else its `integrations` fallback.
 const LOGOS: Record<string, string> = {
   calendar: CALENDAR_LOGO,
+  linear: LINEAR_MARK,
   mail: MAIL_LOGO,
   messages: SLACK_MARK,
   'flow-runs': V2_ICONS.flow,

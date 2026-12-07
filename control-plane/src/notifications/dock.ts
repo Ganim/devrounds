@@ -1,10 +1,12 @@
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { loadBudgets } from '../engines/agent-runtime/budgets.ts'
+import { callTool, memberReadCaller, memberTrackerWriteCaller } from '../engines/hub/calls.ts'
 import { changeThread, dockReady, readCalendarFeed, readMailFeed } from '../engines/mail-calendar/service.ts'
 import { markRead as markChatRead, messagingStatus, readFeed } from '../engines/messaging/service.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import { type Ctx, findProject, run, type Trx } from '../planning/resolve.ts'
+import { type InboxNotification, MARK_BATCH, NOTIFICATION_ID, type UnreadInbox } from '../providers/linear/inbox.ts'
 import type { Vault } from '../secrets/vault.ts'
 import type { PushSource } from './push.ts'
 
@@ -17,6 +19,10 @@ import type { PushSource } from './push.ts'
 //   moves the read state there.
 // - mail: the unread conversations of the connected mailbox's main inbox (engines/mail-calendar readMailFeed). Like
 //   messages, its read state is the mail service's own: reading an item here marks the conversation read there.
+// - linear: the unread inbox of the Linear key's owner (providers/linear/inbox.ts, through the hub's member read), the
+//   count being Linear's own, so reading in Linear empties the bubble; reading here marks the notification read at
+//   Linear (a human's click, audited as a member's hub call). Linear is asked at most once a minute per member and
+//   project (cx-env polls it every 60 s), because each ask is an audited hub call.
 // - calendar: the connected calendar's timed events going on or starting before the end of the tenant's day, each
 //   with the join link of its video room. "Read" is the member's dismissal, keyed by the event and its start, so a
 //   moved event comes back.
@@ -53,7 +59,7 @@ export type DockAction =
   | { kind: 'release-budget'; label: string; subject: { kind: 'job_type' | 'member'; key: string } }
   | { kind: 'open'; label: string; href: string }
 
-export type DockSourceId = PushSource | 'mail' | 'calendar' | 'waiting'
+export type DockSourceId = PushSource | 'linear' | 'mail' | 'calendar' | 'waiting'
 
 export type DockSource<Id extends DockSourceId = DockSourceId> = {
   id: Id
@@ -71,6 +77,7 @@ const ITEM_ID = /^[0-9a-f-]{36}@\d{1,15}$/
 const CHAT_ITEM = /^([^:\s]{1,100}):([^:\s]{1,100})$/
 // A mail item is the conversation's id (checked again by the provider); a calendar one `<event id>@<start epoch ms>`.
 const MAIL_ITEM = /^[^:@\s]{1,100}$/
+const LINEAR_ITEM = new RegExp(NOTIFICATION_ID)
 const EVENT_ITEM = /^[A-Za-z0-9_-]{1,180}@\d{1,15}$/
 
 const errorText = (err: unknown) => (err instanceof DevRoundsError ? explain(err.code, err.data).text : 'it failed')
@@ -382,6 +389,81 @@ async function calendarSource(db: Kysely<Database>, vault: Vault, ctx: Ctx, proj
   }
 }
 
+const LINEAR_TTL_MS = 60_000
+// What a Linear notification type says, in the words of cx-env's dock.
+const LINEAR_WORDS: Record<string, string> = {
+  issueAssignedToYou: 'atribuída a você',
+  issueComment: 'comentou',
+  issueMention: 'mencionou você',
+  issueCommentMention: 'mencionou você',
+  issueNewComment: 'novo comentário',
+  issueStatusChanged: 'mudou o status',
+  issueCreated: 'criou',
+  issueDue: 'vence em breve',
+  issueCommentReaction: 'reagiu',
+  issueSubscribed: 'inscreveu você',
+  projectUpdateCreated: 'atualização do projeto',
+}
+
+type LinearReading = { at: number; source: DockSource | null }
+const linearReadings = new Map<string, LinearReading>()
+const linearReading = (ctx: Ctx, projectKey: string) => `${ctx.tenantId}/${ctx.actor.id}/${projectKey}`
+
+/** No bubble: the provider is off, or its key is not set or not granted. Anything else is a failure to show. */
+const linearNotConnected = (err: unknown): boolean =>
+  err instanceof DevRoundsError &&
+  (err.code === 'DR315' || err.code === 'DR403' || (err.code === 'DR201' && err.data.kind === 'secret'))
+
+const linearItem = (n: InboxNotification): DockItem => ({
+  id: n.id,
+  title: n.title,
+  subtitle: [n.actor, n.tag, LINEAR_WORDS[n.type] ?? null].filter(Boolean).join(' · ') || null,
+  at: new Date(Date.parse(n.createdAt) || 0).toISOString(),
+  // Linear's own page: the web opens it in a new tab.
+  url: n.url ?? '#/',
+  callUrl: null,
+  author: null,
+  image: null,
+  more: 0,
+})
+
+async function readLinearInbox(db: Kysely<Database>, vault: Vault, ctx: Ctx, projectKey: string): Promise<UnreadInbox> {
+  const caller = await memberReadCaller(ctx, projectKey)
+  return (await callTool(db, vault, caller, 'linear_unread_notifications', {})) as UnreadInbox
+}
+
+/**
+ * The Linear source, null while Linear is not connected. A failed read keeps the last good one with `error` set, as
+ * cx-env does, and counts as this minute's read so a failing key is not retried on every dock poll.
+ */
+async function linearSource(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  projectKey: string,
+): Promise<DockSource | null> {
+  const key = linearReading(ctx, projectKey)
+  const kept = linearReadings.get(key)
+  if (kept && Date.now() - kept.at < LINEAR_TTL_MS) return kept.source
+  let source: DockSource | null
+  try {
+    const inbox = await readLinearInbox(db, vault, ctx, projectKey)
+    source = { id: 'linear', label: 'Linear', count: inbox.unread, items: inbox.items.map(linearItem), error: null }
+  } catch (err) {
+    source = linearNotConnected(err)
+      ? null
+      : {
+          id: 'linear',
+          label: 'Linear',
+          count: kept?.source?.count ?? 0,
+          items: kept?.source?.items ?? [],
+          error: errorText(err),
+        }
+  }
+  linearReadings.set(key, { at: Date.now(), source })
+  return source
+}
+
 /** Mail and calendar, or none while no account is connected (no bubbles). */
 async function mailCalendarSources(
   db: Kysely<Database>,
@@ -393,9 +475,10 @@ async function mailCalendarSources(
   return Promise.all([mailSource(db, vault, ctx), calendarSource(db, vault, ctx, projectKey)])
 }
 
-/** The dock of the calling member in project `projectKey`: every source with something, chat first (cx-env order). */
+/** The dock of the calling member in project `projectKey`: every source with something, Linear then chat (cx-env order). */
 export async function readDock(db: Kysely<Database>, vault: Vault, ctx: Ctx, projectKey: string): Promise<Dock> {
-  const [chat, mailCalendar, local] = await Promise.all([
+  const [linear, chat, mailCalendar, local] = await Promise.all([
+    linearSource(db, vault, ctx, projectKey),
     chatSource(db, vault, ctx),
     mailCalendarSources(db, vault, ctx, projectKey),
     run(ctx, async (trx) => {
@@ -403,7 +486,9 @@ export async function readDock(db: Kysely<Database>, vault: Vault, ctx: Ctx, pro
       return [...(await localSources(trx, projectId, ctx.actor.id)), await waitingSource(trx, projectId, ctx.actor.id)]
     }),
   ])
-  const sources = [...(chat ? [chat] : []), ...mailCalendar, ...local].filter((s) => s.count > 0 || s.error !== null)
+  const sources = [...(linear ? [linear] : []), ...(chat ? [chat] : []), ...mailCalendar, ...local].filter(
+    (s) => s.count > 0 || s.error !== null,
+  )
   return { sources }
 }
 
@@ -431,11 +516,29 @@ async function dismiss(ctx: Ctx, projectKey: string, source: string, items: stri
   })
 }
 
-const DOCK_SOURCES: readonly string[] = ['messages', 'mail', 'calendar', 'flow-runs', 'questions', 'waiting']
+const DOCK_SOURCES: readonly string[] = ['linear', 'messages', 'mail', 'calendar', 'flow-runs', 'questions', 'waiting']
 
 function checkSource(source: string): DockSourceId {
   if (!DOCK_SOURCES.includes(source)) fail('DR101', { path: '/source', reason: 'is not a dock source' })
   return source as DockSourceId
+}
+
+/** Marks Linear notifications read at Linear, then forgets the minute's reading so the bubble follows at once. */
+async function markLinearRead(
+  db: Kysely<Database>,
+  vault: Vault,
+  ctx: Ctx,
+  projectKey: string,
+  ids: string[],
+): Promise<void> {
+  const caller = await memberTrackerWriteCaller(ctx, 'linear_mark_notifications_read', projectKey)
+  try {
+    for (let from = 0; from < ids.length; from += MARK_BATCH) {
+      await callTool(db, vault, caller, 'linear_mark_notifications_read', { ids: ids.slice(from, from + MARK_BATCH) })
+    }
+  } finally {
+    linearReadings.delete(linearReading(ctx, projectKey))
+  }
 }
 
 /** Marks one item read: at the chat service for a message, as the member's dismissal otherwise. Human only. */
@@ -449,6 +552,11 @@ export async function markItemRead(
 ): Promise<{ ok: true }> {
   requireHuman(ctx, 'mark a notification read')
   const id = checkSource(source)
+  if (id === 'linear') {
+    if (!LINEAR_ITEM.test(item)) fail('DR101', { path: '/item', reason: 'is not a Linear notification of the dock' })
+    await markLinearRead(db, vault, ctx, projectKey, [item])
+    return { ok: true }
+  }
   if (id === 'messages') {
     const chat = CHAT_ITEM.exec(item) ?? fail('DR101', { path: '/item', reason: 'is not a message of the dock' })
     await markChatRead(db, vault, ctx, { conversation: chat[1], message: chat[2] })
@@ -482,6 +590,18 @@ export async function markSourceRead(
 ): Promise<{ ok: true }> {
   requireHuman(ctx, 'mark notifications read')
   const id = checkSource(source)
+  if (id === 'linear') {
+    // The notifications the dock lists, read fresh; unread beyond its page stays, as for messages and mail.
+    const inbox = await readLinearInbox(db, vault, ctx, projectKey)
+    await markLinearRead(
+      db,
+      vault,
+      ctx,
+      projectKey,
+      inbox.items.map((n) => n.id),
+    )
+    return { ok: true }
+  }
   if (id === 'messages') {
     const feed = await readFeed(db, vault, ctx)
     const newest = new Map<string, { message: string; at: number }>()

@@ -2,6 +2,7 @@ import { Type } from '@sinclair/typebox'
 import { HUB_CONTRACT, type HubIo, type HubProvider, tool } from '../../engines/hub/contract.ts'
 import { BOARD_TOOLS } from './board.ts'
 import { DEFAULT_URL, graphql, SECRET } from './graphql.ts'
+import { INBOX_TOOLS } from './inbox.ts'
 
 // Linear's GraphQL API as hub tools, the set the Clickmax pipeline uses today through the Linear plugin (P4 design
 // §2.B 15). The key is a personal API key (`lin_api_...`, sent as is) or an OAuth token (sent as Bearer), stored as
@@ -204,7 +205,7 @@ const saveComment = tool({
   },
 })
 
-const TOOLS = [getIssue, listIssues, listStatuses, saveIssue, saveComment, ...BOARD_TOOLS]
+const TOOLS = [getIssue, listIssues, listStatuses, saveIssue, saveComment, ...BOARD_TOOLS, ...INBOX_TOOLS]
 
 export const linear: HubProvider = {
   manifest: {

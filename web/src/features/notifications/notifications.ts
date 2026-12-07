@@ -22,6 +22,7 @@ export const SOURCES: { id: DockSourceJson['id']; label: string; icon: IconName;
 // Sources shown in the dock only, never pushed to a device (control-plane notifications/push.ts PUSH_SOURCES), so the
 // Notificações section offers no switch for them.
 const DOCK_ONLY: { id: DockSourceJson['id']; icon: IconName }[] = [
+  { id: 'linear', icon: 'bell' },
   { id: 'mail', icon: 'mail' },
   { id: 'calendar', icon: 'calendar' },
 ]
@@ -38,9 +39,10 @@ export function pushedSources(value: string[] | null): Set<string> {
 
 /**
  * Where an item opens: a chat message in the Slack screen at its conversation (the item id is
- * `<conversation>:<message>`), a local item at its own hash.
+ * `<conversation>:<message>`), a Linear notification at its Linear page (https only), a local item at its own hash.
  */
 export function itemHref(source: string, item: DockItemJson): string {
+  if (source === 'linear') return item.url.startsWith('https://') ? item.url : '#/'
   if (source !== 'messages') return item.url.startsWith('#') ? item.url : '#/'
   const conversation = item.id.split(':')[0]
   return `#slack/${conversation}`
