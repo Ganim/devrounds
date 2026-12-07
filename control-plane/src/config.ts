@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises'
+import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { canonicalAddress } from './api/client-address.ts'
 import { fail } from './errors/error.ts'
 
 // appPassword is the devrounds_app password written by `devrounds-admin init`; migrations set it on the role.
@@ -25,6 +27,15 @@ export type Config = {
   otlpEndpoint?: string
   authSecret?: string
   webOrigins?: string[]
+  // Where `serve` listens (default loopback); a container behind a proxy listens on 0.0.0.0 with its port unpublished.
+  host?: string
+  // The public origin (https://host) that unlisted artifact URLs are built on (engines/storage/artifacts.ts).
+  publicUrl?: string
+  // The socket addresses of the TLS proxy, exact addresses and never ranges: only a request from one of them may
+  // name another client address (api/client-address.ts). Absent: every socket is its own client.
+  trustProxy?: string[]
+  // The header that proxy sets to the real client address (Cloudflare: cf-connecting-ip). Needs trustProxy.
+  clientIpHeader?: string
   appPassword?: string
   // Remote access through Cloudflare Access (auth/remote-access.ts parseAccessConfig); absent: no public host.
   access?: unknown
@@ -84,6 +95,10 @@ export type ServerConfig = Pick<
   | 'otlpEndpoint'
   | 'authSecret'
   | 'webOrigins'
+  | 'host'
+  | 'publicUrl'
+  | 'trustProxy'
+  | 'clientIpHeader'
   | 'access'
 >
 
@@ -136,6 +151,35 @@ function serverFields(env: NodeJS.ProcessEnv, file: Partial<Config>): ServerConf
       fail('DR502', { reason: 'webOrigins must be a list of http(s) origins like https://host' })
     }
     fields.webOrigins = webOrigins
+  }
+  const host = env.DEVROUNDS_HOST ?? file.host
+  if (host !== undefined && host !== '') {
+    if (typeof host !== 'string' || isIP(host) === 0) fail('DR502', { reason: 'host must be an IP address' })
+    fields.host = host
+  }
+  const publicUrl = env.DEVROUNDS_PUBLIC_URL ?? file.publicUrl
+  if (publicUrl !== undefined && publicUrl !== '') {
+    if (typeof publicUrl !== 'string' || !/^https?:/.test(publicUrl) || URL.parse(publicUrl)?.origin !== publicUrl) {
+      fail('DR502', { reason: 'publicUrl must be an http(s) origin like https://host' })
+    }
+    fields.publicUrl = publicUrl
+  }
+  const trustProxy: unknown = env.DEVROUNDS_TRUST_PROXY?.split(',').map((a) => a.trim()) ?? file.trustProxy
+  if (trustProxy !== undefined) {
+    // Exact addresses: a range or `0.0.0.0` would let a client that reaches the port pick its own address.
+    const isProxy = (a: unknown) => typeof a === 'string' && isIP(a) !== 0 && !/^(0\.0\.0\.0|::)$/.test(a)
+    if (!Array.isArray(trustProxy) || trustProxy.length === 0 || !trustProxy.every(isProxy)) {
+      fail('DR502', { reason: 'trustProxy must be a list of exact proxy IP addresses, never a range' })
+    }
+    fields.trustProxy = trustProxy.map((a: string) => canonicalAddress(a))
+  }
+  const clientIpHeader = env.DEVROUNDS_CLIENT_IP_HEADER ?? file.clientIpHeader
+  if (clientIpHeader !== undefined && clientIpHeader !== '') {
+    if (typeof clientIpHeader !== 'string' || !/^[a-z0-9-]{1,64}$/.test(clientIpHeader)) {
+      fail('DR502', { reason: 'clientIpHeader must be a lower-case header name like cf-connecting-ip' })
+    }
+    if (fields.trustProxy === undefined) fail('DR502', { reason: 'clientIpHeader needs trustProxy' })
+    fields.clientIpHeader = clientIpHeader
   }
   // Parsed by serve (main.ts): a malformed block still names its public hosts, which then refuse every request.
   if (file.access !== undefined) fields.access = file.access

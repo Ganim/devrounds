@@ -75,6 +75,7 @@ import { esteiraEngine } from './0073_esteira_engine.ts'
 import { projectLauncher } from './0074_project_launcher.ts'
 import { fluxoAlertsProposals } from './0075_fluxo_alerts_proposals.ts'
 import { tenantLimits } from './0076_tenant_limits.ts'
+import { unlistedArtifactLookup } from './0077_unlisted_artifact_lookup.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -158,5 +159,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0074_project_launcher': projectLauncher,
     '0075_fluxo_alerts_proposals': fluxoAlertsProposals(options),
     '0076_tenant_limits': tenantLimits(options),
+    '0077_unlisted_artifact_lookup': unlistedArtifactLookup(options),
   }
 }

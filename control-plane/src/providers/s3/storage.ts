@@ -1,20 +1,23 @@
 import { createHash, createHmac } from 'node:crypto'
 import { Type } from '@sinclair/typebox'
 import { STORAGE_CONTRACT, STORAGE_ENGINE, type StorageProvider } from '../../engines/storage/contract.ts'
+import { MAX_ARTIFACT_BYTES } from '../../engines/storage/tool.ts'
+import { fail } from '../../errors/error.ts'
 import { statusReason } from '../http-errors.ts'
 
-// Unlisted artifacts in an S3-compatible bucket (P4 design §2.E 27, cx-prints' model): Cloudflare R2 first, any
-// service speaking the S3 object API with Signature Version 4 works. An object is public at `public_url/<key>`, the
-// bucket's public address (an r2.dev subdomain or a custom domain), so a pull request body can show it; the key's
-// 128-bit random prefix is what keeps it from being guessed. The engine deletes expired objects; a bucket lifecycle
-// rule of 15 days is the second line, set by a human on the bucket.
+// Unlisted artifacts in an S3-compatible bucket (P4 design §2.E 27): Cloudflare R2 first, any service speaking the S3
+// object API with Signature Version 4 works. The bucket stays private: an unlisted object is read by the control
+// plane and served at `<publicUrl>/a/<key>` (api/artifact-routes.ts), so a pull request body can show it, the 15-day
+// expiry holds the moment the row expires rather than when the sweep runs, and no bucket setting can make it public.
+// The key's 128-bit random prefix is what keeps the URL from being guessed. The engine deletes expired objects; a
+// bucket lifecycle rule of 15 days is the second line, set by a human on the bucket.
 //
-// Settings: `url` (the S3 API endpoint, e.g. https://<account>.r2.cloudflarestorage.com), `bucket`, `region` (R2:
-// `auto`) and `public_url`. Secrets: `s3-access-key-id` and `s3-secret-access-key` (an R2 API token with Object Read
-// & Write on this bucket only), granted to provider `s3`. The machine never sees them: runs upload through the hub.
+// Settings: `url` (the S3 API endpoint, e.g. https://<account>.r2.cloudflarestorage.com), `bucket` and `region` (R2:
+// `auto`). Secrets: `s3-access-key-id` and `s3-secret-access-key` (an R2 API token with Object Read & Write on this
+// bucket only), granted to provider `s3`. The machine never sees them: runs upload through the hub.
 //
 // Requests are path-style (`<url>/<bucket>/<key>`) and signed here with SigV4 over node:crypto instead of an SDK: the
-// whole need is PUT and DELETE of one object, about forty lines, where the AWS SDK adds megabytes to a process with a
+// whole need is PUT, GET and DELETE of one object, about forty lines, where the AWS SDK adds megabytes to a process with a
 // memory budget and a third-party signer adds a dependency for the same forty lines. Reference: AWS "Create a signed
 // AWS API request" (sigv4-create-signed-request), the S3 PutObject/DeleteObject API.
 
@@ -102,13 +105,12 @@ export const s3Storage: StorageProvider = {
       url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
       bucket: Type.Optional(Type.String({ pattern: '^[a-z0-9][a-z0-9.-]{1,62}$' })),
       region: Type.Optional(Type.String({ pattern: '^[a-z0-9-]{1,40}$' })),
-      public_url: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
     },
     { additionalProperties: false },
   ),
   defaults: { region: 'auto' },
   notReady: (config) => {
-    for (const name of ['url', 'bucket', 'public_url']) {
+    for (const name of ['url', 'bucket']) {
       if (typeof config[name] !== 'string') return `no ${name} is set`
     }
     return null
@@ -123,6 +125,18 @@ export const s3Storage: StorageProvider = {
     })
     if (answer.status >= 300) io.failure(statusReason(answer.status, s3Message(answer.body)))
   },
+  get: async (key, io) => {
+    const signed = await sign(io, 'GET', key, Buffer.alloc(0))
+    const answer = await io.request({
+      method: 'GET',
+      url: signed.url,
+      headers: signed.headers,
+      maxAnswerBytes: MAX_ARTIFACT_BYTES,
+    })
+    if (answer.status === 404) fail('DR201', { kind: 'artifact', key })
+    if (answer.status >= 300) io.failure(statusReason(answer.status, s3Message(answer.body)))
+    return answer.body
+  },
   delete: async (key, io) => {
     const signed = await sign(io, 'DELETE', key, Buffer.alloc(0))
     const answer = await io.request({ method: 'DELETE', url: signed.url, headers: signed.headers })
@@ -130,8 +144,6 @@ export const s3Storage: StorageProvider = {
       io.failure(statusReason(answer.status, s3Message(answer.body)))
     }
   },
-  publicUrl: (key, config) =>
-    `${String(config.public_url).replace(/\/+$/, '')}/${key.split('/').map(encodeSegment).join('/')}`,
 }
 
 async function sign(

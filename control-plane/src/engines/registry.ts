@@ -271,11 +271,10 @@ for (const provider of STORAGE_PROVIDERS) {
   if (!manifest.capabilities.every((c) => (VISIBILITIES as readonly string[]).includes(c))) {
     fail('DR501', { reason: `storage provider ${id}: capabilities must be visibilities` })
   }
-  if (manifest.capabilities.includes('private') !== (typeof provider.get === 'function')) {
-    fail('DR501', { reason: `storage provider ${id}: capability private and get must come together` })
-  }
-  if (manifest.capabilities.includes('unlisted') !== (typeof provider.publicUrl === 'function')) {
-    fail('DR501', { reason: `storage provider ${id}: capability unlisted and publicUrl must come together` })
+  // Both visibilities are served by the control plane (private to members, unlisted at /a/<key>), so either needs get.
+  const served = manifest.capabilities.includes('private') || manifest.capabilities.includes('unlisted')
+  if (served !== (typeof provider.get === 'function')) {
+    fail('DR501', { reason: `storage provider ${id}: a private or unlisted capability and get must come together` })
   }
   storageProviders.set(id, provider)
 }

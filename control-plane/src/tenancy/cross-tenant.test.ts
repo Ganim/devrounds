@@ -51,6 +51,7 @@ const PUBLIC: Record<string, string> = {
   'POST /api/executor/pair': 'a machine trades a pairing code for its token, before it has any credential',
   'GET /api/executor/connect': 'the executor WebSocket authenticates with its machine token at upgrade',
   'GET /api/mail-calendar/consent/callback': 'the provider redirects the browser here; the state parameter binds it',
+  'GET /a/:random/:name': 'an unlisted artifact is read by whoever holds its 128-bit key, as in a pull request body',
 }
 
 // What each path parameter is filled with. 'real' names a fixture of tenant A, so B asks for something that exists in
@@ -67,6 +68,8 @@ type World = {
 }
 const PARAMS: Record<string, keyof World | 'uuid' | 'name'> = {
   ':key': 'key',
+  'a/:random': 'name',
+  ':random/:name': 'name',
   'phases/:phaseKey': 'phaseKey',
   'tasks/:taskKey': 'taskKey',
   'job-types/:jobType': 'jobType',

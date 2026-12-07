@@ -3,7 +3,13 @@ import { fileURLToPath } from 'node:url'
 import fastifyStatic from '@fastify/static'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import fastifyWebsocket from '@fastify/websocket'
-import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions, type RouteOptions } from 'fastify'
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyRequest,
+  type FastifyServerOptions,
+  type RouteOptions,
+} from 'fastify'
 import type { Kysely } from 'kysely'
 import pkg from '../../package.json' with { type: 'json' }
 import type { RemoteAccess } from '../auth/remote-access.ts'
@@ -22,8 +28,9 @@ import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { accountRoutes } from './account-routes.ts'
 import { agentRoutes } from './agent-routes.ts'
-import { artifactRoutes, artifactUploadRoutes } from './artifact-routes.ts'
+import { artifactRoutes, artifactUploadRoutes, unlistedArtifactRoutes } from './artifact-routes.ts'
 import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
+import { clientAddress, NO_PROXY, type ProxyTrust } from './client-address.ts'
 import { conventionRoutes } from './convention-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
@@ -59,6 +66,9 @@ declare module 'fastify' {
     // /api/messaging, /api/push, /api/system and the session routes (a run's hub token there acts as an agent member, api/session-routes.ts),
     // and every member /api/hub route; null elsewhere.
     owner: TokenOwner | null
+    // Who the client is behind the TLS proxy (api/client-address.ts); what rate limits and pairing buckets key by.
+    // request.ip is never used for that: Fastify's own trustProxy is left off, so it is always the socket's address.
+    readonly clientIp: string
   }
   interface FastifyInstance {
     // Read by the member auth hook (members.ts); null when session login is off.
@@ -100,6 +110,11 @@ export type ServerOptions = {
   // Called for every route as it is registered, root ones included; the cross-tenant suite lists them with it, so a
   // new route cannot slip past it (tenancy/cross-tenant.test.ts).
   onRoute?: (route: RouteOptions) => void
+  // The TLS proxy in front of `serve` (config trustProxy and clientIpHeader); none, the default, means every socket is
+  // its own client.
+  proxyTrust?: ProxyTrust
+  // The public origin unlisted artifact URLs are built on (config publicUrl).
+  publicUrl?: string
 }
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -141,6 +156,12 @@ export function buildServer(opts: ServerOptions) {
 
   if (opts.onRoute) app.addHook('onRoute', opts.onRoute)
   app.decorateRequest('owner', null)
+  const proxyTrust = opts.proxyTrust ?? NO_PROXY
+  app.decorateRequest('clientIp', {
+    getter(this: FastifyRequest) {
+      return clientAddress(this.socket.remoteAddress ?? '', this.headers, proxyTrust)
+    },
+  })
   app.decorate('sessionAuth', opts.sessionAuth ?? null)
 
   for (const type of ['text/yaml', 'application/yaml']) {
@@ -220,7 +241,14 @@ export function buildServer(opts: ServerOptions) {
   app.register(browserHubRoutes, { prefix: '/api/hub', db: opts.db, drawers })
   app.register(browserRoutes, { prefix: '/api/projects/:key', db: opts.db, drawers, vault })
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot()
-  app.register(artifactUploadRoutes, { prefix: '/api/artifacts', db: opts.db, vault, artifactsRoot })
+  app.register(artifactUploadRoutes, {
+    prefix: '/api/artifacts',
+    db: opts.db,
+    vault,
+    artifactsRoot,
+    publicUrl: opts.publicUrl,
+  })
+  app.register(unlistedArtifactRoutes, { db: opts.db, vault, artifactsRoot })
   app.register(artifactRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
   app.register(visualCheckRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
   app.register(visualRoutes, { prefix: '/api/projects/:key', db: opts.db })
@@ -277,7 +305,7 @@ async function authRoutes(app: FastifyInstance, { sessionAuth }: { sessionAuth: 
       reply.hijack()
       const raw = request.raw as typeof request.raw & { body?: unknown }
       raw.body = request.body
-      raw.headers[CLIENT_IP_HEADER] = request.ip
+      raw.headers[CLIENT_IP_HEADER] = request.clientIp
       try {
         await sessionAuth.handler(raw, reply.raw)
       } catch (err) {

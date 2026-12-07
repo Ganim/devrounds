@@ -1,0 +1,20 @@
+# Example (P6-T11): Traefik's routing for control-plane.compose.yml. The control plane trusts cf-connecting-ip only from
+# Traefik's own address, so Traefik must not be reachable except through Cloudflare (a firewall rule on 443 to
+# Cloudflare's ranges, or authenticated origin pulls).
+tls:
+  certificates:
+    - certFile: /certs/origin.pem
+      keyFile: /certs/origin.key
+
+http:
+  routers:
+    devrounds:
+      rule: "Host(`devrounds.example.com`)"
+      entryPoints: [websecure]
+      tls: {}
+      service: devrounds
+  services:
+    devrounds:
+      loadBalancer:
+        servers:
+          - url: "http://control-plane:4992"

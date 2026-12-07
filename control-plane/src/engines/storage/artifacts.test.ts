@@ -55,7 +55,7 @@ before(async () => {
   t = await testDb()
   root = await mkdtemp(join(tmpdir(), 'devrounds-artifacts-'))
   files = await mkdtemp(join(tmpdir(), 'devrounds-artifact-files-'))
-  app = buildServer({ db: t.db, logger: false, vault, artifactsRoot: root })
+  app = buildServer({ db: t.db, logger: false, vault, artifactsRoot: root, publicUrl: 'https://pub.example.test' })
   controlPlane = await app.listen({ host: '127.0.0.1', port: 0 })
   s3 = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -65,8 +65,9 @@ before(async () => {
       seen.push({ method: req.method ?? '', path, authorization: req.headers.authorization })
       if (req.method === 'PUT') objects.set(path, Buffer.concat(chunks))
       if (req.method === 'DELETE') objects.delete(path)
-      res.writeHead(req.method === 'DELETE' ? 204 : 200)
-      res.end()
+      const found = req.method === 'GET' ? objects.get(path) : undefined
+      res.writeHead(req.method === 'DELETE' ? 204 : req.method === 'GET' && !found ? 404 : 200)
+      res.end(found)
     })
   })
   s3Url = await listen(s3)
@@ -104,7 +105,7 @@ async function setup(
     await grantSecret(human, name, tenantWide, { provider: 's3' })
   }
   await setProvider(human, 'storage', 's3', {
-    config: { url: s3Url, bucket: 'shots', public_url: 'https://pub.example.test' },
+    config: { url: s3Url, bucket: 'shots' },
   })
   const { code } = await createPairingCode(human, 'build-01')
   const { machineId } = await redeemPairingCode(
@@ -209,7 +210,8 @@ test('an unlisted screenshot gets a 128-bit random key and expires within 15 day
   const prefixes = unlisted.map((row) => {
     const match = /^([0-9a-f]{32})\/shot\.png$/.exec(row.object_key)
     assert.ok(match, row.object_key)
-    assert.equal(row.url, `https://pub.example.test/${row.object_key}`)
+    // Served by the control plane, not by a bucket address.
+    assert.equal(row.url, `https://pub.example.test/a/${row.object_key}`)
     const lifetime = new Date(row.expires_at ?? 0).getTime() - new Date(row.created_at).getTime()
     assert.ok(lifetime > 14.9 * 86_400_000 && lifetime <= 15 * 86_400_000, String(lifetime))
     assert.deepEqual(objects.get(`/shots/${row.object_key}`), PNG)
@@ -221,6 +223,39 @@ test('an unlisted screenshot gets a 128-bit random key and expires within 15 day
   assert.match(put1?.authorization ?? '', /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE0001\//)
   const audit = await t.admin.selectFrom('hub_calls').selectAll().where('tool', '=', 'artifact_put').execute()
   assert.ok(!JSON.stringify(audit).includes(SECRET_KEY))
+})
+
+test('an unlisted artifact is read at /a/<key> with no token, and only while it has not expired', async () => {
+  const { put, rows } = await setup()
+  await put('shot.png', { kind: 'screenshot', visibility: 'unlisted' })
+  await put('private.png', { kind: 'screenshot' })
+  const [unlisted, priv] = await rows()
+  assert.ok(unlisted && priv)
+  const path = new URL(unlisted.url ?? '').pathname
+  assert.equal(path, `/a/${unlisted.object_key}`)
+
+  const open = await app.inject({ method: 'GET', url: path })
+  assert.equal(open.statusCode, 200, open.body)
+  assert.deepEqual(open.rawPayload, PNG)
+  assert.equal(open.headers['content-type'], 'image/png')
+  assert.equal(open.headers['x-content-type-options'], 'nosniff')
+
+  // A private artifact's key, an unknown key and a malformed one all answer the same DR201.
+  const [tenantId, object] = priv.object_key.split('/')
+  const refused = [
+    await app.inject({ method: 'GET', url: `/a/${tenantId}/${object}` }),
+    await app.inject({ method: 'GET', url: `/a/${'0'.repeat(32)}/shot.png` }),
+    await app.inject({ method: 'GET', url: '/a/short/shot.png' }),
+  ]
+  for (const res of refused) assert.equal(res.statusCode, 404, res.body)
+
+  // The URL stops at expires_at, before the sweep has removed anything.
+  await t.admin
+    .updateTable('artifacts')
+    .set({ expires_at: new Date(Date.now() - 1000) })
+    .where('id', '=', unlisted.id)
+    .execute()
+  assert.equal((await app.inject({ method: 'GET', url: path })).statusCode, 404)
 })
 
 test('the expiry sweep deletes the object first, then the row, and leaves live artifacts alone', async () => {

@@ -148,6 +148,42 @@ test('failures from one socket address never lock pairing for another, whatever 
   }
 })
 
+test('behind the proxy the failures key by the client it names, and a header from any other socket is ignored', async () => {
+  const tenant = await t.newTenant()
+  const server = buildServer({
+    db: t.db,
+    logger: false,
+    pairingLimiter: new PairingLimiter(),
+    proxyTrust: { proxies: ['172.18.0.2'], header: 'cf-connecting-ip' },
+  })
+  await server.ready()
+  try {
+    const pair = (pairing: string, remoteAddress: string, clientIp?: string) =>
+      server.inject({
+        method: 'POST',
+        url: '/api/executor/pair',
+        remoteAddress,
+        headers: clientIp ? { 'cf-connecting-ip': clientIp } : {},
+        payload: { code: pairing, ...EXECUTOR },
+      })
+    const { code: valid } = await createPairingCode(human(tenant), 'build-01')
+    // Five wrong guesses by client A through the proxy lock A, not the proxy's own address.
+    for (let i = 0; i < 5; i++) assert.equal((await pair('00000000', '172.18.0.2', '203.0.113.7')).json().code, 'DR450')
+    assert.equal((await pair(valid, '172.18.0.2', '203.0.113.7')).json().code, 'DR451')
+    // Client B through the same proxy is not locked.
+    const other = await pair(valid, '172.18.0.2', '192.0.2.10')
+    assert.equal(other.statusCode, 200, other.body)
+
+    // From a socket that is not the proxy the header names nobody: a fresh header per guess still adds up on the socket.
+    const { code: second } = await createPairingCode(human(tenant), 'build-02')
+    for (let i = 0; i < 5; i++)
+      assert.equal((await pair('00000000', '198.51.100.9', `10.0.0.${i}`)).json().code, 'DR450')
+    assert.equal((await pair(second, '198.51.100.9', '10.0.0.99')).json().code, 'DR451')
+  } finally {
+    await server.close()
+  }
+})
+
 test('the global ceiling refuses every source, and expired sources leave the limiter', () => {
   let now = Date.parse('2026-11-18T12:00:00Z')
   const limiter = new PairingLimiter(() => now)

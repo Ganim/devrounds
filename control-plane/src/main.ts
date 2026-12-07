@@ -61,7 +61,8 @@ async function serve(): Promise<void> {
         databaseUrl: config.databaseUrl,
         port: config.port,
         secret: config.authSecret,
-        extraOrigins: config.webOrigins,
+        // The public origin is where the web view is opened behind the TLS proxy, so sign-in from it is allowed.
+        extraOrigins: [...(config.publicUrl ? [config.publicUrl] : []), ...(config.webOrigins ?? [])],
       })
     : undefined
   const vault = new Vault(await loadKek(config.kekFile))
@@ -117,7 +118,10 @@ async function serve(): Promise<void> {
     // A toast opens the web at its item: the https proxy when one is configured, else loopback.
     toasts: {
       sessions,
-      origin: config.webOrigins?.find((origin) => origin.startsWith('https://')) ?? `http://127.0.0.1:${config.port}`,
+      origin:
+        config.publicUrl ??
+        config.webOrigins?.find((origin) => origin.startsWith('https://')) ??
+        `http://127.0.0.1:${config.port}`,
     },
     log: {
       warn: (data, message) => app.log.warn(data, message),
@@ -141,6 +145,8 @@ async function serve(): Promise<void> {
     sessionAuth,
     vault,
     live,
+    publicUrl: config.publicUrl,
+    proxyTrust: config.trustProxy ? { proxies: config.trustProxy, header: config.clientIpHeader ?? null } : undefined,
   })
   warn = (message) => app.log.warn(message)
   // At start and then hourly; a failed prune is logged and the next one tries again.
@@ -187,7 +193,7 @@ async function serve(): Promise<void> {
   // serve stops too, so the next supervisor finds the port free instead of an orphan holding it.
   process.once('disconnect', stop)
   try {
-    await app.listen({ host: '127.0.0.1', port: config.port })
+    await app.listen({ host: config.host ?? '127.0.0.1', port: config.port })
   } catch (err) {
     // Release the prune timer and the IPC channel, or a serve that cannot listen (port taken) prints the error and
     // then stays up forever, and the supervisor waiting for its exit never restarts it.

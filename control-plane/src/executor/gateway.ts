@@ -519,9 +519,10 @@ export const executorRoutes: FastifyPluginAsyncTypebox<GatewayOptions> = async (
     },
     (request) => {
       const { code, os, version } = request.body
-      // Without trustProxy (buildServer sets none) request.ip is the socket's remote address, never X-Forwarded-For:
-      // a guesser cannot pick a fresh failure bucket per request by sending a header.
-      return redeemPairingCode(opts.db, opts.limiter, code, { os, version }, request.ip)
+      // clientIp is the socket's address, or the proxy's header only when the socket is the configured proxy
+      // (api/client-address.ts): a guesser cannot pick a fresh failure bucket per request by sending a header, and
+      // behind the proxy the buckets still key by the real client instead of one shared proxy address.
+      return redeemPairingCode(opts.db, opts.limiter, code, { os, version }, request.clientIp)
     },
   )
 

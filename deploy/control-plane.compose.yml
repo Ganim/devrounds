@@ -1,0 +1,43 @@
+# Example only (P6-T11): the control plane behind Traefik, behind Cloudflare. Nothing here is applied by the repository;
+# the operator copies it to the services host. Traefik terminates TLS with a Cloudflare origin certificate and is the
+# only service with a published port.
+#
+# trustProxy must be Traefik's exact address, so Traefik gets a fixed one on a network of its own.
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+
+services:
+  traefik:
+    image: traefik:v3.1
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    networks:
+      edge:
+        ipv4_address: 172.29.0.2
+    command:
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --entrypoints.websecure.address=:443
+      # Server-sent events and long sessions: no write timeout, and an idle timeout above the 10 minutes a session may
+      # sit quiet. Cloudflare's own 100 s idle limit is met by the 15 s heartbeats of the streams and executor socket.
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
+      - --entrypoints.websecure.transport.respondingTimeouts.writeTimeout=0
+      - --entrypoints.websecure.transport.respondingTimeouts.idleTimeout=900s
+    volumes:
+      - ./traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./origin-cert:/certs:ro
+
+  control-plane:
+    image: devrounds-control-plane:local # tagged and pushed by the release flow, never from a lane
+    restart: unless-stopped
+    networks: [edge]
+    environment:
+      DEVROUNDS_DATABASE_URL: ${DEVROUNDS_DATABASE_URL}
+      DEVROUNDS_AUTH_SECRET: ${DEVROUNDS_AUTH_SECRET}
+      DEVROUNDS_PUBLIC_URL: https://devrounds.example.com
+      DEVROUNDS_TRUST_PROXY: 172.29.0.2
+      DEVROUNDS_CLIENT_IP_HEADER: cf-connecting-ip
+    # No ports: only Traefik reaches it, over the edge network.

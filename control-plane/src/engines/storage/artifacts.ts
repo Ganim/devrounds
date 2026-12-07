@@ -139,6 +139,11 @@ export function objectKey(tenantId: string, visibility: ArtifactVisibility, name
   return visibility === 'private' ? `${tenantId}/${random}` : `${random}/${name}`
 }
 
+/** The address an unlisted artifact is read at: the control plane's own `/a/<key>`, each key segment encoded. */
+export function unlistedUrl(publicUrl: string, key: string): string {
+  return `${publicUrl.replace(/\/+$/, '')}/a/${key.split('/').map(encodeURIComponent).join('/')}`
+}
+
 /** Days until an uploaded artifact of `visibility` expires. */
 export function lifetimeDays(visibility: ArtifactVisibility): number {
   if (visibility === 'unlisted') return UNLISTED_DAYS
@@ -211,7 +216,10 @@ function ioFor(
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         })
         entry.status = response.status
-        return { status: response.status, body: await readCapped(response, MAX_ERROR_ANSWER_BYTES) }
+        return {
+          status: response.status,
+          body: await readCapped(response, request.maxAnswerBytes ?? MAX_ERROR_ANSWER_BYTES),
+        }
       } catch (err) {
         const name = (err as Error).name
         return failure(
@@ -300,6 +308,8 @@ export async function putArtifact(
   dataDir: string,
   caller: HubCaller,
   input: PutInput,
+  // The server's public origin (config publicUrl): an unlisted artifact is read at `<publicUrl>/a/<key>`.
+  publicUrl?: string,
 ): Promise<ArtifactView> {
   const started = performance.now()
   const requests: ProviderRequest[] = []
@@ -357,13 +367,16 @@ export async function putArtifact(
       resolved,
       requests,
     )
+    if (visibility === 'unlisted' && publicUrl === undefined) {
+      fail('DR315', {
+        provider: providerId,
+        reason: 'the server has no publicUrl, so an unlisted artifact has no address to be read at',
+      })
+    }
     const key = objectKey(caller.tenantId, visibility, name)
     // No transaction is open while the bytes travel.
     await provider.put(key, input.bytes, contentType, io)
-    const url =
-      visibility === 'unlisted'
-        ? (provider.publicUrl as NonNullable<StorageProvider['publicUrl']>)(key, settings.config)
-        : null
+    const url = visibility === 'unlisted' ? unlistedUrl(publicUrl as string, key) : null
     const days = lifetimeDays(visibility)
     try {
       const id = await withTenant(db, caller.tenantId, async (trx) => {
@@ -516,6 +529,56 @@ export async function readArtifact(
   const who: Who = { runId: null, projectId: found.row.project_id, taskId: null, memberId: ctx.actor.id }
   const io = ioFor(db, vault, ctx.tenantId, provider, settings, 'artifact_read', who, dataDir, [], [])
   return { view: found.view, bytes: await provider.get(found.row.object_key, io) }
+}
+
+export type UnlistedBytes = { bytes: Buffer; contentType: string; name: string; sha256: string }
+
+// What /a/<key> accepts: the random prefix and the name objectKey builds, nothing else reaches the database.
+const UNLISTED_KEY = /^[0-9a-f]{32}\/[A-Za-z0-9._-]{1,120}$/
+
+/**
+ * The bytes of the unlisted artifact stored under `key`, for whoever holds the URL: DR201 kind `artifact` for a key
+ * that is malformed, unknown, private or expired, all alike so the answer reveals nothing. Expiry is checked here, on
+ * the row, so a URL stops working at expires_at and not when the hourly sweep removes the object.
+ */
+export async function readUnlistedArtifact(
+  db: Kysely<Database>,
+  vault: Vault,
+  dataDir: string,
+  key: string,
+): Promise<UnlistedBytes> {
+  const gone = () => fail('DR201', { kind: 'artifact', key: 'unlisted' })
+  if (!UNLISTED_KEY.test(key)) return gone()
+  const { rows } = await sql<{ tenant_id: string; artifact_id: string }>`
+    select tenant_id, artifact_id from unlisted_artifact(${key})`.execute(db)
+  const found = rows[0]
+  if (!found) return gone()
+  const { tenant_id: tenantId, artifact_id: id } = found
+  const row = await withTenant(db, tenantId, (trx) =>
+    trx
+      .selectFrom('artifacts')
+      .select([
+        'provider',
+        'object_key',
+        'project_id',
+        'run_id',
+        'task_id',
+        'created_by',
+        'content_type',
+        'name',
+        'sha256',
+      ])
+      .where('id', '=', id)
+      .executeTakeFirst(),
+  )
+  const provider = row && findStorageProvider(row.provider)
+  if (!row || !provider?.get) return gone()
+  const settings = await withTenant(db, tenantId, (trx) => providerSettings(trx, provider))
+  // The secret use is the artifact's own, as for its expiry: its run, task and the member the run was for.
+  const who: Who = { runId: row.run_id, projectId: row.project_id, taskId: row.task_id, memberId: row.created_by }
+  const io = ioFor(db, vault, tenantId, provider, settings, 'artifact_read', who, dataDir, [], [])
+  const bytes = await provider.get(row.object_key, io)
+  return { bytes, contentType: row.content_type, name: row.name, sha256: row.sha256 }
 }
 
 /**

@@ -45,6 +45,33 @@ Sign-in accepts the loopback origins only. To open the web view through a local 
 origin to server.json, for example `"webOrigins": ["https://devrounds.clickmax.localhost"]`, or set
 `DEVROUNDS_WEB_ORIGINS` (comma-separated), then restart serve.
 
+### Behind a TLS proxy (container)
+
+`docker/control-plane.Dockerfile` builds the control plane image (build from the repository root; the lane never
+publishes it). The path is client, Cloudflare, Traefik, `serve`, and `deploy/control-plane.compose.yml` is the
+example. Settings, each in `server.json` or as the variable:
+
+| Field            | Variable                     | Meaning                                                                                                         |
+| ---------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `host`           | `DEVROUNDS_HOST`             | Listen address, default `127.0.0.1`. The image sets `0.0.0.0` and never publishes the port.                     |
+| `publicUrl`      | `DEVROUNDS_PUBLIC_URL`       | Public origin (`https://host`). Unlisted artifact URLs are built on it, and sign-in from it is allowed.         |
+| `trustProxy`     | `DEVROUNDS_TRUST_PROXY`      | Exact address of Traefik on the docker network (comma-separated for several). Never a range.                    |
+| `clientIpHeader` | `DEVROUNDS_CLIENT_IP_HEADER` | Header Traefik forwards with the real client address, `cf-connecting-ip` behind Cloudflare. Needs `trustProxy`. |
+
+The client address (pairing lock buckets, sign-in rate limits) is that header only when the request's socket is one of
+the `trustProxy` addresses; from any other socket the header is ignored and the socket's own address is the client.
+Fastify's own `trustProxy` stays off, so `X-Forwarded-For` is never read.
+
+An unlisted artifact (a screenshot or diff meant for a pull request body) is served by the control plane at
+`<publicUrl>/a/<key>`, with no login; its 128-bit key is the capability and the URL stops at the row's 15 day expiry.
+The S3 bucket behind it stays private, and the provider no longer takes `public_url`; an unlisted upload answers DR315
+while `publicUrl` is unset.
+
+Cloudflare closes a proxied connection after 100 s without a byte. The event streams and the executor socket write every
+15 s, and the Traefik entrypoint must not time them out: set `writeTimeout=0` and an `idleTimeout` above 10 minutes.
+The image has no KEK provider yet (the DPAPI file is Windows only), so secrets answer DR505 in a container until the
+cloud KEK provider lands.
+
 A tenant can hold several projects: `devrounds-admin project add --tenant <name> --key <key> --name <project name>`.
 
 Each tenant has limits (requests a minute, queued jobs, machines, log bytes and storage bytes a day, machine minutes).
