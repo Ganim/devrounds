@@ -247,6 +247,9 @@ test('every registered route refuses tenant B on what tenant A owns and never sh
 
   for (const route of routes) {
     const label = `${route.method} ${route.url}`
+    // `GET /*` is the static web bundle, registered only when web/dist exists (a built checkout, not CI). It serves
+    // public files and carries no tenant data, so it is neither a PUBLIC entry nor a member-only route.
+    if (label === 'GET /*') continue
     const pairs = paramPairs(route.url)
     const unknown = pairs.filter((pair) => !(pair in PARAMS))
     if (unknown.length > 0) {
