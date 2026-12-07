@@ -220,6 +220,28 @@ export function slotsOf(env: EnvironmentsJson | null, machines: SystemMachineJso
     })
 }
 
+const ENDED_RUN = new Set(['finished', 'failed', 'stopped', 'orphaned', 'skipped'])
+// Runs a lane-read was already queued for, across screens: the grid and the panel both mount the hook.
+const LANE_READ_QUEUED = new Set<string>()
+
+/**
+ * A devlanes-unit run reads its lane only when it starts, so the units it started or stopped would show as before. When
+ * the newest run of a worktree is one that ended after its last reading, a lane-read run (an `environment` job type
+ * with a no-op command) reads the lane again. A project without the lane-read job type just keeps the older reading.
+ */
+function useLaneRefresh(env: EnvironmentsJson | null | undefined) {
+  const { start } = useStartRun()
+  useEffect(() => {
+    for (const w of env?.worktrees ?? []) {
+      const last = w.lastRun
+      if (last?.jobType !== 'devlanes-unit' || !ENDED_RUN.has(last.state) || LANE_READ_QUEUED.has(last.id)) continue
+      if (w.environment && (ms(w.environment.at) ?? 0) >= (ms(last.at) ?? 0)) continue
+      LANE_READ_QUEUED.add(last.id)
+      void start({ jobType: 'lane-read', cwd: w.cwd, machine: w.machine }).catch(() => undefined)
+    }
+  }, [env, start])
+}
+
 /** cx-env's `[data-go]`: a card or a button goes to its hash. */
 function useGo() {
   useEffect(() => {
@@ -273,6 +295,7 @@ export function V1SlotsScreen({ selected }: { selected: number | null }) {
   const system = useSystem().data
   const env = useEnvironments().data
   const queueLoad = useQueueLoad()
+  useLaneRefresh(env)
   const slots = useMemo(() => slotsOf(env, system?.machines ?? []), [env, system])
   const machine = pickMachine(system?.machines ?? [], slots[0]?.machine ?? '')
   const ram = useRamGate()
@@ -325,6 +348,7 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
   // `<slot>/<unit>` → whether the unit was up when its switch was clicked: pending until the lane reports the other
   // state (cx-env's `mark`), or the run that turns it failed.
   const [pending, setPending] = useState<Map<string, boolean>>(new Map())
+  useLaneRefresh(env)
   const slots = useMemo(() => slotsOf(env, system?.machines ?? []), [env, system])
   const s = slots.find((x) => x.slot === n) ?? null
   useEffect(() => {
@@ -438,6 +462,10 @@ export function useSlotPanel(n: number | null): { kicker: string; title: string;
       setBusy(true)
       try {
         if (kill || killable) await stopLive()
+        // A lane with units up and no run holding it (started by hand, or by a unit switch) goes down whole:
+        // `devlanes stop` with no unit stops them all.
+        if (kill && s.services.some((x) => x.up))
+          await start({ jobType: 'devlanes-unit', cwd: s.cwd, machine: s.machine, args: ['stop'] })
         if (regen && s.regenJobType) await start({ jobType: s.regenJobType, cwd: s.cwd, machine: s.machine })
         toast(kill ? `wt${s.slot}: ambiente derrubado.` : `wt${s.slot}: ${s.regenJobType} na fila de novo.`, 'ok')
       } catch (err) {

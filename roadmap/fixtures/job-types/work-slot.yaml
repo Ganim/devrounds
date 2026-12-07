@@ -35,6 +35,10 @@ env:
     DEVROUNDS_PROJECT,
   ]
 need_mb: 6000
+# The lane reading the Slots screen draws from (environments/): each verb reads its folder's lane when it starts, and
+# the tick's health reading keeps it at most one interval old. `stop` and `health` run as work-slot-light, so they are
+# not admitted by this need.
+environment: { provider: devlanes, mode: status }
 timeout_s: 7200
 # Exit 1: the verb failed and was reported (the card shows the error). 4 control plane unreachable, 5 auth or
 # permission (AGENTS.md).

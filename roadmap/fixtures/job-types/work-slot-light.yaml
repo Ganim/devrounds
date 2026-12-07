@@ -1,0 +1,37 @@
+# The work slots' `stop` and `health` verbs (control-plane/src/slots/service.ts jobTypeOf): the same command as work-slot
+# with a small need, so a stop or a reading is not held in the RAM queue behind a refresh (work-slot's 6000 MB, and its
+# learned need is the p90 of every verb it ran). Needs no env_set of its own: the control plane passes the template-DB
+# variables below from work-slot's env_set. Without this job type the verbs run as work-slot.
+key: work-slot-light
+command:
+  program: devrounds
+  args: [slot, exec]
+args_from_job: true
+job_env: [DEVROUNDS_SLOT_PG_CONTAINER, DEVROUNDS_SLOT_REDIS_CONTAINER, DEVROUNDS_SLOT_ENV_PULL]
+env:
+  [
+    PATH,
+    PATHEXT,
+    SystemRoot,
+    ComSpec,
+    USERPROFILE,
+    APPDATA,
+    LOCALAPPDATA,
+    TEMP,
+    TMP,
+    HOME,
+    NODE_OPTIONS,
+    DEVROUNDS_URL,
+    DEVROUNDS_TOKEN,
+    DEVROUNDS_PROJECT,
+  ]
+need_mb: 256
+environment: { provider: devlanes, mode: status }
+timeout_s: 900
+classify:
+  - class: check_red
+    exit_codes: [1]
+  - class: infra
+    exit_codes: [4]
+  - class: environment
+    exit_codes: [5]

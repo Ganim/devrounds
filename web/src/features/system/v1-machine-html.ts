@@ -306,7 +306,7 @@ export function slotPanelHtml(
         ${s.appUrl ? `<button class="btn" data-open-browser="${esc(s.appUrl)}" title="Abre o app deste slot no navegador da máquina, dentro do painel">Abrir no painel</button>` : ''}
         ${admin && adminUp && admin.web.url ? `<a class="btn" href="${esc(admin.web.url)}" target="_blank" rel="noreferrer">${ICONS.ext} Abrir admin</a>` : ''}
         ${regen ? `<button class="btn${killable ? (st.regenArmed ? ' danger armed' : '') : ' primary'}" data-regen="${s.slot}" ${st.busy ? 'disabled' : ''} title="${killable ? `Para o que está rodando aqui e roda ${esc(regen)} de novo nesta worktree` : `Roda ${esc(regen)} de novo nesta worktree`}">${esc(regenLabel)}</button>` : ''}
-        ${killable ? `<button class="btn danger${st.killArmed ? ' armed' : ''}" data-kill="${s.slot}" ${st.busy ? 'disabled' : ''}>${esc(killLabel)}</button>` : ''}
+        ${killable || up.length > 0 ? `<button class="btn danger${st.killArmed ? ' armed' : ''}" data-kill="${s.slot}" ${st.busy ? 'disabled' : ''}>${esc(killLabel)}</button>` : ''}
       </div>
       ${!regen && idle ? '<div class="sub2" style="margin-top:8px">Nada rodou aqui ainda. Um `run start --cwd` nesta pasta ocupa o slot.</div>' : ''}
       ${adminElsewhere && admin && !adminUp ? `<div class="sub2" style="margin-top:8px">O admin já está em wt${adminElsewhere.slot}${adminElsewhere.tag ? ` (${esc(adminElsewhere.tag)})` : ''}: uma instância por máquina.</div>` : ''}

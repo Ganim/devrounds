@@ -8,7 +8,15 @@ import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import type { SlotHealth } from './contract.ts'
 import { laneDbOfTemplate, templateDbName } from './lane-db.ts'
-import { createSlot, reportSlot, SLOT_JOB_TYPE, slotsView, startVerb, tickSlots } from './service.ts'
+import {
+  createSlot,
+  reportSlot,
+  SLOT_JOB_TYPE,
+  SLOT_LIGHT_JOB_TYPE,
+  slotsView,
+  startVerb,
+  tickSlots,
+} from './service.ts'
 
 // Why: every slot verb is a run on a machine, and the card reads its busy state, outcome and freshness off that run
 // and the machine's report. A second verb queued over a running one would run two git/devlanes jobs in the same
@@ -75,7 +83,15 @@ async function setup() {
       .executeTakeFirstOrThrow()
   const finish = (id: string, state: 'finished' | 'failed') =>
     t.admin.updateTable('runs').set({ state, finished_at: new Date() }).where('id', '=', id).execute()
-  return { ctx, withDefaults, runOf, finish }
+  const typeOf = (id: string) =>
+    t.admin
+      .selectFrom('runs as r')
+      .innerJoin('jobs as j', 'j.id', 'r.job_id')
+      .innerJoin('job_types as jt', 'jt.id', 'r.job_type_id')
+      .select(['jt.key', 'j.env'])
+      .where('r.id', '=', id)
+      .executeTakeFirstOrThrow()
+  return { ctx, withDefaults, runOf, finish, typeOf }
 }
 
 test('a slot needs the project folder, queues its first refresh outside the folder and refuses a second verb meanwhile', async () => {
@@ -171,4 +187,34 @@ test('a failed refresh is retried once the hour since it failed has passed', asy
   await reportSlot(s.ctx, projectKey, 'broken', { verb: 'refresh', state: 'failed', lastError: 'install failed' })
   const later = await tickSlots(s.ctx, projectKey, Date.now() + 61 * MINUTE)
   assert.deepEqual(later.queued, [{ name: 'broken', verb: 'refresh' }])
+})
+
+test('stop and health run as work-slot-light when the project has it, with the template-DB variables of work-slot', async () => {
+  const s = await setup()
+  await s.withDefaults()
+  const created = await createSlot(s.ctx, projectKey, { name: 'a' })
+  await s.finish(created.run, 'finished')
+  // Without the light type every verb stays on work-slot.
+  const before = await startVerb(s.ctx, projectKey, 'a', 'stop')
+  assert.equal((await s.typeOf(before.run)).key, SLOT_JOB_TYPE)
+  await s.finish(before.run, 'finished')
+
+  await putJobType(s.ctx, projectKey, {
+    key: SLOT_JOB_TYPE,
+    command: { program: 'devrounds', args: ['slot', 'exec'] },
+    args_from_job: true,
+    env_set: { DEVROUNDS_SLOT_PG_CONTAINER: 'pg', OTHER: 'x' },
+  })
+  await putJobType(s.ctx, projectKey, {
+    key: SLOT_LIGHT_JOB_TYPE,
+    command: { program: 'devrounds', args: ['slot', 'exec'] },
+    args_from_job: true,
+    job_env: ['DEVROUNDS_SLOT_PG_CONTAINER'],
+  })
+  const stop = await startVerb(s.ctx, projectKey, 'a', 'stop')
+  const light = await s.typeOf(stop.run)
+  assert.equal(light.key, SLOT_LIGHT_JOB_TYPE)
+  assert.deepEqual(light.env, { DEVROUNDS_SLOT_PG_CONTAINER: 'pg' })
+  await s.finish(stop.run, 'finished')
+  assert.equal((await s.typeOf((await startVerb(s.ctx, projectKey, 'a', 'refresh')).run)).key, SLOT_JOB_TYPE)
 })

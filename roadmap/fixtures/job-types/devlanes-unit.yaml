@@ -9,3 +9,7 @@ command:
 args_from_job: true
 env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, HOME]
 timeout_s: 600
+# Read before the run, so the lane's units show on the Slots screen even for a worktree no other run read; the state
+# after the run comes from a lane-read run the screen queues when this one ends. `devlanes stop` with no unit stops
+# the whole lane (the panel's Matar ambiente).
+environment: { provider: devlanes, mode: status }

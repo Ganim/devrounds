@@ -270,6 +270,33 @@ export function saveSlotSettings(ctx: Ctx, projectKey: string, autoRefreshMinute
 }
 
 /**
+ * `stop` and `health` only read or stop a lane, but a `work-slot` run is admitted by the memory a refresh needs (its
+ * learned need is the p90 of every verb's runs), so they queued behind a refresh of another slot. A project with the
+ * `work-slot-light` job type (roadmap/fixtures/job-types/work-slot-light.yaml) runs them there instead; one without it
+ * keeps the old single type. The light type lists the template-DB variables in job_env and gets their values from the
+ * `work-slot` type's env_set, so the project configures them once.
+ */
+export const SLOT_LIGHT_JOB_TYPE = 'work-slot-light'
+const LIGHT_VERBS: readonly SlotVerb[] = ['stop', 'health']
+const LIGHT_ENV = ['DEVROUNDS_SLOT_PG_CONTAINER', 'DEVROUNDS_SLOT_REDIS_CONTAINER', 'DEVROUNDS_SLOT_ENV_PULL']
+
+async function jobTypeOf(trx: Trx, projectId: string, verb: SlotVerb) {
+  if (!LIGHT_VERBS.includes(verb)) return { jobTypeKey: SLOT_JOB_TYPE, env: undefined }
+  const types = await trx
+    .selectFrom('job_types')
+    .select(['key', 'env_set'])
+    .where('project_id', '=', projectId)
+    .where('key', 'in', [SLOT_JOB_TYPE, SLOT_LIGHT_JOB_TYPE])
+    .execute()
+  if (!types.some((t) => t.key === SLOT_LIGHT_JOB_TYPE)) return { jobTypeKey: SLOT_JOB_TYPE, env: undefined }
+  const set = (types.find((t) => t.key === SLOT_JOB_TYPE)?.env_set ?? {}) as Record<string, unknown>
+  const env = Object.fromEntries(
+    LIGHT_ENV.flatMap((name) => (typeof set[name] === 'string' ? [[name, set[name]]] : [])),
+  )
+  return { jobTypeKey: SLOT_LIGHT_JOB_TYPE, env }
+}
+
+/**
  * One verb as a run of `work-slot` on the slot's machine (`slot exec <verb> <name> …`). The cwd is the slot's folder,
  * except where it may not exist yet or is about to go (a first refresh, a delete): Windows does not remove a folder a
  * process runs in.
@@ -294,14 +321,16 @@ export async function startVerb(
     if (extra.slug) args.push('--slug', extra.slug)
     if (extra.tag) args.push('--tag', extra.tag)
     if (extra.force) args.push('--force')
+    const { jobTypeKey, env } = await jobTypeOf(trx, project.id, verb)
     const queued = await enqueueRun(
       { ...ctx, trx },
       {
         projectKey,
-        jobTypeKey: SLOT_JOB_TYPE,
+        jobTypeKey,
         cwd: outside ? row.checkout : row.path,
         machineName: row.machine_name,
         args,
+        env,
       },
     )
     await trx

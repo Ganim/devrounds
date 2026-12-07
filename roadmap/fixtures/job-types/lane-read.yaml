@@ -1,0 +1,11 @@
+# Reads a worktree's devlanes lane and nothing else (environment mode `status`: the executor probes the cwd before the
+# command), so the Slots screen shows a lane's units as they are after a start or a stop. The screen queues one in the
+# slot's worktree when a devlanes-unit run ended after the last reading (web/src/features/system/V1Machine.tsx).
+key: lane-read
+command:
+  program: node
+  args: [-e, "0"]
+env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP, HOME]
+need_mb: 64
+environment: { provider: devlanes, mode: status }
+timeout_s: 120
