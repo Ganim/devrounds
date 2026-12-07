@@ -24,7 +24,7 @@ import { grantSecret, setSecret } from '../secrets/service.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
 import { TEST_DATABASE_URL, type TestDb, testDb } from '../test-support/db.ts'
-import { runEvents, runSecretWants, stopRun, waitForRun } from './dispatch.ts'
+import { gatewayEnv, runEvents, runSecretWants, stopRun, waitForRun } from './dispatch.ts'
 import { readRunLog, segmentFile } from './log-store.ts'
 import { runView } from './view.ts'
 
@@ -671,4 +671,10 @@ test('run show --wait returns as soon as the run is terminal', async () => {
   )
   assert.equal(lines.at(-1), 'next: devrounds plan show')
   exec.close()
+})
+
+test('a run through the agent gateway gets the long timeout and retries; any other login gets none', () => {
+  const env = (name: string) => [{ name, secret: 'x', value: 'v' }]
+  assert.deepEqual(gatewayEnv(env('ANTHROPIC_BASE_URL')), { API_TIMEOUT_MS: '600000', CLAUDE_CODE_MAX_RETRIES: '20' })
+  assert.deepEqual(gatewayEnv(env('CLAUDE_CODE_OAUTH_TOKEN')), {})
 })

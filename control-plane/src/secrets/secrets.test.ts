@@ -8,6 +8,7 @@ import { putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
+import { claudeCode } from '../providers/claude-code/provider.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import { kekFromBytes } from './kek.ts'
@@ -156,29 +157,34 @@ test("an agent runtime's secret needs a grant to its provider, not to the job ty
   assert.deepEqual(uses, [{ provider: 'claude-code' }])
 })
 
-test("an agent's login is the project's, else the tenant's, else the machine's; two at one scope are refused", async () => {
+test("an agent's login is the project's, else the tenant's, else the machine's; a mixed or half login is refused", async () => {
   const { human, resolveFor } = await setup()
   const vault = new Vault(kekFromBytes(randomBytes(32)))
   const inProject = { project: 'devrounds', environment: 'default' }
-  const logins = [
-    { name: 'anthropic-api-key', as: 'ANTHROPIC_API_KEY' },
-    { name: 'claude-oauth-token', as: 'CLAUDE_CODE_OAUTH_TOKEN' },
-  ].map((login) => ({ ...login, environment: 'default', provider: 'claude-code', optional: true }))
+  const logins = claudeCode.manifest.secrets.map((s) => ({
+    name: s.name,
+    as: s.as ?? s.name,
+    environment: 'default',
+    provider: 'claude-code',
+    optional: true,
+  }))
   const envOf = async () => (await resolveFor(vault, logins)).env.map(({ name }) => name)
+  const put = async (name: string, scope: { project: string | null; environment: string }) => {
+    await setSecret(human, vault, { name, scope, value: VALUE })
+    await grantSecret(human, name, scope, { provider: 'claude-code' })
+  }
 
   assert.deepEqual(await envOf(), [], 'no login: the machine keeps its own')
-  // Held by the tenant for another provider (anthropic-api), not granted to this one: not its login.
-  await setSecret(human, vault, { name: 'anthropic-api-key', scope: tenantWide, value: VALUE })
-  assert.deepEqual(await envOf(), [])
-  await grantSecret(human, 'anthropic-api-key', tenantWide, { provider: 'claude-code' })
-  assert.deepEqual(await envOf(), ['ANTHROPIC_API_KEY'])
-
-  await setSecret(human, vault, { name: 'claude-oauth-token', scope: inProject, value: OTHER })
-  await grantSecret(human, 'claude-oauth-token', inProject, { provider: 'claude-code' })
-  assert.deepEqual(await envOf(), ['CLAUDE_CODE_OAUTH_TOKEN'], "the project's login replaces the tenant's")
-
-  await setSecret(human, vault, { name: 'anthropic-api-key', scope: inProject, value: VALUE })
-  await grantSecret(human, 'anthropic-api-key', inProject, { provider: 'claude-code' })
+  // Half a gateway is refused, not completed from elsewhere.
+  await put('claude-gateway-url', tenantWide)
+  await assert.rejects(envOf(), LoginConflictError)
+  await put('claude-gateway-token', tenantWide)
+  assert.deepEqual(await envOf(), ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN'])
+  // The project's login replaces the tenant's pair whole.
+  await put('claude-oauth-token', inProject)
+  assert.deepEqual(await envOf(), ['CLAUDE_CODE_OAUTH_TOKEN'])
+  // Two kinds at the project's scope.
+  await put('claude-gateway-url', inProject)
   await assert.rejects(envOf(), LoginConflictError)
 })
 

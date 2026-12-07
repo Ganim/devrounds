@@ -546,27 +546,39 @@ export type RunSecretsInput = {
 /**
  * One secret a run asks for: the job type's own, or with `provider` one its agent runtime's manifest names, which is
  * checked against a grant to that provider instead of the job type (P4 design §2.A 4). `optional` (a provider's only):
- * the secrets so marked are alternative logins of the agent runtime, at most one of which a run gets (see
+ * the secrets so marked make up the agent runtime's login, of which a run gets one kind (see
  * resolveRunSecrets); none present or granted is not an error, the run uses the machine's login.
  */
 export type RunSecretWant = JobTypeSecret & { provider?: string; optional?: boolean }
 
-/** Two logins of one scope would both reach the run: refused rather than choosing one, which could bill the wrong account. */
-export class LoginConflictError extends Error {
-  constructor(names: readonly string[]) {
-    super(`more than one agent login is set at the same scope (${names.join(', ')}); remove all but one`)
-  }
-}
+/** The agent login a run's secrets would be ambiguous or incomplete about: refused, never guessed, since a guess bills the wrong account. */
+export class LoginConflictError extends Error {}
+
+const GATEWAY_URL = 'claude-gateway-url'
+const GATEWAY_TOKEN = 'claude-gateway-token'
+const OAUTH_TOKEN = 'claude-oauth-token'
 
 /**
- * Keeps one login among the optional wants found: a project's own login beats the tenant's (a project on an API key
- * is not billed to the tenant's personal account), and two at the same scope throw LoginConflictError.
+ * Keeps one agent login among the optional wants found. The login is the most specific scope holding any of the three
+ * secrets (the project's, else the tenant's), whole: a tenant's gateway pair is never completed with a project's token.
+ * At that scope it is either the OAuth token or the gateway's url and token together; any other mix throws.
  */
-function dropShadowedLogins(found: { want: RunSecretWant; row: SecretRow }[]): void {
+function keepOneLogin(found: { want: RunSecretWant; row: SecretRow }[]): void {
   const logins = found.filter((entry) => entry.want.optional)
   const ofProject = logins.filter((entry) => entry.row.project_id !== null)
   const kept = ofProject.length > 0 ? ofProject : logins
-  if (kept.length > 1) throw new LoginConflictError(kept.map((entry) => entry.want.name))
+  const has = (name: string) => kept.some((entry) => entry.want.name === name)
+  const scope = ofProject.length > 0 ? "the project's" : "the tenant's"
+  if (has(OAUTH_TOKEN) && (has(GATEWAY_URL) || has(GATEWAY_TOKEN))) {
+    throw new LoginConflictError(
+      `${scope} agent login is both ${OAUTH_TOKEN} and the gateway; keep one kind at that scope`,
+    )
+  }
+  if (has(GATEWAY_URL) !== has(GATEWAY_TOKEN)) {
+    throw new LoginConflictError(
+      `${scope} gateway login has only ${has(GATEWAY_URL) ? GATEWAY_URL : GATEWAY_TOKEN}; ${GATEWAY_URL} and ${GATEWAY_TOKEN} must both be set and granted to claude-code at the same scope`,
+    )
+  }
   for (const entry of logins) {
     if (!kept.includes(entry)) found.splice(found.indexOf(entry), 1)
   }
@@ -613,7 +625,7 @@ export async function resolveRunSecrets(
     }
     found.push({ want, row })
   }
-  dropShadowedLogins(found)
+  keepOneLogin(found)
   const env: SecretEnv[] = []
   const resolved: Resolved[] = []
   // Every value first: a DR505 halfway leaves no use row for a run that got nothing.

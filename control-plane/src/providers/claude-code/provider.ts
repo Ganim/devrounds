@@ -274,13 +274,16 @@ export const claudeCode: CliRuntimeProvider = {
     contract: AGENT_RUNTIME_CONTRACT,
     capabilities: ['resume', 'json-schema', 'max-budget', 'terminal'],
     // The project's own login for the agent, so its runs never depend on the machine's `~/.claude` (CLAUDE_CONFIG_DIR),
-    // whose login expires. Alternatives, at most one per scope, the project's beating the tenant's (resolveRunSecrets):
-    // an API key (same vault name as the anthropic-api provider) or a personal account's token from `claude setup-token`.
-    // With neither granted to this provider the run falls back to the machine's login. To activate, per project:
-    //   devrounds secret set <name> --scope project --project <p>
-    //   devrounds secret grant <name> --provider claude-code --scope project
+    // whose login expires. Either an Anthropic-compatible gateway (url and token together, sent as a Bearer) or a
+    // personal account's token from `claude setup-token`; the project's login beats the tenant's whole, and a mix of
+    // kinds or half a gateway refuses the run (resolveRunSecrets). `anthropic-api-key` is not here: it is the
+    // anthropic-api provider's. With none granted to this provider the run falls back to the machine's login.
+    // To activate, per project and per secret:
+    //   devrounds secret set <name> --scope project --project <p> --from-stdin
+    //   devrounds secret grant <name> --provider claude-code --scope project --project <p>
     secrets: [
-      { name: 'anthropic-api-key', as: 'ANTHROPIC_API_KEY', optional: true },
+      { name: 'claude-gateway-url', as: 'ANTHROPIC_BASE_URL', optional: true },
+      { name: 'claude-gateway-token', as: 'ANTHROPIC_AUTH_TOKEN', optional: true },
       { name: 'claude-oauth-token', as: 'CLAUDE_CODE_OAUTH_TOKEN', optional: true },
     ],
     tools: [],

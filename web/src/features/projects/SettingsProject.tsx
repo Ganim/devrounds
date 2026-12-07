@@ -7,10 +7,10 @@ import { type AgentLogin, agentLoginOf } from './agent-login.ts'
 import { LaunchFields, useForgetLaunch } from './LaunchSettings.tsx'
 
 const LOGIN_LABEL: Record<AgentLogin, string> = {
-  'api-key': 'chave de API',
+  gateway: 'gateway',
   account: 'conta pessoal',
   machine: 'máquina',
-  conflict: 'conflito: dois logins no mesmo escopo',
+  conflict: 'conflito: login misto ou gateway incompleto',
 }
 
 // Configurações › Projeto (P5 IA spec §4, P5-T68): what "Novo terminal" opens in one click in the project the header

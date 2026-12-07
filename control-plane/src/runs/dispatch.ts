@@ -92,6 +92,15 @@ function explicitEnv(row: OfferRow, agent: AgentDispatch | null): Record<string,
   return agent ? envSet(env, agent.env) : env
 }
 
+// A run through the agent gateway outlives the gateway's slow answers: without a long timeout and many retries a 524
+// from it ends the job. The same values as the Claude Code settings of the machine that used the gateway first. The
+// job type's own env, set after these, wins.
+export function gatewayEnv(secretEnv: readonly SecretEnv[]): Record<string, string> {
+  return secretEnv.some((secret) => sameEnvName(secret.name, 'ANTHROPIC_BASE_URL'))
+    ? { API_TIMEOUT_MS: '600000', CLAUDE_CODE_MAX_RETRIES: '20' }
+    : {}
+}
+
 // An agent run's args are the job type's then the provider's: the job's args feed the prompt (agentCommand), not argv.
 // `agent` is agentCommand's for this row, computed once, since the secrets checked its variables first.
 function offerOf(
@@ -117,7 +126,7 @@ function offerOf(
       cwd: row.cwd,
       env_allow: row.env_allow,
       timeout_s: row.timeout_s,
-      env_set: explicitEnv(row, agent),
+      env_set: { ...gatewayEnv(secretEnv), ...explicitEnv(row, agent) },
       ...(probe ? { environment_probe: probe } : {}),
       // A terminal session waits for input as long as it likes; parking (sessions/park.ts) ends an idle one instead.
       ...(row.stall_s === null || terminal ? {} : { stall_s: row.stall_s }),

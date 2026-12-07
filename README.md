@@ -542,18 +542,23 @@ devrounds visual reject <baseline> --reason "<why>"
 ## Agent login per project
 
 A `claude-code` run uses the machine's own login (`CLAUDE_CONFIG_DIR`, `~/.claude`) unless its project has its own,
-which expires with no one watching. Two vault secrets are the alternatives, each granted to the provider: `anthropic-api-key`
-(an API key, delivered as `ANTHROPIC_API_KEY`, the name `anthropic-api` reads too) and `claude-oauth-token` (a personal
-account's token from `claude setup-token`, delivered as `CLAUDE_CODE_OAUTH_TOKEN`). The project's own secret beats the
-tenant's; two logins at the same scope refuse the run (class `environment`) instead of picking one. A secret not granted
-to `claude-code` is not its login. Configurações › Projeto shows which one applies ("Login do agente").
+which expires with no one watching. Two kinds of login are vault secrets granted to the provider: an Anthropic-compatible
+gateway, `claude-gateway-url` (`ANTHROPIC_BASE_URL`) and `claude-gateway-token` (`ANTHROPIC_AUTH_TOKEN`, sent as a
+Bearer), or `claude-oauth-token` (a personal account's token from `claude setup-token`, `CLAUDE_CODE_OAUTH_TOKEN`).
+`anthropic-api-key` is not one of them: it belongs to the `anthropic-api` provider. The login is the project's when the
+project holds any of the three, the tenant's otherwise, never a mix of the two. At one scope, two kinds or half a
+gateway (only the url or only the token) refuse the run with class `environment`. A secret not granted to `claude-code`
+is not its login. A gateway run also gets `API_TIMEOUT_MS=600000` and `CLAUDE_CODE_MAX_RETRIES=20`, so a 524 from the
+gateway does not end the job. Configurações › Projeto shows which one applies ("Login do agente").
 
 ```
-devrounds secret set anthropic-api-key --scope project --project <p> --from-stdin
-devrounds secret grant anthropic-api-key --provider claude-code --scope project --project <p>
+devrounds secret set claude-gateway-url --scope project --project <p> --from-stdin
+devrounds secret set claude-gateway-token --scope project --project <p> --from-stdin
+devrounds secret grant claude-gateway-url --provider claude-code --scope project --project <p>
+devrounds secret grant claude-gateway-token --provider claude-code --scope project --project <p>
 ```
 
-(`claude-oauth-token` the same way.) Values stay out of logs like any run secret.
+(`claude-oauth-token` alone for a personal account.) Values stay out of logs like any run secret.
 
 ## Terminal sessions
 
