@@ -551,8 +551,40 @@ function budgetLine(b: BudgetJson): string {
   return fmt`${b.subject.kind === 'job_type' ? 'job type' : 'member'} ${b.subject.key}${b.held ? ' held' : ''}${b.overBudget ? ' over budget' : ''} · per day ${cap(b.usdPerDay, dollars)} / ${cap(b.tokensPerDay, String)} tokens · per run ${cap(b.usdPerRun, dollars)} · today ${dollars(b.today.usd)} / ${b.today.tokens} tokens`
 }
 
+// GET /api/usage (tenancy/usage.ts Usage).
+type TenantUsageJson = {
+  day: string
+  runs: number
+  run_seconds: number
+  machine_minutes: number
+  log_bytes: string
+  storage_bytes: string
+  tokens_in: string
+  tokens_out: string
+  cost_usd: string
+  limits: Record<
+    | 'api_requests_per_min'
+    | 'queued_jobs'
+    | 'machines'
+    | 'log_bytes_per_day'
+    | 'storage_bytes'
+    | 'machine_minutes_per_day',
+    string
+  >
+}
+
+// The limits that the daily usage measures; requests, queued jobs and machines are counted live, so `usage` skips them.
+const DAILY_LIMIT_KEYS = new Set(['log_bytes_per_day', 'storage_bytes', 'machine_minutes_per_day'])
+
+function usedOf(usage: TenantUsageJson, key: string): bigint {
+  if (key === 'log_bytes_per_day') return BigInt(usage.log_bytes)
+  if (key === 'storage_bytes') return BigInt(usage.storage_bytes)
+  if (key === 'machine_minutes_per_day') return BigInt(usage.machine_minutes)
+  return 0n
+}
+
 // GET /runs/:id/logs (runs/log-store.ts LogPage, with the cursor as a number).
-type LogPageJson = { lines: { seq: number; text: string }[]; nextCursor: number | null }
+type LogPageJson = { lines: { seq: number; text: string }[]; nextCursor: number | null; trimmed: boolean }
 
 // `run logs --out`: every page through the same route, one line per log line (the lines carry no newline), written
 // raw: unlike the printed page, nothing is escaped or cut. The directory is checked first so a typo costs no requests.
@@ -2677,6 +2709,38 @@ export const COMMANDS: Spec[] = [
     },
   },
   {
+    path: ['usage'],
+    usage:
+      'usage   what the tenant used today (its local day) next to each limit; a limit is raised only by the operator ' +
+      '(devrounds-admin tenant limit set)',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const usage = await api.tenant().get<TenantUsageJson>('/usage')
+      const row = (name: string, used: string | number, key: keyof TenantUsageJson['limits'] | null) =>
+        key === null ? `${name}: ${used}` : `${name}: ${used} of ${usage.limits[key]}`
+      const failures = Object.entries(usage.limits)
+        .filter(([key, max]) => DAILY_LIMIT_KEYS.has(key) && usedOf(usage, key) >= BigInt(max))
+        .map(([key, max]) => `limit ${key} reached: ${usedOf(usage, key)} of ${max}`)
+      return {
+        failures,
+        body: [
+          `day ${usage.day}`,
+          row('runs', usage.runs, null),
+          row('run seconds', usage.run_seconds, null),
+          row('machine minutes', usage.machine_minutes, 'machine_minutes_per_day'),
+          row('log bytes', usage.log_bytes, 'log_bytes_per_day'),
+          row('storage bytes', usage.storage_bytes, 'storage_bytes'),
+          row('tokens in / out', `${usage.tokens_in} / ${usage.tokens_out}`, null),
+          row('cost usd', usage.cost_usd, null),
+          `other limits: ${usage.limits.api_requests_per_min} requests a minute, ${usage.limits.queued_jobs} queued jobs, ${usage.limits.machines} machines`,
+        ],
+        next: 'devrounds run list',
+      }
+    },
+  },
+  {
     path: ['indicators'],
     usage:
       'indicators [--gates|--conventions] [--period day|week] [--from <date>] [--to <date>] [--cursor <n>]   runs ' +
@@ -3214,6 +3278,9 @@ export const COMMANDS: Spec[] = [
       const nextCursor = end < lines.length ? page.lines[end].seq : page.nextCursor
       const body = lines.slice(0, end)
       if (body.length === 0) body.push(cursor === undefined ? 'no output yet' : 'no output after this cursor')
+      if (page.trimmed) {
+        body.push('trimmed: the tenant went over its daily log limit, so only the start and the last segment are kept')
+      }
       if (nextCursor !== null) {
         body.push(`truncated; more: devrounds run logs ${shellArg(id)} --cursor ${nextCursor}`)
       }

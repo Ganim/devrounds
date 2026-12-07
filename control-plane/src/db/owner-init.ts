@@ -101,6 +101,12 @@ export async function grantAppRole(db: Kysely<Database>, ownerRole: string, appR
       if exists (select 1 from pg_roles where rolname = current_setting('devrounds.app_role')) then
         execute format('grant %I to %I with admin option, set true', current_setting('devrounds.app_role'),
           current_setting('devrounds.owner_role'));
+        -- Migration 0001 set these for the role that ran it (the superuser, on a database created before P6-T10); a
+        -- table the owner creates from now on needs them too, or the app role cannot touch it.
+        execute format('alter default privileges for role %I in schema public grant select, insert, update, delete on tables to %I',
+          current_setting('devrounds.owner_role'), current_setting('devrounds.app_role'));
+        execute format('alter default privileges for role %I in schema public grant usage on sequences to %I',
+          current_setting('devrounds.owner_role'), current_setting('devrounds.app_role'));
       end if;
     end
     $$`.execute(db)

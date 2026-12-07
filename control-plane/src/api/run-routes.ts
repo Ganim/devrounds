@@ -12,7 +12,7 @@ import { enqueueRun } from '../jobs/enqueue.ts'
 import { run } from '../planning/resolve.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
-import { readRunLog } from '../runs/log-store.ts'
+import { isLogTrimmed, readRunLog } from '../runs/log-store.ts'
 import { prioritizeRun } from '../runs/prioritize.ts'
 import { retryRun } from '../runs/record.ts'
 import { TERMINAL } from '../runs/states.ts'
@@ -150,14 +150,19 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
     },
     async (request) => {
       const { cursor } = request.query
-      const page = await readRunLog({ ...memberCtx(db, request), logsRoot }, request.params.id, {
+      const ctx = { ...memberCtx(db, request), logsRoot }
+      const page = await readRunLog(ctx, request.params.id, {
         cursor: cursor === undefined ? undefined : BigInt(cursor),
         maxBytes: LOG_PAGE_BYTES,
         projectKey: request.params.key,
         log: request.log,
       })
       // Seqs fit a JS number: the protocol refuses any past 2^53 (executor/protocol.ts).
-      return { lines: page.lines, nextCursor: page.nextCursor === null ? null : Number(page.nextCursor) }
+      return {
+        lines: page.lines,
+        nextCursor: page.nextCursor === null ? null : Number(page.nextCursor),
+        trimmed: await isLogTrimmed(ctx, request.params.id),
+      }
     },
   )
 

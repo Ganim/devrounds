@@ -48,6 +48,7 @@ import { speechRoutes } from './speech-routes.ts'
 import { statsRoutes } from './stats-routes.ts'
 import { systemRoutes } from './system-routes.ts'
 import { triageRoutes } from './triage-routes.ts'
+import { usageRoutes } from './usage-routes.ts'
 import { viewRoutes } from './view-routes.ts'
 import { visualCheckRoutes, visualRoutes } from './visual-routes.ts'
 import { projectWebhookRoutes, webhookRoutes } from './webhook-routes.ts'
@@ -230,6 +231,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(projectWebhookRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(systemRoutes, { prefix: '/api/system', db: opts.db, sessions })
   app.register(accountRoutes, { prefix: '/api/account', db: opts.db })
+  app.register(usageRoutes, { prefix: '/api/usage', db: opts.db })
   app.register(projectListRoutes, { prefix: '/api/projects', db: opts.db })
   app.register(executorRoutes, {
     prefix: '/api/executor',

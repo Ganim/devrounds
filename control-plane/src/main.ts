@@ -23,6 +23,7 @@ import { Scheduler } from './scheduler/scheduler.ts'
 import { loadDpapiKek } from './secrets/kek.ts'
 import { Vault } from './secrets/vault.ts'
 import { startTelemetry } from './telemetry/otel.ts'
+import { rollupUsage } from './tenancy/usage.ts'
 
 // The control plane. `serve` never migrates (that needs the owner URL; see `devrounds-admin migrate`) and binds to
 // loopback only: the API is reached locally or through the local reverse proxy.
@@ -157,6 +158,10 @@ async function serve(): Promise<void> {
       pruneExpiredArtifacts(db, vault, artifactsRoot, new Date(), {
         warn: (data, message) => app.log.warn(data, message),
       }).catch((err) => app.log.error({ err }, 'artifact prune failed')),
+      // Today's usage per tenant (tenancy/usage.ts), so GET /api/usage and the admin report read what the hour saw.
+      rollupUsage(db, (tenantId, err) => app.log.error({ err, tenantId }, 'usage rollup failed')).catch((err) =>
+        app.log.error({ err }, 'usage rollup failed'),
+      ),
     ])
   const pruning = setInterval(prune, PRUNE_EVERY_MS)
   const stop = async () => {

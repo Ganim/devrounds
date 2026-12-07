@@ -46,6 +46,11 @@ origin to server.json, for example `"webOrigins": ["https://devrounds.clickmax.l
 `DEVROUNDS_WEB_ORIGINS` (comma-separated), then restart serve.
 
 A tenant can hold several projects: `devrounds-admin project add --tenant <name> --key <key> --name <project name>`.
+
+Each tenant has limits (requests a minute, queued jobs, machines, log bytes and storage bytes a day, machine minutes).
+A tenant with no row gets the defaults in `control-plane/src/tenancy/limits.ts`. Only the operator changes them:
+`devrounds-admin tenant limit set --tenant <name> --key <limit> --max <n>`, `tenant limit show`, `tenant usage`. A tenant
+reads its own use with `devrounds usage`; past a limit the API answers DR367 with the limit, what was used and the max.
 Every `devrounds` command except `login` takes `--project <key>` to use that project for one invocation instead of
 the configured one; a key outside the token's tenant answers DR201.
 

@@ -3,6 +3,7 @@ import { type Kysely, sql } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import { type Ctx, run } from '../planning/resolve.ts'
+import { assertMachineRoom } from '../tenancy/limits.ts'
 
 // Crockford-style: no I, L, O or U, so a code read aloud or retyped has no look-alikes. 32 symbols, so one random byte
 // masked to 5 bits picks each one without bias.
@@ -134,6 +135,7 @@ export async function createPairingCode(ctx: Ctx, machineName: string): Promise<
     if (live) {
       fail('DR101', { path: '/name', reason: `machine ${machineName} is already paired; revoke it first` })
     }
+    await assertMachineRoom(trx)
     const row = await trx
       .insertInto('pairing_codes')
       .values({

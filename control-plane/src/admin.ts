@@ -20,7 +20,9 @@ import { createProject } from './planning/service.ts'
 import { exportDpapiKek, importDpapiKek, initDpapiKek } from './secrets/kek.ts'
 import { installService, TASK_NAME, uninstallService } from './service/install.ts'
 import { importCxEnv } from './stats/import-cx-env.ts'
+import { isLimitKey, LIMIT_KEYS, limitsOf } from './tenancy/limits.ts'
 import { withTenant } from './tenancy/scope.ts'
+import { usageOf } from './tenancy/usage.ts'
 
 // devrounds-admin: operator commands. Every command except `init` and `service` connects with the owner URL from the
 // config.
@@ -44,6 +46,11 @@ const USAGE = `usage: devrounds-admin <command>
                                      give a human member a web login; prints its password once
   login remove --tenant <name> --member <name>
                                      delete the member's web login and its sessions
+  tenant list                        the tenants
+  tenant limit set --tenant <name> --key <limit> --max <n>
+                                     set one limit (${LIMIT_KEYS.join(', ')})
+  tenant limit show --tenant <name>  every limit, set or default
+  tenant usage --tenant <name>       what the tenant used today, as GET /api/usage shows it
   import cx-env --tenant <name> --project <key> --from <cx-env.db>
                                      add the project's cx-env pr-round and task-to-pr history to the Métricas
                                      (read-only on cx-env; again later adds only the new runs)
@@ -148,6 +155,36 @@ export async function projectAdd(
       .where('name', '=', IMPORT_MEMBER)
       .executeTakeFirstOrThrow()
     return createProject({ db: admin, tenantId, actor, trx }, { key: i.key, name: i.name })
+  })
+}
+
+// Sets one limit of a tenant (tenancy/limits.ts). Owner side only: the app role cannot write tenant_limits.
+export async function tenantLimitSet(
+  admin: Kysely<Database>,
+  i: { tenant: string; key: string; max: string },
+): Promise<void> {
+  if (!isLimitKey(i.key)) fail('DR101', { path: '--key', reason: `must be one of ${LIMIT_KEYS.join(', ')}` })
+  if (!/^\d{1,18}$/.test(i.max)) fail('DR101', { path: '--max', reason: 'must be an integer >= 0' })
+  const tenantId = await tenantIdByName(admin, i.tenant)
+  await withTenant(admin, tenantId, (trx) =>
+    trx
+      .insertInto('tenant_limits')
+      .values({ tenant_id: tenantId, key: i.key, max: i.max })
+      .onConflict((conflict) => conflict.columns(['tenant_id', 'key']).doUpdateSet({ max: i.max, set_at: sql`now()` }))
+      .execute(),
+  )
+}
+
+/** Every limit of the tenant, each with whether it is set or the default. */
+export async function tenantLimitShow(
+  admin: Kysely<Database>,
+  tenant: string,
+): Promise<{ key: string; max: string; source: 'set' | 'default' }[]> {
+  const tenantId = await tenantIdByName(admin, tenant)
+  return withTenant(admin, tenantId, async (trx) => {
+    const set = new Set((await trx.selectFrom('tenant_limits').select('key').execute()).map((row) => row.key))
+    const limits = await limitsOf(trx)
+    return LIMIT_KEYS.map((key) => ({ key, max: String(limits[key]), source: set.has(key) ? 'set' : 'default' }))
   })
 }
 
@@ -316,6 +353,7 @@ function parseArgv(argv: string[]) {
         tenant: { type: 'string' },
         project: { type: 'string' },
         key: { type: 'string' },
+        max: { type: 'string' },
         name: { type: 'string' },
         human: { type: 'string' },
         member: { type: 'string' },
@@ -397,6 +435,33 @@ export async function main(argv: string[]): Promise<number> {
       }),
     )
     console.log(`project ${required(values, 'key')} created (${added.projectId})`)
+    return 0
+  }
+  if (command === 'tenant list') {
+    const names = await withAdminDb(async (admin) =>
+      admin.selectFrom('tenants').select('name').orderBy('name').execute(),
+    )
+    for (const row of names) console.log(row.name)
+    return 0
+  }
+  if (command === 'tenant limit set') {
+    const key = required(values, 'key')
+    const max = required(values, 'max')
+    await withAdminDb((admin) => tenantLimitSet(admin, { tenant: required(values, 'tenant'), key, max }))
+    console.log(`${key} of ${required(values, 'tenant')} is now ${max}`)
+    return 0
+  }
+  if (command === 'tenant limit show') {
+    const rows = await withAdminDb((admin) => tenantLimitShow(admin, required(values, 'tenant')))
+    for (const row of rows) console.log(`${row.key} ${row.max} (${row.source})`)
+    return 0
+  }
+  if (command === 'tenant usage') {
+    const usage = await withAdminDb(async (admin) => {
+      const tenantId = await tenantIdByName(admin, required(values, 'tenant'))
+      return withTenant(admin, tenantId, (trx) => usageOf(trx))
+    })
+    console.log(JSON.stringify(usage, null, 2))
     return 0
   }
   if (command === 'import cx-env') {

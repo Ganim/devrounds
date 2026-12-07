@@ -12,6 +12,7 @@ import { DEFAULT_QUEUE, ensureQueue, type QueueRow } from '../queues/service.ts'
 import { isUuid, loadRunView, type RunView } from '../runs/view.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import { claimService, recordServiceStart } from '../scheduler/services.ts'
+import { assertQueueRoom } from '../tenancy/limits.ts'
 import { validate } from '../validate.ts'
 import { BatchInput, type BatchJob } from './batch-file.ts'
 import { findCachedRun } from './cache.ts'
@@ -189,6 +190,7 @@ export function enqueueRun(ctx: Ctx, i: EnqueueInput): Promise<RunView> {
     const serviceId = await serviceOf(trx, ctx, project.id, values)
     // A service run is never a cache hit: it is meant to stay up, not to answer for its inputs.
     const first = await firstRunOf(trx, project.id, values, serviceId === null)
+    if (first.hit === null) await assertQueueRoom(trx, 1)
     const job = await trx
       .insertInto('jobs')
       .values({
@@ -297,6 +299,7 @@ export async function insertBatch(
   }
   for (const job of input.jobs) await decide(job.ref)
   const decided = (ref: string) => firstOf.get(ref) as FirstRun
+  await assertQueueRoom(trx, input.jobs.filter((job) => decided(job.ref).hit === null).length)
 
   const base = { tenant_id: ctx.tenantId, project_id: projectId }
   const jobs = await trx

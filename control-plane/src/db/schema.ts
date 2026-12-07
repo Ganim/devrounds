@@ -589,6 +589,8 @@ export interface RunsTable {
   model_batch_id: string | null
   // When a person moved the queued run to the front of its queue (0057_ops_actions.ts, runs/prioritize.ts).
   prioritized_at: NullableTimestamp
+  // The output went over the tenant daily log budget: only the lines before it and the last segment were kept (0076).
+  log_truncated: Generated<boolean>
 }
 
 export interface LearnedNeedsTable {
@@ -635,6 +637,8 @@ export interface LogSegmentsTable {
    * path); code always derives the file with log-store.ts segmentFile. */
   path: string
   created_at: Timestamp
+  // The last segment kept of a run whose output went over the daily log budget; the next one replaces it (0076).
+  tail: Generated<boolean>
 }
 
 // One preference a member shares across devices (prefs/service.ts); the value is opaque to the server.
@@ -1451,6 +1455,31 @@ export interface Database {
   patrol_versions: PatrolVersionsTable
   patrols: PatrolsTable
   review_comments: ReviewCommentsTable
+  tenant_limits: TenantLimitsTable
+  tenant_usage_daily: TenantUsageDailyTable
+}
+
+// Per-tenant limits and daily usage (0076_tenant_limits.ts; keys in tenancy/limits.ts).
+export interface TenantLimitsTable {
+  id: Generated<string>
+  tenant_id: string
+  key: string
+  max: Int8
+  set_at: Generated<Date>
+}
+
+export interface TenantUsageDailyTable {
+  id: Generated<string>
+  tenant_id: string
+  day: ColumnType<string, string, string>
+  runs: Generated<number>
+  run_seconds: Generated<string>
+  machine_minutes: Generated<string>
+  log_bytes: Generated<string>
+  storage_bytes: Generated<string>
+  tokens_in: Generated<string>
+  tokens_out: Generated<string>
+  cost_usd: Generated<string>
 }
 
 export type Member = Selectable<MembersTable>

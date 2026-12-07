@@ -9,6 +9,7 @@ import { isUuid, requireRunId } from '../../runs/view.ts'
 import { type Resolved, redactor } from '../../secrets/redact.ts'
 import { missingProviderSecrets, resolveProviderSecret } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
+import { assertUnder, storageBytesUsed } from '../../tenancy/limits.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { audit } from '../hub/calls.ts'
 import type { ProviderRequest } from '../hub/contract.ts'
@@ -336,6 +337,10 @@ export async function putArtifact(
     if (refused !== null) fail('DR106', { kind, visibility, reason: refused })
     const contentType = storedType(name, input.bytes)
     const { runId, projectId } = caller
+    // Before the upload: a refused artifact never reaches the provider.
+    await withTenant(db, caller.tenantId, async (trx) =>
+      assertUnder(trx, 'storage_bytes', await storageBytesUsed(trx), input.bytes.length),
+    )
     const picked = await withTenant(db, caller.tenantId, (trx) => pick(trx, visibility, projectId))
     const { provider, settings } = picked
     providerId = provider.manifest.id

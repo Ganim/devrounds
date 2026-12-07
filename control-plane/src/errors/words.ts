@@ -448,6 +448,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['reason'],
   },
+  DR367: {
+    text: 'Tenant limit {limit} reached: {used} of {max}.',
+    hint: 'Only the operator raises it: `devrounds-admin tenant limit set --tenant <name> --key {limit} --max <n>`. `devrounds usage` shows what the tenant used today and each limit; a limit on requests per minute or on queued jobs clears by itself as the load drops.',
+    httpStatus: 429,
+    keys: ['limit', 'used', 'max'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

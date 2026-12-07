@@ -594,6 +594,14 @@ DevTools cannot run code in this drawer browser: {reason}.
 
 The console, the network and the elements still show. To run code in a page, close the drawer browser (it closes 10 minutes after its last viewer left, or when its hub restarts) and open the page again without applying a login.
 
+## DR367
+
+Tenant limit {limit} reached: {used} of {max}.
+
+### Fix
+
+Only the operator raises it: `devrounds-admin tenant limit set --tenant <name> --key {limit} --max <n>`. `devrounds usage` shows what the tenant used today and each limit; a limit on requests per minute or on queued jobs clears by itself as the load drops.
+
 ## DR401
 
 Missing or invalid API token.

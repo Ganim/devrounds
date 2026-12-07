@@ -5,8 +5,9 @@ import { zstdCompress as zstdCompressCallback, zstdDecompress as zstdDecompressC
 import { type Kysely, sql } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
-import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
+import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { NO_REDACTION, type Redactor } from '../secrets/redact.ts'
+import { limitOf } from '../tenancy/limits.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { int4 } from './int-columns.ts'
 import { requireRunId } from './view.ts'
@@ -94,10 +95,11 @@ export async function storeSegment(
   if (segment.last_seq < segment.first_seq) {
     fail('DR101', { path: '/event/last_seq', reason: 'must not be below first_seq' })
   }
+  const replaced: number[] = []
   await run(ctx, async (trx) => {
     const found = await trx
       .selectFrom('runs')
-      .select('id')
+      .select(['id', 'log_truncated'])
       .where('id', '=', runId)
       .$if(opts.machineId !== undefined, (query) => query.where('machine_id', '=', opts.machineId as string))
       .forNoKeyUpdate()
@@ -113,6 +115,18 @@ export async function storeSegment(
     const shipped = Buffer.from(segment.zstd_base64, 'base64')
     const redact = opts.redact ?? NO_REDACTION
     const bytes = redact === NO_REDACTION ? shipped : await redactSegment(shipped, redact)
+    const trim = await trimPlan(trx, ctx.tenantId, found.log_truncated, bytes.length)
+    // The new tail takes the old one's place; the old file goes once this transaction has committed.
+    if (trim.tail) {
+      const old = await trx
+        .deleteFrom('log_segments')
+        .where('run_id', '=', runId)
+        .where('tail', '=', true)
+        .returning(['first_seq', 'bytes'])
+        .execute()
+      for (const row of old) replaced.push(Number(row.first_seq))
+      trim.freed = old.reduce((sum, row) => sum + Number(row.bytes), 0)
+    }
     const path = segmentFile(ctx.logsRoot, ctx.tenantId, runId, segment.first_seq)
     await mkdir(dirname(path), { recursive: true })
     // A rolled-back transaction leaves the file; the resent segment overwrites it with the same name.
@@ -127,16 +141,65 @@ export async function storeSegment(
         last_seq: segment.last_seq,
         records: int4(segment.records),
         bytes: bytes.length,
+        tail: trim.tail,
         // For people reading the table; code derives the file with segmentFile.
         path: segmentName(ctx.tenantId, runId, segment.first_seq),
       })
       .execute()
     await trx
       .updateTable('runs')
-      .set({ log_cursor: sql`greatest(coalesce(log_cursor, 0), ${String(segment.last_seq)}::bigint)` })
+      .set({
+        log_cursor: sql`greatest(coalesce(log_cursor, 0), ${String(segment.last_seq)}::bigint)`,
+        ...(trim.tail ? { log_truncated: true } : {}),
+      })
       .where('id', '=', runId)
       .execute()
+    await addLogBytes(trx, ctx.tenantId, trim.day, bytes.length - trim.freed)
   })
+  for (const firstSeq of replaced) await rm(segmentFile(ctx.logsRoot, ctx.tenantId, runId, firstSeq), { force: true })
+}
+
+type TrimPlan = { tail: boolean; day: string; freed: number }
+
+/**
+ * Whether this segment is stored whole or as the run's tail. A run keeps every segment until the tenant's log bytes
+ * for its local day pass log_bytes_per_day; from then on (and for the rest of that run, even after the day turns) each
+ * newer segment replaces the previous tail, so the start of the output and its end both survive and the run is never
+ * stopped for its output. The run's outcome and summary are columns of runs, not log lines, so trimming never touches
+ * them. `freed` is filled in by the caller with the bytes of the tail it replaced.
+ */
+async function trimPlan(trx: Trx, tenantId: string, alreadyTrimmed: boolean, size: number): Promise<TrimPlan> {
+  const day = await localDay(trx)
+  if (alreadyTrimmed) return { tail: true, day, freed: 0 }
+  const used = await trx
+    .selectFrom('tenant_usage_daily')
+    .select('log_bytes')
+    .where('tenant_id', '=', tenantId)
+    .where('day', '=', day)
+    .executeTakeFirst()
+  const max = await limitOf(trx, 'log_bytes_per_day')
+  const over = BigInt(used?.log_bytes ?? 0) + BigInt(size) > max
+  return { tail: over, day, freed: 0 }
+}
+
+/** The tenant's current day, in its time zone (the same day the balance uses). */
+async function localDay(trx: Trx): Promise<string> {
+  const { rows } = await sql<{ day: string }>`
+    select to_char((now() at time zone t.timezone)::date, 'YYYY-MM-DD') as day from tenants t`.execute(trx)
+  return rows[0]?.day ?? fail('DR201', { kind: 'tenant', key: 'self' })
+}
+
+async function addLogBytes(trx: Trx, tenantId: string, day: string, delta: number): Promise<void> {
+  if (delta === 0) return
+  await trx
+    .insertInto('tenant_usage_daily')
+    .values({ tenant_id: tenantId, day, log_bytes: String(Math.max(delta, 0)) })
+    .onConflict((conflict) =>
+      conflict.columns(['tenant_id', 'day']).doUpdateSet({
+        log_bytes: sql`greatest(tenant_usage_daily.log_bytes + ${String(delta)}::bigint, 0)`,
+      }),
+    )
+    .execute()
 }
 
 /**
@@ -208,6 +271,15 @@ export async function readRunLog(
     }
   }
   return { lines, nextCursor: null }
+}
+
+/** True when the run's output went over the tenant's daily log budget, so the log holds its start and its last segment. */
+export async function isLogTrimmed(ctx: LogCtx, runId: string): Promise<boolean> {
+  requireRunId(runId)
+  const row = await run(ctx, (trx) =>
+    trx.selectFrom('runs').select('log_truncated').where('id', '=', runId).executeTakeFirst(),
+  )
+  return row?.log_truncated ?? false
 }
 
 /** The lines of one shipped segment (a LogSegment event's zstd_base64), decompressed within SEGMENT_READ_BOUND. */

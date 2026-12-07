@@ -6,6 +6,7 @@ import { bearer, resolveToken, type TokenOwner } from '../auth/tokens.ts'
 import type { Database } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import type { Ctx } from '../planning/service.ts'
+import { RequestRateLimiter } from '../tenancy/limits.ts'
 
 const HAS_SESSION_COOKIE = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE.replace('.', '\\.')}=`)
 const READ_METHODS = new Set(['GET', 'HEAD'])
@@ -38,9 +39,23 @@ export function crossSiteRefusal(headers: IncomingHttpHeaders, origins: readonly
 // A cookie write that crossSiteRefusal refuses is DR402 before the session is even looked up (Review Focus 4). An
 // admitted one runs the same route as a token write: the session's tenant, withTenant and RLS on every path.
 export function authenticateMembers(app: FastifyInstance, db: Kysely<Database>): void {
+  const limiter = limiterFor(db)
   app.addHook('onRequest', async (request) => {
     request.owner = await memberOf(app, db, request)
+    // After authentication: an anonymous caller has no tenant to count against.
+    await limiter.hit(request.owner.tenantId)
   })
+}
+
+// One counter per database handle, so every plugin that authenticates members counts a tenant's requests together.
+const limiters = new WeakMap<Kysely<Database>, RequestRateLimiter>()
+function limiterFor(db: Kysely<Database>): RequestRateLimiter {
+  let limiter = limiters.get(db)
+  if (limiter === undefined) {
+    limiter = new RequestRateLimiter(db)
+    limiters.set(db, limiter)
+  }
+  return limiter
 }
 
 /** The member behind `request`, or DR401/DR402; a long-lived stream calls it again to notice a revoked session. */
