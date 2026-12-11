@@ -15,7 +15,7 @@ const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | 
                      | service install [--unsigned]|uninstall | upgrade <binary> [--unsigned] | version";
 #[cfg(target_os = "linux")]
 const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run \
-                     | service install [--user <name>] [--memory-max <size>] [--cpu-quota <percent>]|uninstall | version";
+                     | service install [--user <name>] [--memory-max <size>] [--memory-high <size>] [--memory-swap-max <size>] [--cpu-quota <percent>]|uninstall | version";
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -231,7 +231,8 @@ fn service(install: bool, unsigned: bool) -> ExitCode {
     }
 }
 
-/// `service install [--user <name>] [--memory-max <size>] [--cpu-quota <percent>]`
+/// `service install [--user <name>] [--memory-max <size>] [--memory-high <size>]
+/// [--memory-swap-max <size>] [--cpu-quota <percent>]`
 /// writes the systemd service and the slice that bounds it and its runs, then
 /// enables and starts the service (needs root); `service uninstall` stops and
 /// removes them. The service runs as `--user`, else the account that ran
@@ -251,12 +252,16 @@ fn service(args: Vec<OsString>) -> ExitCode {
                 .filter(|user| !user.is_empty() && user != "root");
             let mut memory_max = systemd::DEFAULT_MEMORY_MAX.to_owned();
             let mut cpu_quota = systemd::DEFAULT_CPU_QUOTA.to_owned();
+            let mut memory_high = systemd::DEFAULT_MEMORY_HIGH.to_owned();
+            let mut memory_swap_max = systemd::DEFAULT_MEMORY_SWAP_MAX.to_owned();
             while let Some(flag) = args.next() {
                 let value = args.next().and_then(Result::ok);
                 match (flag.as_deref(), value) {
                     (Ok("--user"), Some(value)) => user = Some(value),
                     (Ok("--memory-max"), Some(value)) => memory_max = value,
                     (Ok("--cpu-quota"), Some(value)) => cpu_quota = value,
+                    (Ok("--memory-high"), Some(value)) => memory_high = value,
+                    (Ok("--memory-swap-max"), Some(value)) => memory_swap_max = value,
                     _ => return usage(),
                 }
             }
@@ -271,6 +276,8 @@ fn service(args: Vec<OsString>) -> ExitCode {
                     user,
                     memory_max,
                     cpu_quota,
+                    memory_high,
+                    memory_swap_max,
                 };
                 systemd::install(std::path::Path::new(systemd::UNIT_DIR), &install, true)?;
                 Ok(Some(install))
@@ -284,12 +291,14 @@ fn service(args: Vec<OsString>) -> ExitCode {
     match done {
         Ok(Some(install)) => {
             println!(
-                "{} installed and started in {}\nexe: {}\nhome: {}\nlimits: MemoryMax={} CPUQuota={}",
+                "{} installed and started in {}\nexe: {}\nhome: {}\nlimits: MemoryHigh={} MemoryMax={} MemorySwapMax={} CPUQuota={}",
                 systemd::SERVICE,
                 systemd::SLICE,
                 install.exe.display(),
                 install.home.display(),
+                install.memory_high,
                 install.memory_max,
+                install.memory_swap_max,
                 install.cpu_quota
             );
             ExitCode::SUCCESS

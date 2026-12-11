@@ -192,8 +192,9 @@ devrounds-executor service install [--user <account>] [--memory-max 4G] [--cpu-q
 devrounds-executor service uninstall
 ```
 
-`service install` writes `devrounds.slice` (the `MemoryMax` and `CPUQuota` for the executor and all its runs together,
-4G and 200% by default) and `devrounds-executor.service` (`Slice=devrounds.slice`, `Delegate=yes`,
+`service install` writes `devrounds.slice` (the limits for the executor and all its runs together: `MemoryHigh` 3G,
+`MemoryMax` 4G, `MemorySwapMax` 512M, `CPUQuota` 200% by default, and `CPUWeight`/`IOWeight` 50 so the host's other
+services win under contention) and `devrounds-executor.service` (`Slice=devrounds.slice`, `Delegate=yes`,
 `KillMode=process`, `DEVROUNDS_EXECUTOR_HOME` from the paired home), then enables and starts it. The service is
 delegated its cgroup: the executor moves into `<cgroup>/executor`, and every run gets its own cgroup under
 `<cgroup>/runs`, so the slice limits bound the runs too. A run's process tree, peak memory (`memory.peak`), CPU time

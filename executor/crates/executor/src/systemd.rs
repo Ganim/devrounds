@@ -28,6 +28,17 @@ pub const UNIT_DIR: &str = "/etc/systemd/system";
 /// services VPS leaves for DevRounds next to the services it hosts.
 pub const DEFAULT_MEMORY_MAX: &str = "4G";
 pub const DEFAULT_CPU_QUOTA: &str = "200%";
+/// Throttle point below `MemoryMax`: reclaim starts here, so the slice slows
+/// down before the hard limit instead of pressing the host's other services.
+pub const DEFAULT_MEMORY_HIGH: &str = "3G";
+/// Swap the slice may use. Unbounded, a run pushed 2 GiB into the host's
+/// shared swap (P6-T12, 11/12/2026); Guilherme chose the safest fence for the
+/// services VPS.
+pub const DEFAULT_MEMORY_SWAP_MAX: &str = "512M";
+/// Half the default weight (100) for CPU and IO: under contention the host's
+/// production services win; on an idle host the slice still gets its quota.
+const CPU_WEIGHT: u32 = 50;
+const IO_WEIGHT: u32 = 50;
 
 const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -45,6 +56,10 @@ pub struct Install {
     pub memory_max: String,
     /// `CPUQuota` of the slice: a percentage of one CPU, such as `200%`.
     pub cpu_quota: String,
+    /// `MemoryHigh` of the slice, same format as `memory_max`.
+    pub memory_high: String,
+    /// `MemorySwapMax` of the slice, same format as `memory_max`.
+    pub memory_swap_max: String,
 }
 
 impl Install {
@@ -57,6 +72,16 @@ impl Install {
                 "memory limit {:?} must be bytes with an optional K, M, G or T suffix, or infinity",
                 self.memory_max
             )));
+        }
+        for (name, value) in [
+            ("memory high", &self.memory_high),
+            ("swap limit", &self.memory_swap_max),
+        ] {
+            if !valid_memory(value) {
+                return Err(invalid(format!(
+                    "{name} {value:?} must be bytes with an optional K, M, G or T suffix, or infinity"
+                )));
+            }
         }
         if !valid_quota(&self.cpu_quota) {
             return Err(invalid(format!(
@@ -130,9 +155,13 @@ pub fn render_slice(install: &Install) -> String {
          Description=DevRounds executor and its runs\n\
          \n\
          [Slice]\n\
+         MemoryHigh={}\n\
          MemoryMax={}\n\
-         CPUQuota={}\n",
-        install.memory_max, install.cpu_quota
+         MemorySwapMax={}\n\
+         CPUQuota={}\n\
+         CPUWeight={CPU_WEIGHT}\n\
+         IOWeight={IO_WEIGHT}\n",
+        install.memory_high, install.memory_max, install.memory_swap_max, install.cpu_quota
     )
 }
 
@@ -270,6 +299,8 @@ mod tests {
             user: Some("devrounds".to_owned()),
             memory_max: DEFAULT_MEMORY_MAX.to_owned(),
             cpu_quota: DEFAULT_CPU_QUOTA.to_owned(),
+            memory_high: DEFAULT_MEMORY_HIGH.to_owned(),
+            memory_swap_max: DEFAULT_MEMORY_SWAP_MAX.to_owned(),
         }
     }
 
@@ -278,6 +309,17 @@ mod tests {
         let slice = render_slice(&sample());
         assert!(slice.contains("MemoryMax=4G\n"), "{slice}");
         assert!(slice.contains("CPUQuota=200%\n"), "{slice}");
+        for line in [
+            "MemoryHigh=3G",
+            "MemorySwapMax=512M",
+            "CPUWeight=50",
+            "IOWeight=50",
+        ] {
+            assert!(
+                slice.lines().any(|l| l == line),
+                "{line} missing in {slice}"
+            );
+        }
     }
 
     #[test]
@@ -328,6 +370,10 @@ mod tests {
             },
             Install {
                 cpu_quota: "200".into(),
+                ..sample()
+            },
+            Install {
+                memory_swap_max: "512M\nCPUQuota=".into(),
                 ..sample()
             },
             Install {
