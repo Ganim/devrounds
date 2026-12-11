@@ -71,7 +71,7 @@ export async function ensureDatabase(adminUrl: string): Promise<void> {
           if (!own) throw new Error(`database ${database} is owned by ${owner.owner}, not ${owner.me}`)
           await dropAsSuperuser(database)
         } else if (own && (await hasRefusedHistory(adminUrl))) {
-          await sql`drop database ${sql.id(database)} with (force)`.execute(conn)
+          await dropTestDatabase(conn, database)
         }
         await sql`create database ${sql.id(database)}`.execute(conn).catch((err: { code?: string }) => {
           // 42P04: it exists.
@@ -147,6 +147,21 @@ async function databaseOwner(
     conn,
   )
   return rows[0]
+}
+
+/**
+ * Drops `database` as a role that is not a superuser, ending the sessions still on it. `with (force)` refuses (42501)
+ * when an autovacuum worker is on the database: it advertises no role, and the owner role may not terminate it (F-0112,
+ * one red gate on 17.11; the owner is no superuser and lacks pg_signal_backend). A plain drop stops autovacuum workers
+ * itself and waits up to 5 s for the other sessions, so it is the second try.
+ */
+async function dropTestDatabase(conn: Kysely<Database>, database: string): Promise<void> {
+  try {
+    await sql`drop database if exists ${sql.id(database)} with (force)`.execute(conn)
+  } catch (err) {
+    if ((err as { code?: string }).code !== '42501') throw err
+    await sql`drop database if exists ${sql.id(database)}`.execute(conn)
+  }
 }
 
 async function dropAsSuperuser(database: string): Promise<void> {
