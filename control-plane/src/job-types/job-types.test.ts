@@ -148,3 +148,10 @@ test('DEVROUNDS_RUN_ID in env_set answers DR101 at /env_set/DEVROUNDS_RUN_ID', (
     )
   }
 })
+
+test('env_set names differing only by case answer DR101 at the second', () => {
+  assert.throws(
+    () => parseJobTypeFile('key: check\ncommand: { program: pnpm }\nenv_set: { Path: x, PATH: y }\n'),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR101' && err.data.path === '/env_set/PATH',
+  )
+})

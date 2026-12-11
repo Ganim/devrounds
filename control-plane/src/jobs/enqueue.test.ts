@@ -186,6 +186,15 @@ test('an env name outside job_env answers DR101 at /jobs/1/env/OTHER and inserts
   }
 })
 
+test('two env names differing only by case answer DR101 at the second', async () => {
+  const { ctx } = await setup()
+  await putJobType(ctx, projectKey, { key: 'test', command: { program: 'node' }, job_env: ['DB_NAME'] })
+  await assert.rejects(
+    enqueueRun(ctx, { projectKey, jobTypeKey: 'test', cwd: 'C:\\work', env: { DB_NAME: 'a', db_name: 'b' } }),
+    DR101At('/env/db_name', 'set twice, names differing only by case'),
+  )
+})
+
 test('db_name is accepted when job_env lists DB_NAME', async () => {
   const { t, ctx } = await setup()
   await putJobType(ctx, projectKey, {

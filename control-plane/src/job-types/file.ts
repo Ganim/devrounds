@@ -28,6 +28,14 @@ export const RESERVED_VARS = [RUN_ID_VAR, HUB_TOKEN_VAR]
 // Windows compares variable names ignoring case, so every check on names does too (names are ASCII by EnvName).
 export const sameEnvName = (a: string, b: string) => a.toUpperCase() === b.toUpperCase()
 
+/**
+ * The second of two names in `names` that differ only by case, or undefined. Both would reach the run as one
+ * variable on Windows, with jsonb or map order picking the value (F-0089).
+ */
+export function caseDuplicateEnvName(names: readonly string[]): string | undefined {
+  return names.find((name, i) => names.slice(0, i).some((earlier) => sameEnvName(earlier, name)))
+}
+
 // Same pattern as secrets.name and secrets.environment in migrations/0034_secrets.ts.
 export const SecretName = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' })
 
@@ -348,6 +356,8 @@ export function findJobTypeIssue(value: unknown): Issue | null {
   const isReserved = (name: string) => RESERVED_VARS.some((reserved) => sameEnvName(name, reserved))
   const named = Object.keys(file.env_set ?? {}).find(isReserved)
   if (named !== undefined) return { path: `/env_set/${named}`, reason: 'set by the executor' }
+  const twice = caseDuplicateEnvName(Object.keys(file.env_set ?? {}))
+  if (twice !== undefined) return { path: `/env_set/${twice}`, reason: 'set twice, names differing only by case' }
   const listed = (file.job_env ?? []).findIndex(isReserved)
   if (listed !== -1) return { path: `/job_env/${listed}`, reason: 'set by the executor' }
   if (file.hub) {

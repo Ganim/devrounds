@@ -5,7 +5,7 @@ import type { FailureClass, JobState, RunState } from '../db/schema.ts'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { renderPrompt } from '../engines/agent-runtime/prompt.ts'
 import { fail } from '../errors/error.ts'
-import { sameEnvName } from '../job-types/file.ts'
+import { caseDuplicateEnvName, sameEnvName } from '../job-types/file.ts'
 import { findJobType } from '../job-types/service.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { DEFAULT_QUEUE, ensureQueue, type QueueRow } from '../queues/service.ts'
@@ -126,6 +126,10 @@ export function resolver(trx: Trx, projectId: string, opts: { services?: boolean
     const args = i.args ?? []
     if (args.length > 0 && !type.args_from_job) {
       fail('DR101', { path: `${path}/args`, reason: `job type ${type.key} does not take job args (args_from_job)` })
+    }
+    const twice = caseDuplicateEnvName(Object.keys(i.env ?? {}))
+    if (twice !== undefined) {
+      fail('DR101', { path: `${path}/env/${twice}`, reason: 'set twice, names differing only by case' })
     }
     for (const name of Object.keys(i.env ?? {})) {
       if (!type.job_env.some((allowed) => sameEnvName(allowed, name))) {
