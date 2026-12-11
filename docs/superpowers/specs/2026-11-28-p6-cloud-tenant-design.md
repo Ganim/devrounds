@@ -426,7 +426,7 @@ admits only keys on 22 (fail2ban), 80/443 only from Cloudflare. Owner commands r
     <control-plane> devrounds-admin ...`; Dokploy's panel stays behind its SSH tunnel. The P6-T01 criterion "only 80 and
 443 answer; administration through SSM, no SSH key exists" is replaced by "from outside only 22 (key only), 80 and
 443 answer, 80/443 only through Cloudflare, and the control plane port is not published" (T11's external probe
-checks it). Cost if wrong: none beyond the host's existing exposure.
+checks it). Guilherme, 2026-12-11: the host's other published ports (Stalwart, RustDesk) stay open since they do not get in the way of the services; the criterion reads "DevRounds publishes nothing beyond 80/443 via Cloudflare; 22 key-only; other host services out of scope". Cost if wrong: none beyond the host's existing exposure.
 R6. **Backups follow the host: Dokploy's Postgres backup of the `devrounds` database to B2 (daily, 14 kept), and a
     weekly `tar` of `/srv/devrounds` to B2 by a systemd timer in holt-infra `vps/files/` (like `stalwart-backup`).**
 The KEK is not in either backup (R4). Acceptance keeps the restore drill: latest dump into a scratch database on
@@ -438,7 +438,7 @@ container of the new image, redeploy, then `GET /api/health` must report the new
 previous tag is redeployed. Cost if wrong: a few seconds of downtime per deploy.
 R8. **Linux executor and pools live on the same VPS, fenced, and only for Guilherme's tenant.** There is no separate
 `linux-1`: T12's executor runs on this host as the systemd unit `devrounds-executor.service` (`User=devrounds`,
-`Delegate=yes`) inside a slice `devrounds.slice` with `MemoryMax=4G`, `MemoryHigh=3500M`, `CPUQuota=200%` (2 of
+`Delegate=yes`) inside a slice `devrounds.slice` with `MemoryHigh=3G`, `MemoryMax=4G`, `MemorySwapMax=512M`, `CPUQuota=200%`, `CPUWeight=50`, `IOWeight=50` (2 of
 the 4 vCPU), so the existing services keep at least 6 GB and 2 vCPU whatever DevRounds runs; the executor's AIMD
 admission sees the slice as its machine limit. T02's ephemeral pool provider is `compute/vps-container`: a pool
 machine is a rootless Podman container running a Linux executor inside `devrounds.slice` (max 2, per-job), paired
@@ -461,7 +461,7 @@ per tenant as in §2.A; egress through the host. Unchanged otherwise.
 1. Confirm the host name `devrounds.holven.cloud` (or name another domain of the Cloudflare account) and allow
    creating the CNAME `devrounds` → `holven.cloud`, proxied, in zone `holven.cloud`.
 2. Confirm the resource fence for DevRounds on the services VPS: control plane `768m`, executor and pool slice
-   `MemoryMax=4G`, `CPUQuota=200%`.
+   `MemoryMax=4G`, `CPUQuota=200%`. Answered 2026-12-11: the safest fence for the host, so the slice throttles at `MemoryHigh=3G`, caps swap at `MemorySwapMax=512M` and runs at `CPUWeight=50`/`IOWeight=50`; the control plane keeps `768m`; no large transfers or repeated pulls (the database moves once as a compressed dump).
 3. Accept the R4 risk (KEK readable by root and the `docker` group of the VPS) for the test deployment.
 
 Not needed from him: the GHCR push uses his `gh` token, which already has `write:packages` (he asked on 03/12 to use
