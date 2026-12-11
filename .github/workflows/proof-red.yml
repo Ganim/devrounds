@@ -1,0 +1,8 @@
+# Throwaway: P4-T17 live proof that a red check starts a pr-round run. The PR is closed unmerged.
+name: proof-red
+on: pull_request
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1
