@@ -93,3 +93,20 @@ Owner commands run as a one-shot container of the image with the owner URL, e.g.
 4. CLI: restore `~/.devrounds/config.json.pre-cutover`.
 5. Plan changes made in the cloud in between: `devrounds plan export` against the cloud before step 1, `devrounds
    plan import` on the PC after step 2.
+
+## As run (2026-12-11)
+
+- State bind is `/srv/devrounds-cp/state` (uid 1000 = `node`), not `/srv/devrounds`, which is the linux-1 executor's
+  home. The KEK file is `/srv/devrounds-cp/secrets/kek` (0400, uid 1000), mounted as the compose secret. Infisical
+  `prod:/devrounds/kek` was not written: the agent's Infisical identity is read-only, so the owner copies it; until
+  then the PC's `kek.dpapi` is the second copy.
+- Roles were created by the superuser on `postgres-central` instead of `owner init` (the restore brings the schema);
+  the restore of a dump owned by `postgres` fails only its 4 `ALTER DEFAULT PRIVILEGES FOR ROLE postgres` lines, which
+  were re-issued for `devrounds_owner`. Dump 210 MB, restore 121 s, piped over SSH into `pg_restore` (no file on the
+  VPS); database 1.1 GB on `postgres-central`.
+- There is no `devrounds-executor repoint`: the `url` of the executor's `config.json` was edited (backup
+  `config.json.pre-cutover`) and the `run` restarted. linux-1 points at `https://devrounds.holven.cloud` too: a plain
+  `http://` to the container would not be loopback, and DR373 would refuse it secrets. The SSH tunnel on 14992 is gone.
+- Traefik forwards a WebSocket upgrade with `x-forwarded-proto: wss`, so DR373 refused secrets to the executors until
+  `secureLink` accepted `wss` (d6ddf9c). A probe job with a vault secret then exited 0 on guilherme-pc and on linux-1.
+- GitHub webhooks need no change: the control plane pulls them from the relay, and deliveries kept arriving.
