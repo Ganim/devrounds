@@ -34,37 +34,38 @@ export const poolRoutes: FastifyPluginAsyncTypebox<{
 
   app.get('/', (request) => listPools(memberCtx(db, request)))
 
-  app.get('/:key', { schema: { params: Type.Object({ key: Key }) } }, (request) =>
-    showPool(memberCtx(db, request), request.params.key),
+  app.get('/:pool', { schema: { params: Type.Object({ pool: Key }) } }, (request) =>
+    showPool(memberCtx(db, request), request.params.pool),
   )
 
   app.put(
-    '/:key',
-    { schema: { params: Type.Object({ key: Key }), headers: Headers, body: PoolInput } },
-    (request, reply) => mutateIdempotent(db, request, reply, (ctx) => setPool(ctx, request.params.key, request.body)),
+    '/:pool',
+    { schema: { params: Type.Object({ pool: Key }), headers: Headers, body: PoolInput } },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) => setPool(ctx, request.params.pool, request.body, 'update')),
   )
 
   // A code bound to a local or vps pool and the commands to run where the machine is. Exempt from Idempotency-Key
   // like POST /api/machines/pairing-codes: a stored replay would keep the code's plaintext.
   app.post(
-    '/:key/pairing-codes',
+    '/:pool/pairing-codes',
     {
       schema: {
-        params: Type.Object({ key: Key }),
+        params: Type.Object({ pool: Key }),
         body: Type.Object({ name: Type.String({ pattern: MACHINE_NAME }) }, { additionalProperties: false }),
       },
     },
     (request) => {
       const url = publicUrl ?? fail('DR101', { path: '/publicUrl', reason: 'the control plane has no public URL' })
-      return connectPoolMachine(memberCtx(db, request), request.params.key, request.body.name, url)
+      return connectPoolMachine(memberCtx(db, request), request.params.pool, request.body.name, url)
     },
   )
 
   app.post(
-    '/:key/machines/:name/release',
+    '/:pool/machines/:name/release',
     {
       schema: {
-        params: Type.Object({ key: Key, name: Type.String({ pattern: MACHINE_NAME }) }),
+        params: Type.Object({ pool: Key, name: Type.String({ pattern: MACHINE_NAME }) }),
         headers: Headers,
         body: Type.Object({ drain: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
       },
@@ -72,7 +73,7 @@ export const poolRoutes: FastifyPluginAsyncTypebox<{
     async (request, reply) => {
       let outcome: ReleaseOutcome | undefined
       const sent = await mutateIdempotent(db, request, reply, async (ctx) => {
-        outcome = await releasePoolMachine(ctx, request.params.key, request.params.name, request.body.drain ?? false)
+        outcome = await releasePoolMachine(ctx, request.params.pool, request.params.name, request.body.drain ?? false)
         return { name: outcome.name, released: outcome.released }
       })
       // Committed by now. The engine's next reap ends the instance, which has no live machine row any more.
@@ -82,5 +83,22 @@ export const poolRoutes: FastifyPluginAsyncTypebox<{
       }
       return sent
     },
+  )
+
+  // Registered last: cross-tenant.test.ts calls routes in this order, and a pool tenant B creates here would otherwise
+  // answer B's later calls by key with B's own pool.
+  app.post(
+    '/',
+    {
+      schema: {
+        headers: Headers,
+        body: Type.Object({ key: Key, ...PoolInput.properties }, { additionalProperties: false }),
+      },
+    },
+    (request, reply) =>
+      mutateIdempotent(db, request, reply, (ctx) => {
+        const { key, ...input } = request.body
+        return setPool(ctx, key, input, 'create')
+      }),
   )
 }

@@ -143,9 +143,17 @@ export async function findPool(trx: Trx, key: string): Promise<PoolRow> {
 /**
  * Creates pool `key` or replaces every field the input gives; an omitted field keeps its value (its default on
  * create). A vps-container pool needs a pinned image. The caller becomes the pool's `created_by`.
+ *
+ * `mode` splits the routes: POST /api/pools creates (DR101 when the key exists) and PUT /api/pools/:pool changes an
+ * existing pool (DR201 when none), so a key named in a path never creates anything, as on every other route.
  */
 // Async so a refused actor or input rejects the promise like every other failure, never throws before it exists.
-export async function setPool(ctx: Ctx, key: string, input: PoolInput): Promise<PoolView> {
+export async function setPool(
+  ctx: Ctx,
+  key: string,
+  input: PoolInput,
+  mode: 'create' | 'update' | 'upsert' = 'upsert',
+): Promise<PoolView> {
   requireHuman(ctx, 'set a compute pool')
   validate(Type.String({ pattern: POOL_KEY }), key)
   validate(PoolInput, input)
@@ -156,6 +164,10 @@ export async function setPool(ctx: Ctx, key: string, input: PoolInput): Promise<
       .where('key', '=', key)
       .forNoKeyUpdate()
       .executeTakeFirst()
+    if (mode === 'update' && !existing) fail('DR201', { kind: 'pool', key })
+    if (mode === 'create' && existing) {
+      fail('DR101', { path: '/key', reason: `pool ${key} exists; PUT /api/pools/${key} changes it` })
+    }
     const before = existing ? toPool(existing) : undefined
     const spec: PoolSpec = {
       ...((input.image ?? before?.spec.image) === undefined ? {} : { image: input.image ?? before?.spec.image }),

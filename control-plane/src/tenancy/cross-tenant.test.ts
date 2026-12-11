@@ -117,6 +117,7 @@ const PARAMS: Record<string, keyof World | 'uuid' | 'name'> = {
   'login/:login': 'name',
   'triggers/:trigger': 'name',
   'tokens/:id': 'uuid',
+  'pools/:pool': 'name',
 }
 
 function paramPairs(url: string): string[] {
