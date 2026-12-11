@@ -11,15 +11,18 @@ import {
   TEST_APP_ROLE,
   TEST_AUTH_SECRET,
   TEST_DEFAULT_DATABASE,
+  withBootstrap,
   withDatabase,
 } from './test-db-urls.ts'
 
 // A database holding a migration history of `names` in this order, as an earlier run of the checkout left it. Dropped
-// before and after the test.
+// before and after the test, as the superuser: FORCE as the owner role fails (42501) while a backend of another role
+// is connected to it (gate 91aa1653, F-0120).
 async function databaseWithHistory(t: TestContext, database: string, names: string[]): Promise<string> {
   const url = withDatabase(TEST_ADMIN_URL, database)
   const server = createDb(withDatabase(TEST_ADMIN_URL, 'postgres'))
-  const drop = () => sql`drop database if exists ${sql.id(database)} with (force)`.execute(server)
+  const drop = () =>
+    withBootstrap((conn) => sql`drop database if exists ${sql.id(database)} with (force)`.execute(conn))
   t.after(async () => {
     await drop()
     await server.destroy()
