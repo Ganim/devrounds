@@ -30,6 +30,9 @@ test('a link is secure on loopback or from the trusted proxy over https, never o
   assert.equal(secureLink('::ffff:127.0.0.1', {}, NO_PROXY), true)
   assert.equal(secureLink('172.18.0.2', https, trust), true)
   assert.equal(secureLink('172.18.0.2', { 'x-forwarded-proto': 'http' }, trust), false)
+  // Traefik's scheme for a WebSocket upgrade, which is how the executor socket arrives (seen at the P6-T01 cutover).
+  assert.equal(secureLink('172.18.0.2', { 'x-forwarded-proto': 'wss' }, trust), true)
+  assert.equal(secureLink('172.18.0.2', { 'x-forwarded-proto': 'ws' }, trust), false)
   assert.equal(secureLink('198.51.100.9', https, trust), false)
   assert.equal(secureLink('192.168.0.10', https, NO_PROXY), false)
   // A proxy on loopback is judged by its scheme, not by being loopback.
