@@ -425,11 +425,13 @@ test('verdicts count per job type: a run is bad when any member rated it bad, on
 })
 
 test('a service run an executor restart ended is left out; one that failed on its own still counts (F-0119)', async () => {
-  const { t, ctx, ended } = await setup()
-  // lint becomes a service job type, as whisper and hub are.
+  const { t, tenant, ctx, ended } = await setup()
+  // lint becomes a service job type, as whisper and hub are. Only this tenant's: the admin connection bypasses RLS,
+  // and test files share the database, so a bare key turned other files' lint into a service mid-setup (F-0125).
   await t.admin
     .updateTable('job_types')
     .set({ service: JSON.stringify({ restart: 'always', backoff_s: 5, max_restarts: 5 }) })
+    .where('tenant_id', '=', tenant.tenantId)
     .where('key', '=', 'lint')
     .execute()
   const restarted = await ended({
