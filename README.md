@@ -10,9 +10,10 @@ pnpm typecheck
 pnpm lint
 ```
 
-`pnpm test` runs 8 test files at a time (`--test-concurrency=8`). Each file opens its own pools, so the default (one per
+`pnpm test` (`scripts/test.ts`) runs two test files per usable CPU, at most 8 (`--test-concurrency`). Each file opens its own pools, so the default (one per
 CPU, 31 here) peaked at 50 Postgres connections and two suites at once exhausted `max_connections` 100 (53300, F-0072).
-8 peaks at 24 connections in 82 s; 4 would peak at 16 but takes 125 s.
+8 peaks at 24 connections in 82 s; 4 would peak at 16 but takes 125 s. Under a CPU quota (linux-1, 200%) the count
+follows the quota, 4 there, since 8 files on two CPUs failed a different timing-bound test each gate (F-0121).
 
 `docker/init.sql` creates the databases and the `devrounds_owner` role (BYPASSRLS, CREATEROLE, not a superuser; it owns
 them) only when the `devrounds_pg` volume is new. `devrounds-admin migrate` and the test suite connect as that role, never

@@ -136,7 +136,23 @@ pub fn render_slice(install: &Install) -> String {
     )
 }
 
-/// `devrounds-executor.service`.
+/// The `ExecStopPost` command: ends whatever is left in the executor's leaf
+/// once the executor is gone. Rootless podman starts its pause process (the
+/// holder of the user namespace) as a child of the executor, so it lands in
+/// that leaf and `KillMode=process` leaves it running; the next start then
+/// fails EBUSY, because systemd cannot put the new executor into a cgroup
+/// that has controllers enabled for children while a child holds a process
+/// (F-0122). Runs are in `runs/`, never in the leaf, so they keep going. The
+/// leading `-` keeps a missing leaf (no run ever started) from failing the stop.
+fn stop_post() -> String {
+    format!(
+        "-/bin/sh -c \"xargs -r kill < /sys/fs/cgroup/{SLICE}/{SERVICE}/executor/cgroup.procs\""
+    )
+}
+
+/// `devrounds-executor.service`. Podman's runtime directory is the service's
+/// own (`/run/devrounds-executor`, kept across restarts so a container a run
+/// left going stays reachable): a system account has no `/run/user/<uid>`.
 pub fn render_service(install: &Install) -> String {
     let user = install
         .user
@@ -155,6 +171,11 @@ pub fn render_service(install: &Install) -> String {
          Delegate=yes\n\
          KillMode=process\n\
          Environment={home}\n\
+         Environment=XDG_RUNTIME_DIR=/run/devrounds-executor\n\
+         RuntimeDirectory=devrounds-executor\n\
+         RuntimeDirectoryMode=0700\n\
+         RuntimeDirectoryPreserve=yes\n\
+         ExecStopPost={stop_post}\n\
          ExecStart={exe} run\n\
          Restart=always\n\
          RestartSec=5\n\
@@ -166,6 +187,7 @@ pub fn render_service(install: &Install) -> String {
             install.home.display()
         )),
         exe = word(&install.exe.to_string_lossy()),
+        stop_post = stop_post(),
     )
 }
 
@@ -268,6 +290,10 @@ mod tests {
             "User=devrounds",
             "Environment=DEVROUNDS_EXECUTOR_HOME=/srv/devrounds/home",
             "ExecStart=/opt/devrounds/devrounds-executor run",
+            "Environment=XDG_RUNTIME_DIR=/run/devrounds-executor",
+            "RuntimeDirectory=devrounds-executor",
+            "RuntimeDirectoryPreserve=yes",
+            "ExecStopPost=-/bin/sh -c \"xargs -r kill < /sys/fs/cgroup/devrounds.slice/devrounds-executor.service/executor/cgroup.procs\"",
         ] {
             assert!(
                 service.lines().any(|l| l == line),

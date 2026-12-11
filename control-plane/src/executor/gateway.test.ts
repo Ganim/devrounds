@@ -668,6 +668,10 @@ test('a session that stops answering pings ends within 45 s and gets no offers',
     answering.close()
     await answering.closed
 
+    // The server's heartbeat starts when it accepts the socket, after this line: the lower bound counts from here. The
+    // upper bound counts from the HelloAck, which comes later still; on a CPU-capped runner the Hello alone can take
+    // longer than a ping interval, so neither bound may count from the other (F-0121).
+    const dialed = Date.now()
     const silent = new WsClient(`ws://${host}/api/executor/connect`, {
       headers: { authorization: `Bearer ${machine.token}` },
       autoPong: false,
@@ -682,8 +686,10 @@ test('a session that stops answering pings ends within 45 s and gets no offers',
     const began = Date.now()
     // terminate() drops the socket without a close frame.
     assert.equal(await ended, 1006)
+    const sinceDial = Date.now() - dialed
     const took = Date.now() - began
-    assert.ok(took >= pingMs, `ended after ${took} ms, before a ping could be missed`)
+    // Two pings go unanswered, then the third tick ends it.
+    assert.ok(sinceDial >= 3 * pingMs, `ended ${sinceDial} ms after the dial, before two pings could be missed`)
     // Three intervals, plus room for a loaded machine.
     assert.ok(took < 3 * pingMs + 1000, `ended after ${took} ms`)
     assert.equal(sessions.get(machine.machineId), undefined)

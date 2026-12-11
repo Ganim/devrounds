@@ -39,6 +39,8 @@ export const CLIENT_IP_HEADER = 'x-devrounds-client-ip'
 // Its own small pool with `search_path=auth`, so Better Auth's unqualified table names land in schema `auth`.
 export function authDb(databaseUrl: string): Kysely<unknown> {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2, options: '-c search_path=auth' })
+  // An idle client's error would otherwise be an uncaught 'error' (see createDb in db/connection.ts).
+  pool.on('error', () => {})
   return new Kysely({ dialect: new PostgresDialect({ pool }) })
 }
 
