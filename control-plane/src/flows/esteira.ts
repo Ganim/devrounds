@@ -147,6 +147,7 @@ function familyOf(node: FlowNode, agent: boolean): GraphFamily {
     case 'job':
       return agent ? 'agent' : 'shell'
     case 'cleanup':
+    case 'code':
       return 'shell'
     case 'branch':
     case 'join':
@@ -202,6 +203,8 @@ function subtitleOf(node: FlowNode): string {
       return node.action
     case 'enqueue':
       return short(`fila ${node.queue ?? node.job_type}`)
+    case 'code':
+      return short(`código ${node.language} · ${node.network === 'egress' ? 'com rede' : 'sem rede'}`)
   }
 }
 

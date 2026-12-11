@@ -70,6 +70,7 @@ const PALETTE: { group: string; items: PaletteItem[] }[] = [
     items: [
       { kind: 'job', agent: true, type: 'agent', family: 'agent', hint: 'Claude / classificação' },
       { kind: 'job', agent: false, type: 'shell', family: 'shell', hint: 'script' },
+      { kind: 'code', type: 'code', family: 'shell', hint: 'TypeScript em contêiner' },
     ],
   },
   {

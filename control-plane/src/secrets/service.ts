@@ -61,7 +61,13 @@ export type UseView = {
 }
 
 /** A grant's subject as a caller names it; a job type is a key in `project` (the CLI's project by default). */
-export type SubjectInput = { jobType: { project: string; key: string } } | { member: string } | { provider: string }
+// A flow node is named by its flow key and node id only: a tenant-wide secret granted to it serves that node of the
+// flow of that key in every project, as a grant to a provider does.
+export type SubjectInput =
+  | { jobType: { project: string; key: string } }
+  | { member: string }
+  | { provider: string }
+  | { flowNode: { flow: string; node: string } }
 
 function requireHuman(ctx: Ctx, action: string): void {
   if (ctx.actor.kind !== 'human') fail('DR453', { action })
@@ -304,6 +310,10 @@ async function subjectOf(trx: Trx, input: SubjectInput): Promise<{ subject: Gran
     const member = await findMember(trx, input.member)
     return { subject: { kind: 'member', memberId: member.id }, label: `member ${input.member}` }
   }
+  if ('flowNode' in input) {
+    const { flow, node } = input.flowNode
+    return { subject: { kind: 'flow_node', flow, node }, label: `code node ${node} of flow ${flow}` }
+  }
   return { subject: { kind: 'provider', provider: input.provider }, label: `provider ${input.provider}` }
 }
 
@@ -348,6 +358,8 @@ export function revokeGrant(
           columns.job_type_id === null ? eb('job_type_id', 'is', null) : eb('job_type_id', '=', columns.job_type_id),
           columns.member_id === null ? eb('member_id', 'is', null) : eb('member_id', '=', columns.member_id),
           columns.provider === null ? eb('provider', 'is', null) : eb('provider', '=', columns.provider),
+          columns.flow_key === null ? eb('flow_key', 'is', null) : eb('flow_key', '=', columns.flow_key),
+          columns.node_id === null ? eb('node_id', 'is', null) : eb('node_id', '=', columns.node_id),
         ]),
       )
       .executeTakeFirst()
@@ -411,7 +423,8 @@ async function secretViews(
     .innerJoin('members as c', 'c.id', 'g.created_by')
     .leftJoin('job_types as jt', 'jt.id', 'g.job_type_id')
     .leftJoin('members as m', 'm.id', 'g.member_id')
-    .select(['g.secret_id', 'g.subject_kind', 'g.provider', 'g.created_at', 'jt.key as job_type', 'm.name as member'])
+    .select(['g.secret_id', 'g.subject_kind', 'g.provider', 'g.flow_key', 'g.node_id', 'g.created_at'])
+    .select(['jt.key as job_type', 'm.name as member'])
     .select('c.name as created_by')
     .where(
       'g.secret_id',
@@ -444,7 +457,9 @@ async function secretViews(
             ? `${g.job_type}`
             : g.subject_kind === 'member'
               ? `${g.member}`
-              : `${g.provider}`,
+              : g.subject_kind === 'flow_node'
+                ? `${g.flow_key}/${g.node_id}`
+                : `${g.provider}`,
         createdBy: g.created_by,
         createdAt: new Date(g.created_at).toISOString(),
       })),
@@ -549,7 +564,12 @@ export type RunSecretsInput = {
  * the secrets so marked make up the agent runtime's login, of which a run gets one kind (see
  * resolveRunSecrets); none present or granted is not an error, the run uses the machine's login.
  */
-export type RunSecretWant = JobTypeSecret & { provider?: string; optional?: boolean }
+export type RunSecretWant = JobTypeSecret & {
+  provider?: string
+  optional?: boolean
+  // A code node's secret (flows/code-node.ts): checked against a grant to that node instead of the job type.
+  flowNode?: { flow: string; node: string }
+}
 
 /** The agent login a run's secrets would be ambiguous or incomplete about: refused, never guessed, since a guess bills the wrong account. */
 export class LoginConflictError extends Error {}
@@ -611,12 +631,17 @@ export async function resolveRunSecrets(
     if (row.kind === 'browser_login') {
       fail('DR458', { name: want.name, reason: "it goes to the machine's hub only, never into a run's environment" })
     }
-    const subject: GrantSubject =
-      want.provider === undefined
+    const subject: GrantSubject = want.flowNode
+      ? { kind: 'flow_node', ...want.flowNode }
+      : want.provider === undefined
         ? { kind: 'job_type', jobTypeId: input.jobTypeId }
         : { kind: 'provider', provider: want.provider }
     if (!(await isGranted(trx, row.id, subject))) {
-      const named = want.provider === undefined ? `job type ${input.jobTypeKey}` : `provider ${want.provider}`
+      const named = want.flowNode
+        ? `code node ${want.flowNode.node} of flow ${want.flowNode.flow}`
+        : want.provider === undefined
+          ? `job type ${input.jobTypeKey}`
+          : `provider ${want.provider}`
       fail('DR403', { name: want.name, subject: named })
     }
     // A run handed a dead token would fail on its first call to the service, far from the cause.

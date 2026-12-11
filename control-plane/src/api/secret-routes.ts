@@ -43,6 +43,13 @@ const GrantBody = Type.Object(
     jobType: Type.Optional(Type.Object({ project: Key, key: Key }, { additionalProperties: false })),
     member: Type.Optional(Key),
     provider: Type.Optional(Type.String({ pattern: '^[a-z0-9][a-z0-9/._-]{0,127}$' })),
+    // A code node (flows/code-node.ts): the flow's key and the node's id.
+    flowNode: Type.Optional(
+      Type.Object(
+        { flow: Key, node: Type.String({ pattern: '^[a-z][a-z0-9_-]{0,63}$' }) },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 )
@@ -53,9 +60,12 @@ const scopeOf = (input: Static<typeof Scope>): SecretScope => ({
 })
 
 function subjectOf(body: Static<typeof GrantBody>): SubjectInput {
-  const given = [body.jobType, body.member, body.provider].filter((value) => value !== undefined)
-  if (given.length !== 1) fail('DR101', { path: '/', reason: 'give exactly one of jobType, member or provider' })
+  const given = [body.jobType, body.member, body.provider, body.flowNode].filter((value) => value !== undefined)
+  if (given.length !== 1) {
+    fail('DR101', { path: '/', reason: 'give exactly one of jobType, member, provider or flowNode' })
+  }
   if (body.jobType) return { jobType: body.jobType }
+  if (body.flowNode) return { flowNode: body.flowNode }
   if (body.member !== undefined) return { member: body.member }
   return { provider: body.provider as string }
 }

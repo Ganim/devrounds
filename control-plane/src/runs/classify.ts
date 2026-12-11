@@ -4,7 +4,7 @@ import type { FailureClass } from '../db/schema.ts'
 // Classes a job type rule may name. The others only come from the run itself: cancelled (a person stopped it),
 // unclassified (no rule matched), and for agent runs stalled (the executor's stall stop), no_outcome (no result
 // reported), limit (the runtime's budget or turn limit) and parked (the agent reported one of its park labels;
-// engines/agent-runtime).
+// engines/agent-runtime), and for a code node's run output_invalid (its result does not match its output_schema).
 export const RULE_CLASSES = ['check_red', 'environment', 'timeout', 'memory', 'infra'] as const
 export type RuleClass = (typeof RULE_CLASSES)[number]
 export const FAILURE_CLASSES = [
@@ -15,6 +15,7 @@ export const FAILURE_CLASSES = [
   'no_outcome',
   'limit',
   'parked',
+  'output_invalid',
 ] as const satisfies FailureClass[]
 
 /** One job type rule; with both conditions given, both must match. */

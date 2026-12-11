@@ -65,6 +65,12 @@ export function labelsOf(node: NodeDoc | undefined, catalog: FlowCatalogJson): s
   return [...new Set([...labels, 'default'])]
 }
 
+// A new code node's module: the shape the runner calls (control-plane src/flows/code-node.ts RUNNER_SOURCE).
+const CODE_STARTER = `export default async function (input: Record<string, string>, ctx: { secret(name: string): string }) {
+  return { ok: true }
+}
+`
+
 /**
  * A body for a new node of `kind`; a job, cleanup or enqueue node runs `jobType` in the run's `cwd` input, and an
  * action node calls the hub tool named by the same argument.
@@ -81,6 +87,8 @@ function bodyOf(kind: Kind, jobType: string, jt: CatalogJobTypeJson | undefined)
     case 'enqueue':
       return { kind, job_type: jobType, cwd: '{{input.cwd}}' }
     // cx-env esteira-graph.ts defaultNode's values for the kinds ported from it.
+    case 'code':
+      return { kind, language: 'ts', cwd: '{{input.cwd}}', source: CODE_STARTER }
     case 'approval':
       return { kind, prompt: 'Aprovar?', deadline_s: 86_400 }
     case 'map':

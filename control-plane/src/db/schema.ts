@@ -217,6 +217,7 @@ export type FailureClass =
   | 'no_outcome'
   | 'limit'
   | 'parked'
+  | 'output_invalid'
 export type DelayReason = 'memory' | 'concurrency' | 'memory_critical'
 export type StepOutcome = 'finished' | 'failed'
 
@@ -330,6 +331,9 @@ export interface JobsTable {
   priority: Generated<number>
   // An agent permission mode over the job type's (0074): a launch with the project's skip-permissions box.
   permission_mode: Generated<string | null>
+  // The code node the job runs for (0085, flows/code-node.ts CodeJob); null for any other job.
+  // flows/code-node.ts CodeJob: the code node this job runs (0085); null for every other job.
+  code_node: NullableJson
 }
 
 export interface SchedulesTable {
@@ -449,6 +453,7 @@ export type FlowNodeKind =
   | 'map'
   | 'action'
   | 'enqueue'
+  | 'code'
 
 export interface FlowsTable {
   id: Generated<string>
@@ -865,7 +870,7 @@ export interface SecretsTable {
   managed_by: string | null
 }
 
-export type GrantSubjectKind = 'job_type' | 'provider' | 'member'
+export type GrantSubjectKind = 'job_type' | 'provider' | 'member' | 'flow_node'
 
 export interface SecretGrantsTable {
   id: Generated<string>
@@ -875,6 +880,9 @@ export interface SecretGrantsTable {
   job_type_id: string | null
   member_id: string | null
   provider: string | null
+  // Subject kind flow_node (0085): the code node `node_id` of flow `flow_key`.
+  flow_key: string | null
+  node_id: string | null
   created_by: string
   created_at: Timestamp
 }

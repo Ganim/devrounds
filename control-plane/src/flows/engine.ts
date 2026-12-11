@@ -8,18 +8,30 @@ import type { HubCaller } from '../engines/hub/tokens.ts'
 import { findHubTool } from '../engines/registry.ts'
 import { pullFields, pullSubject, safeInput } from '../engines/webhooks/fields.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
+import { withDefaults } from '../job-types/file.ts'
+import { writeJobType } from '../job-types/service.ts'
 import { resolver } from '../jobs/enqueue.ts'
+import { checkRunFiles, insertJobFiles } from '../jobs/files.ts'
 import { sweepPatrol } from '../patrols/sweep.ts'
 import type { Trx } from '../planning/resolve.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import { Vault } from '../secrets/vault.ts'
 import { withTenant } from '../tenancy/scope.ts'
+import {
+  CODE_LIMITS,
+  CODE_NODE_JOB_TYPE,
+  CODE_NODE_JOB_TYPE_FILE,
+  type CodeJob,
+  codeNodeFiles,
+  schemaMismatch,
+} from './code-node.ts'
 import { measureFinding, revertChange } from './correction.ts'
 import {
   type BlockNode,
   branchLabel,
   type CleanupNode,
+  type CodeNode,
   childInput,
   type EnqueueNode,
   type FlowDocument,
@@ -225,7 +237,10 @@ async function countsOf(
   return { visits: Number(rows[0].visits), visit: (rows[0].last ?? 0) + 1, seq: Number(rows[0].total) + 1 }
 }
 
-type JobSpec = Omit<Parameters<ReturnType<typeof resolver>>[0], 'taskKey'>
+type JobSpec = Omit<Parameters<ReturnType<typeof resolver>>[0], 'taskKey'> & {
+  // A code node's job (flows/code-node.ts): what jobs.code_node holds, and its run files.
+  code?: { job: CodeJob; files: { path: string; content_b64: string }[] }
+}
 
 // The job a job or enqueue node queues, its templates filled from the run's input.
 function jobOf(fr: FlowRunRow, node: JobNode | EnqueueNode): JobSpec {
@@ -244,19 +259,63 @@ function jobOf(fr: FlowRunRow, node: JobNode | EnqueueNode): JobSpec {
 
 // Queues `spec` (and its first run) as a job of the run's task, as `run start` would, with its flow's priority (0073).
 async function createJob(trx: Trx, fr: FlowRunRow, spec: JobSpec): Promise<string> {
-  const values = await resolver(trx, fr.project_id)({ ...spec, taskKey: fr.task_key })
+  const { code, ...rest } = spec
+  const files = code === undefined ? [] : checkRunFiles(code.files)
+  const values = await resolver(trx, fr.project_id)({ ...rest, taskKey: fr.task_key })
   const base = { tenant_id: fr.tenant_id, project_id: fr.project_id }
   const job = await trx
     .insertInto('jobs')
-    .values({ ...base, created_by: fr.created_by, ...values, priority: fr.document.priority ?? 0 })
+    .values({
+      ...base,
+      created_by: fr.created_by,
+      ...values,
+      priority: fr.document.priority ?? 0,
+      code_node: code === undefined ? null : JSON.stringify(code.job),
+    })
     .returning('id')
     .executeTakeFirstOrThrow()
+  if (files.length > 0) await insertJobFiles(trx, fr.tenant_id, job.id, files)
   await trx
     .insertInto('runs')
     .values({ ...base, job_id: job.id, job_type_id: values.job_type_id })
     .execute()
   await notifyScheduler(trx, fr.tenant_id)
   return job.id
+}
+
+// The job of a code node, its input rendered from the run's input and the previous node's data. The engine job type
+// is written into the project first (writeJobType: the runner image a release pins reaches every project at its next
+// code node). An input that does not match input_schema is an error for the run to park on.
+async function codeJobOf(
+  trx: Trx,
+  fr: FlowRunRow,
+  id: string,
+  node: CodeNode,
+  last: Record<string, unknown>,
+): Promise<JobSpec | { error: string }> {
+  const input = Object.fromEntries(Object.entries(node.input ?? {}).map(([k, v]) => [k, render(v, fr.input, last)]))
+  const mismatch = node.input_schema === undefined ? null : schemaMismatch(node.input_schema, input, 'input')
+  if (mismatch !== null) return { error: mismatch }
+  await writeJobType(trx, fr.tenant_id, fr.project_id, withDefaults(CODE_NODE_JOB_TYPE_FILE))
+  const secrets = node.secrets ?? []
+  return {
+    jobTypeKey: CODE_NODE_JOB_TYPE,
+    cwd: render(node.cwd, fr.input),
+    queueKey: node.queue,
+    machineName: node.machine,
+    code: {
+      job: {
+        flow: fr.flow_key,
+        node: id,
+        network: node.network ?? 'none',
+        memory_mb: node.memory_mb ?? CODE_LIMITS.memoryDefault,
+        timeout_s: node.timeout_s ?? CODE_LIMITS.timeoutDefault,
+        secrets,
+        output_schema: node.output_schema ?? null,
+      },
+      files: codeNodeFiles({ node: id, language: node.language, source: node.source, input, secrets }),
+    },
+  }
 }
 
 export function edge(node: FlowNode, label: string): string | undefined {
@@ -455,6 +514,14 @@ export async function proceed(trx: Trx, fr: FlowRunRow, nodeId: string, last: La
     switch (node.kind) {
       case 'job':
         return queue(jobOf(fr, node))
+      case 'code': {
+        const job = await codeJobOf(trx, fr, id, node, result.data)
+        if ('error' in job) {
+          await ended('failed', { error: job.error })
+          return endFlowRun(trx, fr, 'parked', `node ${id}: ${job.error}`)
+        }
+        return queue(job)
+      }
       case 'wait':
         await trx
           .insertInto('flow_node_runs')
@@ -871,6 +938,12 @@ export async function settleFlowJob(trx: Trx, jobId: string, state: JobState): P
         .execute()
     }
     return leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, { ...picked, ...fields })
+  }
+  if (nodeRun.kind === 'code') {
+    // The value its function returned (out/result.json), also on an output_invalid failure, for the person to see.
+    const value = await trx.selectFrom('run_results').select('data').where('run_id', '=', last.id).executeTakeFirst()
+    const result = value === undefined ? {} : { result: value.data }
+    return leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, { ...fields, ...result })
   }
   if (!reported) return leave(trx, fr, nodeRun, state === 'finished' ? 'done' : state, fields)
   const data = reported.data as Record<string, unknown>

@@ -383,6 +383,83 @@ export function NodePanel({
             </div>
           </>
         )}
+        {kind === 'code' && (
+          <>
+            <div className="est-row2">
+              <Field label="Linguagem">
+                <select
+                  className="est-inp"
+                  aria-label="Linguagem"
+                  value={str(def.language) || 'ts'}
+                  disabled={ro}
+                  onChange={(e) => set({ language: e.target.value })}
+                >
+                  <option value="ts">TypeScript</option>
+                  <option value="js">JavaScript</option>
+                </select>
+              </Field>
+              <Field label="Rede" hint="com rede, segredos só salvos por uma pessoa">
+                <select
+                  className="est-inp"
+                  aria-label="Rede"
+                  value={str(def.network) || 'none'}
+                  disabled={ro}
+                  onChange={(e) => set({ network: e.target.value === 'none' ? undefined : e.target.value })}
+                >
+                  <option value="none">sem rede</option>
+                  <option value="egress">com rede (saída)</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="Código" hint="export default async function (input, ctx); só imports node:">
+              <textarea
+                className="est-inp mono"
+                aria-label="Código"
+                rows={12}
+                spellCheck={false}
+                value={str(def.source)}
+                disabled={ro}
+                onChange={(e) => set({ source: e.target.value })}
+              />
+            </Field>
+            <Field label="Pasta (cwd)">
+              <Text mono value={str(def.cwd)} disabled={ro} onChange={(v) => set({ cwd: v })} />
+            </Field>
+            <Field label="Entrada" hint="o que a função recebe; lê {{input.<nome>}} e {{data.<nome>}}">
+              <Json rows={3} value={def.input ?? {}} disabled={ro} onChange={(v) => set({ input: v ?? undefined })} />
+            </Field>
+            <div className="est-row2">
+              <Field label="Tempo máximo (s)" hint="padrão 60, até 900">
+                <Num value={num(def.timeout_s)} disabled={ro} onChange={(v) => set({ timeout_s: v })} />
+              </Field>
+              <Field label="Memória (MB)" hint="padrão 256, até 2048">
+                <Num value={num(def.memory_mb)} disabled={ro} onChange={(v) => set({ memory_mb: v })} />
+              </Field>
+            </div>
+            <Field label="Segredos" hint="nomes separados por vírgula; cada um precisa de concessão a este passo">
+              <Text
+                mono
+                value={Array.isArray(def.secrets) ? (def.secrets as string[]).join(', ') : ''}
+                disabled={ro}
+                onChange={(v) => {
+                  const names = v
+                    .split(',')
+                    .map((name) => name.trim())
+                    .filter(Boolean)
+                  set({ secrets: names.length > 0 ? names : undefined })
+                }}
+              />
+            </Field>
+            <Field label="Schema da saída" hint="o resultado que não bate falha o passo (output_invalid)">
+              <Json
+                rows={4}
+                value={def.output_schema ?? {}}
+                disabled={ro}
+                onChange={(v) => set({ output_schema: v && Object.keys(v as object).length > 0 ? v : undefined })}
+              />
+            </Field>
+          </>
+        )}
         {kind === 'approval' && (
           <Field label="Pergunta">
             <Area rows={3} value={str(def.prompt)} disabled={ro} onChange={(v) => set({ prompt: v })} />

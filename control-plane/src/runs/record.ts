@@ -2,8 +2,9 @@ import { sql, type Updateable } from 'kysely'
 import type { JobState, RunState, RunsTable } from '../db/schema.ts'
 import { settleAgentRun } from '../engines/agent-runtime/engine.ts'
 import { type JobTypeEnvironment, runEnvironment } from '../environments/index.ts'
-import { DevRoundsError, fail } from '../errors/error.ts'
+import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { ControlPlaneMessage, RunEvent } from '../executor/protocol.ts'
+import { type CodeJob, schemaMismatch } from '../flows/code-node.ts'
 import { findJobType } from '../job-types/service.ts'
 import { failJob, queueRetry, settledRuns, settleJob, skippedSummary } from '../jobs/outcome.ts'
 import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
@@ -275,7 +276,7 @@ async function jobTypeEnvironment(trx: Trx, jobTypeId: string): Promise<JobTypeE
 async function lockRun(trx: Trx, machineId: string, runId: string) {
   const row = await trx
     .selectFrom('runs')
-    .select(['state', 'clock_skew_ms', 'project_id', 'job_type_id', 'orphan_action', 'offer_accepted_at'])
+    .select(['state', 'clock_skew_ms', 'project_id', 'job_type_id', 'job_id', 'orphan_action', 'offer_accepted_at'])
     .where('id', '=', runId)
     .where('machine_id', '=', machineId)
     .forNoKeyUpdate()
@@ -423,10 +424,16 @@ export async function applyRunEvent(
         // A result the column cannot hold ends the run infra, as the executor does for one it could not read.
         const oversize =
           event.result === undefined ? null : await storeFileResult(trx, ctx.tenantId, runId, event.result)
+        const invalid =
+          oversize === null && settled.state === 'finished'
+            ? await codeOutputIssue(trx, row.job_id, event.result ?? null)
+            : null
         const result =
-          oversize === null
-            ? settled
-            : ({ state: 'failed', failureClass: 'infra', failureSummary: oversize } satisfies typeof settled)
+          oversize !== null
+            ? ({ state: 'failed', failureClass: 'infra', failureSummary: oversize } satisfies typeof settled)
+            : invalid !== null
+              ? ({ state: 'failed', failureClass: 'output_invalid', failureSummary: invalid } satisfies typeof settled)
+              : settled
         await update({
           ...move(END[result.state]),
           exit_code: event.exit_code,
@@ -449,6 +456,17 @@ export async function applyRunEvent(
     }
   })
   return others
+}
+
+// Why a code node's run (jobs.code_node, flows/code-node.ts) that finished fails anyway: its result does not match
+// the node's output_schema (DR370, class output_invalid). The result stays stored, so the person sees what came back.
+async function codeOutputIssue(trx: Trx, jobId: string, value: unknown): Promise<string | null> {
+  const job = await trx.selectFrom('jobs').select('code_node').where('id', '=', jobId).executeTakeFirstOrThrow()
+  const code = job.code_node as CodeJob | null
+  const reason = code?.output_schema ? schemaMismatch(code.output_schema, value, 'output') : null
+  if (code === null || reason === null) return null
+  const error = new DevRoundsError('DR370', { node: code.node, reason })
+  return `${error.code} ${explain(error.code, error.data).text}`
 }
 
 /**

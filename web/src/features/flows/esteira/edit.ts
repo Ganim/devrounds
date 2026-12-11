@@ -37,6 +37,7 @@ export function familyOf(n: NodeDoc, catalog: FlowCatalogJson): Family {
     case 'job':
       return isAgentJob(catalog, n.job_type) ? 'agent' : 'shell'
     case 'cleanup':
+    case 'code':
       return 'shell'
     case 'branch':
     case 'join':
@@ -95,6 +96,8 @@ function subtitleOf(n: NodeDoc): string {
       return str(n.action)
     case 'enqueue':
       return short(`fila ${str(n.queue) || str(n.job_type)}`)
+    case 'code':
+      return short(`código ${str(n.language)} · ${n.network === 'egress' ? 'com rede' : 'sem rede'}`)
     default:
       return ''
   }

@@ -45,6 +45,7 @@ export const TYPE_LABEL: Readonly<Record<string, string>> = {
   measure: 'Medir',
   revert: 'Reverter',
   patrol: 'Patrulha',
+  code: 'Código',
 }
 
 export function isSynthetic(id: string): boolean {

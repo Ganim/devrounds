@@ -1,6 +1,7 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
 import { type ExpressionBuilder, sql } from 'kysely'
+import { canonical } from '../conventions/file.ts'
 import { before, type Cursor, decodeCursor, micros, paged } from '../db/keyset.ts'
 import type { Database, FlowNodeKind, FlowRunState, FlowRunsTable, RunState } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
@@ -9,6 +10,7 @@ import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '
 import { isUuid } from '../runs/view.ts'
 import { validate } from '../validate.ts'
 import type { Issue } from '../yaml-file.ts'
+import { forbiddenImport } from './code-node.ts'
 import {
   type AskSchema,
   askType,
@@ -165,6 +167,10 @@ export async function putFlow(
   const issue = findFlowIssue(document)
   if (issue) fail('DR101', issue)
   const doc = document as FlowDocument
+  for (const [id, node] of Object.entries(doc.nodes)) {
+    const module = node.kind === 'code' ? forbiddenImport(node.source) : null
+    if (module !== null) fail('DR108', { node: id, module })
+  }
   const sha = flowSha(doc)
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
@@ -177,6 +183,8 @@ export async function putFlow(
     }
     const warnings = flowWarnings(doc, await jobTypeDefs(trx, project.id))
     if (latest?.document_sha === sha) return { ...flowView(latest, false), warnings }
+    if (ctx.actor.kind !== 'human')
+      requireHumanForRiskyCode(doc, (latest?.document as FlowDocument | undefined) ?? null)
     await requireNoMapCycle(trx, project.id, doc)
     // Over every version, deleted ones included: a key set again after a delete goes on after its last version.
     const last = await trx
@@ -200,6 +208,19 @@ export async function putFlow(
       .executeTakeFirstOrThrow()
     return { ...flowView(row, true), warnings }
   })
+}
+
+// A code node that holds secrets and may reach the network could send them anywhere, so only a human member saves
+// one that is new or changed against the latest version (P7 design §2.C 15). An agent may still save the flow around
+// it: an unchanged node was a human's decision already.
+function requireHumanForRiskyCode(doc: FlowDocument, latest: FlowDocument | null): void {
+  for (const [id, node] of Object.entries(doc.nodes)) {
+    if (node.kind !== 'code' || node.network !== 'egress' || (node.secrets ?? []).length === 0) continue
+    const before = latest?.nodes[id]
+    if (before === undefined || canonical(before) !== canonical(node)) {
+      fail('DR453', { action: `save code node ${id}, which reads secrets and reaches the network` })
+    }
+  }
 }
 
 /** Version `version` of flow `key` (the latest when omitted); DR201 when there is none. */

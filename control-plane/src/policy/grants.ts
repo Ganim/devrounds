@@ -11,6 +11,8 @@ export type GrantSubject =
       kind: 'provider'
       provider: string
     }
+  // One code node of a flow (0085): every code node runs as the same engine job type, so the grant names the node.
+  | { kind: 'flow_node'; flow: string; node: string }
 
 /** The columns a grant to `subject` sets, the others null. */
 export function subjectColumns(subject: GrantSubject) {
@@ -19,6 +21,8 @@ export function subjectColumns(subject: GrantSubject) {
     job_type_id: subject.kind === 'job_type' ? subject.jobTypeId : null,
     member_id: subject.kind === 'member' ? subject.memberId : null,
     provider: subject.kind === 'provider' ? subject.provider : null,
+    flow_key: subject.kind === 'flow_node' ? subject.flow : null,
+    node_id: subject.kind === 'flow_node' ? subject.node : null,
   }
 }
 
@@ -33,6 +37,8 @@ export async function isGranted(trx: Trx, secretId: string, subject: GrantSubjec
     .$if(columns.job_type_id !== null, (q) => q.where('job_type_id', '=', columns.job_type_id as string))
     .$if(columns.member_id !== null, (q) => q.where('member_id', '=', columns.member_id as string))
     .$if(columns.provider !== null, (q) => q.where('provider', '=', columns.provider as string))
+    .$if(columns.flow_key !== null, (q) => q.where('flow_key', '=', columns.flow_key as string))
+    .$if(columns.node_id !== null, (q) => q.where('node_id', '=', columns.node_id as string))
     .executeTakeFirst()
   return row !== undefined
 }

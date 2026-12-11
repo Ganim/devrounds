@@ -1337,21 +1337,28 @@ const secretCommands: Spec[] = [
     (verb): Spec => ({
       path: ['secret', verb],
       usage:
-        `secret ${verb} <name> --job-type <key>|--member <name>|--provider <id> [--scope tenant|project] [--env <e>]   ` +
+        `secret ${verb} <name> --job-type <key>|--member <name>|--provider <id>|--flow-node <flow>/<node> ` +
+        '[--scope tenant|project] [--env <e>]   ' +
         (verb === 'grant' ? 'let the subject use the secret' : 'take that use away') +
         ' (human members only); a job type is looked up in the project (--project or the configured one)',
       args: 1,
-      options: { ...secretScopeOptions, 'job-type': str, member: str, provider: str },
+      options: { ...secretScopeOptions, 'job-type': str, member: str, provider: str, 'flow-node': str },
       run: async (inv, connect) => {
         const api = await connect()
         const name = arg(inv, 0, '<name>')
         const scope = secretScope(inv, api)
         const jobType = text(inv, 'job-type')
+        const flowNode = text(inv, 'flow-node')
+        const [flow, node, ...extra] = flowNode?.split('/') ?? []
+        if (flowNode !== undefined && (node === undefined || extra.length > 0)) {
+          fail('DR101', { path: '--flow-node', reason: 'is <flow>/<node>' })
+        }
         const body = {
           ...scope,
           jobType: jobType === undefined ? undefined : { project: api.project, key: jobType },
           member: text(inv, 'member'),
           provider: text(inv, 'provider'),
+          flowNode: flowNode === undefined ? undefined : { flow, node },
         }
         const result = await api
           .secrets()

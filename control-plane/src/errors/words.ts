@@ -41,6 +41,13 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 400,
     keys: ['image', 'path'],
   },
+  // The P7 design (§2.C 12) named DR107 for this; P6 had already taken it for an image not pinned by digest.
+  DR108: {
+    text: 'Code node {node} imports {module}; only node: builtins are allowed.',
+    hint: 'A code node is one module with no packages: use the node: builtins (node:crypto, node:fs/promises, global fetch), or put the code in a project repository and run it with a job node.',
+    httpStatus: 400,
+    keys: ['node', 'module'],
+  },
   DR150: {
     text: 'Protocol message {type} is invalid at {path}: {reason}.',
     hint: 'The executor and the control plane disagree on the message shape: update the older side so both run the same release.',
@@ -472,6 +479,13 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'A module only adds files. Move or rename the existing file, or render the module with `--dry-run --out <dir>` and copy the files you want by hand.',
     httpStatus: 409,
     keys: ['module', 'path'],
+  },
+  // The P7 design (§2.C 13) named DR355 for this; P4 had already taken it.
+  DR370: {
+    text: 'Code node {node} returned output that does not match its schema: {reason}.',
+    hint: "Return a value that matches the node's output_schema, or change the schema in the flow. The value the run returned is its result (`devrounds run result <run>`).",
+    httpStatus: 409,
+    keys: ['node', 'reason'],
   },
   DR401: {
     text: 'Missing or invalid API token.',

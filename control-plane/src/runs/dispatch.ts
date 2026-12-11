@@ -10,6 +10,7 @@ import { environmentOffer, type JobTypeEnvironment } from '../environments/index
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import type { AgentSessionSpec, ControlPlaneMessage } from '../executor/protocol.ts'
+import { type CodeJob, codeSecretWants } from '../flows/code-node.ts'
 import {
   type JobTypeCapture,
   type JobTypeHub,
@@ -61,6 +62,7 @@ function offerRows(trx: Trx) {
       'jobs.permission_mode',
       'jobs.task_id',
       'jobs.created_by',
+      'jobs.code_node',
       'job_types.id as job_type_id',
       'job_types.key',
       'job_types.program',
@@ -119,6 +121,7 @@ function offerOf(
   files: RunFileInput[],
 ): Offer {
   const terminal = row.terminal as JobTypeTerminal | null
+  const code = row.code_node as CodeJob | null
   // Wrapped after the job's (or the provider's) args are appended, so they reach the run's own command.
   const { command, probe } = environmentOffer(row.environment as JobTypeEnvironment | null, {
     program: row.program,
@@ -133,7 +136,7 @@ function offerOf(
       args: command.args,
       cwd: row.cwd,
       env_allow: row.env_allow,
-      timeout_s: row.timeout_s,
+      timeout_s: code?.timeout_s ?? row.timeout_s,
       env_set: { ...gatewayEnv(secretEnv), ...explicitEnv(row, agent) },
       ...(probe ? { environment_probe: probe } : {}),
       // A terminal session waits for input as long as it likes; parking (sessions/park.ts) ends an idle one instead.
@@ -144,7 +147,7 @@ function offerOf(
       ...(files.length > 0 ? { files } : {}),
       ...(row.expect_result ? { expect_result: true } : {}),
       ...(row.capture ? { capture: row.capture as JobTypeCapture } : {}),
-      ...(row.isolation ? { isolation: isolationSpec(row.isolation as JobTypeIsolation) } : {}),
+      ...(row.isolation ? { isolation: isolationSpec(row.isolation as JobTypeIsolation, code) } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -171,7 +174,7 @@ const NO_SECRET_ENV = 'its executor does not speak secret-env; update the execut
  * clashes; the runtime's variables are only known here.
  */
 export function runSecretWants(
-  jobType: readonly JobTypeSecret[],
+  jobType: readonly RunSecretWant[],
   provider: { id: string; secrets: ProviderManifest['secrets'] } | null,
   explicit: readonly string[],
 ): RunSecretWant[] | Refusal {
@@ -208,7 +211,11 @@ async function secretEnvOf(
 ): Promise<{ env: SecretEnv[] } | Refusal> {
   const runtime = agent === null ? undefined : findAgentRuntime((row.agent as AgentDef).runtime)
   const provider = runtime ? { id: runtime.manifest.id, secrets: runtime.manifest.secrets } : null
-  const wanted = runSecretWants(row.secrets as JobTypeSecret[], provider, Object.keys(explicitEnv(row, agent)))
+  // A code node's secrets are its node's, each checked against a grant to that node (kind flow_node), never the
+  // engine job type's, which every code node of the tenant runs as.
+  const code = row.code_node as CodeJob | null
+  const own = code === null ? (row.secrets as JobTypeSecret[]) : codeSecretWants(code)
+  const wanted = runSecretWants(own, provider, Object.keys(explicitEnv(row, agent)))
   if ('summary' in wanted) return wanted
   const carriesSecrets = dispatch.features.includes('secret-env')
   // Optional wants (the runtime's alternative logins) never make an older executor unfit: it keeps the machine login.
@@ -367,12 +374,14 @@ const NO_RUN_RESULT_SUMMARY = "the machine's executor predates the run result (p
 const NO_CAPTURE_SUMMARY = "the machine's executor predates run capture (protocol feature capture); update it"
 
 /** The wire form of a job type's isolation: nulls left out. claim_run already matched the mode to the machine. */
-function isolationSpec(isolation: JobTypeIsolation) {
+// A code node's job (jobs.code_node) runs the engine job type with its own node's network and memory.
+function isolationSpec(isolation: JobTypeIsolation, code: CodeJob | null = null) {
+  const memoryMb = code?.memory_mb ?? isolation.memory_mb
   return {
     mode: isolation.mode,
     ...(isolation.image === null ? {} : { image: isolation.image }),
-    network: isolation.network,
-    ...(isolation.memory_mb === null ? {} : { memory_mb: isolation.memory_mb }),
+    network: code?.network ?? isolation.network,
+    ...(memoryMb === null ? {} : { memory_mb: memoryMb }),
     read_only: isolation.read_only,
     from_devcontainer: isolation.from_devcontainer,
   }

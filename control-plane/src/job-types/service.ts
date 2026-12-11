@@ -3,6 +3,7 @@ import type { FailureClass } from '../db/schema.ts'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import type { JobTypeEnvironment } from '../environments/index.ts'
 import { fail } from '../errors/error.ts'
+import { ENGINE_JOB_TYPE_PREFIX } from '../flows/code-node.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import type { ClassifyRule } from '../runs/classify.ts'
 import {
@@ -165,6 +166,13 @@ async function requireHumanForHub(trx: Trx, projectId: string, def: JobTypeDef):
 export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFile): Promise<JobTypeDef> {
   const issue = findJobTypeIssue(input)
   if (issue) fail('DR101', issue)
+  // The engine writes its own job types (flows/engine.ts code nodes); a tenant's would replace what they run.
+  if (input.key.startsWith(ENGINE_JOB_TYPE_PREFIX)) {
+    fail('DR101', {
+      path: '/key',
+      reason: `must not start with ${ENGINE_JOB_TYPE_PREFIX}: DevRounds owns those job types`,
+    })
+  }
   const def = withDefaults(input)
   if (def.isolation?.image != null && !isPinnedImage(def.isolation.image)) {
     fail('DR107', { image: def.isolation.image, path: '/isolation/image' })
@@ -172,38 +180,43 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     if (ctx.actor.kind !== 'human') await requireHumanForHub(trx, project.id, def)
-    const values = {
-      program: def.command.program,
-      args: JSON.stringify(def.command.args),
-      env_allow: def.env,
-      timeout_s: def.timeout_s,
-      orphan_policy: def.orphan_policy,
-      classify: JSON.stringify(def.classify),
-      max_attempts: def.retry.max_attempts,
-      retry_backoff_s: def.retry.backoff_s,
-      retry_on: def.retry.on,
-      args_from_job: def.args_from_job,
-      job_env: def.job_env,
-      env_set: JSON.stringify(def.env_set),
-      secrets: JSON.stringify(def.secrets),
-      need_bytes: def.need_mb === null ? null : (BigInt(def.need_mb) * MIB).toString(),
-      environment: def.environment === null ? null : JSON.stringify(def.environment),
-      agent: def.agent === null ? null : JSON.stringify(def.agent),
-      stall_s: def.stall_s,
-      expect_result: def.expect_result,
-      capture: def.capture === null ? null : JSON.stringify(def.capture),
-      isolation: def.isolation === null ? null : JSON.stringify(def.isolation),
-      hub: def.hub === null ? null : JSON.stringify(def.hub),
-      terminal: def.terminal === null ? null : JSON.stringify(def.terminal),
-      service: def.service === null ? null : JSON.stringify(def.service),
-    }
-    await trx
-      .insertInto('job_types')
-      .values({ tenant_id: ctx.tenantId, project_id: project.id, key: def.key, ...values })
-      .onConflict((oc) => oc.columns(['project_id', 'key']).doUpdateSet({ ...values, updated_at: sql<Date>`now()` }))
-      .execute()
+    await writeJobType(trx, ctx.tenantId, project.id, def)
     return def
   })
+}
+
+/** Creates or replaces the job type `def.key` of the project inside `trx`, unchecked: the caller checked it. */
+export async function writeJobType(trx: Trx, tenantId: string, projectId: string, def: JobTypeDef): Promise<void> {
+  const values = {
+    program: def.command.program,
+    args: JSON.stringify(def.command.args),
+    env_allow: def.env,
+    timeout_s: def.timeout_s,
+    orphan_policy: def.orphan_policy,
+    classify: JSON.stringify(def.classify),
+    max_attempts: def.retry.max_attempts,
+    retry_backoff_s: def.retry.backoff_s,
+    retry_on: def.retry.on,
+    args_from_job: def.args_from_job,
+    job_env: def.job_env,
+    env_set: JSON.stringify(def.env_set),
+    secrets: JSON.stringify(def.secrets),
+    need_bytes: def.need_mb === null ? null : (BigInt(def.need_mb) * MIB).toString(),
+    environment: def.environment === null ? null : JSON.stringify(def.environment),
+    agent: def.agent === null ? null : JSON.stringify(def.agent),
+    stall_s: def.stall_s,
+    expect_result: def.expect_result,
+    capture: def.capture === null ? null : JSON.stringify(def.capture),
+    isolation: def.isolation === null ? null : JSON.stringify(def.isolation),
+    hub: def.hub === null ? null : JSON.stringify(def.hub),
+    terminal: def.terminal === null ? null : JSON.stringify(def.terminal),
+    service: def.service === null ? null : JSON.stringify(def.service),
+  }
+  await trx
+    .insertInto('job_types')
+    .values({ tenant_id: tenantId, project_id: projectId, key: def.key, ...values })
+    .onConflict((oc) => oc.columns(['project_id', 'key']).doUpdateSet({ ...values, updated_at: sql<Date>`now()` }))
+    .execute()
 }
 
 export function getJobType(ctx: TenantCtx, projectKey: string, key: string): Promise<JobTypeDef> {

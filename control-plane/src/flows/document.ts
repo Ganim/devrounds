@@ -6,6 +6,7 @@ import { fail } from '../errors/error.ts'
 import { EnvValues, JobArgs } from '../job-types/file.ts'
 import { LINK_KIND } from '../planning/findings.ts'
 import { type Issue, parseYamlFile } from '../yaml-file.ts'
+import { CODE_LIMITS, type JsonSchema, schemaIssue as jsonSchemaIssue } from './code-node.ts'
 
 // A flow document (P4 design §2.G 32): YAML for `devrounds flow set`, JSON in the API, stored as given in one row per
 // version (flows/service.ts). Nodes are joined by `next` edges keyed by the label a node leaves with; `default`
@@ -115,6 +116,68 @@ const WaitNode = Type.Object(
     next: Type.Optional(Next),
   },
   { additionalProperties: false, description: 'Waits; leaves with done, or fired when a newer event woke it.' },
+)
+
+// A JSON Schema of a code node's input or output: the subset flows/code-node.ts checks (findFlowIssue walks it).
+const SchemaObject = Type.Unsafe<JsonSchema>(
+  Type.Object({}, { additionalProperties: true, description: 'A JSON Schema (type, properties, items, enum, ...).' }),
+)
+
+// Runs `source` in a container on a machine that runs jobs, as a job of the engine job type devrounds.code-node
+// (flows/code-node.ts): its default export gets `input` (templates rendered) and ctx.secret(name). Leaves like a job
+// node, and its data also carries `result`, the value it returned; a value that does not match output_schema fails
+// the run with output_invalid. Imports are node: builtins only, checked at save (flows/service.ts).
+const CodeNode = Type.Object(
+  {
+    kind: Type.Literal('code'),
+    language: Type.Union([Type.Literal('ts'), Type.Literal('js')], { description: 'ts runs through type stripping.' }),
+    source: Type.String({
+      minLength: 1,
+      maxLength: CODE_LIMITS.sourceBytes,
+      description: 'A module whose default export is async (input, ctx) => output.',
+    }),
+    cwd: Cwd,
+    input: Type.Optional(
+      Type.Record(FieldName, Type.String({ maxLength: 4096 }), {
+        additionalProperties: false,
+        maxProperties: 50,
+        description: 'What the function gets as input, each value a template.',
+      }),
+    ),
+    input_schema: Type.Optional(SchemaObject),
+    output_schema: Type.Optional(SchemaObject),
+    timeout_s: Type.Optional(
+      Type.Integer({ minimum: 1, maximum: CODE_LIMITS.timeoutMax, description: 'Seconds before it is stopped (60).' }),
+    ),
+    memory_mb: Type.Optional(
+      Type.Integer({ minimum: 64, maximum: CODE_LIMITS.memoryMax, description: 'Memory of its container (256).' }),
+    ),
+    network: Type.Optional(
+      Type.Union([Type.Literal('none'), Type.Literal('egress')], { description: 'none unless it calls out.' }),
+    ),
+    secrets: Type.Optional(
+      Type.Array(Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }), {
+        maxItems: 20,
+        uniqueItems: true,
+        description: 'Secrets it reads with ctx.secret(name); each needs a grant to this node.',
+      }),
+    ),
+    queue: Type.Optional(QueueKey),
+    machine: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 200,
+        references: 'machine',
+        description: 'Pins its job to this machine.',
+      }),
+    ),
+    max_visits: Type.Optional(MaxVisits),
+    next: Type.Optional(Next),
+  },
+  {
+    additionalProperties: false,
+    description: 'Runs a code snippet in a container; leaves with done, failed or stopped.',
+  },
 )
 
 // Removes one checkout of the run's task (P4 design §2.G 37; checkouts come from a run's reported worktree): the
@@ -516,6 +579,7 @@ export const NODE_SCHEMAS = {
   map: MapNode,
   action: ActionNode,
   enqueue: EnqueueNode,
+  code: CodeNode,
 } as const
 export type NodeKind = keyof typeof NODE_SCHEMAS
 
@@ -538,6 +602,7 @@ export const KIND_OUTCOMES: Record<NodeKind, readonly string[]> = {
   map: ['done', 'red', 'timeout'],
   action: ['done'],
   enqueue: ['done'],
+  code: JOB_OUTCOMES,
 }
 
 /**
@@ -579,6 +644,7 @@ const FlowNode = Type.Union([
   MapNode,
   ActionNode,
   EnqueueNode,
+  CodeNode,
 ])
 
 // A flow's input schema (F-0067; cx-env FlowDef.input, its JSON Schema subset): a run's input is a map of strings here,
@@ -650,6 +716,7 @@ export type ApprovalNode = Static<typeof ApprovalNode>
 export type MapNode = Static<typeof MapNode>
 export type ActionNode = Static<typeof ActionNode>
 export type EnqueueNode = Static<typeof EnqueueNode>
+export type CodeNode = Static<typeof CodeNode>
 export type BlockNode = Static<typeof JoinNode> | Static<typeof RaceNode>
 
 export function isBlock(node: FlowNode): node is BlockNode {
@@ -735,6 +802,8 @@ export const TEMPLATE_FIELDS: Partial<Record<NodeKind, Record<string, TemplateUs
   // The items and each child's input reach the child flow's argv, so they read only the input and the task (and the
   // item), never a run's reported data or the title.
   map: { items: { data: false, title: false }, input: { data: false, title: false, item: true } },
+  // A code node's input reaches its function as JSON, never an argv, so it may read the previous node's data.
+  code: { cwd: { data: false, title: false }, input: { data: true, title: true } },
 }
 
 type Templated = [path: string, text: string, readsData: boolean, freeText: boolean, readsItem: boolean]
@@ -962,6 +1031,15 @@ export function findFlowIssue(value: unknown): Issue | null {
           path: `/nodes/${id}/next/timeout`,
           reason: `is required: a ${node.kind} leaves with timeout at its deadline`,
         }
+      }
+    }
+    if (node.kind === 'code') {
+      if (Buffer.byteLength(node.source) > CODE_LIMITS.sourceBytes) {
+        return { path: `/nodes/${id}/source`, reason: `is over ${CODE_LIMITS.sourceBytes} bytes` }
+      }
+      for (const field of ['input_schema', 'output_schema'] as const) {
+        const issue = node[field] === undefined ? null : jsonSchemaIssue(node[field], `/nodes/${id}/${field}`)
+        if (issue) return issue
       }
     }
     if (node.kind === 'map' && node.flow === doc.key) {

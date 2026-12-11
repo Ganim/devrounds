@@ -50,6 +50,14 @@ Image {image} at {path} is not pinned by digest.
 
 Name the image as name@sha256:<digest> so every run gets the same bytes; `podman image inspect --format "{{.Digest}}" <image>` prints the digest of one pulled by tag.
 
+## DR108
+
+Code node {node} imports {module}; only node: builtins are allowed.
+
+### Fix
+
+A code node is one module with no packages: use the node: builtins (node:crypto, node:fs/promises, global fetch), or put the code in a project repository and run it with a job node.
+
 ## DR150
 
 Protocol message {type} is invalid at {path}: {reason}.
@@ -625,6 +633,14 @@ Module {module} would overwrite {path}.
 ### Fix
 
 A module only adds files. Move or rename the existing file, or render the module with `--dry-run --out <dir>` and copy the files you want by hand.
+
+## DR370
+
+Code node {node} returned output that does not match its schema: {reason}.
+
+### Fix
+
+Return a value that matches the node's output_schema, or change the schema in the flow. The value the run returned is its result (`devrounds run result <run>`).
 
 ## DR401
 
