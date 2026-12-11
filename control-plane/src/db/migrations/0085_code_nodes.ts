@@ -22,6 +22,10 @@ const NODE_KINDS = `'job', 'wait', 'branch', 'park', 'finish', 'join', 'race', '
 const STATEMENTS = [
   'alter table flow_node_runs drop constraint flow_node_runs_kind_check',
   `alter table flow_node_runs add constraint flow_node_runs_kind_check check (kind in (${NODE_KINDS}))`,
+  // 0046's: a code node waits on its job as a job node does.
+  'alter table flow_node_runs drop constraint flow_node_runs_job_check',
+  `alter table flow_node_runs add constraint flow_node_runs_job_check
+    check (kind in ('job', 'cleanup', 'code') or job_id is null)`,
   'alter table jobs add column code_node jsonb',
   'alter table runs drop constraint runs_failure_class_check',
   `alter table runs add constraint runs_failure_class_check check (failure_class in (${CLASSES}))`,
