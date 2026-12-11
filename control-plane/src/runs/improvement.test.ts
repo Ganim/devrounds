@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
+import { openFinding } from '../planning/findings.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { testDb } from '../test-support/db.ts'
@@ -94,7 +95,7 @@ async function setup() {
   const many = async (n: number, day: string, e: Omit<Ended, 'finishedAt'>) => {
     for (let i = 0; i < n; i++) await ended({ ...e, finishedAt: `${day}T12:${String(i).padStart(2, '0')}:00Z` })
   }
-  return { ctx, ended, many }
+  return { t, ctx, ended, many }
 }
 
 const BEFORE = ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09']
@@ -114,6 +115,27 @@ test('a step whose p50 grew 25 % and 12 s is a step_growth finding', async () =>
     [['step_growth', 'improvement:step:check:build']],
   )
   assert.match(report.findings[0].evidence, /60\.0 s over 3 runs on 2026-11-10 against 48\.0 s over 3 runs/)
+})
+
+test('a finding whose task closed in the last 7 days is left out; an open one is kept', async () => {
+  const { t, ctx, many } = await setup()
+  await many(3, '2026-11-05', { steps: [{ name: 'build', s: 48 }] })
+  await many(3, DAY, { steps: [{ name: 'build', s: 60 }] })
+  const sourceKey = 'improvement:step:check:build'
+  const { key } = await openFinding(ctx, projectKey, { sourceKey, title: 'build grew' })
+  assert.equal((await improvementReport(ctx, projectKey, DAY)).findings.length, 1)
+
+  const close = (daysAgo: number) =>
+    t.admin
+      .updateTable('tasks')
+      .set({ state: 'done', finished_at: new Date(Date.now() - daysAgo * 24 * 3600 * 1000) })
+      .where('key', '=', key)
+      .where('tenant_id', '=', ctx.tenantId)
+      .execute()
+  await close(1)
+  assert.deepEqual((await improvementReport(ctx, projectKey, DAY)).findings, [])
+  await close(8)
+  assert.equal((await improvementReport(ctx, projectKey, DAY)).findings.length, 1)
 })
 
 test('30 % but 5 s, or 15 s but 10 %, is none', async () => {

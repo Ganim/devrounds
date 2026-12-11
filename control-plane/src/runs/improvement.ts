@@ -153,7 +153,31 @@ export async function improvementReportIn(
     select job_type, count(*) filter (where on_day) as day_n, count(*) filter (where not on_day) as base_n
     from ended
     group by job_type`.execute(trx)
-  return build(theDay, tz, steps.rows, counts.rows, runs.rows)
+  const report = build(theDay, tz, steps.rows, counts.rows, runs.rows)
+  return { ...report, findings: await withoutRecentlyClosed(trx, projectId, report.findings) }
+}
+
+/**
+ * `findings` less those whose source key has a task closed in the last BASELINE_DAYS days. The baseline still holds
+ * the bad days after a finding is explained and done, so the same finding would read again the next day and open a
+ * new task each day until the window rolls past them (F-0090).
+ */
+async function withoutRecentlyClosed(trx: Trx, projectId: string, findings: Finding[]): Promise<Finding[]> {
+  if (findings.length === 0) return findings
+  const closed = await trx
+    .selectFrom('tasks')
+    .select('source_key')
+    .where('project_id', '=', projectId)
+    .where(
+      'source_key',
+      'in',
+      findings.map((f) => f.sourceKey),
+    )
+    .where('state', 'in', ['done', 'cancelled'])
+    .where('finished_at', '>=', sql<Date>`now() - make_interval(days => ${BASELINE_DAYS})`)
+    .execute()
+  const cooling = new Set(closed.map((c) => c.source_key))
+  return findings.filter((f) => !cooling.has(f.sourceKey))
 }
 
 function build(
