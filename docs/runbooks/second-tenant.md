@@ -40,5 +40,8 @@ B's own project as a leak. Use short-lived tokens for B and revoke them afterwar
 
 Tenant `linux-lab`, machine `linux-1` (Linux executor on the VPS, checkout `/srv/devrounds/work/devrounds`), operated
 by the agent with a second member under Guilherme's standing authorization (§F 23: no second person was available).
-The DevRounds gate ran there as `linux-lab`; the cross-tenant e2e passed for projects `clickmax` (9 routes refused,
+Gate f81477de (lint, lint-executor) passed there as `linux-lab`. The full DevRounds gate (7d8b0dd6) timed out in
+typecheck and test: the 4-core VPS was at load 96, most of it orphaned `docker` CLI plugins the executor's docker
+poll leaked (fixed in sys-linux spawn), so keep second-tenant proofs light on that host. Its conventions check still
+points at `http://127.0.0.1:14992`, linux-lab's pre-cutover tunnel. The cross-tenant e2e passed for projects `clickmax` (9 routes refused,
 51 identifiers absent) and `openholt` (7 routes refused). The probe member's tokens were revoked afterwards.

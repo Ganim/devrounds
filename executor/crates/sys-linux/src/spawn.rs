@@ -100,7 +100,11 @@ pub fn helper(program: &str, env: &BTreeMap<String, String>) -> Command {
 }
 
 fn run_captured(command: &mut Command, timeout: Duration) -> io::Result<Option<Captured>> {
+    // A group of its own, so the timeout kills what the command started too: `docker info` runs its CLI plugins
+    // as children, and killing docker alone left them orphaned, spinning and holding the pipes open, one batch per
+    // 30 s poll once a loaded host made docker slower than the timeout.
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -113,7 +117,18 @@ fn run_captured(command: &mut Command, timeout: Duration) -> io::Result<Option<C
             break Some(status);
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
+            let group = i32::try_from(child.id())
+                .ok()
+                .and_then(rustix::process::Pid::from_raw);
+            match group {
+                Some(group) => {
+                    let _ =
+                        rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+                }
+                None => {
+                    let _ = child.kill();
+                }
+            }
             let _ = child.wait();
             break None;
         }
