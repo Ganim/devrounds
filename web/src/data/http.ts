@@ -55,6 +55,13 @@ export async function request<T>(
   return body as T
 }
 
+/** A file the control plane serves as is (a run's patch artifact), as text; a failure throws ApiError like request. */
+export async function requestText(url: string): Promise<string> {
+  const response = await fetch(url)
+  if (!response.ok) throw new ApiError('HTTP', `HTTP ${response.status}`, '')
+  return response.text()
+}
+
 /**
  * A mutating call to our API (not /api/auth). `action` goes in `x-devrounds-action`: a cookie write needs that custom
  * header, which a cross-site form cannot send (P5 design §3 call 6, P5-T10); a cookie write without it answers

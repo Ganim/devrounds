@@ -102,6 +102,27 @@ await build({
   target: 'es2022',
   minify: true,
 })
+// The code viewer's editor (P7-T04, monaco.ts): an entry and a worker of their own under monaco/, which
+// ui/patterns/monaco.ts imports by URL on first use, so the app bundle and its first paint stay as they were.
+// The codicon font goes beside them (the file loader), referenced by monaco/editor.css.
+await build({
+  entryPoints: {
+    editor: fileURLToPath(new URL('./monaco.ts', import.meta.url)),
+    'editor.worker': fileURLToPath(
+      new URL('./node_modules/monaco-editor/esm/vs/editor/editor.worker.js', import.meta.url),
+    ),
+  },
+  outdir: `${dist}monaco/`,
+  // Each language's grammar is a dynamic import in Monaco: its own chunk, read when a file of it opens.
+  splitting: true,
+  chunkNames: 'chunks/[name]-[hash]',
+  bundle: true,
+  format: 'esm',
+  target: 'es2022',
+  minify: true,
+  loader: { '.ttf': 'file' },
+  assetNames: '[name]-[hash]',
+})
 // The cx-env panels' own stylesheets, each a file of its own after app.css (so they win where both style an element):
 // cx-env serves its V2 (page-v2.html) and its V1 (page.html) as two pages, and the two sheets share class names and
 // :root tokens, so they cannot both apply. A screen the V2 opens in the V1 (P5-T53, ui/v1/V1Page.tsx) turns v2.css off

@@ -1,0 +1,23 @@
+/* The Monaco views (CodeView.tsx): the editor fills the box its screen gives it; Monaco draws on a transparent
+   background (patterns/monaco.ts), so the box's own surface shows through in both themes. */
+.dr-code {
+  position: relative;
+  min-height: 160px;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--read-bg, transparent);
+}
+.dr-code.dr-diff {
+  height: 420px;
+}
+.dr-code-plain {
+  margin: 0;
+  padding: 12px 14px;
+  font: 13px / 1.5 var(--mono, monospace);
+  color: var(--text);
+  white-space: pre;
+  overflow: auto;
+  max-height: 100%;
+}

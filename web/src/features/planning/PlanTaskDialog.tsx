@@ -21,6 +21,7 @@ import {
   TASK_STATE,
   type TaskState,
 } from './plan-kit.tsx'
+import { TaskChanges } from './TaskChanges.tsx'
 
 const STATES: TaskState[] = ['todo', 'in_progress', 'blocked', 'done', 'cancelled']
 // A session's and a run's state as the V2 dot and words (cx-env's terminal card).
@@ -227,6 +228,8 @@ function TaskBody({
           </ul>
         </section>
       ) : null}
+
+      <TaskChanges taskKey={task.key} />
 
       <Activity taskKey={task.key} />
     </PlanDialog>

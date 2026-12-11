@@ -3,6 +3,7 @@ import type { ProjectSummaryJson, SystemMachineJson } from '../data/contract.ts'
 import { useLiveConnected } from '../data/live.ts'
 import { setDevicePref, setProject, useDevicePref } from '../data/prefs.ts'
 import { useProjects, useSystem } from '../data/resources.ts'
+import { CodeScreen } from '../features/code/CodeScreen.tsx'
 import { ExecutionBadge, ExecutionScreen, ExecutionTitle } from '../features/execution/ExecutionScreen.tsx'
 import { V2Google, V2GoogleTitle } from '../features/mail-calendar/V2Google.tsx'
 import { V2Slack, V2SlackTitle } from '../features/messaging/V2Slack.tsx'
@@ -70,6 +71,7 @@ const ICON_OF: Partial<Record<V2Screen, V2IconName>> = {
   trace: 'trace',
   plano: 'target',
   execucao: 'play',
+  codigo: 'file',
 }
 
 // The hash under the Configurações modal: it draws that screen and closing goes back to it (P5 IA spec, decision 4).
@@ -220,6 +222,8 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
               <V2Tarefas panelId={shown.params.id ?? null} slots={TASK_SLOTS} />
             ) : shown.screen === 'plano' ? (
               <PlanScreen tab={tab} />
+            ) : shown.screen === 'codigo' ? (
+              <CodeScreen query={shown.query} />
             ) : shown.screen === 'execucao' ? (
               <ExecutionScreen tab={tab} item={shown.params.id || null} query={shown.query}>
                 {legacy}

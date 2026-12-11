@@ -25,6 +25,7 @@ import {
   type HubProvider,
   type HubTool,
   MACHINE_FAMILIES,
+  type RepoReader,
   type RepoWriter,
 } from './hub/contract.ts'
 import { MAIL_CALENDAR_CONTRACT, MAIL_CALENDAR_ENGINE, type MailCalendarProvider } from './mail-calendar/contract.ts'
@@ -125,6 +126,12 @@ export function findHubProvider(id: string): HubProvider | undefined {
 export function findRepoProvider(id: string): (HubProvider & { repo: RepoWriter }) | undefined {
   const found = hubProviders.get(id)
   return found?.repo ? (found as HubProvider & { repo: RepoWriter }) : undefined
+}
+
+/** The code host provider `id` that the code viewer can read through (HubProvider.read), or undefined. */
+export function findRepoReader(id: string): (HubProvider & { read: RepoReader }) | undefined {
+  const found = hubProviders.get(id)
+  return found?.read ? (found as HubProvider & { read: RepoReader }) : undefined
 }
 
 /** The ids of the providers that can write for the control plane, sorted. */

@@ -2,6 +2,7 @@ import './style.css'
 
 export { Icon, type IconName } from './icons.tsx'
 export { ArtifactGallery, type GalleryItem } from './patterns/ArtifactGallery.tsx'
+export { CodeEditor, DiffView } from './patterns/CodeView.tsx'
 export { type DragSource, type DropTarget, landingIndex } from './patterns/drag.ts'
 export { Gantt, type GanttRow } from './patterns/Gantt.tsx'
 export { Graph, type GraphEdge, type GraphNode } from './patterns/Graph.tsx'

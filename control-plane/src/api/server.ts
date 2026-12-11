@@ -32,6 +32,7 @@ import { artifactRoutes, artifactUploadRoutes, unlistedArtifactRoutes } from './
 import { blueprintRoutes } from './blueprint-routes.ts'
 import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
 import { clientAddress, NO_PROXY, type ProxyTrust } from './client-address.ts'
+import { codeRoutes } from './code-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
@@ -254,6 +255,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(artifactRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
   app.register(visualCheckRoutes, { prefix: '/api/projects/:key', db: opts.db, vault, artifactsRoot })
   app.register(visualRoutes, { prefix: '/api/projects/:key', db: opts.db })
+  app.register(codeRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(providerRoutes, { prefix: '/api/providers', db: opts.db })
   app.register(speechRoutes, { prefix: '/api/speech', db: opts.db, vault })
   app.register(messagingRoutes, { prefix: '/api/messaging', db: opts.db, vault })

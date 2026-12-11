@@ -539,3 +539,114 @@ html[data-ui="v2"] .pl-gn-title {
 html[data-ui="v2"] .pl-gn.self .pl-gn-title {
   color: var(--v2-fg);
 }
+
+/* Mudanças (TaskChanges.tsx, P7-T04): pull requests and run patches, their files, and one file's diff in Monaco. */
+html[data-ui="v2"] .pl-disclose {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-disclose svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.15s ease;
+}
+html[data-ui="v2"] .pl-disclose[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+html[data-ui="v2"] .pl-changes {
+  display: grid;
+  gap: 12px;
+}
+html[data-ui="v2"] .pl-change {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-change-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+html[data-ui="v2"] .pl-change-head .pl-disclose {
+  font-weight: 650;
+}
+html[data-ui="v2"] .pl-change-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-ui="v2"] .pl-files {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+}
+html[data-ui="v2"] .pl-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--v2-fg);
+  font: 12.5px / 1.3 var(--mono);
+  text-align: left;
+  cursor: pointer;
+}
+html[data-ui="v2"] .pl-file:hover {
+  background: var(--border);
+}
+html[data-ui="v2"] .pl-file.on {
+  background: var(--border2);
+}
+html[data-ui="v2"] .pl-file-mark {
+  flex: none;
+  width: 1.2em;
+  font-weight: 700;
+  color: var(--v2-accent);
+}
+html[data-ui="v2"] .pl-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-ui="v2"] .pl-diff {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+html[data-ui="v2"] .pl-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+html[data-ui="v2"] .pl-diff-head .btn svg {
+  width: 14px;
+  height: 14px;
+}

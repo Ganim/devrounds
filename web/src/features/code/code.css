@@ -1,0 +1,200 @@
+/* Código (P7-T04): the V2's own pieces (.glass, .seg, .chip, .btn) around a file list and the Monaco view. Colors are
+   V2 tokens only, so both themes come from v2.css. */
+
+html[data-ui="v2"] .cd {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+html[data-ui="v2"] .cd-repos {
+  justify-self: start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+html[data-ui="v2"] .cd-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 12px;
+  min-height: calc(100dvh - 210px);
+}
+html[data-ui="v2"] .cd-tree,
+html[data-ui="v2"] .cd-file {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
+  gap: 10px;
+}
+html[data-ui="v2"] .cd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+html[data-ui="v2"] .cd-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cd-crumbs button {
+  padding: 2px 3px;
+  border: 0;
+  background: none;
+  color: var(--v2-fg);
+  cursor: pointer;
+  font: inherit;
+}
+html[data-ui="v2"] .cd-crumbs button:hover {
+  color: var(--v2-accent);
+}
+html[data-ui="v2"] .cd-entries {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+}
+html[data-ui="v2"] .cd-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--v2-fg);
+  font: 13px / 1.3 var(--mono);
+  text-align: left;
+  cursor: pointer;
+}
+html[data-ui="v2"] .cd-entry svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cd-entry.dir svg {
+  color: var(--v2-accent);
+}
+html[data-ui="v2"] .cd-entry:hover:not(:disabled) {
+  background: var(--border);
+}
+html[data-ui="v2"] .cd-entry.on {
+  background: var(--border2);
+  font-weight: 650;
+}
+html[data-ui="v2"] .cd-entry:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+html[data-ui="v2"] .cd-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-ui="v2"] .cd-size {
+  flex: none;
+  font-size: 11px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cd-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+html[data-ui="v2"] .cd-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+html[data-ui="v2"] .cd-acts .btn svg,
+html[data-ui="v2"] .cd-pick .btn svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-ui="v2"] .cd-editor {
+  flex: 1;
+  min-height: 360px;
+}
+html[data-ui="v2"] .cd-pick {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  flex: 1;
+  min-height: 220px;
+  color: var(--v2-dim);
+  text-align: center;
+}
+html[data-ui="v2"] .cd-file .cd-pick > svg {
+  width: 28px;
+  height: 28px;
+}
+html[data-ui="v2"] .cd-loading,
+html[data-ui="v2"] .cd-none {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cd-err {
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+html[data-ui="v2"] .cd-deeplink {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+html[data-ui="v2"] .cd-deeplink label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 220px;
+  font-size: 12px;
+  color: var(--v2-dim);
+}
+html[data-ui="v2"] .cd-deeplink input {
+  padding: 8px 10px;
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--v2-fg);
+  font: 13px var(--mono);
+}
+
+/* A phone: the list over the file, each its own height. */
+@media (max-width: 760px) {
+  html[data-ui="v2"] .cd-body {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  html[data-ui="v2"] .cd-entries {
+    max-height: 40dvh;
+  }
+  html[data-ui="v2"] .cd-acts .lbl {
+    display: none;
+  }
+  html[data-ui="v2"] .cd-editor {
+    min-height: 60dvh;
+  }
+}

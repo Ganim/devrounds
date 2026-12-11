@@ -126,6 +126,55 @@ export type HubProvider = {
   mergeToken?: string
   // The writes it offers the control plane (blueprints, module proposals); absent, projects cannot start from it.
   repo?: RepoWriter
+  // The reads behind the web's code viewer (P7 design §2.D 20); absent, its repositories cannot be browsed.
+  read?: RepoReader
+}
+
+/** One entry of a repository directory, as the code viewer's tree lists it. */
+export type RepoEntry = { path: string; name: string; type: 'file' | 'dir' | 'link' | 'submodule'; size: number | null }
+
+/**
+ * One committed file. `text` is null when the file is not shown here: `binary` (a NUL byte in its start) or `too-large`
+ * (over the caller's cap, or the host would not send it inline); the viewer then offers the host's page instead.
+ */
+export type RepoBlob = {
+  path: string
+  size: number
+  sha: string
+  text: string | null
+  withheld: 'binary' | 'too-large' | null
+}
+
+/** One file a pull request changes; `patch` is the unified diff hunks, null when the host leaves them out (binary, huge). */
+export type RepoChange = {
+  path: string
+  previousPath: string | null
+  status: 'added' | 'modified' | 'removed' | 'renamed' | 'copied' | 'changed' | 'unchanged'
+  additions: number
+  deletions: number
+  patch: string | null
+}
+
+/**
+ * What a code host may be asked to read for the web's code viewer (P7 design §2.D 20): committed files only, read on
+ * request and streamed to the member, never stored and never sent to a model. Failures are DR506 through `io`.
+ */
+export type RepoReader = {
+  /** The branch a ref-less view opens. */
+  defaultBranch(io: HubIo, repo: string): Promise<string>
+  /** The entries of directory `dir` ('' is the root) at `ref`, directories first, then by name. */
+  list(io: HubIo, repo: string, ref: string, dir: string): Promise<RepoEntry[]>
+  /** File `path` at `ref`; its text only when it is at most `maxBytes` and not binary. */
+  file(io: HubIo, repo: string, ref: string, path: string, maxBytes: number): Promise<RepoBlob>
+  /** The files pull request `number` changes, at most `maxFiles`; `truncated` when it changes more. */
+  pullChanges(
+    io: HubIo,
+    repo: string,
+    number: number,
+    maxFiles: number,
+  ): Promise<{ changes: RepoChange[]; truncated: boolean }>
+  /** The host's own page for `path` (or the repository at `ref` when absent), for a deeplink. */
+  webUrl(io: HubIo, repo: string, ref: string, path?: string): string
 }
 
 /** True when `risk` is at most `max`; publish-external is never below a max (it needs allow_publish). */

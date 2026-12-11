@@ -4,6 +4,7 @@
 
 import type { BatchSummary, GateSummary } from '../../../control-plane/src/api/view-routes.ts'
 import type { AccountMember, AccountView } from '../../../control-plane/src/auth/account.ts'
+import type { CodeFile, CodeRepo, CodeTree, TaskChanges } from '../../../control-plane/src/code/service.ts'
 import type { VersionDiff } from '../../../control-plane/src/conventions/diff-versions.ts'
 import type { ConventionsSummary, VersionSummary, VersionView } from '../../../control-plane/src/conventions/service.ts'
 import type { BudgetView } from '../../../control-plane/src/engines/agent-runtime/budgets.ts'
@@ -389,6 +390,16 @@ export type PatrolDocumentJson = PatrolReviewJson['document']
 export type ArtifactJson = Wire<ArtifactView>
 export type ArtifactListJson = { artifacts: ArtifactJson[] }
 
+// The code viewer (P7-T04, api/code-routes.ts): the project's repositories, a directory, a file, and what a task
+// changed. Answered no-store and read from the code host each time; the control plane keeps none of it.
+export type CodeRepoJson = CodeRepo
+export type CodeTreeJson = CodeTree
+export type CodeEntryJson = CodeTree['entries'][number]
+export type CodeFileJson = CodeFile
+export type TaskChangesJson = Wire<TaskChanges>
+export type PullChangesJson = TaskChangesJson['pulls'][number]
+export type RepoChangeJson = PullChangesJson['changes'][number]
+
 // The browser drawer (P5-T22, engines/browser/drawer.ts): where the caller can open it, and the socket's messages.
 export type DrawerViewJson = DrawerView
 // P5-T39: the drawer's DevTools rows and the stream's once-a-second report (engines/browser/devtools.ts, drawer-stream.ts).
@@ -707,6 +718,11 @@ export const endpoints = {
   runPatrol: act<{ flowRun: string }>('/patrols/:patrol/runs'),
   artifacts: get<ArtifactListJson>('/artifacts'),
   artifact: get<never>('/artifacts/:id'),
+  // The code viewer (P7-T04): any member's reads, never cached (the routes answer no-store).
+  codeRepos: get<{ repos: CodeRepoJson[] }>('/code/repos'),
+  codeTree: get<CodeTreeJson>('/code/tree'),
+  codeFile: get<CodeFileJson>('/code/file'),
+  taskChanges: get<TaskChangesJson>('/tasks/:task/changes'),
   // The browser drawer (P5-T22): machines and granted logins, and the drawer itself, a WebSocket (data/drawer.ts).
   browser: get<DrawerViewJson>('/browser'),
   browserDrawer: get<never>('/browser/drawer'),

@@ -9,6 +9,9 @@ import {
   type BatchInputJson,
   type BatchJson,
   type ChatMessageJson,
+  type CodeFileJson,
+  type CodeRepoJson,
+  type CodeTreeJson,
   type ConventionsDecidedJson,
   type ConversationPageJson,
   type DrainedQueueJson,
@@ -52,9 +55,10 @@ import {
   type SessionLaunchTargetJson,
   type SignedIn,
   type SpeechTextJson,
+  type TaskChangesJson,
   type TriggerJson,
 } from './contract.ts'
-import { type ApiError, request, urlOf, write } from './http.ts'
+import { type ApiError, request, requestText, urlOf, write } from './http.ts'
 import { onRunLog, useLiveConnected } from './live.ts'
 import { appendLive, settleLive } from './live-log.ts'
 import { getProject } from './prefs.ts'
@@ -991,6 +995,60 @@ export const galleryItem = (a: ArtifactJson) => ({
   ].join(' · '),
   ...(a.visibility === 'unlisted' ? { flag: 'unlisted' } : {}),
 })
+
+// The code viewer (P7-T04). Each read goes to the code host through the control plane, so none polls or follows the
+// live stream: a file is read when it opens, kept a minute for going back and forth, and "Ler de novo" reads it again.
+function useHostRead<T>(queryKey: QueryKey, url: string | null, read: (url: string) => Promise<T> = request<T>) {
+  const result = useQuery({
+    queryKey,
+    queryFn: () => read(url as string),
+    enabled: url !== null,
+    refetchInterval: false,
+    staleTime: 60_000,
+  })
+  return {
+    data: result.data ?? null,
+    error: result.error as ApiError | null,
+    loading: result.isFetching,
+    refresh: () => void result.refetch(),
+  }
+}
+const codeQuery = (repo: string | null, ref: string | null, path: string | null) => {
+  const query = new URLSearchParams()
+  if (repo) query.set('repo', repo)
+  if (ref) query.set('ref', ref)
+  if (path) query.set('path', path)
+  return query
+}
+export const useCodeRepos = () => {
+  const url = urlOf(endpoints.codeRepos)
+  return useHostRead<{ repos: CodeRepoJson[] }>(queryKeyOf('codeRepos'), url)
+}
+/** One directory; `enabled` false while the screen does not know the repository yet. */
+export const useCodeTree = (repo: string | null, ref: string | null, path: string, enabled = true) => {
+  const query = codeQuery(repo, ref, path)
+  return useHostRead<CodeTreeJson>(
+    queryKeyOf('codeTree', {}, query.toString()),
+    enabled ? urlOf(endpoints.codeTree, {}, query) : null,
+  )
+}
+export const useCodeFile = (repo: string | null, ref: string | null, path: string | null) => {
+  const query = codeQuery(repo, ref, path)
+  return useHostRead<CodeFileJson>(
+    queryKeyOf('codeFile', {}, query.toString()),
+    path ? urlOf(endpoints.codeFile, {}, query) : null,
+  )
+}
+/** What a task changed: its runs' patches and its pull requests' files (read on open, not kept fresh). */
+export const useTaskChanges = (task: string) =>
+  useHostRead<TaskChangesJson>(queryKeyOf('taskChanges', { task }), urlOf(endpoints.taskChanges, { task }))
+/** A patch artifact's text, read only when `open`. */
+export const usePatchText = (artifact: ArtifactJson, open: boolean) =>
+  useHostRead<string>(
+    queryKeyOf('artifact', { id: artifact.id }),
+    open ? (artifact.url ?? urlOf(endpoints.artifact, { id: artifact.id })) : null,
+    requestText,
+  )
 
 // The browser drawer (P5-T22): which machines have a hub serving it and which logins the caller may apply there.
 export const useBrowserView = () => useEndpoint('browser')

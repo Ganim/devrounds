@@ -52,6 +52,7 @@ export type RouteName =
   | 'hubCalls'
   | 'issues'
   | 'issue'
+  | 'code'
 
 type RouteSpec = { pattern: string; title: string }
 
@@ -115,6 +116,8 @@ export const ROUTES: Record<RouteName, RouteSpec> = {
   issues: { pattern: '/issues', title: 'Issues' },
   // An issue's id is `<provider>:<identifier>` (features/integrations/integrations.ts).
   issue: { pattern: '/issues/:id', title: 'Issue' },
+  // The code viewer (P7-T04): the repository, ref and file stay in the query, so a file is a link.
+  code: { pattern: '/code', title: 'Código' },
 }
 
 // The `#fluxo/<area>` path words and the Fluxo view each opens (V1Flow.tsx FLOW_VIEWS).
@@ -152,6 +155,7 @@ export type V2Screen =
   | 'system'
   | 'plano'
   | 'execucao'
+  | 'codigo'
 
 export const V2_SCREENS: Record<V2Screen, { label: string; hash: string; page: RouteName; aliases?: string[] }> = {
   terminals: { label: 'Terminais', hash: '#terminals', page: 'sessions' },
@@ -174,6 +178,8 @@ export const V2_SCREENS: Record<V2Screen, { label: string; hash: string; page: R
   // DevRounds' own screens (P5 IA spec §5): the plan and what runs. `page` is the list a bare hash draws.
   plano: { label: 'Plano', hash: '#plano', page: 'roadmap' },
   execucao: { label: 'Execução', hash: '#execucao', page: 'gates' },
+  // `#codigo?repo=&ref=&path=&line=` (P7-T04): the project's repository read from its code host, never stored.
+  codigo: { label: 'Código', hash: '#codigo', page: 'code' },
 }
 
 /** The bar's tabs in cx-env order. `v1` marks the ones cx-env opens in its old panel (an `<a>`, not a button). */
@@ -201,7 +207,7 @@ export const V2_MORE: { id: V2Screen; v1: boolean }[] = [
   { id: 'slots', v1: true },
   { id: 'system', v1: true },
 ]
-export const V2_DEVROUNDS: V2Screen[] = ['plano', 'execucao']
+export const V2_DEVROUNDS: V2Screen[] = ['plano', 'execucao', 'codigo']
 
 type ScreenTab = { label: string; list: RouteName; detail?: RouteName; param?: string }
 /** Plano's tabs (`#plano/<tab>[/<item>]`): the list each draws and the detail an item opens beside it. */
@@ -408,6 +414,7 @@ const OLD_TO_V2: Partial<Record<RouteName, V2Screen>> = {
   triggers: 'triggers',
   environments: 'slots',
   system: 'system',
+  code: 'codigo',
 }
 
 // The old DevRounds pages the IA moved (P5 IA spec §3, decision 4): into a Configurações section, or a tab of Plano or
