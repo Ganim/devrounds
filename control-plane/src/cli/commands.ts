@@ -3416,7 +3416,8 @@ export const COMMANDS: Spec[] = [
       const api = (await connect()).tenant()
       // PUT changes an existing pool only; the first set of a key creates it.
       const pool = await api.send<PoolJson>('PUT', path('pools', key), body).catch((err: unknown) => {
-        if (err instanceof ApiError && err.code === 'DR201') return api.send<PoolJson>('POST', '/pools', { key, ...body })
+        if (err instanceof ApiError && err.code === 'DR201')
+          return api.send<PoolJson>('POST', '/pools', { key, ...body })
         throw err
       })
       return { failures: [], body: [poolLine(pool)], next: `devrounds queue set <queue> --pool ${key}` }
