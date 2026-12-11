@@ -31,6 +31,14 @@ async function get(path: string, token: string): Promise<{ status: number; body:
   return { status: res.status, body: await res.text() }
 }
 
+// Project keys are unique per tenant, not globally: if B has a project with the same key, B's answers are about its
+// own project and every route below would read as a leak. Refuse that pairing instead of reporting false leaks.
+const listedForB = JSON.parse((await get('/api/projects/', tokenB)).body) as { projects?: { key: string }[] }
+if (listedForB.projects?.some((p) => p.key === project)) {
+  console.error(`tenant B has its own project ${project}; pick a project key of A that B does not have`)
+  process.exit(2)
+}
+
 const base = `/api/projects/${encodeURIComponent(project)}`
 const own = await get(`${base}/plan`, tokenA)
 assert.equal(own.status, 200, `A cannot read its own project ${project}: ${own.status} ${own.body.slice(0, 200)}`)
@@ -53,7 +61,13 @@ const aRoutes = [
 const leaks: string[] = []
 for (const route of aRoutes) {
   const res = await get(route, tokenB)
-  const code = (JSON.parse(res.body || '{}') as { code?: string }).code
+  // A leak can answer in a non-JSON body (the export is YAML); judge it by status, not by a parse error.
+  let code: string | undefined
+  try {
+    code = (JSON.parse(res.body || '{}') as { code?: string }).code
+  } catch {
+    code = undefined
+  }
   if (res.status !== 404 || code !== 'DR201')
     leaks.push(`GET ${route} answered ${res.status} ${code ?? ''} to tenant B`)
 }
