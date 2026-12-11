@@ -144,7 +144,8 @@ export async function findPool(trx: Trx, key: string): Promise<PoolRow> {
  * Creates pool `key` or replaces every field the input gives; an omitted field keeps its value (its default on
  * create). A vps-container pool needs a pinned image. The caller becomes the pool's `created_by`.
  */
-export function setPool(ctx: Ctx, key: string, input: PoolInput): Promise<PoolView> {
+// Async so a refused actor or input rejects the promise like every other failure, never throws before it exists.
+export async function setPool(ctx: Ctx, key: string, input: PoolInput): Promise<PoolView> {
   requireHuman(ctx, 'set a compute pool')
   validate(Type.String({ pattern: POOL_KEY }), key)
   validate(PoolInput, input)
@@ -381,7 +382,7 @@ export async function recordComputeEvent(
  * where the machine is. Human only. vps prints the commands for a Linux host; DevRounds holds no SSH key and runs
  * nothing there itself (§2.C 14).
  */
-export function connectPoolMachine(
+export async function connectPoolMachine(
   ctx: Ctx,
   key: string,
   name: string,
@@ -447,7 +448,7 @@ export type ReleaseOutcome = { machineId: string; name: string; released: boolea
  * `pool release <pool> <machine>`: human only. With runs in flight it answers DR344 unless `drain`, which stops new
  * claims (claim_run skips a draining machine) and leaves the release to the engine once they end.
  */
-export function releasePoolMachine(ctx: Ctx, key: string, name: string, drain: boolean): Promise<ReleaseOutcome> {
+export async function releasePoolMachine(ctx: Ctx, key: string, name: string, drain: boolean): Promise<ReleaseOutcome> {
   requireHuman(ctx, 'release a pool machine')
   return run(ctx, async (trx) => {
     const pool = await findPool(trx, key)
