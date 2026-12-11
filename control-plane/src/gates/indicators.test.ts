@@ -84,6 +84,8 @@ async function setup() {
           state: c.failed ? 'failed' : 'finished',
           failure_class: c.failed === true ? 'unclassified' : (c.failed ?? null),
           cached_from_run_id: c.cached ? anyRun : null,
+          // Queued with its gate: indicators read only runs queued before the gate ended.
+          queued_at: new Date(finished - (g.wallS ?? 1) * 1000),
         })
         .where('id', '=', run)
         .execute()
@@ -122,12 +124,35 @@ test('cache hit share is cached checks over all checks', async () => {
 })
 
 test('red counts check_red failures per job type, other classes only in failed', async () => {
-  const { ctx, gate } = await setup()
+  const { t, ctx, gate } = await setup()
   await gate({
     state: 'failed',
     checks: [{ failed: 'check_red' }, { jobType: 'lint', failed: 'infra' }, { jobType: 'lint', failed: true }, {}],
   })
-  await gate({ state: 'failed', checks: [{ failed: 'check_red' }, { jobType: 'lint', failed: 'check_red' }] })
+  const second = await gate({
+    state: 'failed',
+    checks: [{ failed: 'check_red' }, { jobType: 'lint', failed: 'check_red' }],
+  })
+  // A check retried by hand after its gate ended does not rewrite that gate's counts.
+  const red = await t.admin
+    .selectFrom('runs')
+    .selectAll()
+    .where('id', '=', second.checks[0].runId as string)
+    .executeTakeFirstOrThrow()
+  await t.admin
+    .insertInto('runs')
+    .values({
+      tenant_id: red.tenant_id,
+      project_id: red.project_id,
+      job_id: red.job_id,
+      job_type_id: red.job_type_id,
+      attempt: red.attempt + 1,
+      state: 'finished',
+      cause: 'retry',
+      queued_at: new Date('2026-11-10T16:00:00Z'),
+      not_before: new Date('2026-11-10T16:00:00Z'),
+    })
+    .execute()
 
   const { checks } = await gateIndicators(ctx, projectKey, DAY_10)
   assert.deepEqual(

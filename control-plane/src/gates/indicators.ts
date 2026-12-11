@@ -67,7 +67,9 @@ export function gateIndicators(
     const local = (at: unknown) => sql`date_trunc(${opts.period}, ${at} at time zone ${tenant.timezone})`
     const wall = sql`(extract(epoch from g.finished_at - g.created_at) * 1000)::float8`
     const p = (fraction: number) => sql`percentile_cont(${fraction}::float8) within group (order by ${wall})`
-    // The latest run of every job of the ended gates in the window.
+    // The latest run of every job of the ended gates in the window, among the runs queued before the gate ended: a
+    // check retried by hand after its gate failed would otherwise rewrite the old gate's red and failed counts while
+    // the gate stays failed (F-0091).
     const ended = sql`
       ended as (
         select g.id, g.key, g.state, g.created_at, g.finished_at,
@@ -87,7 +89,9 @@ export function gateIndicators(
         join jobs j on j.batch_id = g.batch_id
         join job_types jt on jt.id = j.job_type_id
         join runs r on r.job_id = j.id
-        where r.attempt = (select max(l.attempt) from runs l where l.job_id = j.id)
+        where r.attempt = (
+          select max(l.attempt) from runs l where l.job_id = j.id and l.queued_at <= e.finished_at
+        )
       )`
     const gateRows = await sql<GateRow>`
       with ${ended},
