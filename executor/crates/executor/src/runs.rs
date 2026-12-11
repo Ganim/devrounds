@@ -38,6 +38,7 @@ use crate::{
     redact::Redactor,
     stall::{STALL_EVERY, StallWatch},
     telemetry::{RunTimes, RunTrace, Telemetry},
+    workspace,
 };
 
 pub use crate::output::SegmentOptions;
@@ -701,10 +702,82 @@ async fn run_once(
     times: &mut RunTimes,
 ) -> Outcome {
     let redactor = Arc::new(Redactor::new(&offer.secret_env));
-    match run_offer(shared, offer, stopped, times, Arc::clone(&redactor)).await {
+    let (offer, made) = match reserve_workspace(shared, offer).await {
+        Ok(reserved) => reserved,
+        Err(ending) => return Outcome::Ended(ending.redacted(&redactor)),
+    };
+    let run = offer.run.clone();
+    let outcome = run_offer(
+        shared,
+        offer,
+        stopped,
+        times,
+        Arc::clone(&redactor),
+        made.as_ref(),
+    )
+    .await;
+    // A handed-over run goes on in the successor, in this checkout.
+    if let (Some(made), false) = (&made, matches!(outcome, Outcome::HandedOver)) {
+        let run_dir = shared.runs_dir.join(&run);
+        workspace::remove(
+            &shared.runner,
+            &made.spec,
+            &made.paths,
+            &shared.machine_env,
+            &run_dir,
+        )
+        .await;
+    }
+    match outcome {
         Outcome::Ended(ending) => Outcome::Ended(ending.redacted(&redactor)),
         other => other,
     }
+}
+
+/// A run's workspace (feature `workspace`): its spec, directories and the
+/// secrets only its commands get.
+struct MadeWorkspace {
+    spec: devrounds_core::WorkspaceSpec,
+    paths: workspace::Paths,
+    secrets: Vec<SecretEnv>,
+}
+
+/// For a job by repository: makes the run's empty checkout directory, points
+/// the job's cwd at it (the run is prepared there before the checkout fills
+/// it, after admission) and takes the workspace's secrets out of the Offer.
+async fn reserve_workspace(
+    shared: &Shared,
+    mut offer: Offer,
+) -> Result<(Offer, Option<MadeWorkspace>), Ending> {
+    let Some(spec) = offer.job.workspace.clone() else {
+        return Ok((offer, None));
+    };
+    let refused = |summary: String| Ending::before_start(FinishReason::SpawnFailed, Some(summary));
+    if !usable_run_id(&offer.run) {
+        return Err(refused(format!(
+            "run id {:?} is not a usable directory name",
+            offer.run
+        )));
+    }
+    let paths = workspace::paths(&shared.runs_dir, &offer.run, &spec).map_err(refused)?;
+    let reserving = paths.clone();
+    tokio::task::spawn_blocking(move || workspace::reserve(&reserving))
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|reserved| reserved)
+        .map_err(|summary| Ending::before_start(FinishReason::Infra, Some(summary)))?;
+    offer.job.cwd = paths.checkout.to_string_lossy().into_owned();
+    let (run_secrets, secrets) =
+        workspace::split_secrets(std::mem::take(&mut offer.secret_env), Some(&spec));
+    offer.secret_env = run_secrets;
+    Ok((
+        offer,
+        Some(MadeWorkspace {
+            spec,
+            paths,
+            secrets,
+        }),
+    ))
 }
 
 async fn run_offer(
@@ -713,6 +786,7 @@ async fn run_offer(
     mut stopped: watch::Receiver<bool>,
     times: &mut RunTimes,
     redactor: Arc<Redactor>,
+    made: Option<&MadeWorkspace>,
 ) -> Outcome {
     let Offer {
         run,
@@ -781,6 +855,27 @@ async fn run_offer(
     }
     emit(&shared.store, RunEvent::Admitted { run: run.clone() }).await;
     times.admitted = Some(SystemTime::now());
+
+    // Inside the run's slot, so admission counts the fetch as part of the run.
+    if let Some(made) = made {
+        let run_dir = shared.runs_dir.join(&run);
+        let checkout = workspace::make(
+            &shared.runner,
+            &made.spec,
+            &made.paths,
+            &shared.machine_env,
+            &made.secrets,
+            &run_dir,
+        )
+        .await;
+        if let Err(summary) = checkout {
+            slot.release(Release::Failed);
+            return Outcome::Ended(Ending::before_start(
+                FinishReason::SpawnFailed,
+                Some(summary),
+            ));
+        }
+    }
 
     // Inside the run's slot, so admission counts the probe as part of the run.
     let environment = match &job.environment_probe {

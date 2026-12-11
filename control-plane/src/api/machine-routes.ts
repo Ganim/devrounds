@@ -4,10 +4,13 @@ import { Type } from '@sinclair/typebox'
 import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { browserPoolView, type PoolReports } from '../engines/browser/pool.ts'
+import { fail } from '../errors/error.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { createPairingCode, MACHINE_NAME } from '../machines/pairing.ts'
 import { closeRevoked, commandTarget, listMachines, revokeMachine, setRamGate } from '../machines/service.ts'
+import { run } from '../planning/resolve.ts'
 import { runEvents } from '../runs/dispatch.ts'
+import { machineWorkspaces } from '../workspaces/checkout.ts'
 import { mutateIdempotent } from './idempotency.ts'
 import { authenticateMembers, memberCtx } from './members.ts'
 
@@ -26,6 +29,20 @@ export const machineRoutes: FastifyPluginAsyncTypebox<{
     const machines = await listMachines(memberCtx(db, request))
     return machines.map((machine) => ({ ...machine, connected: sessions.get(machine.id) !== undefined }))
   })
+
+  // One machine as GET / lists it, with the repository mirrors it holds (P6-T13 workspaces).
+  app.get(
+    '/:name',
+    { schema: { params: Type.Object({ name: Type.String({ minLength: 1, maxLength: 200 }) }) } },
+    async (request) => {
+      const ctx = memberCtx(db, request)
+      const machine =
+        (await listMachines(ctx)).find((m) => m.name === request.params.name) ??
+        fail('DR201', { kind: 'machine', key: request.params.name })
+      const workspaces = await run(ctx, (trx) => machineWorkspaces(trx, machine.id))
+      return { ...machine, connected: sessions.get(machine.id) !== undefined, workspaces }
+    },
+  )
 
   // The machine's browser pool (P4 design §3.D): browsers and contexts by run as its hub reported them, and the hub
   // run's need and Job figures.

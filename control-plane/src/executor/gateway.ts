@@ -436,7 +436,9 @@ function serveSession(
         machine.machineId,
         message.version,
         message.acked_through,
-        features.includes('isolation') ? (message.capabilities ?? null) : null,
+        features.includes('isolation') && message.capabilities
+          ? { ...message.capabilities, workspace: features.includes('workspace') }
+          : null,
       )
       if (seen === null) return end(CLOSE_REVOKED, new DevRoundsError('DR452'))
       const { lastSeq, raisedFrom } = seen

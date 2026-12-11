@@ -11,6 +11,7 @@ import { type Ctx, findProject, findTask, run, type TenantCtx, type Trx } from '
 import { ensureQueue } from '../queues/service.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import { formatTraceParent, parseTraceParent, type Telemetry } from '../telemetry/otel.ts'
+import { recordWorkspace } from '../workspaces/checkout.ts'
 import { type ClassifyRule, classifyRun } from './classify.ts'
 import { int4, int8 } from './int-columns.ts'
 import { updateLearnedNeed } from './learned-need.ts'
@@ -372,6 +373,7 @@ export async function applyRunEvent(
           boot_id: event.boot_id,
           ...(environment ? { environment: JSON.stringify(runEnvironment(environment, event.environment)) } : {}),
         })
+        await recordWorkspace(trx, ctx.tenantId, runId)
         return
       }
       case 'StepStarted': {

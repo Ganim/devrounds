@@ -137,6 +137,7 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
             expect_result: false,
             capture: None,
             isolation: None,
+            workspace: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

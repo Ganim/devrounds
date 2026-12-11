@@ -36,6 +36,7 @@ export const FEATURES = [
   'run-result',
   'capture',
   'isolation',
+  'workspace',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -51,11 +52,16 @@ const OneOf = <T extends string[]>(...words: [...T]) => Type.Union(words.map((wo
 
 // Feature isolation: the isolation modes the machine runs (`none` always; `container` on Linux with Podman) and the
 // container runtime's version.
+const Probe = Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })
+
 const MachineCapabilities = Type.Object({
   os: Type.String(),
   arch: Type.String(),
   isolation: Type.Array(Type.String()),
   container_runtime: Type.Optional(Type.String()),
+  // Never sent by the executor: the gateway adds it when the session negotiated feature workspace, so claim_run sends
+  // a workspace run only to such a machine (db/migrations/0087_workspaces.ts).
+  workspace: Type.Optional(Type.Boolean()),
 })
 export type MachineCapabilities = Static<typeof MachineCapabilities>
 
@@ -129,6 +135,20 @@ const JobSpec = Type.Object({
       memory_mb: Type.Optional(U32),
       read_only: Type.Boolean(),
       from_devcontainer: Type.Boolean(),
+    }),
+  ),
+  // Feature workspace: the executor checks the job's repository out before the run and runs it there, in place of
+  // cwd (workspaces/checkout.ts). `{mirror}` and `{checkout}` in an argument are the machine's paths; secret_env names
+  // the Offer's secret_env entries that reach these commands only, never the run.
+  workspace: Type.Optional(
+    Type.Object({
+      mirror: Type.String(),
+      init: Type.Array(Probe),
+      fetch: Type.Array(Probe),
+      checkout: Type.Array(Probe),
+      remove: Type.Array(Probe),
+      env: Type.Record(Type.String(), Type.String()),
+      secret_env: Type.Array(Type.String()),
     }),
   ),
 })

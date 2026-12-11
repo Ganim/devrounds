@@ -4,7 +4,8 @@ import { statusReason } from '../http-errors.ts'
 
 // The DevRounds GitHub App (P4 design §2.G 34): least privilege, one installation per repository. The App's private
 // key is vault secret `github-app-private-key` granted to provider `github`, used only here, in the control plane, to
-// sign the App's JWT and mint installation tokens; neither the key nor a token is sent to a machine.
+// sign the App's JWT and mint installation tokens. The key never leaves the control plane; the only token sent to a
+// machine is a workspace checkout's, read-only and for one repository, in a variable of the fetch alone (workspace.ts).
 //
 // APP_PERMISSIONS and APP_EVENTS are the whole grant. app.test.ts pins them to the design's list, so widening one is a
 // reviewed change of the test too. Every installation token is minted for one repository and asks for exactly
@@ -72,6 +73,11 @@ export function grantedPermissions(granted: Record<string, string> | undefined):
   return out
 }
 
+// `only` cut to the permissions the App has: a narrowed token never asks for one the manifest lacks.
+function narrowed(only: Readonly<Record<string, 'read'>>): Record<string, string> {
+  return Object.fromEntries(Object.entries(only).filter(([name]) => rank(APP_PERMISSIONS[name]) > 0))
+}
+
 /** Where a set of permissions differs from APP_PERMISSIONS: what it adds or raises, and what it lacks. */
 export function permissionDrift(permissions: Record<string, string>): { extra: string[]; missing: string[] } {
   const extra = Object.entries(permissions)
@@ -125,13 +131,21 @@ const tokens = new Map<string, Cached>()
 /**
  * An installation token for `repo` (owner/name) from the App `config.app_id`: found through the repository's
  * installation, minted for that one repository with APP_PERMISSIONS cut to what the installation granted. A GitHub
- * refusal is DR506 naming its status, e.g. 404 when the App is not installed on the repository.
+ * refusal is DR506 naming its status, e.g. 404 when the App is not installed on the repository. `only` asks for those
+ * permissions instead (a workspace checkout's contents read, providers/github/workspace.ts), never more than the App's.
  */
-export async function installationToken(io: HubIo, repo: string, now = Date.now()): Promise<string> {
+export async function installationToken(
+  io: HubIo,
+  repo: string,
+  now = Date.now(),
+  only?: Readonly<Record<string, 'read'>>,
+): Promise<string> {
   const appId = String(io.config.app_id)
   const pem = await io.secret(PRIVATE_KEY_SECRET)
   const base = apiBase(io)
-  const cacheKey = createHash('sha256').update(`${pem}\0${appId}\0${base}\0${repo}`).digest('hex')
+  const cacheKey = createHash('sha256')
+    .update(`${pem}\0${appId}\0${base}\0${repo}\0${JSON.stringify(only ?? null)}`)
+    .digest('hex')
   const cached = tokens.get(cacheKey)
   if (cached && cached.expiresAt - TOKEN_MARGIN_MS > now) return cached.token
   const jwt = appJwt(io, appId, pem, Math.floor(now / 1000))
@@ -145,9 +159,12 @@ export async function installationToken(io: HubIo, repo: string, now = Date.now(
     headers: apiHeaders(jwt),
     body: {
       repositories: [repo.split('/')[1]],
-      permissions: grantedPermissions(
-        typeof granted === 'object' && granted !== null ? (granted as Record<string, string>) : undefined,
-      ),
+      permissions:
+        only === undefined
+          ? grantedPermissions(
+              typeof granted === 'object' && granted !== null ? (granted as Record<string, string>) : undefined,
+            )
+          : narrowed(only),
     },
   })
   if (minted.status >= 400) io.failure(`token for ${repo}: ${statusReason(minted.status, minted.body)}`)

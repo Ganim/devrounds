@@ -72,6 +72,36 @@ pub struct JobSpec {
     /// capabilities list the mode. Absent: a native run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<IsolationSpec>,
+    /// Feature `workspace`: the executor checks the job's repository out
+    /// from its mirror before the run and runs it there in place of `cwd`.
+    /// Absent: the run runs in `cwd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceSpec>,
+}
+
+/// The commands of [`JobSpec::workspace`]. `{mirror}` and `{checkout}` in an
+/// argument are the mirror's directory (`mirror` under the executor's
+/// workspaces directory) and the run's checkout. `init` runs when the mirror
+/// does not exist, then `fetch` and `checkout`; `remove` runs after the run
+/// whatever happened. `env` and the Offer's `secret_env` entries named in
+/// `secret_env` reach these commands only, never the run. The control plane
+/// takes the commands from the repository's provider, so the executor names
+/// no tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSpec {
+    pub mirror: String,
+    #[serde(default)]
+    pub init: Vec<Probe>,
+    #[serde(default)]
+    pub fetch: Vec<Probe>,
+    #[serde(default)]
+    pub checkout: Vec<Probe>,
+    #[serde(default)]
+    pub remove: Vec<Probe>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub secret_env: Vec<String>,
 }
 
 /// The container of [`JobSpec::isolation`]. `image` is pinned by digest; with

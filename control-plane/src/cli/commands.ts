@@ -3420,21 +3420,41 @@ export const COMMANDS: Spec[] = [
   {
     path: ['run', 'start'],
     usage:
-      'run start <jobType> --cwd <path> [--machine <name>] [--queue <key>] [--task <key>] [--arg <a>]... ' +
+      'run start <jobType> (--cwd <path> | --repo <owner/name> --ref <ref>) [--machine <name>] [--queue <key>] [--task <key>] [--arg <a>]... ' +
       '[--env NAME=value]... [--input key=value]... [--file <path in run>=<local file>]...   queue a run; the ' +
       'scheduler offers it to a machine with room, --machine pins it; --arg and --env need a job type that allows ' +
       "them (args_from_job, job_env); --input fills an agent job type's {{input.<key>}}; --file puts a local file " +
-      'under in/ of the run directory ($DEVROUNDS_RUN_DIR, at most 1 MiB in all)',
+      'under in/ of the run directory ($DEVROUNDS_RUN_DIR, at most 1 MiB in all); --repo/--ref run it in a checkout ' +
+      'of that ref the machine makes from its mirror of the repository, instead of a directory it already has',
     args: 1,
-    options: { machine: str, cwd: str, queue: str, task: str, arg: many, env: many, input: many, file: many },
+    options: {
+      machine: str,
+      cwd: str,
+      repo: str,
+      ref: str,
+      queue: str,
+      task: str,
+      arg: many,
+      env: many,
+      input: many,
+      file: many,
+    },
     run: async (inv, connect) => {
       const api = await connect()
       const jobType = arg(inv, 0, '<jobType>')
-      const cwd = text(inv, 'cwd') ?? fail('DR101', { path: '--cwd', reason: 'is required' })
+      // --repo/--ref run it in a checkout the machine makes (a workspace) instead of a directory it already has.
+      const repo = text(inv, 'repo')
+      const ref = text(inv, 'ref')
+      if ((repo === undefined) !== (ref === undefined)) {
+        fail('DR101', { path: repo === undefined ? '--repo' : '--ref', reason: 'is required with --repo and --ref' })
+      }
+      const workspace = repo === undefined || ref === undefined ? undefined : { repo, ref }
+      const cwd = text(inv, 'cwd') ?? (workspace ? undefined : fail('DR101', { path: '--cwd', reason: 'is required' }))
       const machine = text(inv, 'machine')
       const body = {
         jobType,
         cwd,
+        workspace,
         machine,
         queue: text(inv, 'queue'),
         task: text(inv, 'task'),

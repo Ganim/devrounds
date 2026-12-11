@@ -51,9 +51,31 @@
       "memory_mb": 2048,
       "read_only": false,
       "from_devcontainer": false
+    },
+    "workspace": {
+      "mirror": "7c9e6679-7425-40de-944b-e07fc1f90ae7__acme__app",
+      "init": [{ "program": "git", "args": ["init", "--bare", "{mirror}"] }],
+      "fetch": [
+        {
+          "program": "git",
+          "args": ["-C", "{mirror}", "fetch", "https://example.com/acme/app.git", "+main:refs/devrounds/runs/0b6f2a3e"]
+        }
+      ],
+      "checkout": [
+        {
+          "program": "git",
+          "args": ["-C", "{mirror}", "worktree", "add", "--detach", "{checkout}", "refs/devrounds/runs/0b6f2a3e"]
+        }
+      ],
+      "remove": [{ "program": "git", "args": ["-C", "{mirror}", "worktree", "remove", "--force", "{checkout}"] }],
+      "env": { "GIT_TERMINAL_PROMPT": "0" },
+      "secret_env": ["GIT_CONFIG_VALUE_0"]
     }
   },
   "memory_need": 536870912,
   "trace_parent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-  "secret_env": [{ "name": "GH_TOKEN", "secret": "gh-token", "value": "fixture-not-a-real-token" }]
+  "secret_env": [
+    { "name": "GH_TOKEN", "secret": "gh-token", "value": "fixture-not-a-real-token" },
+    { "name": "GIT_CONFIG_VALUE_0", "secret": "workspace-credential", "value": "fixture-not-a-real-header" }
+  ]
 }

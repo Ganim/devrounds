@@ -214,6 +214,7 @@ fn job(variable: &str) -> JobSpec {
         expect_result: false,
         capture: None,
         isolation: None,
+        workspace: None,
     }
 }
 

@@ -28,6 +28,7 @@ import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { LoginConflictError, type RunSecretWant, resolveRunSecrets, type SecretEnv } from '../secrets/service.ts'
 import type { Vault } from '../secrets/vault.ts'
 import { parseTraceParent, type Telemetry } from '../telemetry/otel.ts'
+import { type WorkspaceSpec, workspaceOffer } from '../workspaces/checkout.ts'
 import { learnedNeed } from './learned-need.ts'
 import { failRevokedRuns, runTraceParent } from './record.ts'
 import { nextRunState, TERMINAL } from './states.ts'
@@ -65,6 +66,7 @@ function offerRows(trx: Trx) {
       'jobs.created_by',
       'jobs.code_node',
       'jobs.experiment',
+      'jobs.workspace',
       'job_types.id as job_type_id',
       'job_types.key',
       'job_types.program',
@@ -121,6 +123,7 @@ function offerOf(
   agent: AgentDispatch | null,
   secretEnv: SecretEnv[],
   files: RunFileInput[],
+  workspace: WorkspaceSpec | null = null,
 ): Offer {
   const terminal = row.terminal as JobTypeTerminal | null
   const code = row.code_node as CodeJob | null
@@ -150,6 +153,7 @@ function offerOf(
       ...(row.expect_result ? { expect_result: true } : {}),
       ...(row.capture ? { capture: row.capture as JobTypeCapture } : {}),
       ...(row.isolation ? { isolation: isolationSpec(row.isolation as JobTypeIsolation, code) } : {}),
+      ...(workspace ? { workspace } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -440,7 +444,7 @@ async function dispatchSecrets(
   row: OfferRow,
   agent: AgentDispatch | null,
   dispatch: DispatchContext,
-): Promise<{ env: SecretEnv[] } | Refusal> {
+): Promise<{ env: SecretEnv[]; workspace: WorkspaceSpec | null } | Refusal> {
   const secrets =
     sessionRefusal(agent, dispatch) ??
     terminalRefusal(row, dispatch) ??
@@ -450,7 +454,25 @@ async function dispatchSecrets(
   const credential = credentialRefusal(agent, secrets.env)
   if (credential) return credential
   const hub = await hubTokenEnv(trx, tenantId, row, dispatch)
-  return 'summary' in hub ? hub : { env: [...secrets.env, ...hub] }
+  if ('summary' in hub) return hub
+  const workspace = await workspaceOf(trx, tenantId, row, dispatch)
+  if (workspace !== null && 'summary' in workspace) return workspace
+  return { env: [...secrets.env, ...hub, ...(workspace?.secrets ?? [])], workspace: workspace?.spec ?? null }
+}
+
+/**
+ * The run's workspace (workspaces/checkout.ts), last, so a run refused for another reason mints no checkout
+ * credential. A devcontainer image is read from the checkout at prepare, before the executor makes it, so the two
+ * cannot meet.
+ */
+async function workspaceOf(trx: Trx, tenantId: string, row: OfferRow, dispatch: DispatchContext) {
+  if (row.workspace !== null && (row.isolation as JobTypeIsolation | null)?.from_devcontainer) {
+    return {
+      failureClass: 'environment' as const,
+      summary: 'a workspace job cannot take its container image from the checkout (from_devcontainer)',
+    }
+  }
+  return workspaceOffer(trx, dispatch.vault, tenantId, row, dispatch)
 }
 
 /** What a model batch sends for one run: its session as an Offer would carry it, and the model credential's value. */
@@ -515,7 +537,7 @@ export async function claimedOffer(
       .where('id', '=', runId)
       .execute()
   }
-  return { offer: offerOf(row, memoryNeed, traceParent, agent, secrets.env, files), changed: [] }
+  return { offer: offerOf(row, memoryNeed, traceParent, agent, secrets.env, files, secrets.workspace), changed: [] }
 }
 
 /**
@@ -563,7 +585,7 @@ export function pendingOffers(
         row.memory_need === null
           ? await learnedNeed(trx, row.project_id, row.job_type_id, machineId)
           : BigInt(row.memory_need)
-      offers.push(offerOf(row, need, runTraceParent(row), agent, secrets.env, files))
+      offers.push(offerOf(row, need, runTraceParent(row), agent, secrets.env, files, secrets.workspace))
     }
     return { offers, changed }
   })

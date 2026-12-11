@@ -54,6 +54,7 @@ fn job(cwd: &str, env_allow: &[&str]) -> JobSpec {
         expect_result: false,
         capture: None,
         isolation: None,
+        workspace: None,
     }
 }
 

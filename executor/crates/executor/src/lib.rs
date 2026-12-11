@@ -54,6 +54,8 @@ pub mod supervise;
 pub mod systemd;
 pub mod telemetry;
 pub mod toast;
+#[cfg(any(windows, target_os = "linux"))]
+mod workspace;
 
 #[cfg(any(windows, target_os = "linux"))]
 pub use sampler::{IDLE_INTERVAL, SLOT_INTERVAL, Sampler};

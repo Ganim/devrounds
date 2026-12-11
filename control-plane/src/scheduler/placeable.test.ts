@@ -246,3 +246,75 @@ test('a container job waits for isolation until a machine says it runs container
   assert.equal(await claim(machines[0].machineId), null)
   assert.equal((await claim(machines[1].machineId))?.runId, run)
 })
+
+test('a workspace run goes only to a machine that speaks workspace, and to the one holding the mirror while it is live', async () => {
+  const { tenant, ctx, machines } = await setup(['linux-01', 'linux-02', 'old-01'])
+  const [warm, cold, old] = machines
+  const project = await withTenant(t.db, tenant.tenantId, (trx) =>
+    trx.selectFrom('projects').select('id').where('key', '=', projectKey).executeTakeFirstOrThrow(),
+  )
+  await withTenant(t.db, tenant.tenantId, (trx) =>
+    trx
+      .insertInto('vcs_repos')
+      .values({
+        tenant_id: tenant.tenantId,
+        provider: 'github',
+        repo: 'acme/app',
+        project_id: project.id,
+        created_by: tenant.human.id,
+      })
+      .execute(),
+  )
+  const linux = { os: 'linux', arch: 'x86_64', isolation: ['none'] }
+  await recordHello(ctx, warm.machineId, '0.1.0', undefined, { ...linux, workspace: true })
+  await recordHello(ctx, cold.machineId, '0.1.0', undefined, { ...linux, workspace: true })
+  await recordHello(ctx, old.machineId, '0.1.0', undefined, linux)
+  await assert.rejects(
+    enqueueRun(ctx, { projectKey, jobTypeKey: 'check', workspace: { repo: 'acme/other', ref: 'main' } }),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR201',
+  )
+  await assert.rejects(
+    enqueueRun(ctx, { projectKey, jobTypeKey: 'check', cwd: 'C:\\work', workspace: { repo: 'acme/app', ref: 'main' } }),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR101',
+  )
+  const enqueue = async () =>
+    (await enqueueRun(ctx, { projectKey, jobTypeKey: 'check', workspace: { repo: 'acme/app', ref: 'main' } })).id
+  const claim = (machineId: string) =>
+    withTenant(t.db, tenant.tenantId, (trx) =>
+      claimRun(trx, machineId, { freeBytes: BigInt(27 * GIB), reserveBytes: 0n, offerTimeoutS: 60 }),
+    )
+
+  // No machine holds a mirror yet: any machine that speaks workspace takes the run, an older executor never does.
+  const first = await enqueue()
+  assert.equal(await claim(old.machineId), null)
+  assert.equal((await claim(warm.machineId))?.runId, first)
+  await withTenant(t.db, tenant.tenantId, (trx) =>
+    trx
+      .insertInto('workspaces')
+      .values({
+        tenant_id: tenant.tenantId,
+        project_id: project.id,
+        machine_id: warm.machineId,
+        repo: 'acme/app',
+        root: 'mirror',
+        last_fetch_at: new Date(),
+      })
+      .execute(),
+  )
+
+  // The warm machine is live (its Hello just now): a fresh run waits for it instead of cloning on the cold one.
+  const second = await enqueue()
+  assert.equal(await claim(cold.machineId), null)
+  assert.equal((await claim(warm.machineId))?.runId, second)
+
+  // Past 30 s in the queue a run takes the cold machine too, so a busy warm one delays it by at most that.
+  const third = await enqueue()
+  await withTenant(t.db, tenant.tenantId, (trx) =>
+    trx
+      .updateTable('runs')
+      .set({ queued_at: new Date(Date.now() - 31_000) })
+      .where('id', '=', third)
+      .execute(),
+  )
+  assert.equal((await claim(cold.machineId))?.runId, third)
+})

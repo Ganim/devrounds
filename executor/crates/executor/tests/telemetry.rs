@@ -170,6 +170,7 @@ mod live {
                     expect_result: false,
                     capture: None,
                     isolation: None,
+                    workspace: None,
                 },
                 memory_need: DEFAULT_MEMORY_NEED,
                 trace_parent: Some(format!("00-{TRACE_ID}-{DISPATCH_SPAN}-01")),

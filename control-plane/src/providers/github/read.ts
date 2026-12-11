@@ -1,6 +1,7 @@
 import type { HubIo, RepoBlob, RepoChange, RepoEntry, RepoReader } from '../../engines/hub/contract.ts'
 import { apiBase } from './app.ts'
 import { rest } from './rest.ts'
+import { githubCheckout } from './workspace.ts'
 
 // The code viewer's reads (P7 design §2.D 20) through the REST contents and pulls APIs, with the same credential as
 // every other call (rest.ts: the App's installation token, else github-token). Read only: nothing here writes, and the
@@ -117,4 +118,4 @@ function webUrl(io: HubIo, repo: string, ref: string, path?: string): string {
   return path ? `${base}/blob/${encodePath(ref)}/${encodePath(path)}` : `${base}/tree/${encodePath(ref)}`
 }
 
-export const githubRepoReader: RepoReader = { defaultBranch, list, file, pullChanges, webUrl }
+export const githubRepoReader: RepoReader = { defaultBranch, list, file, pullChanges, webUrl, checkout: githubCheckout }

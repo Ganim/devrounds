@@ -136,6 +136,7 @@ fn offer(run: &str, args: &[&str], cwd: &Path) -> ServerMessage {
             expect_result: false,
             capture: None,
             isolation: None,
+            workspace: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

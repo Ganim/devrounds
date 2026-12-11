@@ -14,15 +14,19 @@ import { notifyScheduler } from '../scheduler/notify.ts'
 import { claimService, recordServiceStart } from '../scheduler/services.ts'
 import { assertQueueRoom } from '../tenancy/limits.ts'
 import { validate } from '../validate.ts'
+import { checkWorkspaceRepo } from '../workspaces/checkout.ts'
 import { BatchInput, type BatchJob } from './batch-file.ts'
 import { findCachedRun } from './cache.ts'
 import { checkRunFiles, insertJobFiles, type RunFileInput } from './files.ts'
 import { checkGraph } from './graph.ts'
+import { type JobWorkspace, jobCwd } from './workspace.ts'
 
 export type EnqueueInput = {
   projectKey: string
   jobTypeKey: string
-  cwd: string
+  // Exactly one of cwd and workspace (jobs/workspace.ts jobCwd).
+  cwd?: string
+  workspace?: JobWorkspace
   machineName?: string
   queueKey?: string
   taskKey?: string
@@ -68,6 +72,8 @@ type JobValues = {
   machine_id: string | null
   task_id: string | null
   cwd: string
+  // JSON of the JobWorkspace, or null.
+  workspace: string | null
   // JSON, for the jsonb columns.
   args: string
   env: string
@@ -123,6 +129,14 @@ export function resolver(trx: Trx, projectId: string, opts: { services?: boolean
         reason: `job type ${type.key} is a service; start it with run start --machine`,
       })
     }
+    const cwd = jobCwd(i.cwd, i.workspace, path)
+    if (i.workspace !== undefined && type.service !== null) {
+      fail('DR101', {
+        path: `${path}/workspace`,
+        reason: 'a service runs in a directory of its machine, not a workspace',
+      })
+    }
+    if (i.workspace !== undefined) await checkWorkspaceRepo(trx, projectId, i.workspace, path)
     const args = i.args ?? []
     if (args.length > 0 && !type.args_from_job) {
       fail('DR101', { path: `${path}/args`, reason: `job type ${type.key} does not take job args (args_from_job)` })
@@ -158,7 +172,8 @@ export function resolver(trx: Trx, projectId: string, opts: { services?: boolean
       queue_id: q.id,
       machine_id: i.machineName === undefined ? null : await machine(i.machineName),
       task_id: i.taskKey === undefined ? null : (await findTask(trx, projectId, i.taskKey)).id,
-      cwd: i.cwd,
+      cwd,
+      workspace: i.workspace === undefined ? null : JSON.stringify(i.workspace),
       args: JSON.stringify(args),
       env: JSON.stringify(i.env ?? {}),
       input: JSON.stringify(input),
@@ -271,11 +286,13 @@ export async function insertBatch(
   const resolve = resolver(trx, projectId)
   const valuesOf = new Map<string, JobValues>()
   for (const [index, job] of input.jobs.entries()) {
-    const cwd = job.cwd ?? defaults.cwd ?? fail('DR101', { path: `${listPath}/${index}/cwd`, reason: 'is required' })
+    // A workspace job takes no default cwd: jobCwd refuses only a cwd the job itself names beside its workspace.
+    const cwd = job.workspace === undefined ? (job.cwd ?? defaults.cwd) : job.cwd
     const values = await resolve(
       {
         jobTypeKey: job.job_type,
         cwd,
+        workspace: job.workspace,
         machineName: job.machine,
         queueKey: job.queue ?? defaults.queueKey,
         taskKey: job.task,

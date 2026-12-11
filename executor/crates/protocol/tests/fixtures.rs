@@ -205,7 +205,13 @@ fn run_files_and_result_are_optional() {
     let offer = without(
         "Offer",
         "job",
-        &["files", "expect_result", "capture", "isolation"],
+        &[
+            "files",
+            "expect_result",
+            "capture",
+            "isolation",
+            "workspace",
+        ],
     );
     let message = decode_server(&offer.to_string()).expect("Offer");
     let ServerMessage::Offer(decoded) = &message else {
@@ -216,6 +222,7 @@ fn run_files_and_result_are_optional() {
             && !decoded.job.expect_result
             && decoded.job.capture.is_none()
             && decoded.job.isolation.is_none()
+            && decoded.job.workspace.is_none()
     );
     let again: Value =
         serde_json::from_str(&encode_server(&message).expect("encode")).expect("JSON");

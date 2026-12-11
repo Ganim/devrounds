@@ -10,6 +10,7 @@ import { EnvValues, JobArgs, readJobTypeFile } from '../job-types/file.ts'
 import { getJobType, listJobTypes, putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { MAX_FILES } from '../jobs/files.ts'
+import { JobWorkspace } from '../jobs/workspace.ts'
 import { run } from '../planning/resolve.ts'
 import { type PreparedStop, prepareStop, runEvents, waitForRun } from '../runs/dispatch.ts'
 import { clearRunFeedback, MAX_FEEDBACK_NOTE, runFeedback, setRunFeedback } from '../runs/feedback.ts'
@@ -103,7 +104,9 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
         body: Type.Object(
           {
             jobType: Key,
-            cwd: Type.String({ minLength: 1, maxLength: 1000 }),
+            // Exactly one of cwd and workspace (jobs/workspace.ts).
+            cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+            workspace: Type.Optional(JobWorkspace),
             machine: Type.Optional(Key),
             queue: Type.Optional(Key),
             task: Type.Optional(Key),
@@ -125,13 +128,14 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
       },
     },
     (request, reply) => {
-      const { jobType, cwd, machine, queue, task, args, env, input, files } = request.body
+      const { jobType, cwd, workspace, machine, queue, task, args, env, input, files } = request.body
       // The Offer comes from the scheduler, woken at the commit, so a replayed key offers nothing again.
       return mutateIdempotent(db, request, reply, (ctx) =>
         enqueueRun(ctx, {
           projectKey: request.params.key,
           jobTypeKey: jobType,
           cwd,
+          workspace,
           machineName: machine,
           queueKey: queue,
           taskKey: task,

@@ -337,6 +337,22 @@ export interface JobsTable {
   code_node: NullableJson
   // ExperimentJob (experiments/file.ts) on a job an experiment made: its arm agent block replaces the job type's (0086).
   experiment: NullableJson
+  // JobWorkspace (jobs/workspace.ts) of a job made with `workspace:` instead of a cwd, whose cwd is then '' (0087).
+  workspace: NullableJson
+}
+
+export interface WorkspacesTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  machine_id: string
+  // owner/name at the project's repository provider.
+  repo: string
+  // The mirror's directory name under the executor's workspaces directory.
+  root: string
+  last_fetch_at: Timestamp
+  bytes: NullableInt8
+  created_at: Generated<Date>
 }
 
 export interface SchedulesTable {
@@ -1496,6 +1512,7 @@ export interface Database {
   experiment_cases: ExperimentCasesTable
   experiments: ExperimentsTable
   experiment_results: ExperimentResultsTable
+  workspaces: WorkspacesTable
   push_subscriptions: PushSubscriptionsTable
   alerts: AlertsTable
   agent_proposals: AgentProposalsTable

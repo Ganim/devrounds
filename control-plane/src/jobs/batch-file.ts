@@ -3,6 +3,7 @@ import { Value } from '@sinclair/typebox/value'
 import { JobInput } from '../engines/agent-runtime/contract.ts'
 import { EnvValues, JobArgs } from '../job-types/file.ts'
 import { type Issue, parseYamlFile } from '../yaml-file.ts'
+import { JobWorkspace } from './workspace.ts'
 
 // A batch file, e.g. `devrounds batch submit batch.yaml`, and the JSON body of `POST /batches`. A job runs once every
 // job it depends_on (by ref, inside the batch) finished. Without `machine` any machine may run it; without `queue` it
@@ -14,7 +15,9 @@ export const BatchJob = Type.Object(
   {
     ref: Key,
     job_type: Key,
-    cwd: Type.String({ minLength: 1, maxLength: 1000 }),
+    // Required unless the job names a workspace, which excludes it (jobs/workspace.ts).
+    cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+    workspace: Type.Optional(JobWorkspace),
     machine: Type.Optional(Key),
     queue: Type.Optional(Key),
     task: Type.Optional(Key),
