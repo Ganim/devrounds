@@ -474,6 +474,14 @@ Flow {flow} is still used by {by}.
 
 A flow is deleted only when nothing starts it: remove {by} first (or point it at another flow), then delete {flow} again.
 
+## DR344
+
+Machine {machine} of pool {pool} still has {count} run(s) in flight.
+
+### Fix
+
+Release it with --drain: it takes no new run and is released once they end. Or stop the runs first.
+
 ## DR350
 
 Machine {machine} is not connected.
@@ -857,6 +865,14 @@ The database is behind this code: {count} migration(s) not applied, first {first
 ### Fix
 
 Run `devrounds-admin migrate` with the owner URL, then start the control plane again. A server that ran without them answered every request that touches the new columns with DR501.
+
+## DR509
+
+Compute provider {provider} failed to {action}: {reason}
+
+### Fix
+
+Check `devrounds pool show <pool>` for the event and the host executor of the pool; the engine tries again on its next pass.
 
 ## DR550
 
