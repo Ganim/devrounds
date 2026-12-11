@@ -234,7 +234,16 @@ export async function writeJobType(trx: Trx, tenantId: string, projectId: string
   await trx
     .insertInto('job_types')
     .values({ tenant_id: tenantId, project_id: projectId, key: def.key, ...values })
-    .onConflict((oc) => oc.columns(['project_id', 'key']).doUpdateSet({ ...values, updated_at: sql<Date>`now()` }))
+    // A re-apply with the same values leaves the row alone: updated_at bounds the run cache (jobs/cache.ts), so a
+    // no-op put must not throw away every cached run of the job type.
+    .onConflict((oc) =>
+      oc
+        .columns(['project_id', 'key'])
+        .doUpdateSet({ ...values, updated_at: sql<Date>`now()` })
+        .where(
+          sql<boolean>`(${sql.join(Object.keys(values).map((c) => sql.ref(`job_types.${c}`)))}) is distinct from (${sql.join(Object.keys(values).map((c) => sql.ref(`excluded.${c}`)))})`,
+        ),
+    )
     .execute()
 }
 

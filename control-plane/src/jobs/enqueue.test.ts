@@ -451,6 +451,17 @@ test('a failed source, a cached source, a source older than 7 days, another job 
   }
 })
 
+test('a job type put with the same values keeps its cache, a changed one ends it', async () => {
+  const { t, ctx } = await setup()
+  const start = () => enqueueRun(ctx, { projectKey, jobTypeKey: 'check', cwd: 'C:work', cacheKey: 'tree-1' })
+  const source = await start()
+  await end(t, source.id)
+  await putJobType(ctx, projectKey, { key: 'check', command: { program: 'pnpm', args: ['check'] } })
+  assert.equal((await start()).cachedFrom, source.id)
+  await putJobType(ctx, projectKey, { key: 'check', command: { program: 'pnpm', args: ['check', '--strict'] } })
+  assert.deepEqual([(await start()).cachedFrom], [null])
+})
+
 test('the newest of two sources is chosen', async () => {
   const { t, ctx } = await setup()
   const start = () => enqueueRun(ctx, { projectKey, jobTypeKey: 'check', cwd: 'C:work', cacheKey: 'tree-1' })
