@@ -58,6 +58,9 @@ pub async fn session_main(spec_file: &std::path::Path) -> u8 {
 struct Started {
     spec: devrounds_core::AgentSession,
     defs: Vec<ToolDef>,
+    // Linux tools see the checkout only as the container's /workspace; the
+    // check that it exists still runs there.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     root: Checkout,
     client: Box<dyn ModelClient>,
 }
