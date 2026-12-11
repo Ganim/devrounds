@@ -27,10 +27,10 @@ const DEVICE: { [K in keyof DevicePrefs]: Spec<DevicePrefs[K]> } = {
   asideWidth: {
     // The key P5-T09's shell already wrote, so a saved width survives the move here.
     storageKey: 'devrounds.aside',
-    fallback: 420,
+    fallback: 411,
     parse: (raw) => {
       const width = Number(raw)
-      return Number.isFinite(width) && width > 0 ? width : undefined
+      return Number.isFinite(width) && width >= 320 ? width : undefined
     },
   },
   pushDevice: {

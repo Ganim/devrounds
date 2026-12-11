@@ -18,6 +18,7 @@ import { formatBytes } from '../lib/format.ts'
 import { useToast } from '../ui/index.ts'
 import type { V2IconName } from '../ui/v2/icons.ts'
 import { V2Defs, V2Icon } from '../ui/v2/svg.tsx'
+import { useAsideResizer } from './asideResizer.ts'
 import { ExpandedTable } from './ExpandedTable.tsx'
 import { useEscapeLayer } from './layers.ts'
 import {
@@ -143,6 +144,19 @@ export type V2ShellProps = {
 // The Tarefas modal's terminal pieces come from features/sessions; features/work may not import another feature.
 const TASK_SLOTS: TaskSlots = { Terminals: TaskTerminals, Thread: TaskThread, Composer: TaskComposer }
 
+function v1Page(shown: Route, project: string): ReactNode {
+  if (shown.screen === 'architect') return <V1ArchitectPage project={project} composing={shown.params.new === '1'} />
+  if (shown.screen === 'linear') return <V1LinearPage project={project} params={shown.params} />
+  if (shown.screen === 'prs') return <V1PrsPage project={project} params={shown.params} />
+  if (shown.screen === 'triggers') return <V1TriggersPage project={project} params={shown.params} />
+  // The Fluxo screens are V1 (P5-T80, P5-T81, P5-T115 the Esteira); a flow by `?flow=` stays the editor until P5-T116.
+  if (shown.screen === 'flow' && !shown.query.has('flow')) return <V1FlowPage project={project} params={shown.params} />
+  if (shown.screen === 'trace') return <V1TracePage project={project} run={shown.params.trace || null} />
+  if (shown.screen === 'slots') return <V1SlotsPage project={project} params={shown.params} />
+  if (shown.screen === 'system') return <V1SystemPage project={project} params={shown.params} />
+  return null
+}
+
 export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   const settings = route.settings
   // The Configurações modal sits over the screen it was opened from. A V1 screen swaps the whole stylesheet, so under
@@ -159,6 +173,7 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   const tab = shown.params.tab ?? ''
   const toast = useToast()
   useDefaultProject()
+  useAsideResizer()
   useEffect(() => rememberTab(shown.screen), [shown.screen])
   useEffect(() => rememberUnder(route), [route])
   // An old DevRounds list hash (a bookmark, a page's own link) moves to its V2 screen, without a history entry.
@@ -173,15 +188,15 @@ export function V2Shell({ route, render, project, onSignOut }: V2ShellProps) {
   }, [])
 
   // Agentes is still the panel's V1 screen in cx-env (V2 dock's `<a>`), so it draws the whole V1 page instead.
-  if (shown.screen === 'architect') return <V1ArchitectPage project={project} composing={shown.params.new === '1'} />
-  if (shown.screen === 'linear') return <V1LinearPage project={project} params={shown.params} />
-  if (shown.screen === 'prs') return <V1PrsPage project={project} params={shown.params} />
-  if (shown.screen === 'triggers') return <V1TriggersPage project={project} params={shown.params} />
-  // The Fluxo screens are V1 (P5-T80, P5-T81, P5-T115 the Esteira); a flow by `?flow=` stays the editor until P5-T116.
-  if (shown.screen === 'flow' && !shown.query.has('flow')) return <V1FlowPage project={project} params={shown.params} />
-  if (shown.screen === 'trace') return <V1TracePage project={project} run={shown.params.trace || null} />
-  if (shown.screen === 'slots') return <V1SlotsPage project={project} params={shown.params} />
-  if (shown.screen === 'system') return <V1SystemPage project={project} params={shown.params} />
+  const v1 = v1Page(shown, project)
+  // The Arquiteto's pasted prints open in the shared viewer too (F-0111), so it rides along with every V1 page.
+  if (v1)
+    return (
+      <>
+        {v1}
+        <ExpandedTable />
+      </>
+    )
 
   // A DevRounds-only page with no V2 screen (routes.ts LINKED_FROM: a run, a terminal, artifacts, the browser), the
   // flow editor and Execução › Indicadores fill the screen on their own: the lists they opened beside moved to V2

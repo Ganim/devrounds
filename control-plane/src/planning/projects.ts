@@ -13,7 +13,8 @@ export type ProjectSummary = {
   // Of those, the ones whose agent waits for a person: a question, or an idle prompt waiting for the next instruction.
   // cx-env's blue badge ("esperando você").
   waiting: number
-  // Runs executing on a machine now.
+  // Runs executing on a machine now that no session shows (no tab): the header's "em segundo plano", which cx-env counts
+  // apart from the terminals (v2Header). A session's own run is already in `online` (F-0111).
   running: number
   // The tenant's default project (P5-T124): listed first, and what a device opens before it picked one.
   isDefault: boolean
@@ -57,6 +58,9 @@ export function listProjects(ctx: TenantCtx): Promise<ProjectSummary[]> {
       .selectFrom('runs')
       .select((eb) => ['project_id', eb.fn.countAll<string>().as('running')])
       .where('state', '=', 'running')
+      .where(({ not, exists, selectFrom }) =>
+        not(exists(selectFrom('sessions as s').select('s.id').whereRef('s.run_id', '=', 'runs.id'))),
+      )
       .groupBy('project_id')
       .execute()
     const live = new Map(sessions.map((s) => [s.project_id, s]))

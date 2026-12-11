@@ -64,10 +64,19 @@ async function tenantWith(projects: [key: string, name: string][]) {
       })
       .execute()
   }
-  return { list, session, token }
+  // A running run no session shows (a gate check, a headless agent).
+  const headless = async (project: string) => {
+    const queued = await enqueueRun(ctx, { projectKey: project, jobTypeKey: 'agent', cwd: 'C:\\work' })
+    await t.admin
+      .updateTable('runs')
+      .set({ state: 'running', machine_id: machineId })
+      .where('id', '=', queued.id)
+      .execute()
+  }
+  return { list, session, headless, token }
 }
 
-test('a member lists its tenant projects with live sessions, sessions waiting for a person and running runs', async () => {
+test('a member lists its tenant projects with live sessions, sessions waiting for a person and runs with no session', async () => {
   const mine = await tenantWith([
     ['beta', 'Beta'],
     ['alpha', 'Alpha'],
@@ -80,15 +89,19 @@ test('a member lists its tenant projects with live sessions, sessions waiting fo
   await mine.session('alpha', 'parked', 'queued')
   await mine.session('alpha', 'working', 'finished')
   await theirs.session('gamma', 'question', 'running')
+  // Only these count as running: the sessions' own runs are already online (the header's "em segundo plano").
+  await mine.headless('alpha')
+  await theirs.headless('gamma')
+  await theirs.headless('gamma')
 
   const launcher = { isDefault: false, path: null, skipPermissions: false, startCommands: [] }
   assert.deepEqual(await mine.list(), [
-    { key: 'alpha', name: 'Alpha', online: 3, waiting: 2, running: 2, ...launcher },
+    { key: 'alpha', name: 'Alpha', online: 3, waiting: 2, running: 1, ...launcher },
     { key: 'beta', name: 'Beta', online: 0, waiting: 0, running: 0, ...launcher },
   ])
   // The other tenant sees only its own project.
   assert.deepEqual(await theirs.list(), [
-    { key: 'gamma', name: 'Gamma', online: 1, waiting: 1, running: 1, ...launcher },
+    { key: 'gamma', name: 'Gamma', online: 1, waiting: 1, running: 2, ...launcher },
   ])
 })
 
