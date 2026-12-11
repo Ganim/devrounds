@@ -408,7 +408,9 @@ export function addTask(
 ): Promise<Mutation> {
   return run(ctx, async (trx) => {
     requireSourceKey(i.sourceKey)
-    const project = await findProject(trx, i.projectKey)
+    // A numbered key (F-0008, T-0003) added by hand takes the project lock that openNumbered (findings.ts) holds
+    // while it picks the next number, so the two never pick the same key (F-0092).
+    const project = await findProject(trx, i.projectKey, { lock: /^[FT]-\d{4}$/.test(i.key) })
     const existing = await trx
       .selectFrom('tasks')
       .select('id')
