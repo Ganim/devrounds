@@ -27,6 +27,7 @@ export type Kek = {
 }
 
 export const DPAPI_PROVIDER = 'kek/dpapi-local'
+export const FILE_PROVIDER = 'kek/file'
 
 // HMAC under the key itself: identifies it without revealing anything about its bytes.
 function fingerprint(key: Buffer): string {
@@ -94,6 +95,53 @@ export async function loadDpapiKek(path: string): Promise<Kek | null> {
   const bytes = await dpapi('Unprotect', blob)
   try {
     return kekFromBytes(bytes)
+  } finally {
+    bytes.fill(0)
+  }
+}
+
+/**
+ * The cloud KEK (P6 §2R R4): the 32 raw bytes in a Docker secret mounted read-only, where DPAPI does not exist. Its
+ * ref is the same fingerprint, so data keys wrapped by the DPAPI KEK on Guilherme's machine open unchanged after the
+ * bytes move (`kek rewrap --to file`); only rows written afterwards record `kek/file` as their provider.
+ */
+export async function loadFileKek(path: string): Promise<Kek | null> {
+  let bytes: Buffer
+  try {
+    bytes = await readFile(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+  try {
+    return kekFromBytes(bytes, FILE_PROVIDER)
+  } finally {
+    bytes.fill(0)
+  }
+}
+
+/**
+ * Writes the DPAPI KEK at `kekPath` as raw bytes to `out` (DR101 when it exists), for the cloud secret; returns its
+ * ref. The file is the key itself: it goes to the Docker secret and Infisical by hand and is deleted here after.
+ */
+export async function rewrapDpapiKekToFile(kekPath: string, out: string): Promise<string> {
+  let blob: Buffer
+  try {
+    blob = await readFile(kekPath)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') fail('DR505')
+    throw err
+  }
+  const bytes = await dpapi('Unprotect', blob)
+  try {
+    if (bytes.length !== KEY_BYTES) fail('DR505')
+    await writeFile(out, '', { mode: 0o600, flag: 'wx' }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'EEXIST') fail('DR101', { path: out, reason: 'already exists' })
+      throw err
+    })
+    await restrictToOwner(out)
+    await writeFile(out, bytes)
+    return fingerprint(bytes)
   } finally {
     bytes.fill(0)
   }

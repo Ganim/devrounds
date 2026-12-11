@@ -22,7 +22,7 @@ import { AutoReviewLoop } from './notifications/auto-review.ts'
 import { PushLoop } from './notifications/loop.ts'
 import { pruneLogSegments } from './runs/log-store.ts'
 import { Scheduler } from './scheduler/scheduler.ts'
-import { loadDpapiKek } from './secrets/kek.ts'
+import { loadDpapiKek, loadFileKek } from './secrets/kek.ts'
 import { Vault } from './secrets/vault.ts'
 import { startTelemetry } from './telemetry/otel.ts'
 import { rollupUsage } from './tenancy/usage.ts'
@@ -33,7 +33,8 @@ import { rollupUsage } from './tenancy/usage.ts'
 // works, and each secret operation answers DR505 until the KEK is in place and serve restarts.
 async function loadKek(path: string) {
   try {
-    const kek = await loadDpapiKek(path)
+    // DPAPI exists only on Windows; elsewhere (the cloud container) kekFile is the raw key in a Docker secret.
+    const kek = process.platform === 'win32' ? await loadDpapiKek(path) : await loadFileKek(path)
     if (!kek) console.error(`no key encryption key at ${path}; secrets answer DR505 (devrounds-admin kek init)`)
     return kek
   } catch (err) {

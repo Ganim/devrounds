@@ -17,7 +17,7 @@ import { explain, fail } from './errors/error.ts'
 import { isMain } from './is-main.ts'
 import { restrictToOwner } from './owner-only.ts'
 import { createProject } from './planning/service.ts'
-import { exportDpapiKek, importDpapiKek, initDpapiKek } from './secrets/kek.ts'
+import { exportDpapiKek, importDpapiKek, initDpapiKek, rewrapDpapiKekToFile } from './secrets/kek.ts'
 import { installService, TASK_NAME, uninstallService } from './service/install.ts'
 import { importCxEnv } from './stats/import-cx-env.ts'
 import { isLimitKey, LIMIT_KEYS, limitsOf } from './tenancy/limits.ts'
@@ -57,6 +57,7 @@ const USAGE = `usage: devrounds-admin <command>
   kek init                           create the vault's key encryption key (DPAPI, this Windows user)
   kek export --to <file>             write a recovery copy of it under a passphrase read from stdin
   kek import --from <file>           restore it from a recovery copy, passphrase from stdin
+  kek rewrap --to file --out <file>  write it as raw bytes for the cloud control plane's Docker secret
   service install                    run the control plane as the ${TASK_NAME} scheduled task (Windows) and start it
   service uninstall                  stop and remove the ${TASK_NAME} scheduled task
   remote off|on|status               kill switch for the public hosts of server.json access (no restart)`
@@ -361,6 +362,7 @@ function parseArgv(argv: string[]) {
         email: { type: 'string' },
         to: { type: 'string' },
         from: { type: 'string' },
+        out: { type: 'string' },
         'superuser-url': { type: 'string' },
         help: { type: 'boolean' },
       },
@@ -500,6 +502,16 @@ export async function main(argv: string[]): Promise<number> {
     console.error('passphrase (at least 16 characters) on stdin:')
     const ref = await exportDpapiKek(await kekFile(), to, await readPassphrase())
     console.log(`recovery copy of key encryption key ${ref} written to ${to}; keep it and the passphrase apart`)
+    return 0
+  }
+  if (command === 'kek rewrap') {
+    // Only `file` today (P6 §2R R4); a KMS target would re-wrap the data keys instead of moving the key.
+    if (required(values, 'to') !== 'file') fail('DR101', { path: '--to', reason: 'must be file' })
+    const out = required(values, 'out')
+    const ref = await rewrapDpapiKekToFile(await kekFile(), out)
+    console.log(
+      `key encryption key ${ref} written raw to ${out}; put it in the Docker secret and Infisical, then delete it`,
+    )
     return 0
   }
   if (command === 'kek import') {

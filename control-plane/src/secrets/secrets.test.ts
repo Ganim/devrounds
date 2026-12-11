@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DevRoundsError } from '../errors/error.ts'
 import { parseJobTypeFile } from '../job-types/file.ts'
@@ -11,7 +13,7 @@ import { createProject } from '../planning/service.ts'
 import { claudeCode } from '../providers/claude-code/provider.ts'
 import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
-import { kekFromBytes } from './kek.ts'
+import { FILE_PROVIDER, kekFromBytes, loadFileKek } from './kek.ts'
 import { forms, redactor } from './redact.ts'
 import {
   grantSecret,
@@ -116,6 +118,25 @@ test('a database dump without the KEK decrypts nothing, and a ciphertext moved t
     .where('name', '=', 'gh-token')
     .execute()
   await assert.rejects(resolveFor(vault), code('DR501'))
+})
+
+test('secrets set under the DPAPI KEK resolve after its bytes move to the cloud key file', async () => {
+  // The cutover (P6 §2R R9) moves the key, not the data keys: rows keep their kek_ref and must open unchanged.
+  const { human, resolveFor } = await setup()
+  const bytes = randomBytes(32)
+  await setSecret(human, new Vault(kekFromBytes(bytes)), { name: 'gh-token', scope: tenantWide, value: VALUE })
+  await grantSecret(human, 'gh-token', tenantWide, { jobType: { project: 'devrounds', key: 'ship' } })
+  const dir = await mkdtemp(join(tmpdir(), 'devrounds-kek-'))
+  try {
+    const path = join(dir, 'devrounds-kek')
+    await writeFile(path, bytes)
+    const kek = (await loadFileKek(path)) ?? assert.fail('no kek')
+    assert.equal(kek.provider, FILE_PROVIDER)
+    assert.deepEqual((await resolveFor(new Vault(kek))).env, [{ name: 'GH_TOKEN', secret: 'gh-token', value: VALUE }])
+    assert.equal(await loadFileKek(join(dir, 'missing')), null)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('a use needs a grant, is recorded, and is redacted again after a control plane restart', async () => {

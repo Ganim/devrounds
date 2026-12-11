@@ -201,8 +201,6 @@ export function buildServer(opts: ServerOptions) {
     })
   }
 
-  app.get('/api/health', async () => ({ ok: true, version: pkg.version }))
-
   const { sessionAuth } = opts
   if (sessionAuth) app.register(authRoutes, { sessionAuth })
 
@@ -213,6 +211,8 @@ export function buildServer(opts: ServerOptions) {
   const logsRoot = opts.logsRoot ?? defaultLogsRoot()
   const telemetry = opts.telemetry ?? null
   const vault = opts.vault ?? new Vault(null)
+  // `kek` names where the vault key lives (null: none loaded): a cloud deployment shows `kek/file` (P6 §2R R4).
+  app.get('/api/health', async () => ({ ok: true, version: pkg.version, kek: vault.provider }))
   app.register(runRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, logsRoot, vault })
   app.register(agentRoutes, { prefix: '/api/projects/:key', db: opts.db, vault })
   app.register(sessionRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, vault })

@@ -27,6 +27,10 @@ export class Vault {
     return this.#kek !== null
   }
 
+  get provider(): string | null {
+    return this.#kek?.provider ?? null
+  }
+
   kek(): Kek {
     return this.#kek ?? fail('DR505')
   }
