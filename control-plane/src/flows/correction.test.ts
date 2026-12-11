@@ -17,7 +17,7 @@ import { testDb } from '../test-support/db.ts'
 import { findingMeasurements } from './correction.ts'
 import { parseFlowFile } from './document.ts'
 import { wakeDueFlowWaits } from './engine.ts'
-import { type FlowRunView, flowRunView, putFlow, startFlowRun } from './service.ts'
+import { cancelFlowRun, type FlowRunView, flowRunView, putFlow, startFlowRun } from './service.ts'
 
 // Why: the correction loop is what reverts merged work on its own. A verdict computed on the wrong window, a revert
 // that does not start, or a step missing from the plan history would either revert useful changes or leave a bad one
@@ -177,7 +177,44 @@ async function setup() {
       criteria: ['explained or fixed, with evidence'],
     })
   const input = { repo: 'acme/devrounds', repo_path: 'C:\\src\\devrounds' }
-  return { t, tenant, ctx, history, report, merge, recheck, show, waitingRun, events, finding, input }
+  // A second finding whose fix is the same pull request `number` (its link moves the pull request to it), with a stored
+  // `verdict` of its own indicator; its run is then cancelled so only the first finding's run measures.
+  const sharedFinding = async (number: number, verdict: 'improved' | 'insufficient') => {
+    const other = await openFinding(ctx, projectKey, {
+      sourceKey: 'improvement:step:devrounds-revert:run',
+      title: 'Step run of devrounds-revert got slower',
+    })
+    const view = await startFlowRun(ctx, projectKey, 'correction', { task: other.key, input })
+    await report(waitingRun(view), 'pr_opened', { pr: number })
+    const pr = await t.admin
+      .selectFrom('pull_requests as p')
+      .innerJoin('tasks as k', 'k.id', 'p.task_id')
+      .select(['p.id', 'p.project_id', 'p.task_id', 'k.key'])
+      .where('p.tenant_id', '=', tenant.tenantId)
+      .where('p.number', '=', number)
+      .executeTakeFirstOrThrow()
+    assert.equal(pr.key, other.key, 'the later link moved the pull request to the second finding')
+    const window = JSON.stringify({ value: null, samples: 0 })
+    await t.admin
+      .insertInto('measurements')
+      .values({
+        tenant_id: tenant.tenantId,
+        project_id: pr.project_id,
+        task_id: pr.task_id as string,
+        flow_run_id: view.id,
+        pull_request_id: pr.id,
+        indicator: 'improvement:step:devrounds-revert:run',
+        threshold_pct: 10,
+        merged_at: new Date(),
+        before: window,
+        after: window,
+        verdict,
+      })
+      .execute()
+    await cancelFlowRun(ctx, projectKey, view.id)
+    return other.key
+  }
+  return { t, tenant, ctx, history, report, merge, recheck, show, waitingRun, events, finding, input, sharedFinding }
 }
 
 const trail = (view: FlowRunView) => view.nodes.map((n) => `${n.node}#${n.visit}:${n.outcome ?? 'open'}`)
@@ -383,4 +420,43 @@ test('the measurement is of the pull request this run linked, not an older merge
   assert.equal(view.state, 'done')
   const [m] = await findingMeasurements(s.ctx, projectKey, key)
   assert.deepEqual([m.pullRequest.number, m.verdict], [9, 'improved'])
+})
+
+test('a fix shared by two findings is measured for each, after the later link moved it to the other finding', async () => {
+  const s = await setup()
+  await s.history(20, 60, 8 * DAY_MS, 1.5 * DAY_MS)
+  await s.history(20, 30, 0.9 * DAY_MS, 0.1 * DAY_MS)
+  const { key } = await s.finding()
+  let view = await startFlowRun(s.ctx, projectKey, 'correction', { task: key, input: s.input })
+  await s.report(s.waitingRun(view), 'pr_opened', { pr: 9 })
+  // The other finding linked #9 next and measured it already: neither hides #9 from this finding's own indicator.
+  await s.sharedFinding(9, 'insufficient')
+  await s.merge(9, 1 * DAY_MS)
+  await s.recheck()
+  view = await s.show(view.id)
+  assert.equal(view.state, 'done')
+  const [m] = await findingMeasurements(s.ctx, projectKey, key)
+  assert.deepEqual([m.pullRequest.number, m.verdict], [9, 'improved'])
+})
+
+test('a shared fix that improved another finding is not reverted when it did not improve this one', async () => {
+  const s = await setup()
+  await s.history(20, 60, 10.5 * DAY_MS, 4.5 * DAY_MS)
+  await s.history(20, 60, 3.5 * DAY_MS, 0.5 * DAY_MS)
+  const { key } = await s.finding()
+  let view = await startFlowRun(s.ctx, projectKey, 'correction', { task: key, input: s.input })
+  await s.report(s.waitingRun(view), 'pr_opened', { pr: 7 })
+  const other = await s.sharedFinding(7, 'improved')
+  await s.merge(7, 4 * DAY_MS)
+  await s.recheck()
+  view = await s.show(view.id)
+  assert.equal(view.state, 'parked')
+  assert.match(view.reason ?? '', new RegExp(`also improved ${other}`))
+  const reverts = await s.t.admin
+    .selectFrom('tasks')
+    .select('key')
+    .where('tenant_id', '=', s.tenant.tenantId)
+    .where('source_key', 'like', 'revert:%')
+    .execute()
+  assert.deepEqual(reverts, [])
 })

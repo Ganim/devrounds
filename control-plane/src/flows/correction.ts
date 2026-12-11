@@ -39,8 +39,10 @@ type PullRow = {
   last_event_at: Date
 }
 
-// The pull request of the run's task this run measures: one no other flow run measured (a fix that was measured and
-// reverted stays out of the next attempt's measure), a merged one first, then the newest event.
+// The pull request this run measures: one no other flow run of the same task measured (a fix that was measured and
+// reverted stays out of the next attempt's measure), a merged one first, then the newest event. The pull request this
+// run's pull_request node linked counts even when a later link moved it to another task: one fix may answer two
+// findings (F-0115 and F-0118 shared #5), and each finding measures it against its own indicator.
 async function measuredPull(trx: Trx, fr: FlowRunRow): Promise<PullRow | undefined> {
   // The one this run's pull_request node linked (the newest, after a rerun): a task that had an earlier merged pull
   // request would otherwise be measured on that older merge instead of this fix (F-0108). A run that linked none
@@ -71,7 +73,7 @@ async function measuredPull(trx: Trx, fr: FlowRunRow): Promise<PullRow | undefin
       'p.source_updated_at',
       'p.last_event_at',
     ])
-    .where('p.task_id', '=', fr.task_id)
+    .$if(pinned === undefined, (q) => q.where('p.task_id', '=', fr.task_id))
     .$if(pinned !== undefined, (q) =>
       q
         .where('p.provider', '=', pinned?.provider as string)
@@ -84,6 +86,7 @@ async function measuredPull(trx: Trx, fr: FlowRunRow): Promise<PullRow | undefin
           selectFrom('measurements as m')
             .select('m.id')
             .whereRef('m.pull_request_id', '=', 'p.id')
+            .where('m.task_id', '=', fr.task_id)
             .where('m.flow_run_id', '<>', fr.id),
         ),
       ),
@@ -247,7 +250,7 @@ export async function revertChange(trx: Trx, fr: FlowRunRow, node: RevertNode): 
   const m = await trx
     .selectFrom('measurements as m')
     .innerJoin('pull_requests as p', 'p.id', 'm.pull_request_id')
-    .select(['m.id', 'm.indicator', 'm.merge_commit_sha', 'p.repo', 'p.number'])
+    .select(['m.id', 'm.pull_request_id', 'm.indicator', 'm.merge_commit_sha', 'p.repo', 'p.number'])
     .where('m.flow_run_id', '=', fr.id)
     .where('m.verdict', '=', 'not_improved')
     .orderBy('m.measured_at', 'desc')
@@ -255,6 +258,21 @@ export async function revertChange(trx: Trx, fr: FlowRunRow, node: RevertNode): 
     .executeTakeFirst()
   if (!m) return { error: 'this run measured no change that did not improve', data: {} }
   const ref = { measurement: m.id, repo: m.repo, number: m.number }
+  // A pull request shared by findings: reverting it would also undo what improved another finding's indicator, so a
+  // person decides instead.
+  const improvedElsewhere = await trx
+    .selectFrom('measurements as o')
+    .innerJoin('tasks as k', 'k.id', 'o.task_id')
+    .select('k.key')
+    .where('o.pull_request_id', '=', m.pull_request_id)
+    .where('o.task_id', '<>', fr.task_id)
+    .where('o.verdict', '=', 'improved')
+    .orderBy('k.key')
+    .execute()
+  if (improvedElsewhere.length > 0) {
+    const keys = improvedElsewhere.map((k) => k.key).join(', ')
+    return { error: `${m.repo}#${m.number} also improved ${keys}; reverting it would undo that`, data: ref }
+  }
   if (m.merge_commit_sha === null) {
     return { error: `the code host reported no merge commit of ${m.repo}#${m.number}`, data: ref }
   }
