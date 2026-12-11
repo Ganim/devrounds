@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 import type { WebSocket } from 'ws'
 import { Sessions } from '../executor/gateway.ts'
+import { DevRoundsError } from '../errors/error.ts'
 import { FEATURES } from '../executor/protocol.ts'
 import { putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
 import { createPairingCode, PairingLimiter, redeemPairingCode } from '../machines/pairing.ts'
-import { setRamGate } from '../machines/service.ts'
+import { recordHello, setRamGate } from '../machines/service.ts'
 import type { Ctx } from '../planning/resolve.ts'
 import { createProject } from '../planning/service.ts'
 import { withTenant } from '../tenancy/scope.ts'
@@ -197,4 +198,46 @@ test('with the Trava de RAM off a run too big for the free memory is placeable; 
   assert.deepEqual(await unplacedReasons(ctx, sessions, [heavy]), new Map())
   await setRamGate(ctx, 'build-01', false)
   assert.equal((await unplacedReasons(ctx, sessions, [heavy])).get(heavy)?.reason, 'memory')
+})
+
+test('a container job waits for isolation until a machine says it runs containers, and only that machine claims it', async () => {
+  const sessions = new Sessions()
+  const { tenant, ctx, machines, enqueue } = await setup(['windows-01', 'linux-01'])
+  const image = `docker.io/library/alpine@sha256:${'a'.repeat(64)}`
+  await putJobType(ctx, projectKey, {
+    key: 'boxed',
+    command: { program: 'make' },
+    isolation: { mode: 'container', image },
+  })
+  await assert.rejects(
+    putJobType(ctx, projectKey, { key: 'loose', command: { program: 'make' }, isolation: { mode: 'container', image: 'alpine:3.22' } }),
+    (err: unknown) => err instanceof DevRoundsError && err.code === 'DR107' && err.data.path === '/isolation/image',
+  )
+  for (const machine of machines) connect(sessions, tenant.tenantId, machine.machineId)
+  await recordHello(ctx, machines[0].machineId, '0.1.0', undefined, {
+    os: 'windows',
+    arch: 'x86_64',
+    isolation: ['none'],
+  })
+  const run = await enqueue('boxed')
+  assert.deepEqual(
+    await unplacedReasons(ctx, sessions, [run]),
+    new Map([[run, { reason: 'isolation', mode: 'container' }]]),
+  )
+  const claim = (machineId: string) =>
+    withTenant(t.db, tenant.tenantId, (trx) =>
+      claimRun(trx, machineId, { freeBytes: BigInt(27 * GIB), reserveBytes: 0n, offerTimeoutS: 60 }),
+    )
+  assert.equal(await claim(machines[0].machineId), null)
+  assert.equal(await claim(machines[1].machineId), null)
+
+  await recordHello(ctx, machines[1].machineId, '0.1.0', undefined, {
+    os: 'linux',
+    arch: 'x86_64',
+    isolation: ['none', 'container'],
+    container_runtime: 'podman 5.7.0',
+  })
+  assert.deepEqual(await unplacedReasons(ctx, sessions, [run]), new Map())
+  assert.equal(await claim(machines[0].machineId), null)
+  assert.equal((await claim(machines[1].machineId))?.runId, run)
 })
