@@ -3,6 +3,7 @@ import type { FailureClass } from '../db/schema.ts'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import type { JobTypeEnvironment } from '../environments/index.ts'
 import { fail } from '../errors/error.ts'
+import { requireShippable, type ShipChoice } from '../experiments/service.ts'
 import { ENGINE_JOB_TYPE_PREFIX } from '../flows/code-node.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import type { ClassifyRule } from '../runs/classify.ts'
@@ -163,7 +164,16 @@ async function requireHumanForHub(trx: Trx, projectId: string, def: JobTypeDef):
  * Creates or replaces the job type `input.key` of the project. Runs read the classify rules and the retry policy
  * when they end, so a change also applies to runs still in flight.
  */
-export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFile): Promise<JobTypeDef> {
+/**
+ * Creates or replaces a job type. A change to its stored agent block ships only with `choice`: a passed experiment of
+ * that very block, or a human's reason to skip one (experiments/service.ts requireShippable, DR371).
+ */
+export async function putJobType(
+  ctx: Ctx,
+  projectKey: string,
+  input: JobTypeFile,
+  choice: ShipChoice = {},
+): Promise<JobTypeDef> {
   const issue = findJobTypeIssue(input)
   if (issue) fail('DR101', issue)
   // The engine writes its own job types (flows/engine.ts code nodes); a tenant's would replace what they run.
@@ -180,7 +190,16 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     if (ctx.actor.kind !== 'human') await requireHumanForHub(trx, project.id, def)
+    const shipped = await requireShippable(trx, ctx, project.id, def.key, def.agent, choice)
     await writeJobType(trx, ctx.tenantId, project.id, def)
+    if (shipped !== undefined) {
+      await trx
+        .updateTable('job_types')
+        .set({ experiment_id: shipped })
+        .where('project_id', '=', project.id)
+        .where('key', '=', def.key)
+        .execute()
+    }
     return def
   })
 }

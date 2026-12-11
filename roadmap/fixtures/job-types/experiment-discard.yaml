@@ -1,0 +1,15 @@
+# An agent experiment's discard step (P6-T09, control-plane/src/experiments/driver.ts): removes the case's checkout,
+# the job's one arg. `devrounds experiment discard` refuses a folder without the marker `experiment checkout` left,
+# and a folder already gone is done, so a retried step passes. The `devrounds` CLI must be on the machine's PATH; it
+# does not call the control plane. Store it with
+#   devrounds jobtype set roadmap/fixtures/job-types/experiment-discard.yaml
+key: experiment-discard
+command:
+  program: devrounds
+  args: [experiment, discard]
+args_from_job: true
+env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP, TMP]
+timeout_s: 300
+classify:
+  - class: environment
+    exit_codes: [2]

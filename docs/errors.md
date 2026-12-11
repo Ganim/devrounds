@@ -642,6 +642,22 @@ Code node {node} returned output that does not match its schema: {reason}.
 
 Return a value that matches the node's output_schema, or change the schema in the flow. The value the run returned is its result (`devrounds run result <run>`).
 
+## DR371
+
+Job type {type} changes its model or prompt without a passed experiment: {reason}.
+
+### Fix
+
+Run the new agent block as an experiment's candidate (`devrounds experiment run --job-type {type} --candidate <file>`) and set the job type with `--experiment <id>` once its verdict is passed; a human member may ship it with `--no-experiment --reason <text>` instead.
+
+## DR372
+
+Experiment {experiment} is {state}: {reason}.
+
+### Fix
+
+Read it with `devrounds experiment show {experiment}`: a finished or cancelled experiment takes no change; start a new one with `devrounds experiment run`.
+
 ## DR401
 
 Missing or invalid API token.

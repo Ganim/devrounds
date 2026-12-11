@@ -55,7 +55,21 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
 
   app.put(
     '/job-types/:jobType',
-    { schema: { params: JobTypeParams, headers: Headers, body: Type.String({ minLength: 1 }) } },
+    {
+      schema: {
+        params: JobTypeParams,
+        headers: Headers,
+        body: Type.String({ minLength: 1 }),
+        // An agent block change ships with a passed experiment or a human's reason (experiments/service.ts).
+        querystring: Type.Object(
+          {
+            experiment: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            no_experiment_reason: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+          },
+          { additionalProperties: false },
+        ),
+      },
+    },
     // The answer adds `ungranted`: the declared secrets its runs would fail on (DR201 or DR403), which the CLI
     // prints as warnings. Saving does not wait for them: grants name the job type, so it must exist first.
     (request, reply) =>
@@ -64,7 +78,8 @@ export const runRoutes: FastifyPluginAsyncTypebox<{
         if (file.key !== request.params.jobType) {
           fail('DR101', { path: '/key', reason: `the file is for job type ${file.key}` })
         }
-        const def = await putJobType(ctx, request.params.key, file)
+        const { experiment, no_experiment_reason: noExperimentReason } = request.query
+        const def = await putJobType(ctx, request.params.key, file, { experiment, noExperimentReason })
         return { ...def, ungranted: await ungrantedJobTypeSecrets(ctx, request.params.key, def.key, def.secrets) }
       }),
   )

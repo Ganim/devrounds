@@ -85,6 +85,8 @@ const PARAMS: Record<string, keyof World | 'uuid' | 'name'> = {
   'batches/:id': 'uuid',
   'patrols/:patrol': 'name',
   'patrol-reviews/:patrol': 'name',
+  'experiments/:id': 'uuid',
+  'experiment-datasets/:dataset': 'name',
   'gates/:id': 'uuid',
   'flows/:flow': 'name',
   'esteira/:flow': 'name',

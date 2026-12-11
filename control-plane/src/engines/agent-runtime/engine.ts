@@ -12,6 +12,7 @@ import { findAgentRuntime } from '../registry.ts'
 import { usdPerRun } from './budgets.ts'
 import type { AgentCommand, AgentDef, AgentEvent, AgentLaunch, AgentRuntimeProvider, Tokens } from './contract.ts'
 import { renderPrompt } from './prompt.ts'
+import { RUN_AGENT } from './run-agent.ts'
 import { parseSessionLine, sessionSpec } from './session.ts'
 
 // The agent-runtime engine's three moments in a run's life (P4 design §2.C 17-22): the command at dispatch, the
@@ -148,8 +149,9 @@ export async function ingestAgentSegment(
 ) {
   const row = await trx
     .selectFrom('runs')
+    .innerJoin('jobs', 'jobs.id', 'runs.job_id')
     .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
-    .select('job_types.agent')
+    .select(RUN_AGENT.as('agent'))
     .where('runs.id', '=', runId)
     .executeTakeFirst()
   const agent = (row?.agent ?? null) as AgentDef | null
@@ -260,8 +262,9 @@ export async function settleAgentRun(
 ): Promise<Classification | null> {
   const run = await trx
     .selectFrom('runs')
+    .innerJoin('jobs', 'jobs.id', 'runs.job_id')
     .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
-    .select(['job_types.agent', 'runs.agent_session_id'])
+    .select([RUN_AGENT.as('agent'), 'runs.agent_session_id'])
     .where('runs.id', '=', runId)
     .executeTakeFirstOrThrow()
   const agent = run.agent as AgentDef | null
@@ -341,8 +344,9 @@ export async function resumeOf(
   if (cause !== 'retry') return {}
   const last = await trx
     .selectFrom('runs')
+    .innerJoin('jobs', 'jobs.id', 'runs.job_id')
     .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
-    .select(['runs.id', 'runs.machine_id', 'runs.agent_session_id', 'job_types.agent', 'job_types.terminal'])
+    .select(['runs.id', 'runs.machine_id', 'runs.agent_session_id', RUN_AGENT.as('agent'), 'job_types.terminal'])
     .where('runs.job_id', '=', jobId)
     .orderBy('runs.attempt', 'desc')
     .limit(1)

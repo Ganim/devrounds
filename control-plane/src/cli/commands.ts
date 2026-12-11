@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { type ParseArgsOptionsConfig, parseArgs } from 'node:util'
 import type { TSchema } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
-import { stringify as stringifyYaml } from 'yaml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { DEFAULT_CANDIDATE_GLOBS, findCandidates } from '../conventions/candidates.ts'
 import { checkChange, driftViolations, keptViolations, ruleCounts } from '../conventions/check.ts'
 import type { VersionDiff } from '../conventions/diff-versions.ts'
@@ -40,6 +40,8 @@ import { withHealth } from '../environments/devlanes.ts'
 import type { RunEnvironment } from '../environments/index.ts'
 import { exitCodeFor } from '../errors/codes.ts'
 import { DevRoundsError, explain, fail } from '../errors/error.ts'
+import type { ArmSummary } from '../experiments/file.ts'
+import type { DatasetView, ExperimentSummaryView, ExperimentView } from '../experiments/service.ts'
 import { parseFlowFile } from '../flows/document.ts'
 import { normalizeCwd, parseGateFile } from '../gates/file.ts'
 import type { CheckIndicatorRow, GateIndicatorRow } from '../gates/indicators.ts'
@@ -436,6 +438,23 @@ function done(summary: string, result: Mutation, next = 'devrounds plan show'): 
 }
 
 const path = (...parts: string[]) => `/${parts.map(encodeURIComponent).join('/')}`
+
+// The file `experiment checkout` leaves in each checkout; `experiment discard` removes only a folder that has it.
+const EXPERIMENT_MARKER = '.devrounds-experiment'
+
+// git in `cwd`, its stdout; a non-zero exit is DR101 with git's own words.
+function git(cwd: string, args: string[]): Promise<string> {
+  return new Promise((done, failed) =>
+    execFile('git', args, { cwd, windowsHide: true, maxBuffer: 16 << 20 }, (err, stdout, stderr) =>
+      err === null
+        ? done(stdout)
+        : failed(new DevRoundsError('DR101', { path: `git ${args[0]}`, reason: stderr.trim() || err.message })),
+    ),
+  )
+}
+
+const datasetLines = (d: DatasetView) =>
+  d.cases.map((c) => fmt`${c.task}: ${c.repo} · base ${c.baseRef.slice(0, 12)} · reference ${c.referenceSha.slice(0, 12)}`)
 
 // Criteria and links target a task or a phase; the plan says which one a key names.
 async function target(
@@ -3341,10 +3360,25 @@ export const COMMANDS: Spec[] = [
   },
   {
     path: ['jobtype', 'set'],
-    usage: 'jobtype set <file.yaml>   create or replace the job type the file describes',
+    usage:
+      'jobtype set <file.yaml> [--experiment <id> | --no-experiment --reason <text>]   create or replace the job type ' +
+      'the file describes; a change to its agent block ships with a passed experiment of that block (DR371), or with ' +
+      "a human's --no-experiment and its reason",
     args: 1,
-    options: {},
+    options: { experiment: str, 'no-experiment': { type: 'boolean' }, reason: str },
     run: async (inv, connect) => {
+      const experiment = text(inv, 'experiment')
+      const reason = text(inv, 'reason')
+      const skip = inv.values['no-experiment'] === true
+      if (skip === (reason === undefined)) {
+        fail('DR101', { path: '--no-experiment', reason: '--no-experiment and --reason go together' })
+      }
+      if (skip && experiment !== undefined) {
+        fail('DR101', { path: '--experiment', reason: 'cannot be given with --no-experiment' })
+      }
+      const query = new URLSearchParams()
+      if (experiment !== undefined) query.set('experiment', experiment)
+      if (reason !== undefined) query.set('no_experiment_reason', reason)
       const api = await connect()
       const file = arg(inv, 0, '<file.yaml>')
       const yaml = await readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) =>
@@ -3354,7 +3388,7 @@ export const COMMANDS: Spec[] = [
       const { key } = parseJobTypeFile(yaml)
       const saved = await api.send<{ ungranted?: UngrantedSecretJson[] }>(
         'PUT',
-        path('job-types', key),
+        query.size > 0 ? `${path('job-types', key)}?${query}` : path('job-types', key),
         yaml,
         'text/yaml',
       )
@@ -4256,6 +4290,213 @@ export const COMMANDS: Spec[] = [
         body: [fmt`patrol ${key} sweep ${r.flowRun} started`],
         next: `devrounds flow show ${r.flowRun}`,
       }
+    },
+  },
+  {
+    path: ['experiment', 'dataset', 'add'],
+    usage:
+      'experiment dataset add --key <k> --repo <url> --from-task <T>... [--git <dir>]   store the next version of the ' +
+      'dataset with one case per done task: its base is the parent of the oldest commit whose message names (T), its ' +
+      'reference the newest one, both read from the git checkout in --git (default: this folder)',
+    args: 0,
+    options: { key: str, repo: str, 'from-task': many, git: str },
+    run: async (inv, connect) => {
+      const key = text(inv, 'key') ?? fail('DR101', { path: '--key', reason: 'is required' })
+      const repo = text(inv, 'repo') ?? fail('DR101', { path: '--repo', reason: 'is required' })
+      const tasks = list(inv, 'from-task') ?? fail('DR101', { path: '--from-task', reason: 'is required' })
+      const dir = text(inv, 'git') ?? process.cwd()
+      const cases = []
+      for (const task of tasks) {
+        const log = await git(dir, ['log', '--format=%H', '--fixed-strings', `--grep=(${task})`])
+        const found = log.split('\n').filter((sha) => sha.length > 0)
+        if (found.length === 0) {
+          fail('DR101', { path: `--from-task ${task}`, reason: `no commit in ${dir} names (${task})` })
+        }
+        const baseRef = (await git(dir, ['rev-parse', `${found[found.length - 1]}^`])).trim()
+        cases.push({ task, repo, baseRef, referenceSha: found[0] })
+      }
+      const api = await connect()
+      const d = await api.send<DatasetView>('POST', '/experiment-datasets', { key, cases })
+      return {
+        failures: [],
+        body: [fmt`dataset ${d.key} version ${d.version} · ${d.cases.length} cases`, ...datasetLines(d)],
+        next:
+          `devrounds experiment run --dataset ${shellArg(`${d.key}@${d.version}`)} --job-type <key> ` +
+          '--candidate <agent.yaml> --machine <name> --workdir <path> --gate <gate.yaml>',
+      }
+    },
+  },
+  {
+    path: ['experiment', 'dataset', 'show'],
+    usage: 'experiment dataset show <key>[@<version>] [--json]   the cases of a version (the latest when omitted)',
+    args: 1,
+    options: { json: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const [key, version] = arg(inv, 0, '<key>').split('@')
+      const d = await api.get<DatasetView>(path('experiment-datasets', key), { version })
+      if (inv.values.json === true) return { failures: [], body: JSON.stringify(d, null, 2).split('\n'), next: '' }
+      return {
+        failures: [],
+        body: [fmt`dataset ${d.key} version ${d.version} of ${d.versions}`, ...datasetLines(d)],
+        next: 'devrounds experiment list',
+      }
+    },
+  },
+  {
+    path: ['experiment', 'run'],
+    usage:
+      'experiment run --dataset <key>@<version> --job-type <key> --candidate <agent.yaml> --machine <name> ' +
+      '--workdir <path> --gate <gate.yaml> [--thresholds <file.yaml>] [--score-only] [--budget-usd <n>] ' +
+      '[--review <job type>]   run the job type as stored (baseline) and with the candidate agent block over every ' +
+      'case, each on a fresh checkout below --workdir; the arms get no job type secrets and publish tools answer a ' +
+      'stub. --score-only scores without a verdict; it stops once its runs cost --budget-usd (default 20)',
+    args: 0,
+    options: {
+      dataset: str,
+      'job-type': str,
+      candidate: str,
+      machine: str,
+      workdir: str,
+      gate: str,
+      thresholds: str,
+      'score-only': { type: 'boolean' },
+      'budget-usd': str,
+      review: str,
+    },
+    run: async (inv, connect) => {
+      const need = (name: string) => text(inv, name) ?? fail('DR101', { path: `--${name}`, reason: 'is required' })
+      const [dataset, version] = need('dataset').split('@')
+      if (version === undefined || !/^[1-9][0-9]*$/.test(version)) {
+        fail('DR101', { path: '--dataset', reason: 'must be <key>@<version>' })
+      }
+      const yamlOf = (name: string) => {
+        const file = need(name)
+        return readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) =>
+          fail('DR101', { path: file, reason: `cannot be read (${err.code ?? err.message})` }),
+        )
+      }
+      const budget = text(inv, 'budget-usd')
+      // Parsed here so a YAML problem points at the file; the server checks every value again.
+      const body = {
+        dataset,
+        version: Number(version),
+        jobType: need('job-type'),
+        candidate: parseYaml(await yamlOf('candidate')) as unknown,
+        thresholds: text(inv, 'thresholds') === undefined ? undefined : (parseYaml(await yamlOf('thresholds')) as unknown),
+        scoreOnly: inv.values['score-only'] === true ? true : undefined,
+        budgetUsd: budget === undefined ? undefined : Number(budget),
+        machine: need('machine'),
+        workdir: need('workdir'),
+        gate: parseGateFile(await yamlOf('gate')),
+        review: text(inv, 'review'),
+      }
+      const api = await connect()
+      const e = await api.send<ExperimentView>('POST', '/experiments', body)
+      return {
+        failures: [],
+        body: [fmt`experiment ${e.id} ${e.state} · ${e.results.length} case arms · budget ${e.budgetUsd} USD`],
+        next: `devrounds experiment show ${e.id}`,
+      }
+    },
+  },
+  {
+    path: ['experiment', 'show'],
+    usage: 'experiment show <id> [--json]   state, verdict, spend and each case and arm',
+    args: 1,
+    options: { json: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const api = await connect()
+      const e = await api.get<ExperimentView>(path('experiments', arg(inv, 0, '<id>')))
+      if (inv.values.json === true) return { failures: [], body: JSON.stringify(e, null, 2).split('\n'), next: '' }
+      const arm = (name: string, a: ArmSummary) =>
+        fmt`${name}: ci green ${a.ciGreenRate} · pr opened ${a.prOpenedRate} · findings ${a.findings ?? '-'} · ${a.costPerCase} USD per case`
+      return {
+        failures: e.verdict === 'failed' ? [fmt`verdict failed: ${e.verdictReason ?? ''}`] : [],
+        body: [
+          fmt`experiment ${e.id} ${e.state} · ${e.jobType} on ${e.dataset}@${e.version} · verdict ${e.verdict ?? '-'} · spent ${e.spentUsd} of ${e.budgetUsd} USD`,
+          ...(e.summary === null ? [] : [arm('baseline', e.summary.baseline), arm('candidate', e.summary.candidate)]),
+          ...e.results.map(
+            (r) =>
+              fmt`${r.task} ${r.arm}: ${r.step} · ci ${r.ciGreen ?? '-'} · pr ${r.prOpened ?? '-'} · ${r.costUsd ?? '-'} USD` +
+              (r.reason === null ? '' : fmt` · ${r.reason}`),
+          ),
+        ],
+        next:
+          e.verdict === 'passed'
+            ? `devrounds jobtype set <file.yaml> --experiment ${e.id}`
+            : `devrounds experiment show ${e.id} --json`,
+      }
+    },
+  },
+  {
+    path: ['experiment', 'list'],
+    usage: 'experiment list   newest first',
+    args: 0,
+    options: {},
+    run: async (_inv, connect) => {
+      const api = await connect()
+      const all = await api.get<ExperimentSummaryView[]>('/experiments')
+      return {
+        failures: [],
+        body:
+          all.length > 0
+            ? all.map(
+                (e) => fmt`${e.id} ${e.state} · ${e.jobType} on ${e.dataset}@${e.version} · verdict ${e.verdict ?? '-'}`,
+              )
+            : ['no experiments'],
+        next: all.length > 0 ? 'devrounds experiment show <id>' : 'devrounds experiment dataset add --key <k>',
+      }
+    },
+  },
+  {
+    path: ['experiment', 'cancel'],
+    usage: 'experiment cancel <id>   stop it; its running steps end and every checkout is discarded',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const api = await connect()
+      const e = await api.send<ExperimentView>('POST', path('experiments', arg(inv, 0, '<id>'), 'cancel'), {})
+      return { failures: [], body: [fmt`experiment ${e.id} ${e.state}`], next: `devrounds experiment show ${e.id}` }
+    },
+  },
+  {
+    // Local to the machine, no API: experiment-checkout's command (roadmap/fixtures/job-types/experiment-checkout.yaml).
+    path: ['experiment', 'checkout'],
+    usage:
+      'experiment checkout <repo> <base sha> <path>   clone the repo at the sha into a new folder without its remote, ' +
+      'marked so experiment discard may remove it',
+    args: 3,
+    options: {},
+    run: async (inv) => {
+      const [repo, sha, target] = [arg(inv, 0, '<repo>'), arg(inv, 1, '<base sha>'), arg(inv, 2, '<path>')]
+      if (!isAbsolute(target)) fail('DR101', { path: '<path>', reason: 'must be absolute' })
+      await mkdir(dirname(target), { recursive: true })
+      await git(dirname(target), ['clone', '--quiet', '--no-checkout', repo, target])
+      await git(target, ['checkout', '--quiet', '--detach', sha])
+      // No remote: the agent's push reaches nothing, whatever the candidate block asks for.
+      await git(target, ['remote', 'remove', 'origin'])
+      await writeFile(join(target, EXPERIMENT_MARKER), `${sha}\n`)
+      return { failures: [], body: [fmt`checked out ${sha} in ${target}`], next: '' }
+    },
+  },
+  {
+    // Local to the machine, no API: experiment-discard's command. Only a folder experiment checkout made goes.
+    path: ['experiment', 'discard'],
+    usage: 'experiment discard <path>   remove a checkout experiment checkout made (refused without its marker)',
+    args: 1,
+    options: {},
+    run: async (inv) => {
+      const target = arg(inv, 0, '<path>')
+      if (!isAbsolute(target)) fail('DR101', { path: '<path>', reason: 'must be absolute' })
+      const exists = (p: string) => stat(p).then(() => true, () => false)
+      // Already gone (a retried discard) is done; a folder without the marker is not one of ours.
+      if (!(await exists(target))) return { failures: [], body: [fmt`${target} is already gone`], next: '' }
+      if (!(await exists(join(target, EXPERIMENT_MARKER)))) {
+        fail('DR101', { path: '<path>', reason: `${target} is not an experiment checkout` })
+      }
+      await rm(target, { recursive: true, force: true })
+      return { failures: [], body: [fmt`discarded ${target}`], next: '' }
     },
   },
   {

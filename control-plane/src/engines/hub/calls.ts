@@ -215,7 +215,13 @@ export async function callTool(
       http: httpFor(requests, failure),
       failure,
     }
-    const result = redactJson((await tool.call(args as never, io)) ?? null, redactor(resolved))
+    // An experiment arm (tokens.ts HubCaller.experiment) gets a recorded answer for a publish-external tool: the call is
+    // audited like any other (ok, no requests), so the experiment can count it, and nothing reaches the provider.
+    const answer =
+      caller.experiment === true && tool.risk === 'publish-external'
+        ? { experiment_stub: true, tool: toolName }
+        : await tool.call(args as never, io)
+    const result = redactJson(answer ?? null, redactor(resolved))
     if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) failure(`answer over ${MAX_RESULT_BYTES} bytes`)
     attempt.result = result
   } catch (err) {

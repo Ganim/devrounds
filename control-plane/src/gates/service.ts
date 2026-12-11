@@ -75,55 +75,60 @@ async function gateMachine(trx: Trx, name: string | undefined): Promise<{ id: st
  */
 export async function submitGate(ctx: Ctx, projectKey: string, input: GateInput): Promise<GateView> {
   validate(GateInput, input)
-  // The id is chosen here so DR152 can name the batch it refuses.
-  const batchId = randomUUID()
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
-    const machine = await gateMachine(trx, input.machine)
-    const cwdKey = normalizeCwd(input.cwd)
-    await sql`select pg_advisory_xact_lock(hashtextextended(${`devrounds.gate:${project.id}:${machine.id}:${cwdKey}`}, 0))`.execute(
-      trx,
-    )
-    const holder = await trx
-      .selectFrom('gates')
-      .select('id')
-      .where('project_id', '=', project.id)
-      .where('machine_id', '=', machine.id)
-      .where('cwd_key', '=', cwdKey)
-      .where('state', '=', 'running')
-      .executeTakeFirst()
-    if (holder) fail('DR308', { cwd: input.cwd, machine: machine.name, gate: holder.id })
-    await trx
-      .insertInto('job_batches')
-      .values({ id: batchId, tenant_id: ctx.tenantId, project_id: project.id, created_by: ctx.actor.id })
-      .execute()
-    await insertBatch(
-      trx,
-      ctx,
-      project.id,
-      batchId,
-      { jobs: input.file.checks },
-      { machineId: machine.id, queueKey: input.file.queue ?? GATES_QUEUE, cwd: input.cwd, listPath: '/checks' },
-    )
-    const { id } = await trx
-      .insertInto('gates')
-      .values({
-        tenant_id: ctx.tenantId,
-        project_id: project.id,
-        key: input.file.key,
-        machine_id: machine.id,
-        cwd: input.cwd,
-        cwd_key: cwdKey,
-        head_sha: input.headSha ?? null,
-        dirty: input.dirty ?? null,
-        batch_id: batchId,
-        created_by: ctx.actor.id,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-    await settleGate(trx, batchId)
-    return loadGateView(trx, project.id, id)
+    return loadGateView(trx, project.id, await insertGate(trx, ctx, project.id, input))
   })
+}
+
+/** submitGate inside the caller's transaction (an experiment scores an arm with it, experiments/driver.ts); its id. */
+export async function insertGate(trx: Trx, ctx: Ctx, projectId: string, input: GateInput): Promise<string> {
+  // The id is chosen here so DR152 can name the batch it refuses.
+  const batchId = randomUUID()
+  const machine = await gateMachine(trx, input.machine)
+  const cwdKey = normalizeCwd(input.cwd)
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`devrounds.gate:${projectId}:${machine.id}:${cwdKey}`}, 0))`.execute(
+    trx,
+  )
+  const holder = await trx
+    .selectFrom('gates')
+    .select('id')
+    .where('project_id', '=', projectId)
+    .where('machine_id', '=', machine.id)
+    .where('cwd_key', '=', cwdKey)
+    .where('state', '=', 'running')
+    .executeTakeFirst()
+  if (holder) fail('DR308', { cwd: input.cwd, machine: machine.name, gate: holder.id })
+  await trx
+    .insertInto('job_batches')
+    .values({ id: batchId, tenant_id: ctx.tenantId, project_id: projectId, created_by: ctx.actor.id })
+    .execute()
+  await insertBatch(
+    trx,
+    ctx,
+    projectId,
+    batchId,
+    { jobs: input.file.checks },
+    { machineId: machine.id, queueKey: input.file.queue ?? GATES_QUEUE, cwd: input.cwd, listPath: '/checks' },
+  )
+  const { id } = await trx
+    .insertInto('gates')
+    .values({
+      tenant_id: ctx.tenantId,
+      project_id: projectId,
+      key: input.file.key,
+      machine_id: machine.id,
+      cwd: input.cwd,
+      cwd_key: cwdKey,
+      head_sha: input.headSha ?? null,
+      dirty: input.dirty ?? null,
+      batch_id: batchId,
+      created_by: ctx.actor.id,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  await settleGate(trx, batchId)
+  return id
 }
 
 /** A gate of another project or tenant answers DR201 as if it did not exist. */

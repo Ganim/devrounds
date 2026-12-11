@@ -84,6 +84,7 @@ import { migrationHistory } from './0082_migration_history.ts'
 import { parkedClass } from './0083_parked_class.ts'
 import { isolation } from './0084_isolation.ts'
 import { codeNodes } from './0085_code_nodes.ts'
+import { experiments } from './0086_experiments.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -176,5 +177,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0083_parked_class': parkedClass,
     '0084_isolation': isolation,
     '0085_code_nodes': codeNodes,
+    '0086_experiments': experiments(options),
   }
 }

@@ -261,6 +261,8 @@ export interface JobTypesTable {
   capture: NullableJson
   // JobTypeIsolation (job-types/file.ts); null: mode none (0084).
   isolation: NullableJson
+  // The passed experiment its current agent block shipped with (0086, experiments/service.ts).
+  experiment_id: string | null
 }
 
 // The bytes a job's runs start with under in/ (0076, jobs/files.ts).
@@ -333,6 +335,8 @@ export interface JobsTable {
   permission_mode: Generated<string | null>
   // The code a job runs (0085, flows/code-node.ts CodeJob): a code node's, or a hub code_run snippet; null otherwise.
   code_node: NullableJson
+  // ExperimentJob (experiments/file.ts) on a job an experiment made: its arm agent block replaces the job type's (0086).
+  experiment: NullableJson
 }
 
 export interface SchedulesTable {
@@ -1488,6 +1492,10 @@ export interface Database {
   triggers: TriggersTable
   trigger_fires: TriggerFiresTable
   checkouts: CheckoutsTable
+  experiment_datasets: ExperimentDatasetsTable
+  experiment_cases: ExperimentCasesTable
+  experiments: ExperimentsTable
+  experiment_results: ExperimentResultsTable
   push_subscriptions: PushSubscriptionsTable
   alerts: AlertsTable
   agent_proposals: AgentProposalsTable
@@ -1589,4 +1597,88 @@ export interface AgentProposalsTable {
   decided_by: string | null
   decided_at: NullableTimestamp
   decision: string | null
+}
+
+// Agent experiments (0086, experiments/service.ts).
+export interface ExperimentDatasetsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  key: string
+  version: number
+  created_by: string
+  created_at: Generated<Date>
+}
+
+export interface ExperimentCasesTable {
+  id: Generated<string>
+  tenant_id: string
+  dataset_id: string
+  task_key: string
+  repo: string
+  base_ref: string
+  reference_sha: string
+  // Record<string, string>: the prompt input the case's runs get.
+  input: Json
+}
+
+export type ExperimentState = 'queued' | 'running' | 'done' | 'cancelled'
+export type ExperimentVerdict = 'passed' | 'scored' | 'failed'
+export type ExperimentArm = 'baseline' | 'candidate'
+export type ExperimentStep = 'checkout' | 'agent' | 'score' | 'discard' | 'done' | 'failed' | 'cancelled'
+
+export interface ExperimentsTable {
+  id: Generated<string>
+  tenant_id: string
+  project_id: string
+  dataset_id: string
+  job_type: string
+  // AgentDef of each arm (engines/agent-runtime/contract.ts).
+  baseline: Json
+  candidate: Json
+  candidate_hash: string
+  // Thresholds (experiments/file.ts); null: score only.
+  thresholds: NullableJson
+  budget_usd: ColumnType<string, string | number, string | number>
+  machine_id: string
+  workdir: string
+  // GateFile (gates/file.ts) the arms are scored with.
+  gate: Json
+  review_job_type: string | null
+  state: Generated<ExperimentState>
+  verdict: ColumnType<ExperimentVerdict | null, ExperimentVerdict | null | undefined, ExperimentVerdict | null>
+  verdict_reason: string | null
+  // ArmSummary per arm (experiments/file.ts), written with the verdict.
+  summary: NullableJson
+  created_by: string
+  created_at: Generated<Date>
+  started_at: NullableTimestamp
+  finished_at: NullableTimestamp
+}
+
+export interface ExperimentResultsTable {
+  id: Generated<string>
+  tenant_id: string
+  experiment_id: string
+  case_id: string
+  arm: ExperimentArm
+  step: Generated<ExperimentStep>
+  attempts: Generated<number>
+  path: string
+  checkout_job_id: string | null
+  agent_job_id: string | null
+  discard_job_id: string | null
+  review_job_id: string | null
+  run_id: string | null
+  gate_run_id: string | null
+  review_run_id: string | null
+  ci_green: boolean | null
+  pr_opened: boolean | null
+  // { blocker, major, minor } the review reported; null without a review.
+  findings: NullableJson
+  tokens_in: NullableInt8
+  tokens_out: NullableInt8
+  cost_usd: NullableNumeric
+  wall_s: number | null
+  reason: string | null
 }

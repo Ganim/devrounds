@@ -7,6 +7,7 @@ import { runRedactor } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import type { AgentDef } from './contract.ts'
 import { RESULT_DATA_MAX } from './engine.ts'
+import { RUN_AGENT } from './run-agent.ts'
 
 export type RunResult = { label: string; data: Record<string, unknown> }
 export type RunResultView = RunResult & { reportedBy: string | null; at: Date }
@@ -49,8 +50,9 @@ export function reportResult(
     // Locked, so a RunFinished applied at the same time reads this row or ends the run before it is written.
     const row = await trx
       .selectFrom('runs')
+      .innerJoin('jobs', 'jobs.id', 'runs.job_id')
       .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
-      .select(['runs.state', 'job_types.agent'])
+      .select(['runs.state', RUN_AGENT.as('agent')])
       .where('runs.id', '=', runId)
       .where('runs.project_id', '=', project.id)
       .forNoKeyUpdate('runs')

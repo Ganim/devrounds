@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { sql } from 'kysely'
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { type AgentDispatch, agentCommand } from '../engines/agent-runtime/engine.ts'
+import { RUN_AGENT } from '../engines/agent-runtime/run-agent.ts'
 import { HUB_TOKEN_VAR } from '../engines/hub/contract.ts'
 import { LIVE_RUN_STATES, mintHubToken } from '../engines/hub/tokens.ts'
 import type { ProviderManifest } from '../engines/manifest.ts'
@@ -63,6 +64,7 @@ function offerRows(trx: Trx) {
       'jobs.task_id',
       'jobs.created_by',
       'jobs.code_node',
+      'jobs.experiment',
       'job_types.id as job_type_id',
       'job_types.key',
       'job_types.program',
@@ -71,7 +73,7 @@ function offerRows(trx: Trx) {
       'job_types.timeout_s',
       'job_types.env_set',
       'job_types.environment',
-      'job_types.agent',
+      RUN_AGENT.as('agent'),
       'job_types.stall_s',
       'job_types.expect_result',
       'job_types.capture',
@@ -214,7 +216,10 @@ async function secretEnvOf(
   // A code node's secrets are its node's, each checked against a grant to that node (kind flow_node), never the
   // engine job type's, which every code node of the tenant runs as.
   const code = row.code_node as CodeJob | null
-  const own = code === null ? (row.secrets as JobTypeSecret[]) : codeSecretWants(code)
+  // An experiment arm (jobs.experiment) gets none of its job type's secrets: it runs a candidate block on a scratch
+  // checkout, and only its runtime's model login, so nothing it does can reach the job type's real accounts.
+  const own =
+    row.experiment !== null ? [] : code === null ? (row.secrets as JobTypeSecret[]) : codeSecretWants(code)
   const wanted = runSecretWants(own, provider, Object.keys(explicitEnv(row, agent)))
   if ('summary' in wanted) return wanted
   const carriesSecrets = dispatch.features.includes('secret-env')

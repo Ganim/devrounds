@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import { fireDueTriggers } from '../engines/webhooks/triggers.ts'
 import type { Sessions } from '../executor/gateway.ts'
+import { pollExperiments } from '../experiments/driver.ts'
 import { pollMaps, wakeDueFlowWaits } from '../flows/engine.ts'
 import { stopCancelledFlowJobs } from '../flows/stops.ts'
 import { claimedOffer, runEvents } from '../runs/dispatch.ts'
@@ -156,6 +157,12 @@ export class Scheduler {
         await pollMaps(this.#o.db, this.#o.log)
       } catch (err) {
         this.#o.log.error({ err }, 'flow wait wake failed')
+      }
+      // Same place for the same reason: an experiment step that ended queues the next one's job before placing.
+      try {
+        await pollExperiments(this.#o.db, this.#o.log)
+      } catch (err) {
+        this.#o.log.error({ err }, 'experiment poll failed')
       }
       // After the waits: a wait a fire woke ends its run, which frees the fire's flow and subject in this pass.
       try {

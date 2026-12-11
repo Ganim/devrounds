@@ -18,6 +18,7 @@ import { findAgentRuntime } from '../registry.ts'
 import type { AgentDef, BatchAnswer, BatchRequest, ModelBatchClient, SessionRuntimeProvider } from './contract.ts'
 import { fitText, RESULT_DATA_MAX } from './engine.ts'
 import { storeRunResult } from './results.ts'
+import { RUN_AGENT } from './run-agent.ts'
 
 // Model batches (P4-T21): the runs of a job type with `model_batch: true` never go to an executor. Each tick sends the
 // queued ones to their provider's batch API, many runs per request, then polls each submitted batch and, once it
@@ -394,8 +395,9 @@ export class ModelBatches {
     if (!UUID.test(answer.runId)) return []
     const run = await trx
       .selectFrom('runs')
+      .innerJoin('jobs', 'jobs.id', 'runs.job_id')
       .innerJoin('job_types', 'job_types.id', 'runs.job_type_id')
-      .select(['runs.state', 'runs.cost_usd', 'runs.model_batch_id', 'job_types.agent'])
+      .select(['runs.state', 'runs.cost_usd', 'runs.model_batch_id', RUN_AGENT.as('agent')])
       .where('runs.id', '=', answer.runId)
       .forNoKeyUpdate('runs')
       .executeTakeFirst()

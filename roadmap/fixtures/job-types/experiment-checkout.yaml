@@ -1,0 +1,16 @@
+# An agent experiment's checkout step (P6-T09, control-plane/src/experiments/driver.ts): the job's args are the case's
+# repo, its base commit and the new folder below the experiment's workdir. `devrounds experiment checkout` clones
+# without the remote and leaves the marker `experiment discard` checks, so the discard step can only remove what this
+# step made. The `devrounds` CLI must be on the machine's PATH; it does not call the control plane. Store it with
+#   devrounds jobtype set roadmap/fixtures/job-types/experiment-checkout.yaml
+key: experiment-checkout
+command:
+  program: devrounds
+  args: [experiment, checkout]
+args_from_job: true
+env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP, TMP]
+timeout_s: 900
+# CLI exit codes (AGENTS.md): 2 a refused argument or a git failure (an unknown sha, an unreachable repo).
+classify:
+  - class: environment
+    exit_codes: [2]

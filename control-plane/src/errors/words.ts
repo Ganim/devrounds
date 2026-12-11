@@ -487,6 +487,18 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['node', 'reason'],
   },
+  DR371: {
+    text: 'Job type {type} changes its model or prompt without a passed experiment: {reason}.',
+    hint: "Run the new agent block as an experiment's candidate (`devrounds experiment run --job-type {type} --candidate <file>`) and set the job type with `--experiment <id>` once its verdict is passed; a human member may ship it with `--no-experiment --reason <text>` instead.",
+    httpStatus: 409,
+    keys: ['type', 'reason'],
+  },
+  DR372: {
+    text: 'Experiment {experiment} is {state}: {reason}.',
+    hint: 'Read it with `devrounds experiment show {experiment}`: a finished or cancelled experiment takes no change; start a new one with `devrounds experiment run`.',
+    httpStatus: 409,
+    keys: ['experiment', 'state', 'reason'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

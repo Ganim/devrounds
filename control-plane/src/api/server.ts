@@ -34,6 +34,7 @@ import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
 import { clientAddress, NO_PROXY, type ProxyTrust } from './client-address.ts'
 import { codeRoutes } from './code-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
+import { experimentRoutes } from './experiment-routes.ts'
 import { flowRoutes } from './flow-routes.ts'
 import { gateRoutes } from './gate-routes.ts'
 import { hubRoutes } from './hub-routes.ts'
@@ -218,6 +219,7 @@ export function buildServer(opts: ServerOptions) {
   app.register(sessionRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions, vault })
   app.register(jobRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(patrolRoutes, { prefix: '/api/projects/:key', db: opts.db })
+  app.register(experimentRoutes, { prefix: '/api/projects/:key', db: opts.db })
   app.register(gateRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
   app.register(flowRoutes, { prefix: '/api/projects/:key', db: opts.db, sessions })
   app.register(triageRoutes, { prefix: '/api/projects/:key', db: opts.db })

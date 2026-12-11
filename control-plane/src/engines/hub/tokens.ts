@@ -64,6 +64,9 @@ export type HubCaller = {
   // A person's login secret the call acts as (calls.ts memberActionCaller): the tool's read of it is refused (DR459)
   // unless that very row is `memberId`'s, checked in the same read that hands the value out.
   actsAs?: string
+  // The client run is an experiment arm (jobs.experiment, experiments/driver.ts): a publish-external tool answers a
+  // recorded stub instead of reaching the provider (calls.ts), so a scored candidate never comments or merges for real.
+  experiment?: boolean
 }
 
 async function tenantOf(db: Kysely<Database>, token: string | undefined): Promise<{ tenant: string; id: string }> {
@@ -91,6 +94,7 @@ function liveToken(trx: Trx, tokenId: string) {
       'j.task_id',
       'j.created_by',
       'j.id as job_id',
+      sql<boolean>`j.experiment is not null`.as('experiment'),
     ])
     .where('t.id', '=', tokenId)
     .executeTakeFirst()
@@ -125,6 +129,7 @@ export async function resolveHubCaller(
       memberId: run.created_by,
       machineId: run.machine_id as string,
       scope: { families: run.families, maxRisk: run.max_risk as MaxRisk, allowPublish: run.allow_publish },
+      experiment: run.experiment,
     }
   })
 }
@@ -210,6 +215,7 @@ export async function resolveClientCaller(db: Kysely<Database>, token: string | 
       memberId: run.created_by,
       machineId: run.machine_id,
       scope: { families: run.families, maxRisk: run.max_risk as MaxRisk, allowPublish: run.allow_publish },
+      experiment: run.experiment,
     }
   })
 }
