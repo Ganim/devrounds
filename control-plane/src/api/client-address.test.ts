@@ -32,6 +32,12 @@ test('a link is secure on loopback or from the trusted proxy over https, never o
   assert.equal(secureLink('172.18.0.2', { 'x-forwarded-proto': 'http' }, trust), false)
   assert.equal(secureLink('198.51.100.9', https, trust), false)
   assert.equal(secureLink('192.168.0.10', https, NO_PROXY), false)
+  // A proxy on loopback is judged by its scheme, not by being loopback.
+  const local = { proxies: ['127.0.0.1'], header: 'cf-connecting-ip' }
+  assert.equal(secureLink('127.0.0.1', { 'x-forwarded-proto': 'http' }, local), false)
+  assert.equal(secureLink('127.0.0.1', {}, local), false)
+  assert.equal(secureLink('127.0.0.1', https, local), true)
+  assert.equal(secureLink('::1', {}, local), true)
 })
 
 test('trustProxy is an exact address list: a range, a hostname or an unspecified address is refused', async () => {

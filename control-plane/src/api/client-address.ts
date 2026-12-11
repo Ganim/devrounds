@@ -36,12 +36,15 @@ const LOOPBACK = ['127.0.0.1', '::1']
 
 /**
  * Whether the request's link to its client is encrypted, which decides if a run may carry secrets to the machine on
- * it (runs/dispatch.ts, DR373). A loopback socket counts: on one host the bytes never cross a network, and a machine
- * reaching serve through an SSH tunnel or cloudflared arrives that way. Otherwise only the trusted proxy may say so,
- * with `x-forwarded-proto: https`; the header from any other socket is data the client chose.
+ * it (runs/dispatch.ts, DR373). The trusted proxy decides first, by `x-forwarded-proto: https` alone, even when it
+ * sits on loopback: a co-located proxy forwards plain-http clients over loopback too. Any other loopback socket
+ * counts: on one host the bytes never cross a network, and a machine reaching serve through an SSH tunnel arrives that
+ * way. A proxy that is not configured in trustProxy (a cloudflared on the same host) is that case, so it counts as
+ * secure; configure it in trustProxy to have its scheme checked. The header from any other socket is data the client
+ * chose.
  */
 export function secureLink(socket: string, headers: IncomingHttpHeaders, trust: ProxyTrust): boolean {
   const from = canonicalAddress(socket)
-  if (LOOPBACK.includes(from)) return true
-  return trust.proxies.includes(from) && headers['x-forwarded-proto'] === 'https'
+  if (trust.proxies.includes(from)) return headers['x-forwarded-proto'] === 'https'
+  return LOOPBACK.includes(from)
 }
