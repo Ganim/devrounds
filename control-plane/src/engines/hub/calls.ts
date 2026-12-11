@@ -10,6 +10,7 @@ import { resolveProviderSecret } from '../../secrets/service.ts'
 import type { Vault } from '../../secrets/vault.ts'
 import { withTenant } from '../../tenancy/scope.ts'
 import { ARTIFACT_BROWSER_TOOLS, BROWSER_TOOLS } from '../browser/contract.ts'
+import { CODE_RUN_TOOL } from '../code/contract.ts'
 import { findHubTool, listHubProviders } from '../registry.ts'
 import { ARTIFACT_PUBLISH_TOOL, ARTIFACT_TOOL } from '../storage/tool.ts'
 import { familyOf, type HubIo, type ProviderRequest, type ToolView } from './contract.ts'
@@ -58,6 +59,11 @@ export function listToolsFor(caller: HubCaller): ListedTool[] {
       const { name, risk, description, input } = tool
       listed.push({ name, risk, description, inputSchema: JSON.parse(JSON.stringify(input)) })
     }
+  }
+  // A snippet in a container (engines/code/tool.ts), served by the control plane for a run only.
+  if (caller.runId !== null && toolRefusal(caller.scope, CODE_RUN_TOOL) === null) {
+    const { name, risk, description, input } = CODE_RUN_TOOL
+    listed.push({ name, risk, description, inputSchema: JSON.parse(JSON.stringify(input)) })
   }
   return listed
 }

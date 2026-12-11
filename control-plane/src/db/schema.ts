@@ -331,8 +331,7 @@ export interface JobsTable {
   priority: Generated<number>
   // An agent permission mode over the job type's (0074): a launch with the project's skip-permissions box.
   permission_mode: Generated<string | null>
-  // The code node the job runs for (0085, flows/code-node.ts CodeJob); null for any other job.
-  // flows/code-node.ts CodeJob: the code node this job runs (0085); null for every other job.
+  // The code a job runs (0085, flows/code-node.ts CodeJob): a code node's, or a hub code_run snippet; null otherwise.
   code_node: NullableJson
 }
 

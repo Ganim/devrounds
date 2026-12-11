@@ -6,6 +6,8 @@ import type { Database } from '../db/schema.ts'
 import { PoolReport, StorageState } from '../engines/browser/contract.ts'
 import { resolveBrowserLogin, saveBrowserLogin } from '../engines/browser/logins.ts'
 import { type PoolReports, recordPoolReport } from '../engines/browser/pool.ts'
+import { CODE_RUN_TOOL } from '../engines/code/contract.ts'
+import { callCodeRun } from '../engines/code/tool.ts'
 import {
   callTool,
   listHubCalls,
@@ -47,7 +49,10 @@ declare module 'fastify' {
   }
 }
 
-const hubSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }> = async (app, { db, vault }) => {
+const hubSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault; logsRoot: string }> = async (
+  app,
+  { db, vault, logsRoot },
+) => {
   app.decorateRequest('hubCaller', null)
   // onRequest, before the body is parsed: a caller without valid tokens gets DR454, never a DR101 about its body.
   app.addHook('onRequest', async (request) => {
@@ -71,9 +76,13 @@ const hubSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault }>
         ),
       },
     },
-    async (request) => ({
-      result: await callTool(db, vault, request.hubCaller as HubCaller, request.body.tool, request.body.args ?? {}),
-    }),
+    async (request) => {
+      const caller = request.hubCaller as HubCaller
+      const args = request.body.args ?? {}
+      // code_run has no provider: it starts a child run here and waits for it (engines/code/tool.ts).
+      if (request.body.tool === CODE_RUN_TOOL.name) return { result: await callCodeRun(db, logsRoot, caller, args) }
+      return { result: await callTool(db, vault, caller, request.body.tool, args) }
+    },
   )
 
   // Machine tools (engines/hub/machine.ts): the hub asks before it runs one and reports after.
@@ -231,13 +240,15 @@ const hubServerSide: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; pools: Po
   )
 }
 
-export const hubRoutes: FastifyPluginAsyncTypebox<{ db: Kysely<Database>; vault: Vault; pools: PoolReports }> = async (
-  app,
-  opts,
-) => {
+export const hubRoutes: FastifyPluginAsyncTypebox<{
+  db: Kysely<Database>
+  vault: Vault
+  pools: PoolReports
+  logsRoot: string
+}> = async (app, opts) => {
   // GET /calls, POST /reads and POST /writes are the members'; GET /tools and POST /calls are the hub's.
   await app.register(memberSide, { db: opts.db, vault: opts.vault })
   // Not `opts` itself: it carries this plugin's prefix, which the child would add a second time.
-  await app.register(hubSide, { db: opts.db, vault: opts.vault })
+  await app.register(hubSide, { db: opts.db, vault: opts.vault, logsRoot: opts.logsRoot })
   await app.register(hubServerSide, { db: opts.db, pools: opts.pools })
 }

@@ -238,7 +238,7 @@ export function buildServer(opts: ServerOptions) {
   const pools = new PoolReports()
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions, pools })
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
-  app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault, pools })
+  app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault, pools, logsRoot })
   // The browser drawer (P5-T22): each machine's hub keeps a socket here, and members' drawers are relayed over it.
   const drawers = new Drawers()
   app.register(browserHubRoutes, { prefix: '/api/hub', db: opts.db, drawers })

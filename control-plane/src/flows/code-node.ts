@@ -10,7 +10,7 @@ import type { RunSecretWant } from '../secrets/service.ts'
 export const CODE_NODE_JOB_TYPE = 'devrounds.code-node'
 export const ENGINE_JOB_TYPE_PREFIX = 'devrounds.'
 
-// node:24-slim, pinned by digest (DR107): Node 24 strips TypeScript types without a build step. A machine that runs
+// node:24-slim, pinned by digest: Node 24 strips TypeScript types without a build step. A machine that runs
 // code nodes pulls it once (`podman pull docker.io/library/node:24-slim`); containers start with --pull=never.
 export const CODE_RUNNER_IMAGE =
   'docker.io/library/node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8'
@@ -24,7 +24,7 @@ export const CODE_LIMITS = {
 } as const
 
 // Read-only root, no capabilities, the run directory the only writable mount (executor container.rs). The node's
-// network, memory and timeout replace these per job at dispatch (runs/dispatch.ts codeNodeOverrides).
+// network, memory and timeout replace these per job at dispatch (runs/dispatch.ts isolationSpec).
 export const CODE_NODE_JOB_TYPE_FILE: JobTypeFile = {
   key: CODE_NODE_JOB_TYPE,
   command: { program: '/bin/sh', args: ['-c', 'exec node "$DEVROUNDS_RUN_DIR/in/runner.mjs"'] },
@@ -37,7 +37,8 @@ export const CODE_NODE_JOB_TYPE_FILE: JobTypeFile = {
 
 /** What jobs.code_node holds for a code node's job (0085): read at dispatch and at RunFinished. */
 export type CodeJob = {
-  flow: string
+  // Null for a snippet an agent ran through the hub (engines/code/tool.ts code_run), which has no flow and no secrets.
+  flow: string | null
   node: string
   network: 'none' | 'egress'
   memory_mb: number
@@ -49,11 +50,13 @@ export type CodeJob = {
 
 /** The secrets a code node's run asks for: the variable each gets is the one the runner reads (codeNodeFiles). */
 export function codeSecretWants(code: CodeJob): RunSecretWant[] {
+  const flow = code.flow
+  if (flow === null) return []
   return code.secrets.map((name) => ({
     name,
     as: secretEnvName(name),
     environment: 'default',
-    flowNode: { flow: code.flow, node: code.node },
+    flowNode: { flow, node: code.node },
   }))
 }
 
@@ -86,7 +89,7 @@ export function codeNodeFiles(i: {
   node: string
   language: 'ts' | 'js'
   source: string
-  input: Record<string, string>
+  input: Record<string, unknown>
   secrets: string[]
 }): { path: string; content_b64: string }[] {
   const module = i.language === 'ts' ? 'node.ts' : 'node.mjs'

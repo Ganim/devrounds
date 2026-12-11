@@ -27,6 +27,9 @@ export const HUB_ENGINES = ['issue-tracking', 'vcs', 'monitoring', 'messaging', 
 // Families of machine-local tools, which the hub process serves itself. `artifact` ships (engines/storage/tool.ts: the
 // hub reads the file, the control plane decides and stores); the others are reserved so job types can already list them.
 export const MACHINE_FAMILIES = ['browser', 'terminal', 'environment', 'artifact'] as const
+// Families the control plane serves itself, with no provider: `code` runs a snippet as a child run of the caller
+// (engines/code/tool.ts). Their names are reserved like the machine families'.
+export const ENGINE_FAMILIES = ['code'] as const
 // The variable a run gets its hub token in (secret_env), and the hub's fixed local address (AGENTS.md: fixed ports).
 export const HUB_TOKEN_VAR = 'DEVROUNDS_HUB_TOKEN'
 export const HUB_PORT = 4993

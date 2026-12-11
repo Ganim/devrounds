@@ -19,6 +19,7 @@ import { AGENT_RUNTIME_CONTRACT, AGENT_RUNTIME_ENGINE, type AgentRuntimeProvider
 import { BROWSER_CONTRACT, BROWSER_ENGINE, BROWSER_TOOLS, type BrowserProvider } from './browser/contract.ts'
 import type { UserLoginSource } from './credentials/contract.ts'
 import {
+  ENGINE_FAMILIES,
   familyOf,
   HUB_CONTRACT,
   HUB_ENGINES,
@@ -90,7 +91,7 @@ export function registerHubProvider(provider: HubProvider): void {
   }
   const manifest = checkManifest(provider.manifest, engine as string, HUB_CONTRACT)
   const id = manifest.id
-  if (hubProviders.has(id) || (MACHINE_FAMILIES as readonly string[]).includes(id)) {
+  if (hubProviders.has(id) || ([...MACHINE_FAMILIES, ...ENGINE_FAMILIES] as readonly string[]).includes(id)) {
     fail('DR501', { reason: `hub family ${id} is registered twice` })
   }
   const declared = new Map(manifest.tools.map((entry) => [entry.name, entry.risk]))
@@ -148,7 +149,7 @@ export function findHubTool(name: string): { provider: HubProvider; tool: HubToo
 
 /** Every family a job type's hub block may name: the providers' and the reserved machine ones. */
 export function hubFamilies(): string[] {
-  return [...hubProviders.keys(), ...MACHINE_FAMILIES].sort()
+  return [...hubProviders.keys(), ...MACHINE_FAMILIES, ...ENGINE_FAMILIES].sort()
 }
 
 // Webhook intake (engines/webhooks): the relays the control plane pulls from and the code hosts whose deliveries it
