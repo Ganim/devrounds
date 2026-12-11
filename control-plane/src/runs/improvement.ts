@@ -204,8 +204,10 @@ function build(
     }
     failed += n
     if (c.failure_class === 'unclassified') unclassified += n
-    // Unclassified failures are the unclassified_share finding: one cause, one task.
-    if (c.failure_class === 'unclassified' || !doubled(n, base, CLASS_MIN, CLASS_FACTOR)) continue
+    // Unclassified failures are the unclassified_share finding: one cause, one task. A parked run is an agent's answer
+    // that a person acts on, not a defect a change could lower, so it opens no finding.
+    if (c.failure_class === 'unclassified' || c.failure_class === 'parked') continue
+    if (!doubled(n, base, CLASS_MIN, CLASS_FACTOR)) continue
     // A class row has at least one ended run on its side of the window, so day > 0 here.
     const ran = runsOf.get(c.job_type) ?? { day: n, base: 0 }
     const [dayShare, baseShare] = [n / ran.day, ran.base === 0 ? 0 : base / ran.base]

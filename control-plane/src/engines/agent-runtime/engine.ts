@@ -247,7 +247,7 @@ const failed = (failureClass: Classification['failureClass'], failureSummary: st
  *   last thing the agent did.
  * - The runtime stopping at its own budget or turn limit: limit.
  * - reported: the run's run_results row decides, whatever the exit code; a `done` label finishes it, a `park` label
- *   fails it as parked, any other label fails it; no row is no_outcome.
+ *   fails it with class parked, any other label fails it as unclassified; no row is no_outcome.
  * - text and json: the runtime's final answer becomes the run's result (reported_by null); none, or json that does not
  *   parse, is no_outcome.
  */
@@ -302,7 +302,9 @@ export async function settleAgentRun(
     if (!reported) return failed('no_outcome', 'the agent ended without reporting a result (devrounds run result)')
     if (agent.result.done.includes(reported.label))
       return { state: 'finished', failureClass: null, failureSummary: null }
-    if (agent.result.park.includes(reported.label)) return failed('unclassified', `parked: ${reported.label}`)
+    // The agent's own answer (nothing to change, a person is needed): neither a failure no rule explains (unclassified,
+    // F-0116) nor a missing report (no_outcome).
+    if (agent.result.park.includes(reported.label)) return failed('parked', `parked: ${reported.label}`)
     return failed('unclassified', `reported ${reported.label}, which is not a done label`)
   }
   if (result?.outcome !== 'success' || (result.text === null && result.structured == null)) {

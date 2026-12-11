@@ -81,6 +81,7 @@ import { runCapture } from './0079_run_capture.ts'
 import { projectBlueprints } from './0080_project_blueprints.ts'
 import { projectModules } from './0081_project_modules.ts'
 import { migrationHistory } from './0082_migration_history.ts'
+import { parkedClass } from './0083_parked_class.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -170,5 +171,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0080_project_blueprints': projectBlueprints,
     '0081_project_modules': projectModules,
     '0082_migration_history': migrationHistory(options),
+    '0083_parked_class': parkedClass,
   }
 }

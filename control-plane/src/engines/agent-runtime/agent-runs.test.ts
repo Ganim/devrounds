@@ -284,6 +284,7 @@ test('a park label fails the run as parked, and no report at all ends it no_outc
   const parkedView = await runView(ctx, parked.id)
   assert.equal(parkedView.state, 'failed')
   assert.equal(parkedView.outcome.failureSummary, 'parked: needs_human')
+  assert.equal(parkedView.outcome.failureClass, 'parked')
 
   const silent = await enqueue('ship it')
   await exec.start()

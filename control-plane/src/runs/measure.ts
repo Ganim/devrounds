@@ -40,6 +40,7 @@ const FAILURE_CLASSES: readonly FailureClass[] = [
   'stalled',
   'no_outcome',
   'limit',
+  'parked',
 ]
 
 const STEP_HASH = /^sha256-([0-9a-f]{16})$/

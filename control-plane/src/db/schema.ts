@@ -214,6 +214,7 @@ export type FailureClass =
   | 'stalled'
   | 'no_outcome'
   | 'limit'
+  | 'parked'
 export type DelayReason = 'memory' | 'concurrency' | 'memory_critical'
 export type StepOutcome = 'finished' | 'failed'
 
