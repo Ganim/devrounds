@@ -31,7 +31,9 @@ import { type PullRow, pullFields, pullSubject, safeInput } from './fields.ts'
 // - a task key: that task, for every subject.
 //
 // Throttle: at most `throttle_per_h` fires of the trigger's flow per subject in an hour, whichever trigger made them
-// (throttled and superseded ones not counted), so a PR that churns cannot start rounds without end.
+// (throttled and superseded ones not counted), so a PR that churns cannot start rounds without end. A fire over the
+// limit is `throttled` when a pending fire of the flow will start a run for the subject anyway; otherwise it waits
+// `pending` until the hour frees one, so the last event of a PR always gets its run (F-0110).
 //
 // A trigger acts as the member who last set it (`updated_by`): its flow runs are that member's, which is why only a
 // human sets one (DR453). The fields come from the code host, written by whoever can push to or comment on the
@@ -631,11 +633,13 @@ async function fire(
       .values({ ...base, ...fireColumns(fired) })
       .execute()
       .then(() => undefined)
-  const { rows } = await sql<{ n: string }>`
-    select count(*) as n from trigger_fires f join triggers t on t.id = f.trigger_id
+  // The fires counted toward the throttle, and when the oldest of them leaves the hour.
+  const { rows } = await sql<{ n: string; frees_in_s: string | null }>`
+    select count(*) as n, extract(epoch from min(f.at) + interval '1 hour' - now()) as frees_in_s
+    from trigger_fires f join triggers t on t.id = f.trigger_id
     where t.project_id = ${trigger.project_id} and t.flow_key = ${trigger.flow_key} and f.subject = ${subject.key}
       and f.outcome not in ('throttled', 'superseded') and f.at > now() - interval '1 hour'`.execute(trx)
-  if (Number(rows[0].n) >= trigger.throttle_per_h) return record({ outcome: 'throttled' })
+  const throttled = Number(rows[0].n) >= trigger.throttle_per_h
   const input = safeInput({ subject: subject.key, delivery: routed.deliveryId }, fields)
   // Pending until due_at: the newest pending fire of the flow and subject is the one that starts it.
   const hold = async (delayS: number) => {
@@ -662,6 +666,22 @@ async function fire(
         pull_request_id: subject.pr?.id ?? null,
       })
       .execute()
+  }
+  if (throttled) {
+    // A pending fire of the flow for the subject starts a run on the pull request as it is then, so this event is
+    // carried by it. With none, dropping this one would lose the event: a red suite after green ones spent the hour
+    // got no round until the next event (F-0110). It waits instead until the oldest counted fire leaves the hour.
+    const pending = await trx
+      .selectFrom('trigger_fires as f')
+      .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+      .select('f.id')
+      .where('f.outcome', '=', 'pending')
+      .where('f.subject', '=', subject.key)
+      .where('t.project_id', '=', trigger.project_id)
+      .where('t.flow_key', '=', trigger.flow_key)
+      .executeTakeFirst()
+    if (pending) return record({ outcome: 'throttled' })
+    return hold(Math.max(1, Math.ceil(Number(rows[0].frees_in_s ?? 1))))
   }
   if (trigger.debounce_s > 0) return hold(trigger.debounce_s)
   const ctx: Ctx = { db: routed.db, tenantId, trx, actor: { id: trigger.updated_by, kind: trigger.kind } }

@@ -284,6 +284,38 @@ test('a trigger fires at most throttle_per_h times an hour per pull request; a l
   )
 })
 
+test('a fire over the throttle with nothing pending waits until the hour frees one, so its event is not lost', async () => {
+  const s = await setup()
+  await putFlow(s.human, 'alpha', { key: 'quick', start: 'end', nodes: { end: { kind: 'finish' } } })
+  await putTrigger(s.human, 'alpha', {
+    key: 'quick-red',
+    flow: 'quick',
+    on: { provider: 'github', event: 'check_suite', actions: ['completed'], where: { conclusion: 'failure' } },
+    task: 'T-1',
+    throttle_per_h: 2,
+  })
+  await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(7, 'eee1') })
+  for (const id of [41, 42, 43]) await s.deliver('check_suite', suiteEvent(7, 'eee1', id, 'failure'))
+  await loop().pullOnce()
+  const fires = await s.inTenant((trx) =>
+    trx
+      .selectFrom('trigger_fires as f')
+      .innerJoin('triggers as t', 't.id', 'f.trigger_id')
+      .select(['f.outcome', 'f.at', 'f.due_at'])
+      .where('t.key', '=', 'quick-red')
+      .orderBy('f.at')
+      .orderBy('f.id')
+      .execute(),
+  )
+  // Each run ends at once, so the third meets no live run and no pending fire: it waits for the first to age out.
+  assert.deepEqual(
+    fires.map((f) => f.outcome),
+    ['started', 'started', 'pending'],
+  )
+  const waitS = ((fires[2].due_at as Date).getTime() - fires[0].at.getTime()) / 1000
+  assert.ok(waitS > 3590 && waitS < 3610, `due ${waitS} s after the first fire`)
+})
+
 test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting run and starts once it ends', async () => {
   const s = await setup()
   const tick = (offsetS: number) => new Date(Date.now() + offsetS * 1000)
