@@ -38,6 +38,7 @@ const STATEMENTS = [
     unique (tenant_id, id),
     foreign key (tenant_id, created_by) references members (tenant_id, id)
   )`,
+  'create index compute_pools_created_by on compute_pools (tenant_id, created_by)',
   ...isolate('compute_pools', 'tenant_id'),
   'alter table machines add column pool_id uuid',
   'alter table machines add column provisioned_at timestamptz',
@@ -46,11 +47,13 @@ const STATEMENTS = [
   `alter table machines add column release_reason text
     check (release_reason in ('idle', 'lifetime', 'per_job', 'manual', 'reaped', 'failed'))`,
   'alter table machines add foreign key (tenant_id, pool_id) references compute_pools (tenant_id, id)',
-  'create index machines_pool on machines (pool_id) where pool_id is not null and released_at is null',
+  'create index machines_pool on machines (tenant_id, pool_id)',
   'alter table pairing_codes add column pool_id uuid',
   'alter table pairing_codes add foreign key (tenant_id, pool_id) references compute_pools (tenant_id, id)',
+  'create index pairing_codes_pool on pairing_codes (tenant_id, pool_id)',
   'alter table queues add column pool_id uuid',
   'alter table queues add foreign key (tenant_id, pool_id) references compute_pools (tenant_id, id)',
+  'create index queues_pool on queues (tenant_id, pool_id)',
   `create table compute_events (
     id uuid primary key default gen_random_uuid(),
     tenant_id uuid not null references tenants (id),
@@ -63,7 +66,8 @@ const STATEMENTS = [
     foreign key (tenant_id, pool_id) references compute_pools (tenant_id, id),
     foreign key (tenant_id, machine_id) references machines (tenant_id, id)
   )`,
-  'create index compute_events_pool on compute_events (pool_id, at desc)',
+  'create index compute_events_pool on compute_events (tenant_id, pool_id, at desc)',
+  'create index compute_events_machine on compute_events (tenant_id, machine_id)',
   ...isolate('compute_events', 'tenant_id'),
   `create table machine_usage (
     id uuid primary key default gen_random_uuid(),
@@ -77,6 +81,7 @@ const STATEMENTS = [
     foreign key (tenant_id, pool_id) references compute_pools (tenant_id, id)
   )`,
   'create index machine_usage_open on machine_usage (tenant_id, started_at) where ended_at is null',
+  'create index machine_usage_pool on machine_usage (tenant_id, pool_id)',
   ...isolate('machine_usage', 'tenant_id'),
   'alter table tenant_limits drop constraint tenant_limits_key_check',
   `alter table tenant_limits add constraint tenant_limits_key_check check (key in (

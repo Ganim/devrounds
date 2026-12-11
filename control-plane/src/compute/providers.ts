@@ -85,7 +85,9 @@ export class VpsContainerProvider implements ComputeProvider {
   }
 
   async release(tenantId: string, name: string): Promise<void> {
-    const host = this.#host(tenantId) ?? fail('DR509', { ...provisionError('no pool host is connected'), action: 'release a machine' })
+    const host =
+      this.#host(tenantId) ??
+      fail('DR509', { ...provisionError('no pool host is connected'), action: 'release a machine' })
     await this.#send(host, { type: 'PoolRelease', id: randomUUID(), name }, 'release a machine', HOST_TIMEOUT_MS)
   }
 

@@ -258,5 +258,7 @@ async function poolReason(trx: Trx, poolId: string): Promise<Unplaced> {
     .executeTakeFirst()
   if (waiting) return { reason: 'provisioning', pool: pool.key }
   const block = await provisionBlock(trx, pool)
-  return block === null ? { reason: 'provisioning', pool: pool.key } : { reason: 'compute_budget', pool: pool.key, cause: block }
+  return block === null
+    ? { reason: 'provisioning', pool: pool.key }
+    : { reason: 'compute_budget', pool: pool.key, cause: block }
 }

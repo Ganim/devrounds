@@ -1,10 +1,10 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { sql } from 'kysely'
 import { findPool, POOL_KEY } from '../compute/service.ts'
-import { requireHuman } from '../machines/pairing.ts'
 import { fail } from '../errors/error.ts'
 import { findJobType } from '../job-types/service.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
+import { requireHuman } from '../machines/pairing.ts'
 import { recordOpsEvent } from '../planning/ops-event.ts'
 import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { nextRunState } from '../runs/states.ts'
@@ -134,7 +134,8 @@ export async function putQueue(ctx: Ctx, projectKey: string, i: { key: string } 
       machine_concurrency?: number | null
       pool_id?: string | null
     } = {}
-    if (settings.pool !== undefined) set.pool_id = settings.pool === null ? null : (await findPool(trx, settings.pool)).id
+    if (settings.pool !== undefined)
+      set.pool_id = settings.pool === null ? null : (await findPool(trx, settings.pool)).id
     if (settings.priority !== undefined) set.priority = settings.priority
     if (settings.concurrency !== undefined) set.concurrency = settings.concurrency
     if (settings.machineConcurrency !== undefined) set.machine_concurrency = settings.machineConcurrency

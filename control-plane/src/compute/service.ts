@@ -163,7 +163,10 @@ export async function setPool(ctx: Ctx, key: string, input: PoolInput): Promise<
       cpus: input.cpus ?? before?.spec.cpus ?? DEFAULT_CPUS,
     }
     if (input.provider === 'vps-container' && spec.image === undefined) {
-      fail('DR101', { path: '/image', reason: 'a vps-container pool needs an image pinned by digest (name@sha256:...)' })
+      fail('DR101', {
+        path: '/image',
+        reason: 'a vps-container pool needs an image pinned by digest (name@sha256:...)',
+      })
     }
     const min = input.min ?? before?.min ?? 0
     const max = input.max ?? before?.max ?? 2
@@ -183,7 +186,11 @@ export async function setPool(ctx: Ctx, key: string, input: PoolInput): Promise<
       updated_at: sql<Date>`now()`,
     }
     if (before) await trx.updateTable('compute_pools').set(values).where('id', '=', before.id).execute()
-    else await trx.insertInto('compute_pools').values({ tenant_id: ctx.tenantId, key, ...values }).execute()
+    else
+      await trx
+        .insertInto('compute_pools')
+        .values({ tenant_id: ctx.tenantId, key, ...values })
+        .execute()
     return (await poolViews(trx, key))[0]
   })
 }
@@ -217,7 +224,9 @@ export function showPool(
           and r.state in ('offered', 'admitted', 'running'))`.as('in_flight'),
       ])
       .where('m.pool_id', '=', id)
-      .where((eb) => eb.or([eb('m.released_at', 'is', null), eb('m.released_at', '>', sql<Date>`now() - interval '1 day'`)]))
+      .where((eb) =>
+        eb.or([eb('m.released_at', 'is', null), eb('m.released_at', '>', sql<Date>`now() - interval '1 day'`)]),
+      )
       .orderBy('m.provisioned_at', 'desc')
       .execute()
     const events = await trx

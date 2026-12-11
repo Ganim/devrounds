@@ -1,4 +1,4 @@
-import { sql, type Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 import type { Database } from '../db/schema.ts'
 import type { Sessions } from '../executor/gateway.ts'
 import { closeRevoked } from '../machines/service.ts'
@@ -116,10 +116,7 @@ export class ComputeEngine {
     const { released, toStart } = await withTenant(db, tenantId, async (trx) => {
       const released: Released[] = []
       const toStart: ToStart[] = []
-      const pools = await trx
-        .selectFrom('compute_pools')
-        .select(['id', 'enabled'])
-        .execute()
+      const pools = await trx.selectFrom('compute_pools').select(['id', 'enabled']).execute()
       const enabled = new Map((await enabledPools(trx)).map((p) => [p.id, p]))
       for (const { id: poolId } of pools) {
         const pool = enabled.get(poolId)
@@ -148,7 +145,11 @@ export class ComputeEngine {
           const pastLifetime = pool !== undefined && Number(m.age_s) > pool.maxLifetimeS
           if (inFlight > 0) {
             if (pastLifetime && !m.draining) {
-              await trx.updateTable('machines').set({ drain_requested_at: sql<Date>`now()` }).where('id', '=', m.id).execute()
+              await trx
+                .updateTable('machines')
+                .set({ drain_requested_at: sql<Date>`now()` })
+                .where('id', '=', m.id)
+                .execute()
               await recordComputeEvent(trx, tenantId, {
                 poolId,
                 kind: 'drain',
@@ -218,9 +219,11 @@ export class ComputeEngine {
       const provider = providers[machine.provider]
       if (!provider) continue
       // The row is released already; an instance the provider failed to end has no live row, so the reaper ends it.
-      await provider.release(tenantId, machine.name).catch((err) =>
-        this.#o.log.warn({ err, tenantId, machine: machine.name }, 'pool machine not ended; the reaper will'),
-      )
+      await provider
+        .release(tenantId, machine.name)
+        .catch((err) =>
+          this.#o.log.warn({ err, tenantId, machine: machine.name }, 'pool machine not ended; the reaper will'),
+        )
     }
     for (const start of toStart) {
       const provider = providers[start.pool.provider]
@@ -333,9 +336,14 @@ export class ComputeEngine {
         for (const run of machine.changedRuns) runEvents.emit('changed', run)
       }
       for (const instance of kill) {
-        await impl.release(tenantId, instance.name).catch((err) =>
-          this.#o.log.warn({ err, tenantId, machine: instance.name }, 'leaked pool instance not ended; next reap tries'),
-        )
+        await impl
+          .release(tenantId, instance.name)
+          .catch((err) =>
+            this.#o.log.warn(
+              { err, tenantId, machine: instance.name },
+              'leaked pool instance not ended; next reap tries',
+            ),
+          )
       }
     }
   }
