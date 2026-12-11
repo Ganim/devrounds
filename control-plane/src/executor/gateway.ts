@@ -143,7 +143,7 @@ export class Sessions {
   async command(
     machine: { id: string; name: string },
     feature: string,
-    message: Extract<ControlPlaneMessage, { type: 'Restart' | 'Rescan' | 'Reclaim' }>,
+    message: Extract<ControlPlaneMessage, { type: 'Restart' | 'Rescan' | 'Reclaim' | 'PoolProvision' | 'PoolRelease' | 'PoolList' }>,
     timeoutMs = COMMAND_TIMEOUT_MS,
   ): Promise<CommandDone> {
     const session = this.#live.get(machine.id)

@@ -41,6 +41,7 @@ import { hubRoutes } from './hub-routes.ts'
 import { jobRoutes } from './job-routes.ts'
 import { liveRoutes } from './live-routes.ts'
 import { machineRoutes } from './machine-routes.ts'
+import { poolRoutes } from './pool-routes.ts'
 import { mailCalendarConsentRoutes, mailCalendarRoutes } from './mail-calendar-routes.ts'
 import { messagingRoutes } from './messaging-routes.ts'
 import { moduleRoutes } from './module-routes.ts'
@@ -247,6 +248,7 @@ export function buildServer(opts: ServerOptions) {
   // The machines' browser pool reports (engines/browser/pool.ts): written by each hub, read by members.
   const pools = new PoolReports()
   app.register(machineRoutes, { prefix: '/api/machines', db: opts.db, sessions, pools })
+  app.register(poolRoutes, { prefix: '/api/pools', db: opts.db, sessions, publicUrl: opts.publicUrl })
   app.register(secretRoutes, { prefix: '/api/secrets', db: opts.db, vault })
   app.register(hubRoutes, { prefix: '/api/hub', db: opts.db, vault, pools, logsRoot })
   // The browser drawer (P5-T22): each machine's hub keeps a socket here, and members' drawers are relayed over it.

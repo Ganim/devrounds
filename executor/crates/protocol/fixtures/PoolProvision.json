@@ -1,0 +1,12 @@
+{
+  "type": "PoolProvision",
+  "id": "5e0b7c1a-2f4d-4b8e-9a31-6c7d8e9f0a12",
+  "name": "pool-ci-3f9a2c",
+  "pool": "ci",
+  "deployment": "devrounds.holven.cloud",
+  "image": "docker.io/library/node@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8",
+  "url": "https://devrounds.holven.cloud",
+  "code": "7QK3M9XA",
+  "memory_mb": 1536,
+  "cpus": 1
+}

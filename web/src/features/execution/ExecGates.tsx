@@ -145,6 +145,14 @@ function waitsText(u: Check['unplaced']): string | null {
       return `nenhum computador ligado roda isolamento ${u.mode}`
     case 'memory':
       return `${u.machine} tem ${formatBytes(u.freeBytes)} livres de ${formatBytes(u.needBytes)}`
+    case 'provisioning':
+      return `um computador do pool ${u.pool} está a caminho`
+    case 'compute_budget':
+      return u.cause === 'disabled'
+        ? `o pool ${u.pool} está desligado`
+        : u.cause === 'pool_limit'
+          ? `o pool ${u.pool} atingiu o limite de computadores`
+          : `o pool ${u.pool} gastou os minutos de hoje`
   }
 }
 

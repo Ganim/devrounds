@@ -7,6 +7,8 @@ import { IDEMPOTENCY_TTL_MS, pruneIdempotencyKeys } from './api/idempotency.ts'
 import { buildServer } from './api/server.ts'
 import { parseAccessConfig, RemoteAccess } from './auth/remote-access.ts'
 import { startAuth } from './auth/session.ts'
+import { ComputeEngine } from './compute/engine.ts'
+import { VpsContainerProvider } from './compute/providers.ts'
 import { configPath, defaultArtifactsRoot, loadServerConfig } from './config.ts'
 import { toDevRoundsError } from './convert-error.ts'
 import { createDb } from './db/connection.ts'
@@ -96,6 +98,17 @@ async function serve(): Promise<void> {
     db,
     vault,
     tickMs: config.schedulerPollS * 1000,
+    log: {
+      warn: (data, message) => app.log.warn(data, message),
+      error: (data, message) => app.log.error(data, message),
+    },
+  })
+  // Scales compute pools and reaps leaked pool machines (compute/engine.ts); idle while no tenant has an enabled pool.
+  const compute = new ComputeEngine({
+    db,
+    sessions,
+    providers: { 'vps-container': new VpsContainerProvider(sessions) },
+    url: config.publicUrl ?? null,
     log: {
       warn: (data, message) => app.log.warn(data, message),
       error: (data, message) => app.log.error(data, message),
@@ -195,6 +208,7 @@ async function serve(): Promise<void> {
     clearInterval(pruning)
     // First, so no tick claims against a closing pool or offers to a closing gateway.
     await scheduler.stop()
+    await compute.stop()
     await modelBatches.stop()
     await webhooks.stop()
     await credentials.stop()
@@ -228,6 +242,7 @@ async function serve(): Promise<void> {
   // LISTEN uses the server's own URL on a dedicated connection, outside the pool.
   await scheduler.start(config.databaseUrl)
   modelBatches.start()
+  compute.start()
   await live.start(config.databaseUrl)
   webhooks.start()
   credentials.start()

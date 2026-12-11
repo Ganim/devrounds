@@ -1,5 +1,7 @@
 import { type Static, Type } from '@sinclair/typebox'
 import { sql } from 'kysely'
+import { findPool, POOL_KEY } from '../compute/service.ts'
+import { requireHuman } from '../machines/pairing.ts'
 import { fail } from '../errors/error.ts'
 import { findJobType } from '../job-types/service.ts'
 import { settledRuns, settleJob } from '../jobs/outcome.ts'
@@ -23,6 +25,9 @@ export const QueueSettings = Type.Object(
     // Cap of runs of the queue in flight on one machine; null removes it.
     machineConcurrency: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: INT_MAX }), Type.Null()])),
     jobTypes: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { maxItems: 200 })),
+    // The compute pool whose machines alone run the queue (compute/service.ts); null puts it back on the tenant's own
+    // machines. Human only: a pool spends machine time.
+    pool: Type.Optional(Type.Union([Type.String({ pattern: POOL_KEY }), Type.Null()])),
   },
   { additionalProperties: false },
 )
@@ -46,6 +51,8 @@ export type QueueView = {
   paused: boolean
   // Empty: every job type of the project.
   jobTypes: string[]
+  // The compute pool whose machines alone run it; null: the tenant's own machines.
+  pool: string | null
   // Runs queued in it.
   depth: number
   // Runs offered, admitted or running; the ones a concurrency cap counts.
@@ -95,6 +102,18 @@ export async function putQueue(ctx: Ctx, projectKey: string, i: { key: string } 
   validate(Type.String({ minLength: 1, maxLength: 200 }), key)
   validate(QueueSettings, settings)
   return run(ctx, async (trx) => {
+    const current = await trx
+      .selectFrom('queues as q')
+      .innerJoin('projects as p', 'p.id', 'q.project_id')
+      .leftJoin('compute_pools as cp', 'cp.id', 'q.pool_id')
+      .select('cp.key as pool')
+      .where('p.key', '=', projectKey)
+      .where('q.key', '=', key)
+      .executeTakeFirst()
+    // Changing a queue's pool is a human's call (DR453); an agent may still put the same value back.
+    if (settings.pool !== undefined && settings.pool !== (current?.pool ?? null)) {
+      requireHuman(ctx, 'move a queue to a compute pool')
+    }
     const project = await findProject(trx, projectKey)
     await trx
       .insertInto('queues')
@@ -109,7 +128,13 @@ export async function putQueue(ctx: Ctx, projectKey: string, i: { key: string } 
       .where('key', '=', key)
       .forNoKeyUpdate()
       .executeTakeFirstOrThrow()
-    const set: { priority?: number; concurrency?: number | null; machine_concurrency?: number | null } = {}
+    const set: {
+      priority?: number
+      concurrency?: number | null
+      machine_concurrency?: number | null
+      pool_id?: string | null
+    } = {}
+    if (settings.pool !== undefined) set.pool_id = settings.pool === null ? null : (await findPool(trx, settings.pool)).id
     if (settings.priority !== undefined) set.priority = settings.priority
     if (settings.concurrency !== undefined) set.concurrency = settings.concurrency
     if (settings.machineConcurrency !== undefined) set.machine_concurrency = settings.machineConcurrency
@@ -238,11 +263,13 @@ async function queueViews(trx: Trx, projectId: string, onlyKey?: string): Promis
     concurrency: number | null
     machine_concurrency: number | null
     paused: boolean
+    pool: string | null
     depth: string
     in_flight: string
     oldest_queued_at: Date | null
   }>`
     select q.id, q.key, q.priority, q.concurrency, q.machine_concurrency, q.paused,
+      (select cp.key from compute_pools cp where cp.id = q.pool_id) as pool,
       count(*) filter (where a.state = 'queued') as depth,
       count(*) filter (where a.state in ('offered', 'admitted', 'running')) as in_flight,
       min(greatest(a.queued_at, a.not_before)) filter (where a.state = 'queued' and a.not_before <= now())
@@ -275,6 +302,7 @@ async function queueViews(trx: Trx, projectId: string, onlyKey?: string): Promis
     machineConcurrency: row.machine_concurrency,
     paused: row.paused,
     jobTypes: jobTypes.filter((jt) => jt.queue_id === row.id).map((jt) => jt.key),
+    pool: row.pool,
     depth: Number(row.depth),
     inFlight: Number(row.in_flight),
     oldestQueuedAt: row.oldest_queued_at,

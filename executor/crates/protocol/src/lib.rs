@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 29] = [
+pub const FEATURES: [&str; 30] = [
     "seq",
     "steps",
     "log-segments",
@@ -45,6 +45,7 @@ pub const FEATURES: [&str; 29] = [
     "capture",
     "isolation",
     "workspace",
+    "pool-host",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -93,6 +94,9 @@ pub enum ServerMessage {
     Reclaim(Reclaim),
     LogWatch(LogWatch),
     LogUnwatch(LogUnwatch),
+    PoolProvision(PoolProvision),
+    PoolRelease(PoolRelease),
+    PoolList(PoolList),
     /// A type this build does not know, sent by a newer control plane; the
     /// executor ignores it.
     #[serde(other)]
@@ -702,10 +706,54 @@ pub struct LogUnwatch {
     pub run: String,
 }
 
-/// The answer to the `Restart`, `Rescan` or `Reclaim` of the same `id`:
-/// `error` says why it was refused, `reclaim` is a `Reclaim`'s outcome. Not
-/// sequenced and never acked: after a control plane restart nobody waits
-/// for it.
+/// Feature `pool-host`: start pool machine `name` of pool `pool` as a
+/// rootless container from `image`, labelled with `deployment` and `pool` so
+/// [`PoolList`] finds it. The container runs this executor's own binary,
+/// mounted read-only, which pairs with the single-use `code` at `url` and
+/// serves; no other credential goes in. `memory_mb` and `cpus` are its
+/// limits. Answered by `CommandDone` with the instance in `pool`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolProvision {
+    pub id: String,
+    pub name: String,
+    pub pool: String,
+    pub deployment: String,
+    pub image: String,
+    pub url: String,
+    pub code: String,
+    pub memory_mb: u32,
+    pub cpus: u32,
+}
+
+/// Feature `pool-host`: remove pool machine `name`'s container, running or
+/// not; one already gone counts as removed. Answered by `CommandDone`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolRelease {
+    pub id: String,
+    pub name: String,
+}
+
+/// Feature `pool-host`: list every pool container on this host, of any pool
+/// or deployment. Answered by `CommandDone` with them in `pool`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolList {
+    pub id: String,
+}
+
+/// One pool container a `pool-host` executor started or found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolInstance {
+    pub name: String,
+    pub pool: String,
+    pub deployment: String,
+    pub running: bool,
+}
+
+/// The answer to the `Restart`, `Rescan`, `Reclaim`, `PoolProvision`,
+/// `PoolRelease` or `PoolList` of the same `id`: `error` says why it was
+/// refused, `reclaim` is a `Reclaim`'s outcome, `pool` the containers a
+/// `PoolProvision` started or a `PoolList` found. Not sequenced and never
+/// acked: after a control plane restart nobody waits for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandDone {
     pub id: String,
@@ -713,6 +761,8 @@ pub struct CommandDone {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reclaim: Option<ReclaimOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<Vec<PoolInstance>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

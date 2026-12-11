@@ -61,6 +61,7 @@ test('queue list reports depth, in flight and the oldest queued time', async () 
       inFlight: 0,
       oldestQueuedAt: null,
       paused: false,
+      pool: null,
     },
     {
       key: 'default',
@@ -72,6 +73,7 @@ test('queue list reports depth, in flight and the oldest queued time', async () 
       inFlight: 1,
       oldestQueuedAt: older,
       paused: false,
+      pool: null,
     },
   ])
 })

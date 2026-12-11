@@ -1,4 +1,5 @@
 import { sql } from 'kysely'
+import { enabledPools, provisionBlock } from '../compute/service.ts'
 import type { MachineMemory, Sessions } from '../executor/gateway.ts'
 import { run, type TenantCtx, type Trx } from '../planning/resolve.ts'
 import { storedNeed } from '../runs/learned-need.ts'
@@ -116,6 +117,10 @@ export type Unplaced =
   // No connected candidate lists the job type's isolation mode in its capabilities (claim_run, migrations/0084).
   | { reason: 'isolation'; mode: string }
   | { reason: 'memory'; machine: string; needBytes: number; freeBytes: number }
+  // The run's queue runs on compute pool `pool` (compute/service.ts) and none of its machines is free: one is on its
+  // way (the engine provisions for queued runs), or the pool may start none now (`cause`).
+  | { reason: 'provisioning'; pool: string }
+  | { reason: 'compute_budget'; pool: string; cause: 'compute_budget' | 'pool_limit' | 'disabled' }
 
 /**
  * Why each queued run of `runIds` has no machine able to take it, from the same inputs as placement: the placeable
@@ -148,6 +153,7 @@ export async function unplacedReasons(
         'm.name as pin_name',
         'q.key as queue',
         'q.paused',
+        'q.pool_id',
         sql<boolean>`p.dispatch_paused_reason is not null`.as('dispatch_paused'),
         sql<boolean>`jt.agent is not null and public.run_over_budget(r.id)`.as('over_budget'),
         sql<boolean>`coalesce(jt.agent ->> 'model_batch', 'false') = 'true'`.as('batched'),
@@ -163,7 +169,7 @@ export async function unplacedReasons(
         ? []
         : await trx
             .selectFrom('machines')
-            .select(['id', 'name', 'capabilities'])
+            .select(['id', 'name', 'capabilities', 'pool_id'])
             .where(
               'id',
               'in',
@@ -171,6 +177,7 @@ export async function unplacedReasons(
             )
             .execute()
     const names = new Map(known.map((m) => [m.id, m.name]))
+    const pools = new Map(known.map((m) => [m.id, m.pool_id]))
     const modes = new Map(
       known.map((m) => [m.id, (m.capabilities as { isolation?: string[] } | null)?.isolation ?? []]),
     )
@@ -191,7 +198,13 @@ export async function unplacedReasons(
       }
       // No machine ever takes it: the next model batch tick sends it (engines/agent-runtime/batches.ts).
       if (row.batched) continue
-      const connected = row.pin === null ? machines : machines.filter((m) => m.machineId === row.pin)
+      // A pool queue runs only on its pool's machines, any other queue never on a pool machine (claim_run, 0089).
+      const pooled = machines.filter((m) => (pools.get(m.machineId) ?? null) === row.pool_id)
+      const connected = row.pin === null ? pooled : pooled.filter((m) => m.machineId === row.pin)
+      if (connected.length === 0 && row.pool_id !== null) {
+        reasons.set(row.id, await poolReason(trx, row.pool_id))
+        continue
+      }
       if (connected.length === 0) {
         reasons.set(
           row.id,
@@ -228,4 +241,22 @@ export async function unplacedReasons(
     }
     return reasons
   })
+}
+
+async function poolReason(trx: Trx, poolId: string): Promise<Unplaced> {
+  const pool = (await enabledPools(trx)).find((p) => p.id === poolId)
+  if (!pool) {
+    const row = await trx.selectFrom('compute_pools').select('key').where('id', '=', poolId).executeTakeFirstOrThrow()
+    return { reason: 'compute_budget', pool: row.key, cause: 'disabled' }
+  }
+  const waiting = await trx
+    .selectFrom('pairing_codes')
+    .select('id')
+    .where('pool_id', '=', poolId)
+    .where('used_at', 'is', null)
+    .where('expires_at', '>', sql<Date>`now()`)
+    .executeTakeFirst()
+  if (waiting) return { reason: 'provisioning', pool: pool.key }
+  const block = await provisionBlock(trx, pool)
+  return block === null ? { reason: 'provisioning', pool: pool.key } : { reason: 'compute_budget', pool: pool.key, cause: block }
 }

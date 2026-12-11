@@ -429,6 +429,13 @@ function hours(value: string | undefined): number | null | undefined {
 // `none` clears an optional field on edit; the API takes null for that.
 const orNull = (value: string | undefined) => (value === 'none' ? null : value)
 
+function yesNo(inv: Invocation, name: string): boolean | undefined {
+  const value = text(inv, name)
+  if (value === undefined) return undefined
+  if (value !== 'yes' && value !== 'no') fail('DR101', { path: `--${name}`, reason: 'must be yes or no' })
+  return value === 'yes'
+}
+
 type Mutation = { eventId: string; delivered?: string | null; openCriteria?: number }
 
 function done(summary: string, result: Mutation, next = 'devrounds plan show'): Result {
@@ -609,7 +616,8 @@ type TenantUsageJson = {
     | 'machines'
     | 'log_bytes_per_day'
     | 'storage_bytes'
-    | 'machine_minutes_per_day',
+    | 'machine_minutes_per_day'
+    | 'pool_machines',
     string
   >
 }
@@ -681,6 +689,14 @@ function unplacedText(u: Unplaced): string {
       return fmt`no connected machine runs isolation ${u.mode} (\`devrounds machine list\`; container needs Linux with Podman)`
     case 'memory':
       return fmt`needs ${mib(u.needBytes)}, above the ${mib(Math.max(u.freeBytes, 0))} free on ${u.machine}`
+    case 'provisioning':
+      return fmt`a machine of pool ${u.pool} is on its way`
+    case 'compute_budget':
+      return u.cause === 'disabled'
+        ? fmt`pool ${u.pool} is disabled (\`devrounds pool set ${u.pool} --enabled yes\`)`
+        : u.cause === 'pool_limit'
+          ? fmt`pool ${u.pool} may start no machine: the tenant's pool_machines limit is reached`
+          : fmt`pool ${u.pool} spent its machine minutes for today`
     default:
       // A reason of a newer control plane.
       return String((u as { reason: unknown }).reason)
@@ -3361,6 +3377,142 @@ export const COMMANDS: Spec[] = [
     },
   },
   {
+    path: ['pool', 'set'],
+    usage:
+      'pool set <key> --provider local|vps|vps-container [--image <name@sha256:...>] [--memory-mb <n>] [--cpus <n>] ' +
+      '[--min <n>] [--max <n>] [--idle-release-s <n>] [--max-lifetime-s <n>] [--per-job yes|no] ' +
+      '[--minutes-per-day <n>|none] [--enabled yes|no]   human members only; create or change a compute pool, an ' +
+      'omitted option keeps its value',
+    args: 1,
+    options: {
+      provider: str,
+      image: str,
+      'memory-mb': str,
+      cpus: str,
+      min: str,
+      max: str,
+      'idle-release-s': str,
+      'max-lifetime-s': str,
+      'per-job': str,
+      'minutes-per-day': str,
+      enabled: str,
+    },
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<key>')
+      const minutes = orNull(text(inv, 'minutes-per-day'))
+      const body = {
+        provider: text(inv, 'provider') ?? fail('DR101', { path: '--provider', reason: 'is required' }),
+        image: text(inv, 'image'),
+        memoryMb: integer(inv, 'memory-mb', 256),
+        cpus: integer(inv, 'cpus', 1),
+        min: integer(inv, 'min', 0),
+        max: integer(inv, 'max', 0),
+        idleReleaseS: integer(inv, 'idle-release-s', 60),
+        maxLifetimeS: integer(inv, 'max-lifetime-s', 60),
+        perJob: yesNo(inv, 'per-job'),
+        machineMinutesPerDay: minutes == null ? minutes : integer(inv, 'minutes-per-day', 0),
+        enabled: yesNo(inv, 'enabled'),
+      }
+      const api = (await connect()).tenant()
+      const pool = await api.send<PoolJson>('PUT', path('pools', key), body)
+      return { failures: [], body: [poolLine(pool)], next: `devrounds queue set <queue> --pool ${key}` }
+    },
+  },
+  {
+    path: ['pool', 'list'],
+    usage: 'pool list [--cursor <n>]   live = machines up, provisioning = codes minted and not yet redeemed',
+    args: 0,
+    pages: true,
+    options: {},
+    run: async (_inv, connect) => {
+      const pools = await (await connect()).tenant().get<PoolJson[]>('/pools')
+      return {
+        failures: [],
+        body: pools.length > 0 ? pools.map(poolLine) : ['no pools'],
+        next: pools.length > 0 ? 'devrounds pool show <key>' : 'devrounds pool set <key> --provider vps-container',
+      }
+    },
+  },
+  {
+    path: ['pool', 'show'],
+    usage: 'pool show <key>   the pool, its machines and its latest events',
+    args: 1,
+    options: {},
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<key>')
+      const r = await (await connect()).tenant().get<{
+        pool: PoolJson
+        machines: {
+          name: string
+          provisionedAt: string | null
+          drainRequestedAt: string | null
+          releasedAt: string | null
+          releaseReason: string | null
+          inFlight: number
+        }[]
+        events: { kind: string; machine: string | null; data: unknown; at: string }[]
+      }>(path('pools', key))
+      return {
+        failures: [],
+        body: [
+          poolLine(r.pool),
+          ...(r.machines.length > 0 ? r.machines : []).map(
+            (m) =>
+              fmt`  ${m.name}  since ${m.provisionedAt} · in flight ${m.inFlight}` +
+              (m.releasedAt ? fmt` · released ${m.releasedAt} (${m.releaseReason})` : '') +
+              (m.drainRequestedAt && !m.releasedAt ? ' · draining' : ''),
+          ),
+          ...r.events.map((e) => fmt`  ${e.at} ${e.kind}${e.machine ? ` ${e.machine}` : ''} ${JSON.stringify(e.data)}`),
+        ],
+        next: `devrounds pool release ${key} <machine>`,
+      }
+    },
+  },
+  {
+    path: ['pool', 'connect'],
+    usage:
+      'pool connect <key> --name <machine>   human members only; a code bound to a local or vps pool and what to run ' +
+      'on the machine; the code works once, within 10 minutes',
+    args: 1,
+    options: { name: str },
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<key>')
+      const name = text(inv, 'name') ?? fail('DR101', { path: '--name', reason: 'is required' })
+      const r = await (await connect())
+        .tenant()
+        .send<PairingCode & { commands: string[] }>('POST', path('pools', key, 'pairing-codes'), { name }, undefined, {
+          retry: false,
+        })
+      return {
+        failures: [],
+        body: [fmt`pool code for machine ${r.machineName}: ${r.code}`, fmt`expires at ${r.expiresAt}`],
+        next: r.commands.join(' && '),
+      }
+    },
+  },
+  {
+    path: ['pool', 'release'],
+    usage:
+      'pool release <key> <machine> [--drain]   human members only; ends the machine now, or with --drain once its ' +
+      'runs in flight end (DR344 without it)',
+    args: 2,
+    options: { drain: { type: 'boolean' } },
+    run: async (inv, connect) => {
+      const key = arg(inv, 0, '<key>')
+      const name = arg(inv, 1, '<machine>')
+      const r = await (await connect())
+        .tenant()
+        .send<{ name: string; released: boolean }>('POST', path('pools', key, 'machines', name, 'release'), {
+          drain: inv.values.drain === true,
+        })
+      return {
+        failures: [],
+        body: [r.released ? `released machine ${r.name}` : `machine ${r.name} drains; it is released once idle`],
+        next: `devrounds pool show ${key}`,
+      }
+    },
+  },
+  {
     path: ['jobtype', 'set'],
     usage:
       'jobtype set <file.yaml> [--experiment <id> | --no-experiment --reason <text>]   create or replace the job type ' +
@@ -3741,9 +3893,10 @@ export const COMMANDS: Spec[] = [
     path: ['queue', 'set'],
     usage:
       'queue set <key> [--priority <n>] [--concurrency <n>|none] [--machine-concurrency <n>|none] ' +
-      '[--job-types <a,b>|none]   create or change a queue; none removes a cap or lets every job type in',
+      '[--job-types <a,b>|none] [--pool <pool>|none]   create or change a queue; none removes a cap, lets every ' +
+      'job type in or puts the queue back on your own machines',
     args: 1,
-    options: { priority: str, concurrency: str, 'machine-concurrency': str, 'job-types': str },
+    options: { priority: str, concurrency: str, 'machine-concurrency': str, 'job-types': str, pool: str },
     run: async (inv, connect) => {
       const api = await connect()
       const key = arg(inv, 0, '<key>')
@@ -3768,6 +3921,7 @@ export const COMMANDS: Spec[] = [
         machineConcurrency:
           machineConcurrency == null ? machineConcurrency : (integer(inv, 'machine-concurrency', 1) as number),
         jobTypes: jobTypes === null ? [] : listed,
+        pool: orNull(text(inv, 'pool')),
       }
       const q = await api.send<QueueJson>('PUT', path('queues', key), body)
       return { failures: [], body: [queueLine(q)], next: 'devrounds queue list' }
@@ -5011,6 +5165,8 @@ type QueueJson = {
   // Absent from a control plane before 0057.
   paused?: boolean
   jobTypes: string[]
+  // Absent from a control plane before 0089.
+  pool?: string | null
   depth: number
   inFlight: number
   oldestQueuedAt: string | null
@@ -5020,9 +5176,29 @@ type BatchJson = {
   jobs: { ref: string; jobId: string; runId: string; jobType: string; state: string; cachedFrom: string | null }[]
 }
 
+// GET /api/pools (compute/service.ts PoolView) as JSON.
+type PoolJson = {
+  key: string
+  provider: string
+  spec: { image?: string; memoryMb: number; cpus: number }
+  min: number
+  max: number
+  perJob: boolean
+  machineMinutesPerDay: number | null
+  enabled: boolean
+  live: number
+  provisioning: number
+  minutesToday: number
+}
+
+const poolLine = (p: PoolJson) =>
+  fmt`${p.key}${p.enabled ? '' : ' (disabled)'}  ${p.provider} · machines ${p.min}..${p.max}` +
+  fmt`${p.perJob ? ' · one run each' : ''} · live ${p.live} · provisioning ${p.provisioning} · ` +
+  fmt`minutes today ${p.minutesToday}${p.machineMinutesPerDay === null ? '' : ` of ${p.machineMinutesPerDay}`}`
+
 const queueLine = (q: QueueJson) =>
   fmt`${q.key}${q.paused ? ' (paused)' : ''}  priority ${q.priority} · concurrency ${q.concurrency ?? 'none'} · ` +
-  fmt`per machine ${q.machineConcurrency ?? 'none'} · ` +
+  fmt`per machine ${q.machineConcurrency ?? 'none'} · ${q.pool ? `pool ${q.pool} · ` : ''}` +
   fmt`job types ${q.jobTypes?.length ? q.jobTypes.join(', ') : 'any'} · depth ${q.depth} · in flight ${q.inFlight} · ` +
   fmt`oldest queued ${q.oldestQueuedAt}`
 

@@ -360,6 +360,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['flow', 'by'],
   },
+  DR344: {
+    text: 'Machine {machine} of pool {pool} still has {count} run(s) in flight.',
+    hint: 'Release it with --drain: it takes no new run and is released once they end. Or stop the runs first.',
+    httpStatus: 409,
+    keys: ['machine', 'pool', 'count'],
+  },
   DR350: {
     text: 'Machine {machine} is not connected.',
     hint: 'Start the executor on {machine} with `devrounds-executor run`, then check `devrounds machine list` shows it connected.',
@@ -648,6 +654,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     hint: 'Run `devrounds-admin migrate` with the owner URL, then start the control plane again. A server that ran without them answered every request that touches the new columns with DR501.',
     httpStatus: 500,
     keys: ['count', 'first'],
+  },
+  DR509: {
+    text: 'Compute provider {provider} failed to {action}: {reason}',
+    hint: 'Check `devrounds pool show <pool>` for the event and the host executor of the pool; the engine tries again on its next pass.',
+    httpStatus: 502,
+    keys: ['provider', 'action', 'reason'],
   },
   DR550: {
     text: 'Executor state at {path} is unusable: {reason}.',

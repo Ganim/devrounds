@@ -87,6 +87,7 @@ import { codeNodes } from './0085_code_nodes.ts'
 import { experiments } from './0086_experiments.ts'
 import { workspaces } from './0087_workspaces.ts'
 import { experimentTenantKeys } from './0088_experiment_tenant_keys.ts'
+import { computePools } from './0089_compute_pools.ts'
 
 export type MigrationOptions = { appRole: string }
 
@@ -182,5 +183,6 @@ export function migrations(options: MigrationOptions): Record<string, Migration>
     '0086_experiments': experiments(options),
     '0087_workspaces': workspaces,
     '0088_experiment_tenant_keys': experimentTenantKeys,
+    '0089_compute_pools': computePools,
   }
 }

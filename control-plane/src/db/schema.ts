@@ -169,6 +169,56 @@ export interface MachinesTable {
   ram_gate_bypassed: Generated<boolean>
   // MachineCapabilities (executor/protocol.ts) from the last Hello; null before feature isolation (0084).
   capabilities: NullableJson
+  // Compute pools (0089_compute_pools.ts): null for a machine a person paired outside any pool.
+  pool_id: string | null
+  provisioned_at: NullableTimestamp
+  drain_requested_at: NullableTimestamp
+  released_at: NullableTimestamp
+  release_reason: ReleaseReason | null
+}
+
+export type PoolProvider = 'local' | 'vps' | 'vps-container'
+export type ReleaseReason = 'idle' | 'lifetime' | 'per_job' | 'manual' | 'reaped' | 'failed'
+export type ComputeEventKind = 'provision' | 'connected' | 'drain' | 'release' | 'reap' | 'error'
+
+export interface ComputePoolsTable {
+  id: Generated<string>
+  tenant_id: string
+  key: string
+  provider: PoolProvider
+  // The provider's knobs (compute/service.ts PoolSpec): image, memory_mb, cpus.
+  spec: OptionalJson
+  min: Generated<number>
+  max: Generated<number>
+  idle_release_s: Generated<number>
+  max_lifetime_s: Generated<number>
+  per_job: Generated<boolean>
+  machine_minutes_per_day: number | null
+  enabled: Generated<boolean>
+  // The human who last set the pool; every pairing code minted for it is theirs.
+  created_by: string
+  created_at: Generated<Date>
+  updated_at: Generated<Date>
+}
+
+export interface ComputeEventsTable {
+  id: Generated<string>
+  tenant_id: string
+  pool_id: string
+  machine_id: string | null
+  machine_name: string | null
+  kind: ComputeEventKind
+  data: OptionalJson
+  at: Generated<Date>
+}
+
+export interface MachineUsageTable {
+  id: Generated<string>
+  tenant_id: string
+  machine_id: string
+  pool_id: string | null
+  started_at: Generated<Date>
+  ended_at: NullableTimestamp
 }
 
 export interface PairingCodesTable {
@@ -180,6 +230,8 @@ export interface PairingCodesTable {
   created_at: Timestamp
   expires_at: Timestamp
   used_at: NullableTimestamp
+  // A code minted for a compute pool (0089); the machine it creates joins the pool.
+  pool_id: Generated<string | null>
 }
 
 // int8 read as a decimal string; written from any integer form.
@@ -418,6 +470,8 @@ export interface QueuesTable {
   // No run of the queue is placed while set (0057_ops_actions.ts).
   paused: Generated<boolean>
   created_at: Timestamp
+  // Runs of the queue go only to machines of this compute pool (0089).
+  pool_id: Generated<string | null>
 }
 
 export interface QueueJobTypesTable {
@@ -1459,6 +1513,9 @@ export interface Database {
   plan_events: PlanEventsTable
   idempotency_keys: IdempotencyKeysTable
   machines: MachinesTable
+  compute_pools: ComputePoolsTable
+  compute_events: ComputeEventsTable
+  machine_usage: MachineUsageTable
   pairing_codes: PairingCodesTable
   job_types: JobTypesTable
   jobs: JobsTable

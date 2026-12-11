@@ -37,6 +37,7 @@ export const FEATURES = [
   'capture',
   'isolation',
   'workspace',
+  'pool-host',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -53,6 +54,15 @@ const OneOf = <T extends string[]>(...words: [...T]) => Type.Union(words.map((wo
 // Feature isolation: the isolation modes the machine runs (`none` always; `container` on Linux with Podman) and the
 // container runtime's version.
 const Probe = Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })
+
+// Feature pool-host: one pool container on a host executor's machine.
+const PoolInstance = Type.Object({
+  name: Type.String(),
+  pool: Type.String(),
+  deployment: Type.String(),
+  running: Type.Boolean(),
+})
+export type PoolInstance = Static<typeof PoolInstance>
 
 const MachineCapabilities = Type.Object({
   os: Type.String(),
@@ -365,6 +375,8 @@ export const EXECUTOR_MESSAGES = {
     id: Type.String(),
     error: Type.Optional(Type.String()),
     reclaim: Type.Optional(Type.Object({ killed: Type.Array(U32), skipped: Type.Array(U32), freed_bytes: U64 })),
+    // Feature pool-host: the containers a PoolProvision started or a PoolList found.
+    pool: Type.Optional(Type.Array(PoolInstance)),
   }),
   // Live output only: no seq, never acked; the durable copy arrives as LogSegment events.
   LogChunk: Type.Object({
@@ -443,6 +455,24 @@ export const CONTROL_PLANE_MESSAGES = {
   LogWatch: Type.Object({ type: Type.Literal('LogWatch'), run: Type.String() }),
   // Feature log-watch: nobody watches this run's live output any more.
   LogUnwatch: Type.Object({ type: Type.Literal('LogUnwatch'), run: Type.String() }),
+  // Feature pool-host (compute/vps-container.ts): start pool machine `name` as a rootless container running the host's
+  // executor binary, which pairs with the single-use `code` and serves; no other credential goes in.
+  PoolProvision: Type.Object({
+    type: Type.Literal('PoolProvision'),
+    id: Type.String(),
+    name: Type.String(),
+    pool: Type.String(),
+    deployment: Type.String(),
+    image: Type.String(),
+    url: Type.String(),
+    code: Type.String(),
+    memory_mb: U32,
+    cpus: U32,
+  }),
+  // Feature pool-host: remove pool machine `name`'s container; one already gone counts as removed.
+  PoolRelease: Type.Object({ type: Type.Literal('PoolRelease'), id: Type.String(), name: Type.String() }),
+  // Feature pool-host: list every pool container on the host.
+  PoolList: Type.Object({ type: Type.Literal('PoolList'), id: Type.String() }),
 }
 
 export type Hello = Static<typeof EXECUTOR_MESSAGES.Hello>

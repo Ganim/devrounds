@@ -13,6 +13,7 @@ export const LIMIT_KEYS = [
   'log_bytes_per_day',
   'storage_bytes',
   'machine_minutes_per_day',
+  'pool_machines',
 ] as const
 export type LimitKey = (typeof LIMIT_KEYS)[number]
 
@@ -25,8 +26,11 @@ export const DEFAULT_LIMITS: Record<LimitKey, bigint> = {
   machines: 10n,
   log_bytes_per_day: 512n * MIB,
   storage_bytes: 5n * GIB,
-  // Listed and shown, not enforced yet: the placement that meters machine time is P6-T04 work.
+  // Enforced for compute pools only (compute/service.ts provisionBlock): pool machines' minutes from machine_usage.
   machine_minutes_per_day: 5760n,
+  // Pool machines alive or on their way at once. 0 by default, so only a tenant the operator allowed gets any (the
+  // vps-container pool shares the VPS with everything else on it, P6 design §2R R8).
+  pool_machines: 0n,
 }
 
 export function isLimitKey(key: string): key is LimitKey {
