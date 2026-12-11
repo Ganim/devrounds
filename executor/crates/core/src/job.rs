@@ -79,30 +79,44 @@ pub struct JobSpec {
     pub workspace: Option<WorkspaceSpec>,
 }
 
-/// The commands of [`JobSpec::workspace`]. `{mirror}` and `{checkout}` in an
-/// argument are the mirror's directory (`mirror` under the executor's
-/// workspaces directory) and the run's checkout. `init` runs when the mirror
-/// does not exist, then `fetch` and `checkout`; `remove` runs after the run
-/// whatever happened. `env` reaches these commands only, never the run; the
+/// The commands of [`JobSpec::workspace`]. `{mirror}`, `{stage}`,
+/// `{checkout}` and `{workspaces}` in an argument or an `env` value are the
+/// mirror's directory (`mirror` under the executor's workspaces directory),
+/// the run's private staging directory, the run's checkout and the
+/// workspaces directory itself.
+///
+/// Order: `init` when the mirror does not exist; then `stage`, `fetch`,
+/// `store` and `checkout`; `remove` after the run whatever happened. The
 /// Offer's `secret_env` entries named in `secret_env` reach `fetch` only (the
-/// other commands see those names empty). A run can write into the mirror, so
-/// before every command that uses it the executor restores each `pristine`
-/// file to its copy taken right after `init` and deletes each `scrub` entry
-/// (plain names in the mirror's directory). The control plane takes the
-/// commands from the repository's provider, so the executor names no tool.
+/// other commands see those names empty), so the credential is only ever in a
+/// command working in the staging directory the executor just made, never in
+/// one reading the shared mirror. `env` reaches these commands, never the run.
+///
+/// The mirror is shared across runs and a native run can write into it, so
+/// before every series of commands that uses it the executor deletes every
+/// top-level entry not in `keep`, writes each `write` file afresh and
+/// deletes each `scrub` path (`/`-separated plain segments). The control
+/// plane takes the commands from the repository's provider, so the executor
+/// names no tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSpec {
     pub mirror: String,
     #[serde(default)]
     pub init: Vec<Probe>,
     #[serde(default)]
+    pub stage: Vec<Probe>,
+    #[serde(default)]
     pub fetch: Vec<Probe>,
+    #[serde(default)]
+    pub store: Vec<Probe>,
     #[serde(default)]
     pub checkout: Vec<Probe>,
     #[serde(default)]
     pub remove: Vec<Probe>,
     #[serde(default)]
-    pub pristine: Vec<String>,
+    pub keep: Vec<String>,
+    #[serde(default)]
+    pub write: BTreeMap<String, String>,
     #[serde(default)]
     pub scrub: Vec<String>,
     #[serde(default)]

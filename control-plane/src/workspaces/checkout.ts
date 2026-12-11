@@ -24,10 +24,13 @@ import type { Vault } from '../secrets/vault.ts'
 export type WorkspaceSpec = {
   mirror: string
   init: { program: string; args: string[] }[]
+  stage: { program: string; args: string[] }[]
   fetch: { program: string; args: string[] }[]
+  store: { program: string; args: string[] }[]
   checkout: { program: string; args: string[] }[]
   remove: { program: string; args: string[] }[]
-  pristine: string[]
+  keep: string[]
+  write: Record<string, string>
   scrub: string[]
   env: Record<string, string>
   secret_env: string[]
@@ -146,10 +149,13 @@ export async function workspaceOffer(
     spec: {
       mirror: mirrorName(run.project_id, workspace.repo),
       init: checkout.init,
+      stage: checkout.stage,
       fetch: checkout.fetch,
+      store: checkout.store,
       checkout: checkout.checkout,
       remove: checkout.remove,
-      pristine: checkout.pristine,
+      keep: checkout.keep,
+      write: checkout.write,
       scrub: checkout.scrub,
       env: checkout.env,
       secret_env: checkout.secretEnv.map((secret) => secret.name),

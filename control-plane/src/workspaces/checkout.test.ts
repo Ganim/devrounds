@@ -124,9 +124,9 @@ test('a workspace run carries its checkout credential only as a step secret, and
   assert.equal(offer.job.cwd, '')
   assert.ok(workspace.fetch.some((step) => step.args.includes(`${apiUrl}/acme/app.git`)))
   assert.deepEqual(minted, ['GET /repos/acme/app/installation', 'POST /app/installations/4242/access_tokens'])
-  // The run's git commands never use the mirror as their repository: the run gets a clone of its own.
-  assert.ok(workspace.checkout.every((step) => !step.args.includes('{mirror}') || step.args[0] === 'clone'))
-  assert.deepEqual([workspace.pristine, workspace.scrub], [['config'], ['hooks', 'info']])
+  // The credential reaches only the fetch, which works in the run's staging directory, never in the shared mirror.
+  assert.ok(workspace.fetch.every((step) => step.args.includes('--git-dir={stage}')))
+  assert.deepEqual(workspace.keep, ['objects', 'refs', 'packed-refs', 'HEAD'])
   // Everything of the Offer but its secret_env: argv, cwd, env, the checkout commands and their plain env.
   const visible = JSON.stringify(offer.job)
   for (const value of [token, tenantToken, header, Buffer.from(`x-access-token:${token}`).toString('base64')]) {

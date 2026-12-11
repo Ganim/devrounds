@@ -55,21 +55,41 @@
     "workspace": {
       "mirror": "7c9e6679-7425-40de-944b-e07fc1f90ae7__acme__app",
       "init": [{ "program": "git", "args": ["init", "--bare", "{mirror}"] }],
+      "stage": [{ "program": "git", "args": ["clone", "--bare", "--shared", "{mirror}", "{stage}"] }],
       "fetch": [
         {
           "program": "git",
-          "args": ["-C", "{mirror}", "fetch", "https://example.com/acme/app.git", "+main:refs/devrounds/runs/0b6f2a3e"]
+          "args": [
+            "--git-dir={stage}",
+            "fetch",
+            "https://example.com/acme/app.git",
+            "+main:refs/devrounds/runs/0b6f2a3e"
+          ]
+        }
+      ],
+      "store": [
+        {
+          "program": "git",
+          "args": [
+            "--git-dir={mirror}",
+            "fetch",
+            "{stage}",
+            "+refs/devrounds/runs/0b6f2a3e:refs/devrounds/runs/0b6f2a3e"
+          ]
         }
       ],
       "checkout": [
         {
           "program": "git",
-          "args": ["clone", "--shared", "--no-checkout", "{mirror}", "{checkout}"]
+          "args": ["clone", "--no-local", "--no-checkout", "{mirror}", "{checkout}"]
         }
       ],
-      "remove": [{ "program": "git", "args": ["-C", "{mirror}", "update-ref", "-d", "refs/devrounds/runs/0b6f2a3e"] }],
-      "pristine": ["config"],
-      "scrub": ["hooks", "info"],
+      "remove": [
+        { "program": "git", "args": ["--git-dir={mirror}", "update-ref", "-d", "refs/devrounds/runs/0b6f2a3e"] }
+      ],
+      "keep": ["objects", "refs", "packed-refs", "HEAD"],
+      "write": { "config": "[core]\n\tbare = true\n" },
+      "scrub": ["objects/info/alternates"],
       "env": { "GIT_TERMINAL_PROMPT": "0" },
       "secret_env": ["GIT_CONFIG_VALUE_0"]
     }

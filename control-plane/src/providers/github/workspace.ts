@@ -11,13 +11,19 @@ import { apiBase, DEFAULT_API_URL, installationToken } from './app.ts'
 // the run's output. Without the App there is no workspace: the tenant's `github-token` reaches every repository it
 // can, and it never leaves the control plane.
 //
-// The run is not trusted with the mirror. It gets its own clone (`clone --shared`: a fresh .git in the checkout whose
-// objects come from the mirror's), so its git commands write there, never in the mirror; the fetch with the token is
-// the only command that runs in the mirror besides `update-ref -d`. Every command also gets, through the same
-// environment config (which outranks a repository's own), hooks pointed at a path that holds none, no fsmonitor, no
-// credential helper or askpass, no system config, and only https and local paths as transports. A run on the machine
-// can still write into the mirror's directory, so the executor restores `config` to its state right after init and
-// deletes `hooks` and `info` before every command that uses the mirror (WorkspaceCheckout.pristine/scrub).
+// The mirror is the executor's, shared by the runs of one machine, project and repository; no run uses it as a
+// repository and no command holding the token reads it:
+// - stage: a bare `clone --shared` of the mirror in the run's staging directory, made just now by the executor;
+// - fetch: the only command with the token, into that staging directory;
+// - store: the mirror fetches the new objects from the staging directory, with no token in its environment;
+// - checkout: a copy of the mirror (`--no-local --no-hardlinks`, objects re-indexed and fsck-checked on the way), so
+//   the run's .git shares no object store with the mirror or with another run, and a container mounts only it.
+// Every command names its repository (`--git-dir`, never a discovered .git), stops discovery at the workspaces
+// directory, and gets through the environment config (which outranks a repository's own) hooks on a path that holds
+// none, no fsmonitor, no credential helper or askpass, no system config, and only https and local paths as
+// transports. Before each command series on the mirror the executor deletes every top-level entry outside `keep`,
+// writes `config` afresh and deletes alternates (WorkspaceCheckout.keep/write/scrub). A native run shares the
+// executor's OS user and can still race that reset; it has that user's access anyway (executor workspace.rs).
 
 export const CHECKOUT_PERMISSIONS: Readonly<Record<string, 'read'>> = Object.freeze({
   contents: 'read',
@@ -47,6 +53,7 @@ function gitConfig(host: string): Record<string, string> {
   const env: Record<string, string> = {
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CEILING_DIRECTORIES: '{workspaces}',
     GIT_CONFIG_COUNT: String(pairs.length + 1),
     GIT_CONFIG_KEY_0: `http.${host}/.extraheader`,
   }
@@ -68,22 +75,60 @@ export async function githubCheckout(io: HubIo, repo: string, ref: string, run: 
   const token = await installationToken(io, repo, Date.now(), CHECKOUT_PERMISSIONS)
   const host = gitHost(io)
   const url = `${host}/${repo}.git`
-  // The run's own ref in the mirror, so concurrent runs of one mirror never share FETCH_HEAD and gc keeps the
-  // objects the run's clone borrows until remove drops it. A branch or tag name is resolved by the server, a 40-hex
-  // commit fetched by id (jobs/workspace.ts keeps the ref a plain refspec source).
+  // The run's own ref, so concurrent runs of one mirror never share a ref; remove drops it from the mirror. A branch or
+  // tag name is resolved by the server, a 40-hex commit fetched by id (jobs/workspace.ts keeps the ref a plain source).
   const local = `refs/devrounds/runs/${run}`
   const git = (...args: string[]) => ({ program: 'git', args })
+  const checkoutGit = ['--git-dir={checkout}/.git', '--work-tree={checkout}']
   return {
-    init: [git('init', '--bare', '--quiet', '{mirror}')],
-    fetch: [git('-C', '{mirror}', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', url, `+${ref}:${local}`)],
-    checkout: [
-      git('clone', '--quiet', '--shared', '--no-checkout', '--no-tags', '{mirror}', '{checkout}'),
-      git('-C', '{checkout}', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', `+${local}:${local}`),
-      git('-C', '{checkout}', '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', local),
+    // The ref format and object format are pinned: the executor writes `config` afresh before every use.
+    init: [
+      git(
+        '-c',
+        'init.defaultObjectFormat=sha1',
+        '-c',
+        'init.defaultRefFormat=files',
+        'init',
+        '--bare',
+        '--quiet',
+        '--template=',
+        '{mirror}',
+      ),
     ],
-    remove: [git('-C', '{mirror}', 'update-ref', '-d', local)],
-    pristine: ['config'],
-    scrub: ['hooks', 'info'],
+    stage: [git('clone', '--bare', '--shared', '--quiet', '--no-tags', '{mirror}', '{stage}')],
+    fetch: [
+      git('--git-dir={stage}', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', url, `+${ref}:${local}`),
+    ],
+    store: [
+      git(
+        '--git-dir={mirror}',
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '{stage}',
+        `+${local}:${local}`,
+      ),
+    ],
+    checkout: [
+      git('clone', '--quiet', '--no-local', '--no-hardlinks', '--no-checkout', '--no-tags', '{mirror}', '{checkout}'),
+      git(
+        ...checkoutGit,
+        '-c',
+        'transfer.fsckObjects=true',
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        'origin',
+        `+${local}:${local}`,
+      ),
+      git(...checkoutGit, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', local),
+    ],
+    remove: [git('--git-dir={mirror}', 'update-ref', '-d', local)],
+    keep: ['objects', 'refs', 'packed-refs', 'HEAD'],
+    write: { config: '[core]\n\trepositoryformatversion = 0\n\tbare = true\n' },
+    scrub: ['objects/info/alternates', 'objects/info/http-alternates'],
     env: gitConfig(host),
     secretEnv: [
       {

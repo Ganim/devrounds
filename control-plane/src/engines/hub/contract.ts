@@ -166,22 +166,26 @@ export type RepoChange = {
 export type WorkspaceStep = { program: string; args: string[] }
 
 /**
- * What a machine runs to check `ref` of a repository out for one run (workspaces/checkout.ts): `init` makes the
- * mirror when the machine has none, `fetch` brings the ref into it, `checkout` makes the run's directory from it and
- * `remove` drops what the run left in the mirror. `env` reaches these commands only, never the run; `secretEnv` reaches
- * `fetch` only (the other commands see its names empty) and is redacted from the run's output like a vault secret.
- * The provider names the tool, so the executor does not; no credential may go in an argument or a URL.
+ * What a machine runs to check `ref` of a repository out for one run (workspaces/checkout.ts, executor workspace.rs):
+ * `init` makes the mirror when the machine has none; `stage` prepares the run's private staging directory, `fetch`
+ * brings the ref into it, `store` moves it into the mirror and `checkout` copies it into the run's directory;
+ * `remove` drops what the run left in the mirror. Placeholders: {mirror}, {stage}, {checkout}, {workspaces}.
  *
- * A run may write into the mirror (same machine), so the mirror is never trusted between commands: before every
- * command that uses it the executor restores each `pristine` file to its copy taken right after `init` and deletes
- * each `scrub` entry. Both are plain names in the mirror's directory.
+ * `secretEnv` reaches `fetch` only (the other commands see its names empty) and is redacted from the run's output like
+ * a vault secret, so the credential is never in a command reading the shared mirror. `env` reaches every command,
+ * never the run. Before each command series on the mirror the executor deletes every top-level entry outside `keep`,
+ * writes each `write` file afresh and deletes each `scrub` path. The provider names the tool, so the executor does
+ * not; no credential may go in an argument or a URL.
  */
 export type WorkspaceCheckout = {
   init: WorkspaceStep[]
+  stage: WorkspaceStep[]
   fetch: WorkspaceStep[]
+  store: WorkspaceStep[]
   checkout: WorkspaceStep[]
   remove: WorkspaceStep[]
-  pristine: string[]
+  keep: string[]
+  write: Record<string, string>
   scrub: string[]
   env: Record<string, string>
   secretEnv: { name: string; value: string }[]
