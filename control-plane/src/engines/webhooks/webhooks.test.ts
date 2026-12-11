@@ -359,6 +359,7 @@ test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting 
         .orderBy('started_at')
         .execute(),
     )
+  const beforeDeliveries = Date.now()
   await s.deliver('pull_request', { action: 'opened', repository, pull_request: pullJson(5, 'ddd1') })
   for (const id of [31, 32]) await s.deliver('check_suite', suiteEvent(5, 'ddd1', id, 'failure'))
   await loop().pullOnce()
@@ -392,7 +393,9 @@ test('a debounced fire waits, the newest supersedes; a due fire wakes a waiting 
   } finally {
     await app.close()
   }
-  await fireDueTriggers(t.db, tick(1), log)
+  // From before the deliveries: the debounce runs from each delivery, so this stays inside it however slow the steps
+  // above were (11 s on linux-1 with its slice at MemoryMax, where now + 1 s had passed the due time).
+  await fireDueTriggers(t.db, new Date(beforeDeliveries + 1000), log)
   assert.deepEqual(await roundRuns(), [], 'not due within the debounce')
   await fireDueTriggers(t.db, tick(10), log)
   assert.deepEqual(await roundFires(), ['superseded', 'started'])

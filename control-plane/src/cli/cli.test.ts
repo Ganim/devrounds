@@ -570,6 +570,8 @@ const check = (ref: string, over: Record<string, unknown> = {}) => ({
 })
 
 const GATE_FILE = 'key: pre-pr\nchecks:\n  - ref: lint\n    job_type: lint\n'
+// `gate run` refuses a --cwd that is not absolute on the OS the CLI runs on, so a Windows path fails on linux-1.
+const GATE_CWD = process.platform === 'win32' ? 'C:\\src\\app' : '/src/app'
 
 const refusal = (res: ServerResponse) =>
   res
@@ -600,7 +602,7 @@ test('gate run --wait-lock waits for the holder to end and then submits', async 
   t.after(fake.close)
 
   const res = await runCli(
-    ['gate', 'run', file, '--cwd', 'C:\\src\\app', '--machine', 'build-01', '--head-sha', 'abc1234', '--dirty'],
+    ['gate', 'run', file, '--cwd', GATE_CWD, '--machine', 'build-01', '--head-sha', 'abc1234', '--dirty'],
     { env: fake.env, configPath: NO_CONFIG },
   )
   assert.equal(res.exitCode, 0, res.stderr)
@@ -608,7 +610,7 @@ test('gate run --wait-lock waits for the holder to end and then submits', async 
   assert.notEqual(posts[0].key, posts[1].key)
   assert.deepEqual(posts[1].body, {
     file: { key: 'pre-pr', checks: [{ ref: 'lint', job_type: 'lint' }] },
-    cwd: 'C:\\src\\app',
+    cwd: GATE_CWD,
     machine: 'build-01',
     headSha: 'abc1234',
     dirty: true,
@@ -630,7 +632,7 @@ test('gate run --no-wait-lock exits 1 with DR308 and the holder id at once', asy
   })
   t.after(fake.close)
 
-  const res = await runCli(['gate', 'run', file, '--cwd', 'C:\\src\\app', '--no-wait-lock'], {
+  const res = await runCli(['gate', 'run', file, '--cwd', GATE_CWD, '--no-wait-lock'], {
     env: fake.env,
     configPath: NO_CONFIG,
   })
@@ -654,7 +656,7 @@ test('gate run past --wait-lock exits 1 with DR308', async (t) => {
   t.after(fake.close)
 
   const started = Date.now()
-  const res = await runCli(['gate', 'run', file, '--cwd', 'C:\\src\\app', '--wait-lock', '1'], {
+  const res = await runCli(['gate', 'run', file, '--cwd', GATE_CWD, '--wait-lock', '1'], {
     env: fake.env,
     configPath: NO_CONFIG,
   })
