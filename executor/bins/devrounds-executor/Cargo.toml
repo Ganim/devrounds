@@ -27,6 +27,7 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+devrounds-agent-session = { path = "../../crates/agent-session" }
 devrounds-core = { path = "../../crates/core" }
 devrounds-metrics-linux = { path = "../../crates/metrics-linux" }
 devrounds-protocol = { path = "../../crates/protocol" }
