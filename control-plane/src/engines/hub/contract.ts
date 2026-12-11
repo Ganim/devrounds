@@ -168,15 +168,21 @@ export type WorkspaceStep = { program: string; args: string[] }
 /**
  * What a machine runs to check `ref` of a repository out for one run (workspaces/checkout.ts): `init` makes the
  * mirror when the machine has none, `fetch` brings the ref into it, `checkout` makes the run's directory from it and
- * `remove` drops that directory after the run. `env` and `secretEnv` reach these commands only, never the run;
- * a secretEnv value is redacted from the run's output like a vault secret. The provider names the tool, so the
- * executor does not; no credential may go in an argument or a URL.
+ * `remove` drops what the run left in the mirror. `env` reaches these commands only, never the run; `secretEnv` reaches
+ * `fetch` only (the other commands see its names empty) and is redacted from the run's output like a vault secret.
+ * The provider names the tool, so the executor does not; no credential may go in an argument or a URL.
+ *
+ * A run may write into the mirror (same machine), so the mirror is never trusted between commands: before every
+ * command that uses it the executor restores each `pristine` file to its copy taken right after `init` and deletes
+ * each `scrub` entry. Both are plain names in the mirror's directory.
  */
 export type WorkspaceCheckout = {
   init: WorkspaceStep[]
   fetch: WorkspaceStep[]
   checkout: WorkspaceStep[]
   remove: WorkspaceStep[]
+  pristine: string[]
+  scrub: string[]
   env: Record<string, string>
   secretEnv: { name: string; value: string }[]
 }

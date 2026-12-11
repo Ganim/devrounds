@@ -147,6 +147,8 @@ const JobSpec = Type.Object({
       fetch: Type.Array(Probe),
       checkout: Type.Array(Probe),
       remove: Type.Array(Probe),
+      pristine: Type.Array(Type.String()),
+      scrub: Type.Array(Type.String()),
       env: Type.Record(Type.String(), Type.String()),
       secret_env: Type.Array(Type.String()),
     }),

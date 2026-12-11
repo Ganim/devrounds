@@ -27,6 +27,8 @@ export type WorkspaceSpec = {
   fetch: { program: string; args: string[] }[]
   checkout: { program: string; args: string[] }[]
   remove: { program: string; args: string[] }[]
+  pristine: string[]
+  scrub: string[]
   env: Record<string, string>
   secret_env: string[]
 }
@@ -147,6 +149,8 @@ export async function workspaceOffer(
       fetch: checkout.fetch,
       checkout: checkout.checkout,
       remove: checkout.remove,
+      pristine: checkout.pristine,
+      scrub: checkout.scrub,
       env: checkout.env,
       secret_env: checkout.secretEnv.map((secret) => secret.name),
     },

@@ -64,10 +64,12 @@
       "checkout": [
         {
           "program": "git",
-          "args": ["-C", "{mirror}", "worktree", "add", "--detach", "{checkout}", "refs/devrounds/runs/0b6f2a3e"]
+          "args": ["clone", "--shared", "--no-checkout", "{mirror}", "{checkout}"]
         }
       ],
-      "remove": [{ "program": "git", "args": ["-C", "{mirror}", "worktree", "remove", "--force", "{checkout}"] }],
+      "remove": [{ "program": "git", "args": ["-C", "{mirror}", "update-ref", "-d", "refs/devrounds/runs/0b6f2a3e"] }],
+      "pristine": ["config"],
+      "scrub": ["hooks", "info"],
       "env": { "GIT_TERMINAL_PROMPT": "0" },
       "secret_env": ["GIT_CONFIG_VALUE_0"]
     }

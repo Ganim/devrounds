@@ -9,10 +9,18 @@
 //! the run, dropped after it). Commands of one mirror take turns: two
 //! fetches into one repository at once can fail on its locks.
 //!
-//! The credential the commands use arrives as the Offer's `secret_env`
-//! entries the spec names in `secret_env`. The run loop takes them out
-//! before the run's environment is built, so they reach these commands only;
-//! they stay in the run's redactor like any secret.
+//! The credential arrives as the Offer's `secret_env` entries the spec names
+//! in `secret_env`. The run loop takes them out before the run's environment
+//! is built, and only `fetch` gets them (the other commands see the names
+//! empty); they stay in the run's redactor like any secret.
+//!
+//! A run on this machine can write into the mirror's directory, and the next
+//! fetch runs there with another run's credential. So the mirror is never
+//! trusted between commands: right after `init` the spec's `pristine` files
+//! are copied to `workspaces/pristine/<mirror>`, and before every command
+//! series that uses the mirror they are put back and the `scrub` entries
+//! deleted. A mirror with no copy (made by an older executor, or cut short)
+//! is made again.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -35,28 +43,40 @@ const STDERR_TAIL: usize = 600;
 #[derive(Debug, Clone)]
 pub(crate) struct Paths {
     pub mirror: PathBuf,
+    pub pristine: PathBuf,
     pub checkout: PathBuf,
 }
 
-/// The paths of `run`'s workspace, or why the spec is unusable: a mirror
-/// name must be one plain path segment.
-pub(crate) fn paths(runs_dir: &Path, run: &str, spec: &WorkspaceSpec) -> Result<Paths, String> {
-    let plain = !spec.mirror.is_empty()
-        && spec.mirror != "."
-        && spec.mirror != ".."
-        && spec
-            .mirror
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
-    if !plain {
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// The paths of `run`'s workspace, or why the spec is unusable: a mirror
+/// name, and each pristine and scrub entry, must be one plain path segment.
+pub(crate) fn paths(runs_dir: &Path, run: &str, spec: &WorkspaceSpec) -> Result<Paths, String> {
+    if !plain(&spec.mirror) {
         return Err(format!(
             "workspace mirror {:?} is not a plain directory name",
             spec.mirror
         ));
     }
+    if let Some(name) = spec
+        .pristine
+        .iter()
+        .chain(&spec.scrub)
+        .find(|name| !plain(name))
+    {
+        return Err(format!("workspace entry {name:?} is not a plain name"));
+    }
     let root = runs_dir.parent().unwrap_or(runs_dir).join("workspaces");
     Ok(Paths {
         mirror: root.join("mirrors").join(&spec.mirror),
+        pristine: root.join("pristine").join(&spec.mirror),
         checkout: root.join("checkouts").join(run),
     })
 }
@@ -99,9 +119,10 @@ fn mirror_lock(mirror: &Path) -> Arc<tokio::sync::Mutex<()>> {
     Arc::clone(locks.entry(mirror.to_path_buf()).or_default())
 }
 
-/// Brings the job's ref into the mirror (made first when missing) and
-/// checks it out in the run's directory. `env` is the run's environment;
-/// the commands get the spec's `env` and `secrets` over it.
+/// Brings the job's ref into the mirror (made first when missing or not
+/// trusted) and checks it out in the run's directory. `env` is the run's
+/// environment; the commands get the spec's `env` over it, and `fetch` the
+/// `secrets` too.
 pub(crate) async fn make(
     runner: &Runner,
     spec: &WorkspaceSpec,
@@ -112,8 +133,16 @@ pub(crate) async fn make(
 ) -> Result<(), String> {
     let lock = mirror_lock(&paths.mirror);
     let _turn = lock.lock().await;
-    let env = step_env(env, spec, secrets);
+    let plain_env = step_env(env, spec, &[]);
     let cwd = paths.mirror.parent().unwrap_or(&paths.mirror).to_path_buf();
+    if paths.mirror.exists() && !paths.pristine.exists() {
+        remove_entry(&paths.mirror).map_err(|error| {
+            format!(
+                "untrusted mirror {} not removed: {error}",
+                paths.mirror.display()
+            )
+        })?;
+    }
     if !paths.mirror.exists() {
         std::fs::create_dir_all(&cwd).map_err(|error| {
             format!(
@@ -121,21 +150,37 @@ pub(crate) async fn make(
                 cwd.display()
             )
         })?;
-        if let Err(error) = run_steps(runner, &spec.init, "init", paths, &cwd, &env, run_dir).await
-        {
+        let made =
+            match run_steps(runner, &spec.init, "init", paths, &cwd, &plain_env, run_dir).await {
+                Ok(()) => snapshot(spec, paths),
+                Err(error) => Err(error),
+            };
+        if let Err(error) = made {
             // A half-made mirror would fail every later fetch.
-            let _ = std::fs::remove_dir_all(&paths.mirror);
+            let _ = remove_entry(&paths.mirror);
+            let _ = remove_entry(&paths.pristine);
             return Err(error);
         }
     }
-    run_steps(runner, &spec.fetch, "fetch", paths, &cwd, &env, run_dir).await?;
+    restore(spec, paths)?;
+    let fetch_env = step_env(env, spec, secrets);
+    run_steps(
+        runner,
+        &spec.fetch,
+        "fetch",
+        paths,
+        &cwd,
+        &fetch_env,
+        run_dir,
+    )
+    .await?;
     run_steps(
         runner,
         &spec.checkout,
         "checkout",
         paths,
         &cwd,
-        &env,
+        &plain_env,
         run_dir,
     )
     .await
@@ -154,26 +199,82 @@ pub(crate) async fn remove(
     let _turn = lock.lock().await;
     let env = step_env(env, spec, &[]);
     let cwd = paths.mirror.parent().unwrap_or(&paths.mirror).to_path_buf();
-    if paths.mirror.exists() {
-        for (index, step) in spec.remove.iter().enumerate() {
-            let tag = format!("remove{index}");
-            if let Err(error) = run_step(runner, step, &tag, paths, &cwd, &env, run_dir).await {
-                tracing::warn!(checkout = %paths.checkout.display(), %error, "workspace remove step failed");
+    if paths.mirror.exists() && paths.pristine.exists() {
+        match restore(spec, paths) {
+            Ok(()) => {
+                for (index, step) in spec.remove.iter().enumerate() {
+                    let tag = format!("remove{index}");
+                    if let Err(error) =
+                        run_step(runner, step, &tag, paths, &cwd, &env, run_dir).await
+                    {
+                        tracing::warn!(checkout = %paths.checkout.display(), %error, "workspace remove step failed");
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(mirror = %paths.mirror.display(), %error, "mirror not restored")
             }
         }
     }
     // A checkout can hold many files: removed off the async threads.
     let checkout = paths.checkout.clone();
-    let removed = tokio::task::spawn_blocking(move || {
-        if checkout.exists() {
-            std::fs::remove_dir_all(&checkout)
-        } else {
-            Ok(())
-        }
-    })
-    .await;
+    let removed = tokio::task::spawn_blocking(move || remove_entry(&checkout)).await;
     if let Ok(Err(error)) = removed {
         tracing::warn!(checkout = %paths.checkout.display(), %error, "checkout not removed");
+    }
+}
+
+/// Copies the pristine files of a mirror `init` just made. The copy is
+/// built aside and renamed into place, so a copy that exists is whole.
+fn snapshot(spec: &WorkspaceSpec, paths: &Paths) -> Result<(), String> {
+    let failed = |error: std::io::Error| {
+        format!(
+            "pristine copy {} not made: {error}",
+            paths.pristine.display()
+        )
+    };
+    let aside = paths.pristine.with_extension("new");
+    remove_entry(&aside).map_err(failed)?;
+    std::fs::create_dir_all(&aside).map_err(failed)?;
+    for name in &spec.pristine {
+        let source = paths.mirror.join(name);
+        if source.is_file() {
+            std::fs::copy(&source, aside.join(name)).map_err(failed)?;
+        }
+    }
+    remove_entry(&paths.pristine).map_err(failed)?;
+    std::fs::rename(&aside, &paths.pristine).map_err(failed)
+}
+
+/// Puts the mirror's pristine files back as `init` left them (absent ones
+/// are deleted) and deletes its scrub entries. An entry is deleted before it
+/// is written, so a link a run left in its place is replaced, not followed.
+pub(crate) fn restore(spec: &WorkspaceSpec, paths: &Paths) -> Result<(), String> {
+    let failed =
+        |name: &str, error: std::io::Error| format!("mirror entry {name} not restored: {error}");
+    for name in &spec.pristine {
+        let target = paths.mirror.join(name);
+        remove_entry(&target).map_err(|error| failed(name, error))?;
+        let copy = paths.pristine.join(name);
+        if copy.is_file() {
+            std::fs::copy(&copy, &target).map_err(|error| failed(name, error))?;
+        }
+    }
+    for name in &spec.scrub {
+        remove_entry(&paths.mirror.join(name)).map_err(|error| failed(name, error))?;
+    }
+    Ok(())
+}
+
+/// Deletes a file, a directory tree or a link (never what it points at); a
+/// missing entry is no error.
+fn remove_entry(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        // A link to a directory is removed as a directory on Windows.
+        Ok(_) => std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path)),
     }
 }
 
@@ -187,6 +288,13 @@ fn step_env(
         spec.env
             .iter()
             .map(|(name, value)| (name.clone(), value.clone())),
+    );
+    // A command without the credential still sees its names, empty: the
+    // spec's env may count on them (a list of numbered entries).
+    all.extend(
+        spec.secret_env
+            .iter()
+            .map(|name| (name.clone(), String::new())),
     );
     all.extend(
         secrets
@@ -296,6 +404,8 @@ mod tests {
             fetch: Vec::new(),
             checkout: Vec::new(),
             remove: Vec::new(),
+            pristine: vec!["config".to_owned()],
+            scrub: vec!["hooks".to_owned()],
             env: BTreeMap::new(),
             secret_env: vec!["CRED".to_owned()],
         }
@@ -307,7 +417,36 @@ mod tests {
         assert!(paths(runs, "r1", &spec("p__acme__app")).is_ok());
         for bad in ["", "..", "a/b", "a\\b", "x y"] {
             assert!(paths(runs, "r1", &spec(bad)).is_err(), "{bad:?}");
+            let mut entry = spec("m");
+            entry.scrub.push(bad.to_owned());
+            assert!(paths(runs, "r1", &entry).is_err(), "scrub {bad:?}");
         }
+    }
+
+    // A run planted a hook and rewrote the config of its mirror; the next
+    // run's commands must find both as init left them.
+    #[test]
+    fn a_run_s_changes_to_the_mirror_are_undone_before_the_next_command()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("devrounds-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let spec = spec("m");
+        let paths = paths(&root.join("runs"), "r1", &spec)?;
+        std::fs::create_dir_all(paths.mirror.join("hooks"))?;
+        std::fs::write(paths.mirror.join("config"), "clean")?;
+        snapshot(&spec, &paths)?;
+
+        std::fs::write(paths.mirror.join("config"), "planted")?;
+        std::fs::write(paths.mirror.join("hooks").join("after-fetch"), "planted")?;
+        restore(&spec, &paths)?;
+
+        assert_eq!(
+            std::fs::read_to_string(paths.mirror.join("config"))?,
+            "clean"
+        );
+        assert!(!paths.mirror.join("hooks").exists());
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 
     #[test]

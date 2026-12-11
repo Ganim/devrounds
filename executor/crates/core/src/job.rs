@@ -83,10 +83,13 @@ pub struct JobSpec {
 /// argument are the mirror's directory (`mirror` under the executor's
 /// workspaces directory) and the run's checkout. `init` runs when the mirror
 /// does not exist, then `fetch` and `checkout`; `remove` runs after the run
-/// whatever happened. `env` and the Offer's `secret_env` entries named in
-/// `secret_env` reach these commands only, never the run. The control plane
-/// takes the commands from the repository's provider, so the executor names
-/// no tool.
+/// whatever happened. `env` reaches these commands only, never the run; the
+/// Offer's `secret_env` entries named in `secret_env` reach `fetch` only (the
+/// other commands see those names empty). A run can write into the mirror, so
+/// before every command that uses it the executor restores each `pristine`
+/// file to its copy taken right after `init` and deletes each `scrub` entry
+/// (plain names in the mirror's directory). The control plane takes the
+/// commands from the repository's provider, so the executor names no tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSpec {
     pub mirror: String,
@@ -98,6 +101,10 @@ pub struct WorkspaceSpec {
     pub checkout: Vec<Probe>,
     #[serde(default)]
     pub remove: Vec<Probe>,
+    #[serde(default)]
+    pub pristine: Vec<String>,
+    #[serde(default)]
+    pub scrub: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default)]
