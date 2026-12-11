@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 import type { WebSocket } from 'ws'
-import { Sessions } from '../executor/gateway.ts'
 import { DevRoundsError } from '../errors/error.ts'
+import { Sessions } from '../executor/gateway.ts'
 import { FEATURES } from '../executor/protocol.ts'
 import { putJobType } from '../job-types/service.ts'
 import { enqueueRun } from '../jobs/enqueue.ts'
@@ -210,7 +210,11 @@ test('a container job waits for isolation until a machine says it runs container
     isolation: { mode: 'container', image },
   })
   await assert.rejects(
-    putJobType(ctx, projectKey, { key: 'loose', command: { program: 'make' }, isolation: { mode: 'container', image: 'alpine:3.22' } }),
+    putJobType(ctx, projectKey, {
+      key: 'loose',
+      command: { program: 'make' },
+      isolation: { mode: 'container', image: 'alpine:3.22' },
+    }),
     (err: unknown) => err instanceof DevRoundsError && err.code === 'DR107' && err.data.path === '/isolation/image',
   )
   for (const machine of machines) connect(sessions, tenant.tenantId, machine.machineId)
