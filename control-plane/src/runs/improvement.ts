@@ -3,6 +3,7 @@ import { sql } from 'kysely'
 import type { FailureClass } from '../db/schema.ts'
 import { fail } from '../errors/error.ts'
 import { findProject, run, type TenantCtx, type Trx } from '../planning/resolve.ts'
+import { restartEndedService } from './restart-ended.ts'
 
 // Thresholds of the daily report (plan §6 and Ruling 11). The day is compared with the 7 local days before it.
 export const BASELINE_DAYS = 7
@@ -112,6 +113,7 @@ export async function improvementReportIn(
         and r.finished_at < ((${theDay}::date + 1)::timestamp at time zone ${tz})
         and r.cached_from_run_id is null
         and r.state <> 'skipped'
+        and not ${restartEndedService('r')}
     )`
   const ms = (from: string, to: string) => sql`(extract(epoch from ${sql.ref(to)} - ${sql.ref(from)}) * 1000)::float8`
   const p50 = (side: unknown) =>

@@ -9,6 +9,7 @@ import { withTenant } from '../tenancy/scope.ts'
 import { testDb } from '../test-support/db.ts'
 import { clearRunFeedback, runFeedback, setRunFeedback } from './feedback.ts'
 import { indicatorsNow, runIndicators } from './indicators.ts'
+import { UNSUPERVISED_SUMMARY } from './record.ts'
 import { runView } from './view.ts'
 
 const projectKey = 'devrounds'
@@ -421,4 +422,34 @@ test('verdicts count per job type: a run is bad when any member rated it bad, on
   const theirs = await setup()
   await assert.rejects(runFeedback(theirs.ctx, a, projectKey), { code: 'DR201' })
   await assert.rejects(setRunFeedback(theirs.ctx, a, projectKey, { rating: 'bad' }), { code: 'DR201' })
+})
+
+test('a service run an executor restart ended is left out; one that failed on its own still counts (F-0119)', async () => {
+  const { t, ctx, ended } = await setup()
+  // lint becomes a service job type, as whisper and hub are.
+  await t.admin
+    .updateTable('job_types')
+    .set({ service: JSON.stringify({ restart: 'always', backoff_s: 5, max_restarts: 5 }) })
+    .where('key', '=', 'lint')
+    .execute()
+  const restarted = await ended({
+    jobType: 'lint',
+    finishedAt: '2026-11-10T15:00:00Z',
+    state: 'failed',
+    failureClass: 'infra',
+  })
+  await t.admin.updateTable('runs').set({ failure_summary: UNSUPERVISED_SUMMARY }).where('id', '=', restarted).execute()
+  await ended({ jobType: 'lint', finishedAt: '2026-11-10T15:10:00Z', state: 'failed', failureClass: 'unclassified' })
+  // The same end of a run that is not a service still counts as a failure.
+  const check = await ended({ finishedAt: '2026-11-10T15:20:00Z', state: 'failed', failureClass: 'infra' })
+  await t.admin.updateTable('runs').set({ failure_summary: UNSUPERVISED_SUMMARY }).where('id', '=', check).execute()
+
+  const rows = await runIndicators(ctx, projectKey, DAY_10)
+  const lint = rows.find((r) => r.jobType === 'lint')
+  const checkRow = rows.find((r) => r.jobType === 'check')
+  assert.equal(lint?.runs, 1)
+  assert.equal(lint?.failed, 1)
+  assert.deepEqual(lint?.failureClasses, { unclassified: 1 })
+  assert.equal(checkRow?.failed, 1)
+  assert.deepEqual(checkRow?.failureClasses, { infra: 1 })
 })

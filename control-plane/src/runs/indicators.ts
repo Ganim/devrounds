@@ -4,6 +4,7 @@ import { fail } from '../errors/error.ts'
 import { listMachines } from '../machines/service.ts'
 import { findProject, run, type TenantCtx } from '../planning/resolve.ts'
 import { listQueues } from '../queues/service.ts'
+import { restartEndedService } from './restart-ended.ts'
 
 // One row per local period (of finished_at, in the tenant time zone) and job type, over the runs that ended in it,
 // cache hits aside.
@@ -103,6 +104,7 @@ export function runIndicators(
           and r.finished_at is not null
           -- A cache hit ran nothing (jobs/cache.ts): counting it would inflate runs and pull run times toward zero.
           and r.cached_from_run_id is null
+          and not ${restartEndedService('r')}
           and ${local(sql.ref('r.finished_at'))}
             between ${local(sql`${opts.from}::timestamptz`)} and ${local(sql`${opts.to}::timestamptz`)}
       ),

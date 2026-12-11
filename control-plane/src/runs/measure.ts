@@ -2,6 +2,7 @@ import { sql } from 'kysely'
 import type { FailureClass, MeasurementVerdict } from '../db/schema.ts'
 import type { Trx } from '../planning/resolve.ts'
 import { BASELINE_DAYS, STEP_MIN_SAMPLES } from './improvement.ts'
+import { restartEndedService } from './restart-ended.ts'
 
 // The indicator registry of the correction loop (P4-T14, P4 design §2.H 40, §6 "indicator registry"). A finding names
 // its indicator by its source key: the daily improvement report (runs/improvement.ts) already keys each finding by
@@ -126,7 +127,7 @@ export type Measured = {
 
 const endedRun = (projectId: string) =>
   sql`r.project_id = ${projectId} and r.finished_at is not null and r.cached_from_run_id is null
-    and r.state <> 'skipped'`
+    and r.state <> 'skipped' and not ${restartEndedService('r')}`
 const ofJobTypeRun = (projectId: string, jobType: string) => sql`r.job_type_id in (
     select id from job_types where project_id = ${projectId} and key = ${jobType})`
 
