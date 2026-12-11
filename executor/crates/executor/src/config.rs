@@ -152,7 +152,7 @@ pub async fn save_pairing(
 fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), DrError> {
     let temp = path.with_extension("tmp");
     let written = (|| -> io::Result<()> {
-        let mut file = File::create(&temp)?;
+        let mut file = create_owner_only(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -162,6 +162,32 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), DrError> {
         let _ = fs::remove_file(&temp);
         unusable(path, &error.to_string())
     })
+}
+
+/// A new file only its owner can read. On Linux the mode comes from the
+/// process umask (0644 under a default systemd or sudo umask), and the token
+/// check after the write refused that, so the first pairing always failed; the
+/// mode is set at creation instead. A leftover temp from a failed write is
+/// removed first, since the mode applies only to a file this call creates.
+/// Windows files inherit the home's owner-only access list.
+fn create_owner_only(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        File::create(path)
+    }
 }
 
 /// Holds `<home>/executor.lock` while alive: one executor per home.

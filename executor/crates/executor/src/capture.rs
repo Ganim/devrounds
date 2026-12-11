@@ -9,7 +9,7 @@
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use devrounds_core::{Capture, LaunchSpec, Probe, RunOutput, StopPolicy};
-use devrounds_runner_windows::{ExitReport, WindowsRunner};
+use crate::platform::{ExitReport, Runner};
 
 /// One command's time, so a hung one delays the end of a run by at most this.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -21,7 +21,7 @@ const TRUNCATED_MARKER: &str = "\n[devrounds: patch cut here, over 5 MiB]\n";
 /// `None` when one fails: the `after` commands read them, so the capture
 /// stops there.
 pub(crate) async fn run_before(
-    runner: &WindowsRunner,
+    runner: &Runner,
     capture: &Capture,
     cwd: &Path,
     env: &BTreeMap<String, String>,
@@ -46,7 +46,7 @@ pub(crate) async fn run_before(
 /// Runs the `after` commands and returns the last one's stdout, cut to
 /// [`MAX_PATCH_BYTES`]. `None` for no command or a failed one.
 pub(crate) async fn run_after(
-    runner: &WindowsRunner,
+    runner: &Runner,
     capture: &Capture,
     before: &[String],
     cwd: &Path,
@@ -90,7 +90,7 @@ fn substitute(arg: &str, before: &[String]) -> String {
 }
 
 async fn run_command(
-    runner: &WindowsRunner,
+    runner: &Runner,
     command: &Probe,
     cwd: &Path,
     env: &BTreeMap<String, String>,
