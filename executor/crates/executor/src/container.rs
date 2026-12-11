@@ -76,7 +76,10 @@ fn native(runtime: Option<String>) -> MachineCapabilities {
 /// Looks for rootless podman (Linux only) and records the result for every
 /// later `Hello`. Blocks for one `podman version`.
 pub fn detect(machine_env: &BTreeMap<String, String>) -> &'static MachineCapabilities {
-    let runtime = if cfg!(target_os = "linux") && Path::new("/dev/shm").is_dir() {
+    let runtime = if cfg!(target_os = "linux")
+        && Path::new("/dev/shm").is_dir()
+        && on_path(machine_env, "crun")
+    {
         podman(machine_env)
             .args(["version", "--format", "{{.Client.Version}}"])
             .stdin(Stdio::null())
@@ -93,10 +96,25 @@ pub fn detect(machine_env: &BTreeMap<String, String>) -> &'static MachineCapabil
     CAPABILITIES.get_or_init(|| native(runtime))
 }
 
+/// podman's global options: cgroupfs, since a service user has no systemd
+/// user session, and crun, the runtime that runs a container without cgroups
+/// of its own (runc refuses `--cgroups=disabled`).
+const GLOBAL: [&str; 2] = ["--cgroup-manager=cgroupfs", "--runtime=crun"];
+
 fn podman(machine_env: &BTreeMap<String, String>) -> Command {
     let mut command = Command::new("podman");
-    command.env_clear().envs(podman_env(machine_env));
     command
+        .args(GLOBAL)
+        .env_clear()
+        .envs(podman_env(machine_env));
+    command
+}
+
+/// Whether `program` is in a directory of `PATH`.
+fn on_path(machine_env: &BTreeMap<String, String>, program: &str) -> bool {
+    machine_env
+        .get("PATH")
+        .is_some_and(|path| std::env::split_paths(path).any(|dir| dir.join(program).is_file()))
 }
 
 /// The part of the executor's environment podman runs with.
@@ -273,19 +291,20 @@ fn run_args(
     run_dir: Option<&Path>,
     detached: bool,
 ) -> Vec<String> {
-    let mut args: Vec<String> = [
-        "--cgroup-manager=cgroupfs",
-        "run",
-        "--rm",
-        "--cgroups=disabled",
-        "--cap-drop=all",
-        "--security-opt=no-new-privileges",
-        "--userns=keep-id",
-        "--log-driver=none",
-        "--pull=never",
-    ]
-    .map(str::to_owned)
-    .to_vec();
+    let mut args: Vec<String> = GLOBAL.map(str::to_owned).to_vec();
+    args.extend(
+        [
+            "run",
+            "--rm",
+            "--cgroups=disabled",
+            "--cap-drop=all",
+            "--security-opt=no-new-privileges",
+            "--userns=keep-id",
+            "--log-driver=none",
+            "--pull=never",
+        ]
+        .map(str::to_owned),
+    );
     if detached {
         args.push("--detach".to_owned());
     }
