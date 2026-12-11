@@ -15,7 +15,9 @@ html[data-ui="v2"] .cd-body {
   display: grid;
   grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
   gap: 12px;
-  min-height: calc(100dvh - 210px);
+  /* A fixed height, so a long folder scrolls inside its list instead of running under the bottom bar. */
+  height: calc(100dvh - 230px);
+  min-height: 420px;
 }
 html[data-ui="v2"] .cd-tree,
 html[data-ui="v2"] .cd-file {
@@ -84,6 +86,8 @@ html[data-ui="v2"] .cd-entry svg {
 }
 html[data-ui="v2"] .cd-entry.dir svg {
   color: var(--v2-accent);
+  /* The V2 chevron points down; a closed folder points right. */
+  transform: rotate(-90deg);
 }
 html[data-ui="v2"] .cd-entry:hover:not(:disabled) {
   background: var(--border);
@@ -186,6 +190,7 @@ html[data-ui="v2"] .cd-deeplink input {
 @media (max-width: 760px) {
   html[data-ui="v2"] .cd-body {
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
     min-height: 0;
   }
   html[data-ui="v2"] .cd-entries {
