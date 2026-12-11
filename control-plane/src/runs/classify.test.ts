@@ -134,7 +134,9 @@ test('a catastrophic pattern runs out of budget, counts as no match and is repor
     ],
     { onPatternTimeout: (rule) => timedOut.push(rule) },
   )
-  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`)
+  // The budget starts once the worker is ready, so the wall time adds the thread start and module load (over 700 ms on
+  // a CPU-capped runner, gate 55e0761a); unbounded, the pattern on 4000 characters would backtrack far longer than this.
+  assert.ok(performance.now() - started < 5000, `${performance.now() - started} ms`)
   assert.equal(result.failureClass, 'unclassified')
   assert.deepEqual(timedOut, [1])
 })

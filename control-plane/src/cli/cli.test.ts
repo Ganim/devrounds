@@ -487,7 +487,8 @@ test('two timeouts report outcome unknown with next: devrounds events', async (t
     requests++
   })
   t.after(fake.close)
-  const res = await runCli(['task', 'start', 'P0-T01'], { env: fake.env, configPath: NO_CONFIG, timeoutMs: 200 })
+  // Each request must reach the server within the timeout; 200 ms was too short on a CPU-capped Linux runner.
+  const res = await runCli(['task', 'start', 'P0-T01'], { env: fake.env, configPath: NO_CONFIG, timeoutMs: 2000 })
   assert.equal(res.exitCode, 4)
   assert.equal(requests, 2)
   assert.match(res.stderr, /outcome unknown\n/)
@@ -500,10 +501,11 @@ test('machine pair-code is not retried', async (t) => {
     requests++
   })
   t.after(fake.close)
+  // Long enough for the one request to reach the server on a CPU-capped runner (gate 55e0761a).
   const res = await runCli(['machine', 'pair-code', '--name', 'laptop'], {
     env: fake.env,
     configPath: NO_CONFIG,
-    timeoutMs: 200,
+    timeoutMs: 2000,
   })
   assert.equal(res.exitCode, 4)
   assert.equal(requests, 1)
