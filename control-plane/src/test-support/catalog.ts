@@ -53,3 +53,18 @@ export async function foreignKeysWithoutIndex(db: Kysely<Database>, schema = 'pu
     order by 1`.execute(db)
   return rows.map((row) => row.fk)
 }
+
+// Why: a key by id alone lets a row of one tenant point at another tenant's row (F-0123), and RLS does not check what
+// a foreign key references. Returns `table.constraint` for each FK between two tables that both carry tenant_id whose
+// columns leave tenant_id out (AGENTS.md: (tenant_id, x_id) -> (tenant_id, id)).
+export async function foreignKeysWithoutTenant(db: Kysely<Database>, schema = 'public'): Promise<string[]> {
+  const { rows } = await sql<{ fk: string }>`
+    select c.conrelid::regclass::text || '.' || c.conname as fk
+    from pg_constraint c
+    join pg_namespace n on n.oid = c.connamespace
+    join pg_attribute child on child.attrelid = c.conrelid and child.attname = 'tenant_id' and not child.attisdropped
+    join pg_attribute parent on parent.attrelid = c.confrelid and parent.attname = 'tenant_id' and not parent.attisdropped
+    where c.contype = 'f' and n.nspname = ${schema} and not (child.attnum = any (c.conkey))
+    order by 1`.execute(db)
+  return rows.map((row) => row.fk)
+}

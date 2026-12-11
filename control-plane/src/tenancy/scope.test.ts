@@ -3,7 +3,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'kysely'
 import { migrateToLatest, OWNER_ROLE } from '../db/migrate.ts'
-import { foreignKeysWithoutIndex, tablesWithoutTenantPolicy } from '../test-support/catalog.ts'
+import {
+  foreignKeysWithoutIndex,
+  foreignKeysWithoutTenant,
+  tablesWithoutTenantPolicy,
+} from '../test-support/catalog.ts'
 import {
   isolatedTestDb,
   TEST_ADMIN_URL,
@@ -147,6 +151,22 @@ test('every public table has forced RLS and the tenant policy', async () => {
 test('every foreign key has an index leading with its referencing columns', async () => {
   const { admin } = await testDb()
   assert.deepEqual(await foreignKeysWithoutIndex(admin), [])
+})
+
+test('every foreign key between tenant tables carries tenant_id, so a row cannot point at another tenant', async () => {
+  const { admin, newTenant } = await testDb()
+  assert.deepEqual(await foreignKeysWithoutTenant(admin), [])
+
+  const a = await newTenant()
+  const b = await newTenant()
+  const foreign = await insertProject(b.tenantId)
+  await assert.rejects(
+    admin
+      .insertInto('experiment_datasets')
+      .values({ tenant_id: a.tenantId, project_id: foreign, key: 'cross', version: 1, created_by: a.agent.id })
+      .execute(),
+    (error: { code?: string }) => error.code === '23503',
+  )
 })
 
 // The probe schemas live in a database of their own: in the shared one, another file's migrator lists every schema and
