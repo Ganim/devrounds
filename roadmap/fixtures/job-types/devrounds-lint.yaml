@@ -8,6 +8,10 @@ env: [PATH, PATHEXT, SystemRoot, ComSpec, USERPROFILE, APPDATA, LOCALAPPDATA, TE
 env_set:
   pnpm_config_verify_deps_before_run: "false"
 timeout_s: 900
+# A worktree never installed has no biome: pnpm cannot find the command, or node the package (F-0118), environment.
 classify:
+  - class: environment
+    exit_codes: [1]
+    log_pattern: "Command \"biome\" not found|'biome' is not recognized|Cannot find package '|Cannot find module '[^']*[\\\\/]node_modules[\\\\/]"
   - class: check_red
     exit_codes: [1]

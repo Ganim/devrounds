@@ -25,10 +25,11 @@ env_set:
 timeout_s: 900
 # Red tests caused by the checkout's state, not its code (F-0037): the test database keeps a migration history from
 # before a rebase renumbered the migrations, or was dropped while the tests ran, or node_modules lacks a package the
-# lockfile names. A bare package name only, so a wrong relative import stays check_red.
+# lockfile names. A bare package name only, so a wrong relative import stays check_red; node's own `Cannot find
+# package` and a path inside node_modules are the same uninstalled checkout (F-0115, F-0118).
 classify:
   - class: environment
     exit_codes: [1]
-    log_pattern: 'corrupted migrations: |database "devrounds_test[a-z0-9_]*" does not exist|Cannot find module ''(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^'']*)?'''
+    log_pattern: 'corrupted migrations: |database "devrounds_test[a-z0-9_]*" does not exist|Cannot find module ''(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^'']*)?''|Cannot find package ''|Cannot find module ''[^'']*[\\/]node_modules[\\/]'
   - class: check_red
     exit_codes: [1]

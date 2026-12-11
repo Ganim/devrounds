@@ -11,10 +11,10 @@ timeout_s: 900
 # tsc exits 2 when it reports errors, so 2 is a red check; with exit 1 alone every red type check came out
 # unclassified (F-0038). A package the code imports but node_modules lacks is a worktree not installed after its
 # lockfile changed (the job never installs): environment. The pattern names a bare package, so a wrong relative import
-# stays check_red.
+# stays check_red. A worktree never installed has no tsc at all: node cannot find typescript inside node_modules (F-0115).
 classify:
   - class: environment
     exit_codes: [1, 2]
-    log_pattern: "error TS2307: Cannot find module '(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^']*)?'"
+    log_pattern: "error TS2307: Cannot find module '(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*(/[^']*)?'|Cannot find module '[^']*[\\\\/]node_modules[\\\\/]"
   - class: check_red
     exit_codes: [1, 2]

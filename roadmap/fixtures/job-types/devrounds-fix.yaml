@@ -21,9 +21,13 @@ agent:
     2. Work in a worktree of your own, from the latest main:
          git fetch origin main
          git worktree add ../devrounds-worktrees/{{input.task}} -b fix/{{input.task}} origin/main
+       and install it before anything runs there (the gate never installs; an uninstalled worktree fails every check
+       for a missing package, F-0118):
+         cd ../devrounds-worktrees/{{input.task}} && pnpm_config_enable_global_virtual_store=false pnpm install --frozen-lockfile
     3. Make the change there. Run the repo gate on it and fix what it reports until it passes:
          devrounds gate run roadmap/fixtures/gates/devrounds.yaml --cwd <worktree> --wait
-    4. Commit (signed, never --no-gpg-sign; English; the message ends with "({{input.task}})"), push the branch and
+    4. Commit (signed, never --no-gpg-sign; English; the message ends with "({{input.task}})" and has no
+       Co-Authored-By line), push the branch and
        open the pull request with `gh pr create --base main`, its body naming {{input.task}} and the evidence.
     5. Report it: devrounds run result --json '{"label":"pr_opened","data":{"pr":<number>,"worktree":"<path>","branch":"fix/{{input.task}}"}}'
        When there is nothing to change (the cause is outside the repository, or the finding was noise), report

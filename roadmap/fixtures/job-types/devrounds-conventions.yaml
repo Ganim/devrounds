@@ -38,7 +38,11 @@ timeout_s: 300
 #   2 no base, a base the diff cannot use, or input the CLI refuses: environment (the gate file's args)
 #   3 project or active version not found, 5 auth or permission: environment
 #   4 control plane unreachable, 6 internal: infra
+# Node exits 1 too when the CLI cannot load a package: a worktree never installed (F-0118), environment.
 classify:
+  - class: environment
+    exit_codes: [1]
+    log_pattern: "Cannot find package '|Cannot find module '[^']*[\\\\/]node_modules[\\\\/]"
   - class: check_red
     exit_codes: [1]
   - class: environment
