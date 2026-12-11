@@ -90,7 +90,7 @@ fn features() -> Vec<String> {
             #[cfg(target_os = "linux")]
             {
                 !LINUX_UNSUPPORTED.contains(feature)
-                    || (**feature == *"agent-session" && crate::container::can_contain())
+                    || (**feature == "agent-session" && crate::container::can_contain())
             }
             #[cfg(not(target_os = "linux"))]
             {
