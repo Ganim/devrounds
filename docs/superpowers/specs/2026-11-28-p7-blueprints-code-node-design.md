@@ -149,7 +149,10 @@ Each with why and its cost if wrong.
 15. **[security] Secrets are granted per node, and the riskiest nodes need a human.** A node lists secret names; each
     needs a P4 vault grant with the new subject kind `flow_node` (flow key + node id), so a secret granted to one node
     is not readable by another node of the same flow. A node that has both secrets and `network: egress` can be saved
-    only by a human member (DR453 for an agent); others can be saved by agents through the flow document as today.
+    only by a human member (DR453 for an agent); others can be saved by agents through the flow document as today,
+    except a node that lists secrets and already holds a `flow_node` grant: its code is a human's too (review-b
+    11/12: the grant names the flow key and node id, not the source, and the node's result reaches the run's
+    readers, so an agent rewriting it would read the granted value; results are also redacted like the run's log).
     Values reach the container by name only (P6-T03). Cost if wrong: one extra grant per node.
 16. **Limits.** `timeout_s` default 60, max 900; `memory_mb` default 256, max 2048 (also the run's declared need);
     input 1 MiB; output 64 KiB. Out-of-range values fail at save (DR101).

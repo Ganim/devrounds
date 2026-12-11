@@ -16,6 +16,7 @@ import type { TenantCtx, Trx } from '../planning/resolve.ts'
 import { pendingOffers, recentlyWithdrawn, runEvents } from '../runs/dispatch.ts'
 import { type LogCtx, storeSegment } from '../runs/log-store.ts'
 import { applyOrphans, applyRunEvent, pendingOrphanStops, reportFinished } from '../runs/record.ts'
+import { redactValue } from '../secrets/redact.ts'
 import { runRedactor } from '../secrets/service.ts'
 import { Vault } from '../secrets/vault.ts'
 import type { Telemetry } from '../telemetry/otel.ts'
@@ -274,6 +275,8 @@ async function applyEvent(
           tail: event.tail.map(redactor),
           summary: event.summary === null ? null : redactor(event.summary),
           capture: event.capture === undefined ? undefined : redactor(event.capture),
+          // A code node's returned value is output too: one that returns a secret it read is stored redacted.
+          result: event.result === undefined ? undefined : redactValue(event.result, redactor),
         }
       }
       if (event.kind === 'RunFinished') patch = event.capture

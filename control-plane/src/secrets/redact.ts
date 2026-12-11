@@ -65,3 +65,18 @@ export function redactor(resolved: readonly Resolved[]): Redactor {
     return out
   }
 }
+
+// Every string inside `value`, redacted whole. Strings, not the JSON text: a short value replaced in JSON text could
+// break its syntax, and a string's raw form is what the redactor knows.
+export function redactValue<T>(value: T, redact: Redactor): T {
+  if (redact === NO_REDACTION) return value
+  const walk = (item: unknown): unknown => {
+    if (typeof item === 'string') return redact(item)
+    if (Array.isArray(item)) return item.map(walk)
+    if (typeof item === 'object' && item !== null && !Buffer.isBuffer(item)) {
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]))
+    }
+    return item
+  }
+  return walk(value) as T
+}

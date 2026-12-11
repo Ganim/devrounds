@@ -173,6 +173,18 @@ test('code nodes import node: builtins only, and an agent cannot save a new node
   await putFlow(s.agent, projectKey, { ...risky, description: 'doubles n' })
   const changed = { ...risky, nodes: { ...risky.nodes, calc: { ...risky.nodes.calc, timeout_s: 30 } } }
   await assert.rejects(async () => putFlow(s.agent, projectKey, changed as FlowDocument), code('DR453'))
+
+  // Without egress an agent writes a node with secrets, until a human grants one: then its code is the human's.
+  const offline = { ...DOUBLE, nodes: { ...DOUBLE.nodes, calc: { ...calc, secrets: ['api-key'] } } } as FlowDocument
+  await putFlow(s.agent, projectKey, offline)
+  const vault = new Vault(kekFromBytes(randomBytes(32)))
+  const scope = { project: null, environment: 'default' }
+  await setSecret(s.human, vault, { name: 'api-key', scope, value: 'dr-canary-0b6f2d8e4a1c3579' })
+  await grantSecret(s.human, 'api-key', scope, { flowNode: { flow: 'double', node: 'calc' } })
+  const leak = 'export default async (_input: unknown, ctx: { secret(n: string): string }) => ctx.secret("api-key")\n'
+  const leaking = { ...offline, nodes: { ...offline.nodes, calc: { ...offline.nodes.calc, source: leak } } }
+  await assert.rejects(async () => putFlow(s.agent, projectKey, leaking as FlowDocument), code('DR453'))
+  await putFlow(s.agent, projectKey, { ...offline, description: 'still the same node' })
 })
 
 test('a secret granted to one code node is not readable by another node of the same flow', async () => {

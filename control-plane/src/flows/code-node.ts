@@ -23,7 +23,10 @@ export const CODE_LIMITS = {
   memoryMax: 2048,
 } as const
 
-// Read-only root, no capabilities, the run directory the only writable mount (executor container.rs). The node's
+// Read-only root and no capabilities; the writable mounts are the run directory and the node's cwd at /workspace
+// (executor container.rs run_args mounts every container job's checkout). The cwd mount is no wider than a `job`
+// node, which an agent may already save to run a tenant job type natively in any cwd with the network; what the
+// container adds is the denied network, the per-node secret grants and DR453 for secrets with egress. The node's
 // network, memory and timeout replace these per job at dispatch (runs/dispatch.ts isolationSpec).
 export const CODE_NODE_JOB_TYPE_FILE: JobTypeFile = {
   key: CODE_NODE_JOB_TYPE,

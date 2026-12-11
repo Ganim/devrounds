@@ -184,7 +184,7 @@ export async function putFlow(
     const warnings = flowWarnings(doc, await jobTypeDefs(trx, project.id))
     if (latest?.document_sha === sha) return { ...flowView(latest, false), warnings }
     if (ctx.actor.kind !== 'human')
-      requireHumanForRiskyCode(doc, (latest?.document as FlowDocument | undefined) ?? null)
+      await requireHumanForRiskyCode(trx, doc, (latest?.document as FlowDocument | undefined) ?? null)
     await requireNoMapCycle(trx, project.id, doc)
     // Over every version, deleted ones included: a key set again after a delete goes on after its last version.
     const last = await trx
@@ -213,13 +213,26 @@ export async function putFlow(
 // A code node that holds secrets and may reach the network could send them anywhere, so only a human member saves
 // one that is new or changed against the latest version (P7 design §2.C 15). An agent may still save the flow around
 // it: an unchanged node was a human's decision already.
-function requireHumanForRiskyCode(doc: FlowDocument, latest: FlowDocument | null): void {
+// A secret granted to a node is granted to its flow key and node id, not to its source (policy/grants.ts), and a
+// node's returned value reaches whoever reads the flow run. So an agent also may not write the code of a node that
+// lists secrets and already holds a grant: that would read the granted value without a human's grant to that code.
+// The grant row is tenant-wide, so a flow of the same key in another project of the tenant counts too.
+async function requireHumanForRiskyCode(trx: Trx, doc: FlowDocument, latest: FlowDocument | null): Promise<void> {
   for (const [id, node] of Object.entries(doc.nodes)) {
-    if (node.kind !== 'code' || node.network !== 'egress' || (node.secrets ?? []).length === 0) continue
+    if (node.kind !== 'code' || (node.secrets ?? []).length === 0) continue
     const before = latest?.nodes[id]
-    if (before === undefined || canonical(before) !== canonical(node)) {
+    if (before !== undefined && canonical(before) === canonical(node)) continue
+    if (node.network === 'egress') {
       fail('DR453', { action: `save code node ${id}, which reads secrets and reaches the network` })
     }
+    const granted = await trx
+      .selectFrom('secret_grants')
+      .select('id')
+      .where('subject_kind', '=', 'flow_node')
+      .where('flow_key', '=', doc.key)
+      .where('node_id', '=', id)
+      .executeTakeFirst()
+    if (granted !== undefined) fail('DR453', { action: `change code node ${id}, which holds granted secrets` })
   }
 }
 

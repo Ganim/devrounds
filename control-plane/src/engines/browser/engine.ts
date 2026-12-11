@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Value } from '@sinclair/typebox/value'
 import { ERROR_CODES, type ErrorCode } from '../../errors/codes.ts'
 import { DevRoundsError, fail } from '../../errors/error.ts'
-import { type Redactor, type Resolved, redactor } from '../../secrets/redact.ts'
+import { type Redactor, type Resolved, redactor, redactValue } from '../../secrets/redact.ts'
 import {
   type ActAction,
   type BinaryKind,
@@ -135,20 +135,6 @@ const poolKey = (tenant: string, kind: BinaryKind) => `${tenant}/${kind}`
 
 const knownCode = (code: unknown): code is ErrorCode =>
   typeof code === 'string' && (ERROR_CODES as readonly string[]).includes(code)
-
-// Every string inside `value`, redacted whole. Strings, not the JSON text: a short value replaced in JSON text could
-// break its syntax, and a string's raw form is what the redactor knows.
-function redactValue<T>(value: T, redact: Redactor): T {
-  const walk = (item: unknown): unknown => {
-    if (typeof item === 'string') return redact(item)
-    if (Array.isArray(item)) return item.map(walk)
-    if (typeof item === 'object' && item !== null && !Buffer.isBuffer(item)) {
-      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]))
-    }
-    return item
-  }
-  return walk(value) as T
-}
 
 const HTML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
