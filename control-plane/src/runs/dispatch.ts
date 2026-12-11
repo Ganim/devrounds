@@ -533,6 +533,10 @@ export function pendingOffers(
   machineId: string,
   dispatch: DispatchContext,
 ): Promise<{ offers: Offer[]; changed: string[] }> {
+  // The scheduler offers only to a session that speaks job-env (scheduler/placeable.ts); an executor downgraded below
+  // it since the claim would run the Offer with its env_set dropped. Its offers are left to expire and requeue
+  // (scheduler/expiry.ts) instead (F-0093).
+  if (!dispatch.features.includes('job-env')) return Promise.resolve({ offers: [], changed: [] })
   return run(ctx, async (trx) => {
     const rows = await offerRows(trx)
       .where('runs.machine_id', '=', machineId)
