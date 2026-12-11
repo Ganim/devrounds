@@ -89,6 +89,8 @@ impl ContainerToolExecutor {
     fn podman(&self, args: &[String]) -> Command {
         let mut command = Command::new("podman");
         command
+            // As the executor runs podman: no systemd user session here.
+            .arg("--cgroup-manager=cgroupfs")
             .args(args)
             .env_clear()
             .envs(&self.plan.podman_env)
@@ -97,13 +99,15 @@ impl ContainerToolExecutor {
     }
 
     /// `script` run by `/bin/sh` in the container after the environment file,
-    /// with `args` as `$1`.., `input` on stdin; (exit code, combined output).
+    /// with `args` as `$1`.., `input` on stdin; (exit code, stdout, stderr).
+    /// podman's own warnings go to stderr, so a tool that must return only
+    /// what ran in the container reads stdout.
     async fn exec(
         &self,
         script: &str,
         args: &[&str],
         input: Option<&str>,
-    ) -> Result<(Option<i32>, String), String> {
+    ) -> Result<(Option<i32>, String, String), String> {
         let mut argv = vec![
             "exec".to_owned(),
             "--interactive".to_owned(),
@@ -136,11 +140,11 @@ impl ContainerToolExecutor {
             tokio::time::timeout(self.timeout, child.wait_with_output())
         );
         match waited {
-            Ok(Ok(output)) => {
-                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-                text.push_str(&String::from_utf8_lossy(&output.stderr));
-                Ok((output.status.code(), cut(&text)))
-            }
+            Ok(Ok(output)) => Ok((
+                output.status.code(),
+                cut(&String::from_utf8_lossy(&output.stdout)),
+                cut(&String::from_utf8_lossy(&output.stderr)),
+            )),
             Ok(Err(error)) => Err(format!("podman exec failed: {error}")),
             // Dropping the child kills podman exec; the command in the
             // container ends with the container at the latest.
@@ -149,8 +153,12 @@ impl ContainerToolExecutor {
     }
 
     async fn shell(&self, command: &str) -> ToolOutput {
-        match self.exec(command, &[], None).await {
-            Ok((code, printed)) => {
+        // The command's stderr joins its stdout in the container, apart from podman's.
+        match self
+            .exec(&format!("{{ {command}\n}} 2>&1"), &[], None)
+            .await
+        {
+            Ok((code, printed, _)) => {
                 let shown = code.map_or("none".to_owned(), |code| code.to_string());
                 let text = format!("exit code {shown}\n{printed}");
                 if code == Some(0) {
@@ -173,8 +181,12 @@ impl ContainerToolExecutor {
         let inside = workspace_path(tool, path).map_err(|error| ToolOutput::refused(&error))?;
         let inside = inside.display().to_string();
         match self.exec(script, &[inside.as_str()], input).await {
-            Ok((Some(0), printed)) => Ok(printed),
-            Ok((_, printed)) => Err(ToolOutput::error(format!("{path}: {}", printed.trim_end()))),
+            Ok((Some(0), printed, _)) => Ok(printed),
+            Ok((_, printed, errors)) => Err(ToolOutput::error(format!(
+                "{path}: {}{}",
+                printed.trim_end(),
+                errors.trim_end()
+            ))),
             Err(error) => Err(ToolOutput::error(error)),
         }
     }
