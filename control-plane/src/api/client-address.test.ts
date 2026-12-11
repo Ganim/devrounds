@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { loadServerConfig } from '../config.ts'
 import { DevRoundsError } from '../errors/error.ts'
 import { PING_MS } from '../executor/gateway.ts'
-import { clientAddress, NO_PROXY } from './client-address.ts'
+import { clientAddress, NO_PROXY, secureLink } from './client-address.ts'
 import { HEARTBEAT_MS } from './live-routes.ts'
 
 const trust = { proxies: ['172.18.0.2'], header: 'cf-connecting-ip' }
@@ -21,6 +21,17 @@ test('only the configured proxy socket may name the client; IPv4-mapped sockets 
   // A header that is not exactly one address leaves the proxy as the key.
   assert.equal(clientAddress('172.18.0.2', { 'cf-connecting-ip': '1.1.1.1, 2.2.2.2' }, trust), '172.18.0.2')
   assert.equal(clientAddress('172.18.0.2', {}, trust), '172.18.0.2')
+})
+
+test('a link is secure on loopback or from the trusted proxy over https, never on a header from anyone else', () => {
+  const https = { 'x-forwarded-proto': 'https' }
+  assert.equal(secureLink('127.0.0.1', {}, NO_PROXY), true)
+  assert.equal(secureLink('::1', {}, NO_PROXY), true)
+  assert.equal(secureLink('::ffff:127.0.0.1', {}, NO_PROXY), true)
+  assert.equal(secureLink('172.18.0.2', https, trust), true)
+  assert.equal(secureLink('172.18.0.2', { 'x-forwarded-proto': 'http' }, trust), false)
+  assert.equal(secureLink('198.51.100.9', https, trust), false)
+  assert.equal(secureLink('192.168.0.10', https, NO_PROXY), false)
 })
 
 test('trustProxy is an exact address list: a range, a hostname or an unspecified address is refused', async () => {

@@ -31,3 +31,17 @@ export function clientAddress(socket: string, headers: IncomingHttpHeaders, trus
   // A list ("a, b") or a repeated header is not what the proxy writes: the proxy's own address keys the request.
   return typeof value === 'string' && isIP(value.trim()) !== 0 ? canonicalAddress(value.trim()) : from
 }
+
+const LOOPBACK = ['127.0.0.1', '::1']
+
+/**
+ * Whether the request's link to its client is encrypted, which decides if a run may carry secrets to the machine on
+ * it (runs/dispatch.ts, DR373). A loopback socket counts: on one host the bytes never cross a network, and a machine
+ * reaching serve through an SSH tunnel or cloudflared arrives that way. Otherwise only the trusted proxy may say so,
+ * with `x-forwarded-proto: https`; the header from any other socket is data the client chose.
+ */
+export function secureLink(socket: string, headers: IncomingHttpHeaders, trust: ProxyTrust): boolean {
+  const from = canonicalAddress(socket)
+  if (LOOPBACK.includes(from)) return true
+  return trust.proxies.includes(from) && headers['x-forwarded-proto'] === 'https'
+}

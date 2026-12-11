@@ -658,6 +658,14 @@ Experiment {experiment} is {state}: {reason}.
 
 Read it with `devrounds experiment show {experiment}`: a finished or cancelled experiment takes no change; start a new one with `devrounds experiment run`.
 
+## DR373
+
+Run {run} carries secrets and machine {machine} is not connected over TLS.
+
+### Fix
+
+Point the machine's executor at the control plane's https:// URL (or a loopback or SSH tunnel to it) and restart it; then start the job again.
+
 ## DR401
 
 Missing or invalid API token.

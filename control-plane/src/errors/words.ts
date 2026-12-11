@@ -499,6 +499,12 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 409,
     keys: ['experiment', 'state', 'reason'],
   },
+  DR373: {
+    text: 'Run {run} carries secrets and machine {machine} is not connected over TLS.',
+    hint: "Point the machine's executor at the control plane's https:// URL (or a loopback or SSH tunnel to it) and restart it; then start the job again.",
+    httpStatus: 409,
+    keys: ['run', 'machine'],
+  },
   DR401: {
     text: 'Missing or invalid API token.',
     hint: 'Send `Authorization: Bearer <token>` with a token from `devrounds-admin token create`; a revoked token no longer works.',

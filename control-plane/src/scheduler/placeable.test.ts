@@ -58,6 +58,7 @@ function connect(
     tenantId,
     socket: { close() {} } as unknown as WebSocket,
     features: [...(o.features ?? FEATURES)],
+    secure: true,
     report: {
       at: o.at ?? Date.now(),
       availableMemory: BigInt(o.available ?? 16 * GIB),

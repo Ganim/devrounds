@@ -48,7 +48,7 @@ async function setup(
     },
     close() {},
   } as unknown as Parameters<Sessions['open']>[1]['socket']
-  sessions.open(machineId, { tenantId: tenant.tenantId, socket, features })
+  sessions.open(machineId, { tenantId: tenant.tenantId, socket, features, secure: true })
   const human = await createToken(t.admin, tenant.tenantId, 'human', 'human')
   const post = async (path: string, body?: Record<string, unknown>) => {
     const res = await app.inject({

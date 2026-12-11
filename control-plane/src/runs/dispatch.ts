@@ -159,8 +159,11 @@ function offerOf(
   }
 }
 
-/** What a dispatch needs beyond the run: the vault, and the features the machine's session negotiated. */
-export type DispatchContext = { vault: Vault; features: readonly string[] }
+/**
+ * What a dispatch needs beyond the run: the vault, the features the machine's session negotiated, and whether that
+ * session's link is encrypted (executor/gateway.ts `secure`; secrets go only over one, DR373).
+ */
+export type DispatchContext = { vault: Vault; features: readonly string[]; secure: boolean }
 
 // Why the run cannot be offered, as the failure it ends with; never a value.
 export type Refusal = { failureClass: 'environment' | 'infra'; summary: string }
@@ -229,6 +232,7 @@ async function secretEnvOf(
     return { env: [] }
   }
   if (!carriesSecrets) return { failureClass: 'environment', summary: NO_SECRET_ENV }
+  if (!dispatch.secure) return insecureLink(trx, row)
   try {
     const { env } = await resolveRunSecrets(trx, dispatch.vault, tenantId, {
       runId: row.id,
@@ -246,6 +250,22 @@ async function secretEnvOf(
     const failureClass = err.code === 'DR505' ? 'infra' : 'environment'
     return { failureClass, summary: `${err.code} ${explain(err.code, err.data).text}` }
   }
+}
+
+/**
+ * DR373 for a run whose secrets or hub token would cross a link that is not encrypted (P6 design §2.A 7). Checked
+ * before anything resolves, so a refused run leaves no secret_uses row and mints no token. The design's wait reason
+ * `insecure_link` (leave an unpinned run queued for a secure machine) is not built: placement does not know a run's
+ * secrets, so the run fails here like the other dispatch refusals, and its job's retry policy may place it elsewhere.
+ */
+async function insecureLink(trx: Trx, row: OfferRow): Promise<Refusal> {
+  const machine =
+    row.machine_id === null
+      ? undefined
+      : await trx.selectFrom('machines').select('name').where('id', '=', row.machine_id).executeTakeFirst()
+  const err = new DevRoundsError('DR373', { run: row.id, machine: machine?.name ?? 'unknown' })
+  const { text, hint } = explain(err.code, err.data)
+  return { failureClass: 'environment', summary: `${err.code} ${text} ${hint}` }
 }
 
 /**
@@ -338,6 +358,7 @@ async function hubTokenEnv(
   const hub = (row.hub as JobTypeHub | null) ?? (row.terminal === null ? null : TERMINAL_HUB)
   if (hub === null) return []
   if (!dispatch.features.includes('secret-env')) return { failureClass: 'environment', summary: NO_SECRET_ENV }
+  if (!dispatch.secure) return insecureLink(trx, row)
   const missing = await missingHub(trx, row, hub)
   if (missing) return missing
   const value = await mintHubToken(trx, tenantId, row.id, hub, row.timeout_s)
@@ -456,7 +477,8 @@ export async function batchLaunch(
       summary: "the job type's agent runtime has no model credential to batch with",
     }
   }
-  const secrets = await secretEnvOf(trx, tenantId, row, agent, { vault, features: ['secret-env'] })
+  // secure: the values stay in this process; the batch call to the provider is https.
+  const secrets = await secretEnvOf(trx, tenantId, row, agent, { vault, features: ['secret-env'], secure: true })
   if ('summary' in secrets) return secrets
   const name = session.credential_env
   const credential = secrets.env.find((secret) => sameEnvName(secret.name, name))

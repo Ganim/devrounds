@@ -198,7 +198,9 @@ export class Scheduler {
     const machines = await withTenant(db, tenantId, (trx) => placeable(trx, sessions, tenantId, this.#now()))
     for (const machine of machines) {
       for (let i = 0; i < MAX_CLAIMS_PER_MACHINE && !this.#stopped; i++) {
-        const features = sessions.get(machine.machineId)?.features ?? []
+        const session = sessions.get(machine.machineId)
+        const features = session?.features ?? []
+        const secure = session?.secure ?? false
         const claimed = await withTenant(db, tenantId, async (trx) => {
           const claim = await claimRun(trx, machine.machineId, {
             freeBytes: machine.available,
@@ -209,7 +211,7 @@ export class Scheduler {
           if (!claim) return null
           // A bypassed machine's executor would still delay the run by its need; a zero need admits it at once.
           const need = machine.ramGateBypassed ? 0n : claim.memoryNeed
-          return claimedOffer(trx, tenantId, claim.runId, need, telemetry, { vault: this.#vault, features })
+          return claimedOffer(trx, tenantId, claim.runId, need, telemetry, { vault: this.#vault, features, secure })
         })
         if (!claimed) break
         // A run refused its secrets ended at the claim; the next one may fit this machine all the same.

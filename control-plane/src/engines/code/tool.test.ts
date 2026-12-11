@@ -91,7 +91,7 @@ test('code_run runs a child run with no network and no secrets, and every call i
     .where('id', '=', childId)
     .execute()
   const offer = await withTenant(db, tenant.tenantId, (trx) =>
-    claimedOffer(trx, tenant.tenantId, childId, 256n << 20n, null, { vault, features: FEATURES }),
+    claimedOffer(trx, tenant.tenantId, childId, 256n << 20n, null, { vault, features: FEATURES, secure: true }),
   )
   assert.equal(offer.offer?.job.isolation?.network, 'none')
   assert.equal(offer.offer?.secret_env, undefined)

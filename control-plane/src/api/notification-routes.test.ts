@@ -325,7 +325,7 @@ async function liveMachine(tenantId: string, createdBy: string, sessions: Sessio
   const socket = { send: (text: string) => frames.push(JSON.parse(text)), close() {} } as unknown as Parameters<
     Sessions['open']
   >[1]['socket']
-  sessions.open(id, { tenantId, socket, features })
+  sessions.open(id, { tenantId, socket, features, secure: true })
   return frames
 }
 

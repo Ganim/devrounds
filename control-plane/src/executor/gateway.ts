@@ -58,8 +58,9 @@ const MAX_REASON_BYTES = 123
 // on a machine whose report is recent (scheduler/scheduler.ts). `idleAvailable`: the available memory of the latest
 // report with no run (`running` 0) in this session, the base scheduler/placeable.ts runningUsed measures runs against.
 export type MachineMemory = { at: number; availableMemory: bigint; totalMemory: bigint; idleAvailable?: bigint }
-// `features`: negotiated at Hello; the scheduler offers only to a session that speaks job-env.
-type Session = { tenantId: string; socket: WebSocket; features: string[]; report?: MachineMemory }
+// `features`: negotiated at Hello; the scheduler offers only to a session that speaks job-env. `secure`: the upgrade
+// request's link was encrypted (api/client-address.ts secureLink); a run with secrets goes only to such a session.
+type Session = { tenantId: string; socket: WebSocket; features: string[]; secure: boolean; report?: MachineMemory }
 
 /** What the gateway wakes when a machine of the tenant may take work. */
 export type SchedulerPoke = { poke(tenantId: string): void }
@@ -354,6 +355,7 @@ function rejectedSeq(text: string): number | undefined {
 function serveSession(
   socket: WebSocket,
   authorization: string | undefined,
+  secure: boolean,
   opts: GatewayOptions,
   log: FastifyBaseLogger,
 ) {
@@ -423,7 +425,7 @@ function serveSession(
       }
       const features = checkHello(message)
       clearTimeout(hello)
-      session = { tenantId: machine.tenantId, socket, features }
+      session = { tenantId: machine.tenantId, socket, features, secure }
       sessions.open(machine.machineId, session)
       // Revoked between the token lookup and now: the update finds no live row.
       const seen = await recordHello(
@@ -464,7 +466,7 @@ function serveSession(
       // from committed state on every HelloAck, together with `withdrawn` above, so a send lost with a dropped session
       // is simply made again.
       // Offers lost with an earlier session; on the chain, so they go out before any later frame is handled.
-      const pending = await pendingOffers(ctx, machine.machineId, { vault, features })
+      const pending = await pendingOffers(ctx, machine.machineId, { vault, features, secure })
       for (const offer of pending.offers) reply(offer)
       for (const run of pending.changed) runEvents.emit('changed', run)
       // Orphan Stops lost the same way; they must precede this session's first Ack (see pendingOrphanStops).
@@ -583,6 +585,6 @@ export const executorRoutes: FastifyPluginAsyncTypebox<GatewayOptions> = async (
   )
 
   app.get('/connect', { websocket: true }, (socket, request) =>
-    serveSession(socket, request.headers.authorization, opts, request.log),
+    serveSession(socket, request.headers.authorization, request.secureLink, opts, request.log),
   )
 }

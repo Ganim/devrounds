@@ -31,7 +31,7 @@ import { agentRoutes } from './agent-routes.ts'
 import { artifactRoutes, artifactUploadRoutes, unlistedArtifactRoutes } from './artifact-routes.ts'
 import { blueprintRoutes } from './blueprint-routes.ts'
 import { browserHubRoutes, browserRoutes } from './browser-routes.ts'
-import { clientAddress, NO_PROXY, type ProxyTrust } from './client-address.ts'
+import { clientAddress, NO_PROXY, type ProxyTrust, secureLink } from './client-address.ts'
 import { codeRoutes } from './code-routes.ts'
 import { conventionRoutes } from './convention-routes.ts'
 import { experimentRoutes } from './experiment-routes.ts'
@@ -73,6 +73,9 @@ declare module 'fastify' {
     // Who the client is behind the TLS proxy (api/client-address.ts); what rate limits and pairing buckets key by.
     // request.ip is never used for that: Fastify's own trustProxy is left off, so it is always the socket's address.
     readonly clientIp: string
+    // Whether the link to the client is encrypted (api/client-address.ts secureLink); the executor gateway keeps it
+    // per session, and a run with secrets goes only to a secure one (DR373).
+    readonly secureLink: boolean
   }
   interface FastifyInstance {
     // Read by the member auth hook (members.ts); null when session login is off.
@@ -164,6 +167,11 @@ export function buildServer(opts: ServerOptions) {
   app.decorateRequest('clientIp', {
     getter(this: FastifyRequest) {
       return clientAddress(this.socket.remoteAddress ?? '', this.headers, proxyTrust)
+    },
+  })
+  app.decorateRequest('secureLink', {
+    getter(this: FastifyRequest) {
+      return secureLink(this.socket.remoteAddress ?? '', this.headers, proxyTrust)
     },
   })
   app.decorate('sessionAuth', opts.sessionAuth ?? null)
