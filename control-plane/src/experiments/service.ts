@@ -31,7 +31,13 @@ import {
 export const CHECKOUT_JOB_TYPE = 'experiment-checkout'
 export const DISCARD_JOB_TYPE = 'experiment-discard'
 
-export type CaseView = { task: string; repo: string; baseRef: string; referenceSha: string; input: Record<string, string> }
+export type CaseView = {
+  task: string
+  repo: string
+  baseRef: string
+  referenceSha: string
+  input: Record<string, string>
+}
 export type DatasetView = { key: string; version: number; versions: number; createdAt: Date; cases: CaseView[] }
 
 // One dataset key at a time: two adds at once would both read version n and both write n + 1.
@@ -133,9 +139,7 @@ export function addDatasetCases(ctx: Ctx, projectKey: string, input: DatasetAddI
           .execute()
       : []
     const rows = [
-      ...kept
-        .filter((c) => !replaced.has(c.task_key))
-        .map((c) => ({ ...c, input: JSON.stringify(c.input) })),
+      ...kept.filter((c) => !replaced.has(c.task_key)).map((c) => ({ ...c, input: JSON.stringify(c.input) })),
       ...fresh.map((c) => ({
         task_key: c.task,
         repo: c.repo,

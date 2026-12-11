@@ -218,8 +218,7 @@ async function secretEnvOf(
   const code = row.code_node as CodeJob | null
   // An experiment arm (jobs.experiment) gets none of its job type's secrets: it runs a candidate block on a scratch
   // checkout, and only its runtime's model login, so nothing it does can reach the job type's real accounts.
-  const own =
-    row.experiment !== null ? [] : code === null ? (row.secrets as JobTypeSecret[]) : codeSecretWants(code)
+  const own = row.experiment !== null ? [] : code === null ? (row.secrets as JobTypeSecret[]) : codeSecretWants(code)
   const wanted = runSecretWants(own, provider, Object.keys(explicitEnv(row, agent)))
   if ('summary' in wanted) return wanted
   const carriesSecrets = dispatch.features.includes('secret-env')

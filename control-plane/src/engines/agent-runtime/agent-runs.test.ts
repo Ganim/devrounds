@@ -433,6 +433,8 @@ test("a retry resumes the session its run left, on the run's machine, up to resu
     ctx,
     projectKey,
     agentType('work', { resume: { max: 1 } }, { retry: { max_attempts: 3, backoff_s: 0, on: ['no_outcome'] } }),
+    // setup() stored `work` with another agent block; changing it needs an experiment or a human's reason (DR371).
+    { noExperimentReason: 'test changes the block setup stored' },
   )
   const exec = await executor(machine.token)
   const first = await enqueue('no-result')

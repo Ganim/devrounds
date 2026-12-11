@@ -454,7 +454,9 @@ function git(cwd: string, args: string[]): Promise<string> {
 }
 
 const datasetLines = (d: DatasetView) =>
-  d.cases.map((c) => fmt`${c.task}: ${c.repo} · base ${c.baseRef.slice(0, 12)} · reference ${c.referenceSha.slice(0, 12)}`)
+  d.cases.map(
+    (c) => fmt`${c.task}: ${c.repo} · base ${c.baseRef.slice(0, 12)} · reference ${c.referenceSha.slice(0, 12)}`,
+  )
 
 // Criteria and links target a task or a phase; the plan says which one a key names.
 async function target(
@@ -4383,7 +4385,8 @@ export const COMMANDS: Spec[] = [
         version: Number(version),
         jobType: need('job-type'),
         candidate: parseYaml(await yamlOf('candidate')) as unknown,
-        thresholds: text(inv, 'thresholds') === undefined ? undefined : (parseYaml(await yamlOf('thresholds')) as unknown),
+        thresholds:
+          text(inv, 'thresholds') === undefined ? undefined : (parseYaml(await yamlOf('thresholds')) as unknown),
         scoreOnly: inv.values['score-only'] === true ? true : undefined,
         budgetUsd: budget === undefined ? undefined : Number(budget),
         machine: need('machine'),
@@ -4442,7 +4445,8 @@ export const COMMANDS: Spec[] = [
         body:
           all.length > 0
             ? all.map(
-                (e) => fmt`${e.id} ${e.state} · ${e.jobType} on ${e.dataset}@${e.version} · verdict ${e.verdict ?? '-'}`,
+                (e) =>
+                  fmt`${e.id} ${e.state} · ${e.jobType} on ${e.dataset}@${e.version} · verdict ${e.verdict ?? '-'}`,
               )
             : ['no experiments'],
         next: all.length > 0 ? 'devrounds experiment show <id>' : 'devrounds experiment dataset add --key <k>',
@@ -4489,7 +4493,11 @@ export const COMMANDS: Spec[] = [
     run: async (inv) => {
       const target = arg(inv, 0, '<path>')
       if (!isAbsolute(target)) fail('DR101', { path: '<path>', reason: 'must be absolute' })
-      const exists = (p: string) => stat(p).then(() => true, () => false)
+      const exists = (p: string) =>
+        stat(p).then(
+          () => true,
+          () => false,
+        )
       // Already gone (a retried discard) is done; a folder without the marker is not one of ours.
       if (!(await exists(target))) return { failures: [], body: [fmt`${target} is already gone`], next: '' }
       if (!(await exists(join(target, EXPERIMENT_MARKER)))) {

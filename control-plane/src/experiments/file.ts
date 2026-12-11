@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { type Static, Type } from '@sinclair/typebox'
 import { Value } from '@sinclair/typebox/value'
+import type { ExperimentArm } from '../db/schema.ts'
 import { agentWithDefaults, findAgentIssue } from '../engines/agent-runtime/agent-def.ts'
 import { type AgentDef, AgentSchema, JobInput } from '../engines/agent-runtime/contract.ts'
-import type { ExperimentArm } from '../db/schema.ts'
 import { GateFile } from '../gates/file.ts'
 import type { Issue } from '../yaml-file.ts'
 
@@ -103,7 +103,9 @@ function canonical(value: unknown): unknown {
 
 /** sha256 of the agent block with its defaults: what an experiment tested and what `jobtype set` ships must match. */
 export function agentHash(agent: AgentDef): string {
-  return createHash('sha256').update(JSON.stringify(canonical(agent))).digest('hex')
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(agent)))
+    .digest('hex')
 }
 
 export type Findings = { blocker: number; major: number; minor: number }

@@ -3,21 +3,14 @@ import type { Database, ExperimentArm, ExperimentStep, FailureClass } from '../d
 import type { AgentDef } from '../engines/agent-runtime/contract.ts'
 import { renderPrompt } from '../engines/agent-runtime/prompt.ts'
 import { DevRoundsError, explain } from '../errors/error.ts'
-import { insertGate } from '../gates/service.ts'
 import type { GateFile } from '../gates/file.ts'
+import { insertGate } from '../gates/service.ts'
 import { type EnqueueInput, resolver } from '../jobs/enqueue.ts'
 import type { Ctx, Trx } from '../planning/resolve.ts'
 import { notifyScheduler } from '../scheduler/notify.ts'
 import type { SchedulerLog } from '../scheduler/scheduler.ts'
 import { withTenant } from '../tenancy/scope.ts'
-import {
-  type ArmResult,
-  type ExperimentJob,
-  findingsOf,
-  summarize,
-  type Thresholds,
-  verdictOf,
-} from './file.ts'
+import { type ArmResult, type ExperimentJob, findingsOf, summarize, type Thresholds, verdictOf } from './file.ts'
 import { CHECKOUT_JOB_TYPE, DISCARD_JOB_TYPE, experimentSpend } from './service.ts'
 
 // The experiment driver (P6 design §2.G 27): the scheduler tick moves each case and arm of a live experiment one step
@@ -179,7 +172,12 @@ async function finish(trx: Trx, id: string, verdict: 'passed' | 'scored' | 'fail
 async function conclude(trx: Trx, e: ExperimentRow, all: ResultRow[]): Promise<void> {
   const broken = all.find((r) => r.step !== 'done')
   if (broken) {
-    await finish(trx, e.id, 'failed', `case ${broken.task_key} (${broken.arm}) could not run: ${broken.reason ?? broken.step}`)
+    await finish(
+      trx,
+      e.id,
+      'failed',
+      `case ${broken.task_key} (${broken.arm}) could not run: ${broken.reason ?? broken.step}`,
+    )
     return
   }
   const arm = (name: ExperimentArm): ArmResult[] =>
@@ -199,7 +197,11 @@ async function conclude(trx: Trx, e: ExperimentRow, all: ResultRow[]): Promise<v
 
 // The experiment's member acts for every job and gate it makes, as a flow's creator does for its nodes.
 async function actorCtx(trx: Trx, e: ExperimentRow): Promise<Ctx> {
-  const member = await trx.selectFrom('members').select(['id', 'kind']).where('id', '=', e.created_by).executeTakeFirstOrThrow()
+  const member = await trx
+    .selectFrom('members')
+    .select(['id', 'kind'])
+    .where('id', '=', e.created_by)
+    .executeTakeFirstOrThrow()
   return { db: trx, trx, tenantId: e.tenant_id, actor: { id: member.id, kind: member.kind } }
 }
 
@@ -342,7 +344,11 @@ async function advance(trx: Trx, e: ExperimentRow, r: ResultRow): Promise<void> 
         await setResult(trx, r.id, { ...scored, step: 'discard', reason: failure('the agent run', end) })
         return
       }
-      await setResult(trx, r.id, { ...scored, step: stopping ? 'discard' : 'score', reason: stopping ? 'cancelled' : null })
+      await setResult(trx, r.id, {
+        ...scored,
+        step: stopping ? 'discard' : 'score',
+        reason: stopping ? 'cancelled' : null,
+      })
       return
     }
     case 'score': {
@@ -352,8 +358,16 @@ async function advance(trx: Trx, e: ExperimentRow, r: ResultRow): Promise<void> 
           return
         }
         const ctx = await actorCtx(trx, e)
-        const machine = await trx.selectFrom('machines').select('name').where('id', '=', e.machine_id).executeTakeFirstOrThrow()
-        const gate = await insertGate(trx, ctx, e.project_id, { file: e.gate as GateFile, cwd: r.path, machine: machine.name })
+        const machine = await trx
+          .selectFrom('machines')
+          .select('name')
+          .where('id', '=', e.machine_id)
+          .executeTakeFirstOrThrow()
+        const gate = await insertGate(trx, ctx, e.project_id, {
+          file: e.gate as GateFile,
+          cwd: r.path,
+          machine: machine.name,
+        })
         const review =
           e.review_job_type === null
             ? null
@@ -370,7 +384,11 @@ async function advance(trx: Trx, e: ExperimentRow, r: ResultRow): Promise<void> 
         await setResult(trx, r.id, { gate_run_id: gate, review_job_id: review })
         return
       }
-      const gate = await trx.selectFrom('gates').select('state').where('id', '=', r.gate_run_id).executeTakeFirstOrThrow()
+      const gate = await trx
+        .selectFrom('gates')
+        .select('state')
+        .where('id', '=', r.gate_run_id)
+        .executeTakeFirstOrThrow()
       if (gate.state === 'running') return
       let findings: unknown = null
       let reviewRun: string | null = null
