@@ -136,6 +136,7 @@ fn offer(run: &str, program: String, args: &[&str], cwd: &Path, timeout_s: u32) 
             files: Vec::new(),
             expect_result: false,
             capture: None,
+            isolation: None,
         },
         memory_need: DEFAULT_MEMORY_NEED,
         trace_parent: None,

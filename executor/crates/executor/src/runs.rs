@@ -819,6 +819,12 @@ async fn run_offer(
             ));
         }
     };
+    #[cfg(target_os = "linux")]
+    if let Some(isolation) = &job.isolation
+        && let Err(error) = crate::container::limit(unit.cgroup().path(), isolation)
+    {
+        tracing::warn!(run = %run, %error, "container limits not set");
+    }
     times.started = Some(SystemTime::now());
     shared.running.fetch_add(1, Ordering::SeqCst);
     let mut outcome = follow(
@@ -832,6 +838,10 @@ async fn run_offer(
     )
     .await;
     shared.running.fetch_sub(1, Ordering::SeqCst);
+    if job.isolation.is_some() {
+        let (run, env) = (run.clone(), Arc::clone(&shared.machine_env));
+        let _ = tokio::task::spawn_blocking(move || crate::container::cleanup(&run, &env)).await;
+    }
     if let (Outcome::Ended(ending), Some((capture, before, cwd, env))) = (&mut outcome, capture) {
         let run_dir = shared.runs_dir.join(&run);
         ending.returned.capture =
@@ -879,6 +889,10 @@ async fn prepare(
             crate::run_io::prepare_out(&run_dir)
                 .map_err(|reason| Ending::before_start(FinishReason::Infra, Some(reason)))?;
         }
+        if let Some(isolation) = &job.isolation {
+            container_launch(&mut spec, &run, &job, isolation, &secrets, &run_dir, &env)?;
+            return Ok(spec);
+        }
         if let Some(session) = &job.agent_session {
             session_launch(&mut spec, session, &secrets, &run_dir)?;
         }
@@ -894,6 +908,51 @@ async fn prepare(
             Some(format!("prepare failed: {error}")),
         ))
     })
+}
+
+/// The variable holding a run's hub token, which never enters a container.
+const HUB_TOKEN_VAR: &str = "DEVROUNDS_HUB_TOKEN";
+
+/// Feature `isolation`: a command runs as `podman run` of itself; an agent
+/// session runs on the host and puts its tools in a container it starts from
+/// the plan written next to its spec ([`crate::container`]). The control plane
+/// refuses a terminal in a container, so `pty` never meets it.
+fn container_launch(
+    spec: &mut LaunchSpec,
+    run: &str,
+    job: &JobSpec,
+    isolation: &devrounds_core::IsolationSpec,
+    secrets: &[SecretEnv],
+    run_dir: &std::path::Path,
+    machine_env: &BTreeMap<String, String>,
+) -> Result<(), Ending> {
+    let refused = |summary: String| Ending::before_start(FinishReason::SpawnFailed, Some(summary));
+    if !crate::container::can_contain() {
+        return Err(refused("this machine cannot run containers".to_owned()));
+    }
+    let Some(session) = &job.agent_session else {
+        return crate::container::command_launch(spec, run, isolation, run_dir, machine_env)
+            .map_err(refused);
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let mut hidden = vec![HUB_TOKEN_VAR];
+        hidden.extend(session.credential_env.as_deref());
+        let plan = crate::container::session_plan(spec, run, isolation, &hidden, machine_env)
+            .map_err(refused)?;
+        session_launch(spec, session, secrets, run_dir)?;
+        let file = run_dir.join(devrounds_agent_session::CONTAINER_FILE);
+        let text = serde_json::to_vec(&plan).map_err(|error| refused(error.to_string()))?;
+        std::fs::write(&file, text)
+            .map_err(|error| refused(format!("{} not written: {error}", file.display())))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (session, secrets, HUB_TOKEN_VAR);
+        Err(refused(
+            "an agent session runs in a container only on Linux".to_owned(),
+        ))
+    }
 }
 
 /// Feature `agent-session`: the run's process is this executable driving the

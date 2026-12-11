@@ -141,6 +141,8 @@ function waitsText(u: Check['unplaced']): string | null {
       return 'o orçamento diário dos agentes acabou'
     case 'machine_offline':
       return `${u.machine} está desligado`
+    case 'isolation':
+      return `nenhum computador ligado roda isolamento ${u.mode}`
     case 'memory':
       return `${u.machine} tem ${formatBytes(u.freeBytes)} livres de ${formatBytes(u.needBytes)}`
   }

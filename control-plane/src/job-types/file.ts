@@ -139,6 +139,40 @@ const Environment = Type.Object(
   { additionalProperties: false },
 )
 
+// Isolation (P6 design §2.E 19-22, feature isolation): `container` runs the command, or an agent session's shell and
+// file tools, in a rootless Podman container the executor starts as the run's child, so the container's processes are
+// the run's (peak, learned need, stop). Only machines whose Hello lists the mode take such a run (claim_run, wait
+// reason `isolation`). `image` is pinned by digest (DR107); `from_devcontainer` takes it from the checkout's
+// `.devcontainer/devcontainer.json` instead, checked the same way by the executor. Network `none` unless `egress`.
+const IsolationSchema = Type.Object(
+  {
+    mode: OneOf('none', 'container'),
+    // null in a JobTypeDef read back as a file, as for need_mb.
+    image: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 500 }), Type.Null()])),
+    network: Type.Optional(OneOf('none', 'egress')),
+    memory_mb: Type.Optional(Type.Union([Type.Integer({ minimum: 64, maximum: 1048576 }), Type.Null()])),
+    read_only: Type.Optional(Type.Boolean()),
+    from_devcontainer: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+)
+export type JobTypeIsolation = {
+  mode: 'container'
+  image: string | null
+  network: 'none' | 'egress'
+  memory_mb: number | null
+  read_only: boolean
+  from_devcontainer: boolean
+}
+
+// `name@sha256:<64 hex>`: a tag can move between two runs of one job type, a digest cannot.
+const PINNED_IMAGE = /^[a-z0-9][a-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/
+
+/** Whether `image` names its bytes by digest, the only form a job type may give (DR107). */
+export function isPinnedImage(image: string): boolean {
+  return PINNED_IMAGE.test(image)
+}
+
 export const JobTypeFileSchema = Type.Object(
   {
     key: Key,
@@ -159,6 +193,7 @@ export const JobTypeFileSchema = Type.Object(
     // JSON; the executor returns it (feature run-result) and a run that exits 0 without a valid one fails.
     expect_result: Type.Optional(Type.Boolean()),
     capture: Type.Optional(Type.Union([CaptureSchema, Type.Null()])),
+    isolation: Type.Optional(Type.Union([IsolationSchema, Type.Null()])),
     // Names of the machine's environment variables the run may see; values never leave the machine.
     env: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
     // A job may append arguments to command.args (its `args`).
@@ -215,6 +250,8 @@ export type JobTypeDef = {
   stall_s: number | null
   expect_result: boolean
   capture: JobTypeCapture | null
+  // null: mode none, the run is a native process of the machine.
+  isolation: JobTypeIsolation | null
   hub: JobTypeHub | null
   terminal: JobTypeTerminal | null
   service: JobTypeService | null
@@ -274,6 +311,11 @@ export function findJobTypeIssue(value: unknown): Issue | null {
     const wrong = Value.Errors(ServiceSchema, service).First()
     if (wrong) return { path: `/service${wrong.path}`, reason: wrong.message }
   }
+  const isolation = (value as { isolation?: unknown } | null)?.isolation
+  if (typeof isolation === 'object' && isolation !== null) {
+    const wrong = Value.Errors(IsolationSchema, isolation).First()
+    if (wrong) return { path: `/isolation${wrong.path}`, reason: wrong.message }
+  }
   const first = Value.Errors(JobTypeFileSchema, value).First()
   if (first) return { path: first.path || '/', reason: first.message }
   const file = value as JobTypeFile
@@ -330,6 +372,18 @@ export function findJobTypeIssue(value: unknown): Issue | null {
     }
     // A session parks and resumes by itself (sessions/), which a restart would fight.
     if (file.terminal) return { path: '/service', reason: 'a terminal session cannot be a service' }
+  }
+  if (file.isolation?.mode === 'container') {
+    const { image, from_devcontainer } = file.isolation
+    if ((image == null) === (from_devcontainer !== true)) {
+      return { path: '/isolation', reason: 'give an image or from_devcontainer: true, not both' }
+    }
+    // The container replaces what these wrap: an environment's shell, the PTY host, a vendor CLI running its own tools.
+    if (file.environment != null) return { path: '/environment', reason: 'a container run has no environment' }
+    if (file.terminal) return { path: '/terminal', reason: 'a terminal session cannot run in a container yet' }
+    if (file.agent && findAgentRuntime(file.agent.runtime)?.mode !== 'session') {
+      return { path: '/isolation', reason: 'only a session runtime routes its tool calls into the container' }
+    }
   }
   const provider = file.environment?.provider
   if (provider !== undefined && !Object.hasOwn(ENVIRONMENT_PROVIDERS, provider)) {
@@ -394,6 +448,17 @@ export function withDefaults(file: JobTypeFile): JobTypeDef {
           after: file.capture.after.map((c) => ({ program: c.program, args: c.args ?? [] })),
         }
       : null,
+    isolation:
+      file.isolation?.mode === 'container'
+        ? {
+            mode: 'container',
+            image: file.isolation.image ?? null,
+            network: file.isolation.network ?? 'none',
+            memory_mb: file.isolation.memory_mb ?? null,
+            read_only: file.isolation.read_only === true,
+            from_devcontainer: file.isolation.from_devcontainer === true,
+          }
+        : null,
     hub: file.hub
       ? {
           serve: file.hub.serve === true,

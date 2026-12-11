@@ -457,7 +457,8 @@ test('a mutation that times out is sent once more with the same Idempotency-Key 
     json(res, { task: { key: 'P0-T01', state: 'in_progress' } })
   })
   t.after(fake.close)
-  const res = await runCli(['task', 'start', 'P0-T01'], { env: fake.env, configPath: NO_CONFIG, timeoutMs: 200 })
+  // The retry must be answered within the same timeout; 200 ms was too short on a CPU-capped Linux runner.
+  const res = await runCli(['task', 'start', 'P0-T01'], { env: fake.env, configPath: NO_CONFIG, timeoutMs: 2000 })
   assert.equal(res.exitCode, 0, res.stderr)
   assert.equal(seen.length, 2)
   assert.equal(typeof seen[0]?.key, 'string')

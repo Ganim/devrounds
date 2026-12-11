@@ -1,6 +1,6 @@
 import { sql } from 'kysely'
 import { fail } from '../errors/error.ts'
-import type { MachineReport } from '../executor/protocol.ts'
+import type { MachineCapabilities, MachineReport } from '../executor/protocol.ts'
 import { type Ctx, run, type TenantCtx } from '../planning/resolve.ts'
 import { failRevokedRuns } from '../runs/record.ts'
 import { defaultReserve } from '../scheduler/claim.ts'
@@ -164,17 +164,24 @@ export function closeRevoked(sessions: { close(machineId: string, code: number):
  * `ackedThrough` (Hello.acked_through) above last_seq, last_seq moves up to it and `raisedFrom` names the old value:
  * the executor holds no event up to that seq any more, so waiting for them would wedge the machine. That happens when
  * a home is paired again as a new machine (last_seq 0, the executor's seqs go on) or the database was restored.
+ * `capabilities` (feature isolation) replaces the stored ones every Hello, null included, so a machine that lost
+ * Podman stops taking container runs once its executor reconnects.
  */
 export function recordHello(
   ctx: TenantCtx,
   machineId: string,
   version: string,
   ackedThrough?: number,
+  capabilities: MachineCapabilities | null = null,
 ): Promise<{ lastSeq: bigint; raisedFrom: bigint | null } | null> {
   return run(ctx, async (trx) => {
     const row = await trx
       .updateTable('machines')
-      .set({ executor_version: version, last_seen_at: sql<Date>`now()` })
+      .set({
+        executor_version: version,
+        last_seen_at: sql<Date>`now()`,
+        capabilities: capabilities === null ? null : JSON.stringify(capabilities),
+      })
       .where('id', '=', machineId)
       .where('revoked_at', 'is', null)
       .returning('last_seq')

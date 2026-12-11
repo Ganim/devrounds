@@ -7,10 +7,12 @@ import { type Ctx, findProject, run, type TenantCtx, type Trx } from '../plannin
 import type { ClassifyRule } from '../runs/classify.ts'
 import {
   findJobTypeIssue,
+  isPinnedImage,
   type JobTypeCapture,
   type JobTypeDef,
   type JobTypeFile,
   type JobTypeHub,
+  type JobTypeIsolation,
   type JobTypeSecret,
   type JobTypeService,
   type JobTypeTerminal,
@@ -39,6 +41,7 @@ const COLUMNS = [
   'stall_s',
   'expect_result',
   'capture',
+  'isolation',
   'hub',
   'terminal',
   'service',
@@ -66,6 +69,7 @@ type JobTypeRow = {
   stall_s: number | null
   expect_result: boolean
   capture: unknown
+  isolation: unknown
   hub: unknown
   terminal: unknown
   service: unknown
@@ -92,6 +96,7 @@ export function toDef(row: JobTypeRow): JobTypeDef {
     stall_s: row.stall_s,
     expect_result: row.expect_result,
     capture: row.capture as JobTypeCapture | null,
+    isolation: row.isolation as JobTypeIsolation | null,
     hub: row.hub as JobTypeHub | null,
     terminal: row.terminal as JobTypeTerminal | null,
     service: row.service as JobTypeService | null,
@@ -161,6 +166,9 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
   const issue = findJobTypeIssue(input)
   if (issue) fail('DR101', issue)
   const def = withDefaults(input)
+  if (def.isolation?.image != null && !isPinnedImage(def.isolation.image)) {
+    fail('DR107', { image: def.isolation.image, path: '/isolation/image' })
+  }
   return run(ctx, async (trx) => {
     const project = await findProject(trx, projectKey)
     if (ctx.actor.kind !== 'human') await requireHumanForHub(trx, project.id, def)
@@ -184,6 +192,7 @@ export async function putJobType(ctx: Ctx, projectKey: string, input: JobTypeFil
       stall_s: def.stall_s,
       expect_result: def.expect_result,
       capture: def.capture === null ? null : JSON.stringify(def.capture),
+      isolation: def.isolation === null ? null : JSON.stringify(def.isolation),
       hub: def.hub === null ? null : JSON.stringify(def.hub),
       terminal: def.terminal === null ? null : JSON.stringify(def.terminal),
       service: def.service === null ? null : JSON.stringify(def.service),

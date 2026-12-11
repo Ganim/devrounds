@@ -34,6 +34,13 @@ export const WORDS: Record<ErrorCode, Words> = {
     httpStatus: 400,
     keys: ['kind', 'visibility', 'reason'],
   },
+  // The P6 design (§2.E 20) named DR106 for this; P5 had already taken it for artifact visibility.
+  DR107: {
+    text: 'Image {image} at {path} is not pinned by digest.',
+    hint: 'Name the image as name@sha256:<digest> so every run gets the same bytes; `podman image inspect --format "{{.Digest}}" <image>` prints the digest of one pulled by tag.',
+    httpStatus: 400,
+    keys: ['image', 'path'],
+  },
   DR150: {
     text: 'Protocol message {type} is invalid at {path}: {reason}.',
     hint: 'The executor and the control plane disagree on the message shape: update the older side so both run the same release.',

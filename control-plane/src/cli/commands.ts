@@ -656,6 +656,8 @@ function unplacedText(u: Unplaced): string {
       return fmt`queue ${u.queue} is paused (\`devrounds queue resume ${u.queue}\`)`
     case 'dispatch_paused':
       return "the project's dispatch is paused (the web's Fluxo screen resumes it)"
+    case 'isolation':
+      return fmt`no connected machine runs isolation ${u.mode} (\`devrounds machine list\`; container needs Linux with Podman)`
     case 'memory':
       return fmt`needs ${mib(u.needBytes)}, above the ${mib(Math.max(u.freeBytes, 0))} free on ${u.machine}`
     default:

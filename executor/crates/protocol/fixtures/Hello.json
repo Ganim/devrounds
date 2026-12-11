@@ -29,9 +29,16 @@
     "installed-binary",
     "run-files",
     "run-result",
-    "capture"
+    "capture",
+    "isolation"
   ],
   "boot_id": "2026-11-17T08:00:01Z",
   "acked_through": 41,
-  "adopted": ["run-7"]
+  "adopted": ["run-7"],
+  "capabilities": {
+    "os": "linux",
+    "arch": "x86_64",
+    "isolation": ["none", "container"],
+    "container_runtime": "podman 5.7.0"
+  }
 }

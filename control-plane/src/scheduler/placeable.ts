@@ -113,6 +113,8 @@ export type Unplaced =
   // A person paused the project's despacho (flows/fluxo.ts setDispatchPaused); nothing queued is placed until resumed.
   | { reason: 'dispatch_paused' }
   | { reason: 'machine_offline'; machine: string }
+  // No connected candidate lists the job type's isolation mode in its capabilities (claim_run, migrations/0084).
+  | { reason: 'isolation'; mode: string }
   | { reason: 'memory'; machine: string; needBytes: number; freeBytes: number }
 
 /**
@@ -149,26 +151,28 @@ export async function unplacedReasons(
         sql<boolean>`p.dispatch_paused_reason is not null`.as('dispatch_paused'),
         sql<boolean>`jt.agent is not null and public.run_over_budget(r.id)`.as('over_budget'),
         sql<boolean>`coalesce(jt.agent ->> 'model_batch', 'false') = 'true'`.as('batched'),
+        sql<string | null>`jt.isolation ->> 'mode'`.as('isolation_mode'),
       ])
       .where('r.id', 'in', runIds)
       .where('r.state', '=', 'queued')
       .execute()
     if (rows.length === 0) return reasons
     const machines = await placeable(trx, sessions, ctx.tenantId, now)
-    const names = new Map(
+    const known =
       machines.length === 0
         ? []
-        : (
-            await trx
-              .selectFrom('machines')
-              .select(['id', 'name'])
-              .where(
-                'id',
-                'in',
-                machines.map((m) => m.machineId),
-              )
-              .execute()
-          ).map((m) => [m.id, m.name]),
+        : await trx
+            .selectFrom('machines')
+            .select(['id', 'name', 'capabilities'])
+            .where(
+              'id',
+              'in',
+              machines.map((m) => m.machineId),
+            )
+            .execute()
+    const names = new Map(known.map((m) => [m.id, m.name]))
+    const modes = new Map(
+      known.map((m) => [m.id, (m.capabilities as { isolation?: string[] } | null)?.isolation ?? []]),
     )
     for (const row of rows) {
       if (row.dispatch_paused) {
@@ -187,12 +191,19 @@ export async function unplacedReasons(
       }
       // No machine ever takes it: the next model batch tick sends it (engines/agent-runtime/batches.ts).
       if (row.batched) continue
-      const candidates = row.pin === null ? machines : machines.filter((m) => m.machineId === row.pin)
-      if (candidates.length === 0) {
+      const connected = row.pin === null ? machines : machines.filter((m) => m.machineId === row.pin)
+      if (connected.length === 0) {
         reasons.set(
           row.id,
           row.pin === null ? { reason: 'no_machine' } : { reason: 'machine_offline', machine: row.pin_name as string },
         )
+        continue
+      }
+      const mode = row.isolation_mode
+      const candidates =
+        mode === null ? connected : connected.filter((m) => modes.get(m.machineId)?.includes(mode) === true)
+      if (mode !== null && candidates.length === 0) {
+        reasons.set(row.id, { reason: 'isolation', mode })
         continue
       }
       // The need is per machine (learned_needs is keyed by it); candidates come most room first.

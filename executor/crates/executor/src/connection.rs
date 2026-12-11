@@ -81,6 +81,8 @@ const LINUX_UNSUPPORTED: [&str; 9] = [
 ];
 
 /// The features offered in `Hello`: [`FEATURES`] less what this OS lacks.
+/// On Linux an agent session runs only with its tools in a container, so
+/// `agent-session` is offered where containers can run.
 fn features() -> Vec<String> {
     FEATURES
         .iter()
@@ -88,6 +90,7 @@ fn features() -> Vec<String> {
             #[cfg(target_os = "linux")]
             {
                 !LINUX_UNSUPPORTED.contains(feature)
+                    || (**feature == *"agent-session" && crate::container::can_contain())
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -262,6 +265,7 @@ async fn session<H: Handler>(
         boot_id: handler.boot_id(),
         acked_through: Some(acked_through),
         adopted: handler.adopted(),
+        capabilities: Some(crate::container::capabilities().clone()),
     });
     if sink
         .send(Message::text(encode_client(&hello)?))

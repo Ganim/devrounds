@@ -13,6 +13,7 @@ import type { AgentSessionSpec, ControlPlaneMessage } from '../executor/protocol
 import {
   type JobTypeCapture,
   type JobTypeHub,
+  type JobTypeIsolation,
   type JobTypeSecret,
   type JobTypeTerminal,
   RESERVED_VARS,
@@ -72,6 +73,7 @@ function offerRows(trx: Trx) {
       'job_types.stall_s',
       'job_types.expect_result',
       'job_types.capture',
+      'job_types.isolation',
       'job_types.secrets',
       'job_types.hub',
       'job_types.terminal',
@@ -142,6 +144,7 @@ function offerOf(
       ...(files.length > 0 ? { files } : {}),
       ...(row.expect_result ? { expect_result: true } : {}),
       ...(row.capture ? { capture: row.capture as JobTypeCapture } : {}),
+      ...(row.isolation ? { isolation: isolationSpec(row.isolation as JobTypeIsolation) } : {}),
     },
     // A need is a byte count well under 2^53, so the wire carries it as a JSON number.
     memory_need: Number(memoryNeed),
@@ -362,6 +365,18 @@ const NO_RUN_FILES_SUMMARY = "the machine's executor predates run files (protoco
 const NO_RUN_RESULT_SUMMARY = "the machine's executor predates the run result (protocol feature run-result); update it"
 
 const NO_CAPTURE_SUMMARY = "the machine's executor predates run capture (protocol feature capture); update it"
+
+/** The wire form of a job type's isolation: nulls left out. claim_run already matched the mode to the machine. */
+function isolationSpec(isolation: JobTypeIsolation) {
+  return {
+    mode: isolation.mode,
+    ...(isolation.image === null ? {} : { image: isolation.image }),
+    network: isolation.network,
+    ...(isolation.memory_mb === null ? {} : { memory_mb: isolation.memory_mb }),
+    read_only: isolation.read_only,
+    from_devcontainer: isolation.from_devcontainer,
+  }
+}
 
 /**
  * The files the run starts with, or why this executor cannot take the run. One without the features would run the job

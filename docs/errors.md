@@ -42,6 +42,14 @@ A {kind} artifact cannot be {visibility}: {reason}.
 
 Upload it as private (the default): members of the tenant see it in the gallery. Only PNG, JPEG, WebP or GIF screenshots and diffs may be unlisted, for a pull request body.
 
+## DR107
+
+Image {image} at {path} is not pinned by digest.
+
+### Fix
+
+Name the image as name@sha256:<digest> so every run gets the same bytes; `podman image inspect --format "{{.Digest}}" <image>` prints the digest of one pulled by tag.
+
 ## DR150
 
 Protocol message {type} is invalid at {path}: {reason}.

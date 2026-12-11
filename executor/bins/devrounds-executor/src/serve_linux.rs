@@ -19,7 +19,7 @@ use devrounds_executor::{
     admission::Admission,
     config::{self, HomeLock, STORE_FILE},
     connection::{Connection, Handler},
-    docker,
+    container, docker,
     log_watch::LiveLog,
     orphans,
     runs::{RunLoop, RunLoopDeps, run_log_options},
@@ -67,6 +67,33 @@ pub async fn serve() -> Result<(), DrError> {
             }
         })
         .unwrap_or_else(|error| eprintln!("devrounds-executor: run cgroups not swept: {error}"));
+    // Feature isolation: before the first Hello, which carries the result.
+    let found = {
+        let env = machine_env.clone();
+        tokio::task::spawn_blocking(move || {
+            let capabilities = container::detect(&env).clone();
+            let swept = if container::can_contain() {
+                container::sweep(&env)
+            } else {
+                Vec::new()
+            };
+            (capabilities, swept)
+        })
+        .await
+        .map_err(|error| internal(&error))?
+    };
+    eprintln!(
+        "devrounds-executor: isolation {:?} ({})",
+        found.0.isolation,
+        found
+            .0
+            .container_runtime
+            .as_deref()
+            .unwrap_or("no container runtime")
+    );
+    for line in found.1 {
+        eprintln!("devrounds-executor: {line}");
+    }
     let runs = RunLoop::new(RunLoopDeps {
         store: store.clone(),
         admission: Arc::new(admission),

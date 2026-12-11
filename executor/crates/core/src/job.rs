@@ -67,6 +67,31 @@ pub struct JobSpec {
     /// names no tool. Absent: nothing is captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture: Option<Capture>,
+    /// Feature `isolation`: the run's processes run in a rootless container
+    /// instead of on the machine. Sent only to a machine whose `Hello`
+    /// capabilities list the mode. Absent: a native run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<IsolationSpec>,
+}
+
+/// The container of [`JobSpec::isolation`]. `image` is pinned by digest; with
+/// `from_devcontainer` the executor reads it from the checkout's
+/// `.devcontainer/devcontainer.json` instead and refuses one without a digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IsolationSpec {
+    /// Always `container`; `none` never travels.
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// `none` (default) or `egress`.
+    pub network: String,
+    /// The container's memory limit; absent: the run's learned need decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u32>,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub from_devcontainer: bool,
 }
 
 /// The commands of [`JobSpec::capture`]. An `after` argument `{before.N}` is

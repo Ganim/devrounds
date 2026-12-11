@@ -213,6 +213,7 @@ fn job(variable: &str) -> JobSpec {
         files: Vec::new(),
         expect_result: false,
         capture: None,
+        isolation: None,
     }
 }
 

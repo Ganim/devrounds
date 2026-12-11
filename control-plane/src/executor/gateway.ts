@@ -426,7 +426,13 @@ function serveSession(
       session = { tenantId: machine.tenantId, socket, features }
       sessions.open(machine.machineId, session)
       // Revoked between the token lookup and now: the update finds no live row.
-      const seen = await recordHello(ctx, machine.machineId, message.version, message.acked_through)
+      const seen = await recordHello(
+        ctx,
+        machine.machineId,
+        message.version,
+        message.acked_through,
+        features.includes('isolation') ? (message.capabilities ?? null) : null,
+      )
       if (seen === null) return end(CLOSE_REVOKED, new DevRoundsError('DR452'))
       const { lastSeq, raisedFrom } = seen
       if (raisedFrom !== null) {

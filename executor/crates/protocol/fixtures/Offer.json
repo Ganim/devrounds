@@ -43,6 +43,14 @@
     "capture": {
       "before": [{ "program": "git", "args": ["rev-parse", "HEAD"] }],
       "after": [{ "program": "git", "args": ["diff", "--binary", "{before.0}"] }]
+    },
+    "isolation": {
+      "mode": "container",
+      "image": "docker.io/library/alpine@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63",
+      "network": "none",
+      "memory_mb": 2048,
+      "read_only": false,
+      "from_devcontainer": false
     }
   },
   "memory_need": 536870912,

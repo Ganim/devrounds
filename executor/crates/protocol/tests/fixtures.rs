@@ -202,13 +202,20 @@ fn run_files_and_result_are_optional() {
         }
         value
     };
-    let offer = without("Offer", "job", &["files", "expect_result", "capture"]);
+    let offer = without(
+        "Offer",
+        "job",
+        &["files", "expect_result", "capture", "isolation"],
+    );
     let message = decode_server(&offer.to_string()).expect("Offer");
     let ServerMessage::Offer(decoded) = &message else {
         panic!("expected an Offer, got {message:?}");
     };
     assert!(
-        decoded.job.files.is_empty() && !decoded.job.expect_result && decoded.job.capture.is_none()
+        decoded.job.files.is_empty()
+            && !decoded.job.expect_result
+            && decoded.job.capture.is_none()
+            && decoded.job.isolation.is_none()
     );
     let again: Value =
         serde_json::from_str(&encode_server(&message).expect("encode")).expect("JSON");

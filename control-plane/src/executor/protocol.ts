@@ -35,6 +35,7 @@ export const FEATURES = [
   'run-files',
   'run-result',
   'capture',
+  'isolation',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -47,6 +48,16 @@ const DecimalU64 = Type.String({ pattern: '^[0-9]{1,20}$' })
 const RFC3339_UTC = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$' })
 const Nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null()])
 const OneOf = <T extends string[]>(...words: [...T]) => Type.Union(words.map((word) => Type.Literal(word)))
+
+// Feature isolation: the isolation modes the machine runs (`none` always; `container` on Linux with Podman) and the
+// container runtime's version.
+const MachineCapabilities = Type.Object({
+  os: Type.String(),
+  arch: Type.String(),
+  isolation: Type.Array(Type.String()),
+  container_runtime: Type.Optional(Type.String()),
+})
+export type MachineCapabilities = Static<typeof MachineCapabilities>
 
 const JobSpec = Type.Object({
   job_type: Type.String(),
@@ -106,6 +117,18 @@ const JobSpec = Type.Object({
     Type.Object({
       before: Type.Array(Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })),
       after: Type.Array(Type.Object({ program: Type.String(), args: Type.Array(Type.String()) })),
+    }),
+  ),
+  // Feature isolation: the run's processes run in a rootless container (job type isolation, job-types/file.ts).
+  // Absent: a native run. claim_run sends one only to a machine whose capabilities list the mode.
+  isolation: Type.Optional(
+    Type.Object({
+      mode: Type.Literal('container'),
+      image: Type.Optional(Type.String()),
+      network: OneOf('none', 'egress'),
+      memory_mb: Type.Optional(U32),
+      read_only: Type.Boolean(),
+      from_devcontainer: Type.Boolean(),
     }),
   ),
 })
@@ -278,6 +301,8 @@ export const EXECUTOR_MESSAGES = {
     acked_through: Type.Optional(U64),
     // Feature adopt: runs this executor process took over from the one it replaced on an upgrade, still running.
     adopted: Type.Optional(Type.Array(Type.String())),
+    // Feature isolation: what the machine can do, stored in machines.capabilities for claim_run.
+    capabilities: Type.Optional(MachineCapabilities),
   }),
   MachineReport: Type.Object({
     type: Type.Literal('MachineReport'),

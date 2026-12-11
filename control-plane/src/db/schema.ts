@@ -167,6 +167,8 @@ export interface MachinesTable {
   last_report: ColumnType<unknown, string | null | undefined, string | null>
   last_seq: ColumnType<string, string | number | bigint | undefined, string | number | bigint>
   ram_gate_bypassed: Generated<boolean>
+  // MachineCapabilities (executor/protocol.ts) from the last Hello; null before feature isolation (0084).
+  capabilities: NullableJson
 }
 
 export interface PairingCodesTable {
@@ -256,6 +258,8 @@ export interface JobTypesTable {
   expect_result: Generated<boolean>
   // JobTypeCapture (job-types/file.ts): commands whose output becomes the run's patch; null: no capture (0077).
   capture: NullableJson
+  // JobTypeIsolation (job-types/file.ts); null: mode none (0084).
+  isolation: NullableJson
 }
 
 // The bytes a job's runs start with under in/ (0076, jobs/files.ts).

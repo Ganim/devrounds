@@ -169,6 +169,7 @@ mod live {
                     files: Vec::new(),
                     expect_result: false,
                     capture: None,
+                    isolation: None,
                 },
                 memory_need: DEFAULT_MEMORY_NEED,
                 trace_parent: Some(format!("00-{TRACE_ID}-{DISPATCH_SPAN}-01")),

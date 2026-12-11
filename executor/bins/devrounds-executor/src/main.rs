@@ -72,7 +72,7 @@ fn main() -> ExitCode {
             _ => usage(),
         },
         // The process of a session-mode agent run, started by the run loop.
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         Some(devrounds_agent_session::SESSION_ARG) => match (args.next(), args.next()) {
             (Some(spec), None) => match runtime() {
                 Ok(runtime) => ExitCode::from(

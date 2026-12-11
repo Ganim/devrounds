@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 pub const PROTOCOL: u32 = 1;
 
 /// Optional capabilities this build speaks; a session uses the intersection.
-pub const FEATURES: [&str; 27] = [
+pub const FEATURES: [&str; 28] = [
     "seq",
     "steps",
     "log-segments",
@@ -43,6 +43,7 @@ pub const FEATURES: [&str; 27] = [
     "run-files",
     "run-result",
     "capture",
+    "isolation",
 ];
 
 /// The features both sides speak, in the order of `ours`.
@@ -117,6 +118,22 @@ pub struct Hello {
     /// it replaced on an upgrade, still running under it, on every session of that process.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adopted: Vec<String>,
+    /// Feature `isolation`: what the machine can run, which the control plane
+    /// stores for placement. Absent from executors that predate the feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<MachineCapabilities>,
+}
+
+/// The OS, architecture and isolation modes of a machine. `isolation` always
+/// holds `none`; `container` only where a rootless container runtime answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineCapabilities {
+    pub os: String,
+    pub arch: String,
+    pub isolation: Vec<String>,
+    /// The container runtime and its version, such as `podman 5.7.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_runtime: Option<String>,
 }
 
 /// Machine state, sent periodically. Memory figures are bytes.

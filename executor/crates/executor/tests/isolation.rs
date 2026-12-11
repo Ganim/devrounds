@@ -53,6 +53,7 @@ fn job(cwd: &str, env_allow: &[&str]) -> JobSpec {
         files: Vec::new(),
         expect_result: false,
         capture: None,
+        isolation: None,
     }
 }
 

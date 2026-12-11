@@ -15,6 +15,7 @@ mod capture;
 pub mod config;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod connection;
+pub mod container;
 pub mod disk;
 pub mod docker;
 #[cfg(any(windows, target_os = "linux"))]
