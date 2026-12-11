@@ -19,7 +19,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tempfile = "3"
-windows-sys = { version = "0.61", default-features = false }
+windows-sys = { version = "0.101", default-features = false }
 # Linux: pidfds, signals, setsid and the effective uid without an unsafe block of our own.
 rustix = { version = "1", default-features = false, features = ["std"] }
 zstd = { version = "0.14", default-features = false }

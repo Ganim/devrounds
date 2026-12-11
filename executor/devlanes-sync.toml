@@ -269,3 +269,9 @@ commit = "2fbdc22e48d653158c105c66f7860d8b738b59f6"
 crate = "workspace/cargo-toml"
 decision = "not_applicable"
 reason = "Adds iroh and iroh-relay for the peer-to-peer transport; the executor has no peer-to-peer transport."
+
+[[reviewed]]
+commit = "03cbc52e0c80cef30d3c74ee18c3427914cc8e0c"
+crate = "workspace/cargo-toml"
+decision = "ported"
+reason = "windows-sys 0.61 -> 0.101 in [workspace.dependencies]; sys-windows builds and passes clippy with no code change."
