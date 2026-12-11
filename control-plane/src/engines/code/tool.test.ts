@@ -94,6 +94,7 @@ test('code_run runs a child run with no network and no secrets, and every call i
     claimedOffer(trx, tenant.tenantId, childId, 256n << 20n, null, { vault, features: FEATURES, secure: true }),
   )
   assert.equal(offer.offer?.job.isolation?.network, 'none')
+  assert.equal(offer.offer?.job.isolation?.checkout_read_only, true)
   assert.equal(offer.offer?.secret_env, undefined)
   assert.equal(offer.offer?.job.timeout_s, 30)
   const event = (e: RunEvent) => applyRunEvent(human, ids.machineId, e, new Date())

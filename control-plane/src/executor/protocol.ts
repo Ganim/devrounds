@@ -38,6 +38,7 @@ export const FEATURES = [
   'isolation',
   'workspace',
   'pool-host',
+  'checkout-ro',
 ] as const
 
 const U32 = Type.Integer({ minimum: 0, maximum: 4294967295 })
@@ -145,6 +146,8 @@ const JobSpec = Type.Object({
       memory_mb: Type.Optional(U32),
       read_only: Type.Boolean(),
       from_devcontainer: Type.Boolean(),
+      // Feature checkout-ro: the checkout is mounted read-only (a code node's job, runs/dispatch.ts isolationSpec).
+      checkout_read_only: Type.Optional(Type.Boolean()),
     }),
   ),
   // Feature workspace: the executor checks the job's repository out before the run and runs it there, in place of

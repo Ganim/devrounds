@@ -65,6 +65,7 @@ fn isolation() -> IsolationSpec {
         memory_mb: Some(512),
         read_only: false,
         from_devcontainer: false,
+        checkout_read_only: false,
     }
 }
 

@@ -291,8 +291,9 @@ fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// podman's arguments up to the image: one container for run `run` with the
-/// checkout `cwd` at `/workspace`, the environment file and, for a command,
-/// the run directory at its own path (`DEVROUNDS_RUN_DIR`).
+/// checkout `cwd` at `/workspace` (read-only when the spec says so), the
+/// environment file and, for a command, the run directory at its own path
+/// (`DEVROUNDS_RUN_DIR`).
 fn run_args(
     run: &str,
     isolation: &IsolationSpec,
@@ -326,7 +327,15 @@ fn run_args(
     if isolation.read_only {
         args.push("--read-only".to_owned());
     }
-    args.push(format!("--volume={}:/workspace", cwd.display()));
+    let checkout_mode = if isolation.checkout_read_only {
+        ":ro"
+    } else {
+        ""
+    };
+    args.push(format!(
+        "--volume={}:/workspace{checkout_mode}",
+        cwd.display()
+    ));
     args.push("--workdir=/workspace".to_owned());
     args.push(format!("--volume={}:/run/devrounds:ro", env_dir.display()));
     if let Some(run_dir) = run_dir {
@@ -459,7 +468,44 @@ mod tests {
             memory_mb: None,
             read_only: false,
             from_devcontainer: false,
+            checkout_read_only: false,
         }
+    }
+
+    #[test]
+    fn a_read_only_checkout_leaves_the_run_directory_the_only_writable_mount() {
+        let dir = Path::new("/env");
+        let args = run_args("r", &isolation(), Path::new("/src"), dir, None, false);
+        assert!(args.contains(&"--volume=/src:/workspace".to_owned()));
+        let code_node = IsolationSpec {
+            checkout_read_only: true,
+            ..isolation()
+        };
+        let run_dir = Path::new("/runs/r");
+        let args = run_args(
+            "r",
+            &code_node,
+            Path::new("/src"),
+            dir,
+            Some(run_dir),
+            false,
+        );
+        let mounts: Vec<&str> = args
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| arg.starts_with("--volume="))
+            .collect();
+        assert!(
+            mounts.contains(&"--volume=/src:/workspace:ro"),
+            "{mounts:?}"
+        );
+        // out/result.json is written to the run directory, so it alone stays writable.
+        assert!(
+            mounts
+                .iter()
+                .all(|mount| mount.ends_with(":ro") || *mount == "--volume=/runs/r:/runs/r"),
+            "{mounts:?}"
+        );
     }
 
     #[test]

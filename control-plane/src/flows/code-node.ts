@@ -23,11 +23,11 @@ export const CODE_LIMITS = {
   memoryMax: 2048,
 } as const
 
-// Read-only root and no capabilities; the writable mounts are the run directory and the node's cwd at /workspace
-// (executor container.rs run_args mounts every container job's checkout). The cwd mount is no wider than a `job`
-// node, which an agent may already save to run a tenant job type natively in any cwd with the network; what the
-// container adds is the denied network, the per-node secret grants and DR453 for secrets with egress. The node's
-// network, memory and timeout replace these per job at dispatch (runs/dispatch.ts isolationSpec).
+// Read-only root and no capabilities; the only writable mount is the run directory. The node's cwd is mounted
+// read-only at /workspace (dispatch sends checkout_read_only, executor container.rs run_args mounts it `:ro`, and an
+// executor without feature checkout-ro is refused the run), so a node can read the project but not change it. The
+// container also denies the network, and the node gets only the secrets granted to it (DR453 for secrets with
+// egress). The node's network, memory and timeout replace these per job at dispatch (runs/dispatch.ts isolationSpec).
 export const CODE_NODE_JOB_TYPE_FILE: JobTypeFile = {
   key: CODE_NODE_JOB_TYPE,
   command: { program: '/bin/sh', args: ['-c', 'exec node "$DEVROUNDS_RUN_DIR/in/runner.mjs"'] },
@@ -110,18 +110,28 @@ export function codeNodeFiles(i: {
   ]
 }
 
-// Static imports, re-exports, side-effect imports, dynamic import() and require(): the specifier each one names. A
-// dynamic import or require of anything but a string literal is reported as its expression, so it is refused too.
+// The import check (DR108) keeps a code node to one module with no packages, so an author who reaches for one is told
+// at save to use a job node instead. It is a text scan of the source, not a sandbox:
+// - It stops: static imports, re-exports and side-effect imports of anything but `node:`; import() and require() of
+//   any other literal or of a computed specifier; and the loaders that turn a run-time string into code or a module
+//   (eval, Function, createRequire, process.getBuiltinModule), refused by name.
+// - It does not stop: code assembled from strings and run another way (a function's .constructor, node:vm, a child
+//   process through node:child_process), which can load whatever the container's filesystem holds. It also refuses an
+//   import that only appears in a comment or a string.
+// The boundary is the container (CODE_NODE_JOB_TYPE_FILE): no capabilities, read-only root, the checkout mounted
+// read-only, no network unless the node asks for egress, and only the secrets granted to this node.
 const STATIC_IMPORTS = [
   /\bimport\s+(?:[\w*${}\s,]+?\s+from\s+)?['"]([^'"]+)['"]/g,
   /\bexport\s+[\w*${}\s,]+?\s+from\s+['"]([^'"]+)['"]/g,
 ]
 const CALLED_IMPORTS = [/\bimport\s*\(\s*([^)]*?)\s*\)/g, /\brequire\s*\(\s*([^)]*?)\s*\)/g]
+const RUNTIME_LOADERS = /\b(eval|Function|createRequire|getBuiltinModule)\s*\(/g
 
-/** The first module `source` imports that is not a `node:` builtin (DR108), or null. */
+/** The first module `source` imports that is not a `node:` builtin, or the first run-time loader it calls (DR108). */
 export function forbiddenImport(source: string): string | null {
   const specifiers: string[] = []
   for (const form of STATIC_IMPORTS) for (const match of source.matchAll(form)) specifiers.push(match[1])
+  for (const match of source.matchAll(RUNTIME_LOADERS)) specifiers.push(`${match[1]}()`)
   for (const form of CALLED_IMPORTS) {
     for (const match of source.matchAll(form)) {
       const named = match[1].trim()

@@ -402,8 +402,12 @@ const NO_RUN_RESULT_SUMMARY = "the machine's executor predates the run result (p
 
 const NO_CAPTURE_SUMMARY = "the machine's executor predates run capture (protocol feature capture); update it"
 
+const NO_CHECKOUT_RO_SUMMARY =
+  "the machine's executor predates read-only checkouts (protocol feature checkout-ro); update it"
+
 /** The wire form of a job type's isolation: nulls left out. claim_run already matched the mode to the machine. */
-// A code node's job (jobs.code_node) runs the engine job type with its own node's network and memory.
+// A code node's job (jobs.code_node) runs the engine job type with its own node's network and memory, and gets the
+// checkout read-only: its source is checked at save, but what it does at run time is only bounded by the container.
 function isolationSpec(isolation: JobTypeIsolation, code: CodeJob | null = null) {
   const memoryMb = code?.memory_mb ?? isolation.memory_mb
   return {
@@ -413,6 +417,7 @@ function isolationSpec(isolation: JobTypeIsolation, code: CodeJob | null = null)
     ...(memoryMb === null ? {} : { memory_mb: memoryMb }),
     read_only: isolation.read_only,
     from_devcontainer: isolation.from_devcontainer,
+    ...(code ? { checkout_read_only: true } : {}),
   }
 }
 
@@ -426,6 +431,10 @@ async function runFilesOf(trx: Trx, row: OfferRow, dispatch: DispatchContext): P
   }
   if (row.capture && !dispatch.features.includes('capture')) {
     return { failureClass: 'environment', summary: NO_CAPTURE_SUMMARY }
+  }
+  // An older executor ignores checkout_read_only and would mount the checkout read-write.
+  if (row.code_node && !dispatch.features.includes('checkout-ro')) {
+    return { failureClass: 'environment', summary: NO_CHECKOUT_RO_SUMMARY }
   }
   const files = await loadJobFiles(trx, row.job_id)
   if (files.length > 0 && !dispatch.features.includes('run-files')) {

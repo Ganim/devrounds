@@ -143,6 +143,10 @@ pub struct IsolationSpec {
     pub read_only: bool,
     #[serde(default)]
     pub from_devcontainer: bool,
+    /// The checkout is mounted read-only at `/workspace` (feature
+    /// checkout-ro): a code node reads the project but never writes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checkout_read_only: bool,
 }
 
 /// The commands of [`JobSpec::capture`]. An `after` argument `{before.N}` is

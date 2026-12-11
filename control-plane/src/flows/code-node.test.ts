@@ -154,6 +154,9 @@ test('code nodes import node: builtins only, and an agent cannot save a new node
     "import lodash from 'lodash'\nexport default async () => 1",
     "export default async () => (await import('./x.js')).v",
     'const m = "fs"\nexport default async () => require(m)',
+    "import { createRequire } from 'node:module'\nexport default async () => createRequire(import.meta.url)('lodash')",
+    "export default async () => process.getBuiltinModule('node:module').createRequire('/')('lodash')",
+    "export default async () => eval('1')",
   ]) {
     await assert.rejects(async () => putFlow(s.human, projectKey, withSource(source)), code('DR108'))
   }
