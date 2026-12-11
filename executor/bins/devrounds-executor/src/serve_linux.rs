@@ -59,22 +59,6 @@ pub async fn serve() -> Result<(), DrError> {
     // Fails unless this process is alone in a cgroup delegated to it: the
     // service unit sets `Delegate=yes`, so a run started by hand says so.
     let runner = LinuxRunner::new().map_err(|error| internal(&error))?;
-    // Feature pool-host: the pool containers' cgroup beside `runs`, so they
-    // stay inside this unit's limits. Without it the feature is not offered.
-    let pools = if connection::pool_host_enabled() {
-        Some(
-            pool_host::PoolHost::prepare(runner.runs_cgroup(), &machine_env)
-                .map_err(|error| internal(&error))?,
-        )
-    } else {
-        None
-    };
-    if let Some(pools) = &pools {
-        eprintln!(
-            "devrounds-executor: pool host; pool machines go under {}",
-            pools.parent()
-        );
-    }
     let leftovers = runner.clone();
     tokio::task::spawn_blocking(move || leftovers.sweep_empty_units())
         .await
@@ -113,6 +97,24 @@ pub async fn serve() -> Result<(), DrError> {
     );
     for line in found.1 {
         eprintln!("devrounds-executor: {line}");
+    }
+    // Feature pool-host: the pool containers' cgroup beside `runs`, so they
+    // stay inside this unit's limits. Without it the feature is not offered.
+    // After detection: pool_host_enabled reads the capabilities, and reading
+    // them first would fix them at "no container runtime".
+    let pools = if connection::pool_host_enabled() {
+        Some(
+            pool_host::PoolHost::prepare(runner.runs_cgroup(), &machine_env)
+                .map_err(|error| internal(&error))?,
+        )
+    } else {
+        None
+    };
+    if let Some(pools) = &pools {
+        eprintln!(
+            "devrounds-executor: pool host; pool machines go under {}",
+            pools.parent()
+        );
     }
     let runs = RunLoop::new(RunLoopDeps {
         store: store.clone(),
