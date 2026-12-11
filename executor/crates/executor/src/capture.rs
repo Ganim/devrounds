@@ -8,8 +8,8 @@
 
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
-use devrounds_core::{Capture, LaunchSpec, Probe, RunOutput, StopPolicy};
 use crate::platform::{ExitReport, Runner};
+use devrounds_core::{Capture, LaunchSpec, Probe, RunOutput, StopPolicy};
 
 /// One command's time, so a hung one delays the end of a run by at most this.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);

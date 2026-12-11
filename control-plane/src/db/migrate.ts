@@ -94,22 +94,31 @@ async function applyAppRole(
   const [role] = rows
   const alterPassword = !!appPassword && !(role && (await passwordMatches(adminUrl, appRole, appPassword)))
   await db.transaction().execute(async (trx) => {
-    const alterAttributes = !role || role.rolsuper || role.rolbypassrls || !role.rolcanlogin
-    if (role && !alterAttributes && !alterPassword && role.can_set) return
-    // DDL takes no bind parameters; passing values through settings lets format() quote them.
+    // Only the attributes that differ are named: since Postgres 16 an ALTER ROLE naming SUPERUSER at all, even
+    // NOSUPERUSER, needs a superuser, so the owner role (P6-T10) failed on every fresh database (first seen on linux-1).
+    // A new role is created LOGIN and is neither superuser nor BYPASSRLS by default. An existing superuser app role
+    // still needs a superuser to fix, and fails loudly.
+    const attributes = !role
+      ? []
+      : [!role.rolcanlogin && 'login', role.rolsuper && 'nosuperuser', role.rolbypassrls && 'nobypassrls'].filter(
+          (a): a is string => typeof a === 'string',
+        )
+    if (role && attributes.length === 0 && !alterPassword && role.can_set) return
+    // DDL takes no bind parameters; passing values through settings lets format() quote them. The attribute words are
+    // the fixed keywords above, never input.
     await sql`select set_config('devrounds.app_role', ${appRole}, true),
       set_config('devrounds.app_password', ${alterPassword ? (appPassword ?? '') : ''}, true),
-      set_config('devrounds.alter_attributes', ${alterAttributes ? 'yes' : ''}, true)`.execute(trx)
+      set_config('devrounds.alter_attributes', ${attributes.join(' ')}, true)`.execute(trx)
     await sql`do $$
       declare
         role_name text := current_setting('devrounds.app_role');
         new_password text := current_setting('devrounds.app_password');
       begin
         if not exists (select 1 from pg_roles where rolname = role_name) then
-          execute format('create role %I', role_name);
+          execute format('create role %I login', role_name);
         end if;
         if current_setting('devrounds.alter_attributes') <> '' then
-          execute format('alter role %I login nosuperuser nobypassrls', role_name);
+          execute format('alter role %I ', role_name) || current_setting('devrounds.alter_attributes');
         end if;
         if new_password <> '' then
           execute format('alter role %I password %L', role_name, new_password);

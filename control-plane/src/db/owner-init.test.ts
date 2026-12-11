@@ -3,7 +3,13 @@ import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'kysely'
 import { testDb } from '../test-support/db.ts'
-import { TEST_AUTH_SECRET, TEST_DEFAULT_DATABASE, withBootstrap, withDatabase } from '../test-support/test-db-urls.ts'
+import {
+  TEST_ADMIN_URL,
+  TEST_AUTH_SECRET,
+  TEST_DEFAULT_DATABASE,
+  withBootstrap,
+  withDatabase,
+} from '../test-support/test-db-urls.ts'
 import { createDb } from './connection.ts'
 import { migrateToLatest } from './migrate.ts'
 import { ownerInit } from './owner-init.ts'
@@ -76,6 +82,34 @@ test('owner init hands a superuser-owned database to the owner role, which then 
     } finally {
       await app.destroy()
     }
+  } finally {
+    await owner.destroy()
+  }
+})
+
+// A cloud database starts with no app role, and only the owner role connects there. Local clusters always had the role
+// from the superuser era, so this path went untested until linux-1's fresh Postgres 17 refused the first migrate.
+test('the owner role migrates a fresh database whose app role does not exist yet', async (t) => {
+  const database = `${TEST_DEFAULT_DATABASE}_fresh_app`
+  const app = 'devrounds_t10_fresh_app'
+  const drop = () =>
+    withBootstrap(async (conn) => {
+      await sql`drop database if exists ${sql.id(database)} with (force)`.execute(conn)
+      await sql`drop role if exists ${sql.id(app)}`.execute(conn)
+    })
+  await testDb()
+  await drop()
+  t.after(drop)
+  await withBootstrap((conn) => sql`create database ${sql.id(database)} owner devrounds_owner`.execute(conn))
+  const ownerUrl = withDatabase(TEST_ADMIN_URL, database)
+  const options = { appRole: app, appPassword: PASSWORD, authSecret: TEST_AUTH_SECRET }
+  await migrateToLatest(ownerUrl, options)
+
+  const owner = createDb(ownerUrl)
+  try {
+    const { rows } = await sql<{ rolcanlogin: boolean; rolsuper: boolean; rolbypassrls: boolean }>`
+      select rolcanlogin, rolsuper, rolbypassrls from pg_roles where rolname = ${app}`.execute(owner)
+    assert.deepEqual(rows, [{ rolcanlogin: true, rolsuper: false, rolbypassrls: false }])
   } finally {
     await owner.destroy()
   }
