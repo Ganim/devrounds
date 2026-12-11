@@ -200,7 +200,10 @@ fn service(install: bool, unsigned: bool) -> ExitCode {
                 serde_json::json!({ "reason": format!("current executable: {error}") }),
             )
         })?;
-        if install && !unsigned && target.source != target.exe {
+        // Also when run from the installed copy: a copy in bin is not trusted
+        // because it is there, an unsigned one would be deleted by the
+        // antivirus as soon as the task starts it (F-0096).
+        if install && !unsigned {
             check_signed(&target.source)?;
         }
         let script = if install {
