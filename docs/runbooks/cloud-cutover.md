@@ -1,15 +1,16 @@
 # Cutover of Guilherme's tenant to the cloud control plane
 
 The control plane moves from his PC to the services VPS (P6 design §2R R1-R9). Every step below names how to check
-it; stop at the first one that fails and follow "Rollback". The live switch has not happened yet: the steps marked
-"needs the owner" wait on Guilherme.
+it; stop at the first one that fails and follow "Rollback". The switch ran on 2026-12-11 (owner decisions of that day:
+host `devrounds.holven.cloud`, the safest resource fence, KEK as Docker secret, the host's other ports stay open); "As
+run" at the end records what differed from the plan.
 
 ## Before the day
 
 1. Needs the owner: the host name (`devrounds.holven.cloud` proposed, §7R 1) and its proxied CNAME in Cloudflare.
 2. Needs the owner: the resource fence (§7R 2) and the KEK file risk (§7R 3, R4).
 3. Holt-infra: `apps/devrounds/compose.yml` from `deploy/control-plane.compose.yml` (mem_limit 768m, network
-   `dokploy-network`, port not published, `/srv/devrounds` bind, KEK as Docker secret `devrounds-kek`), the Traefik
+   `dokploy-network`, port not published, `/srv/devrounds-cp/state` bind, KEK as Docker secret `devrounds-kek`), the Traefik
    router from `deploy/traefik-dynamic.yml`, and `trustProxy` = Traefik's address on `dokploy-network` with
    `clientIpHeader: cf-connecting-ip`. Check: `GET /api/health` through the host answers and reports `kek: file`.
 4. Postgres on `postgres-central` (R3): role `devrounds_owner` (LOGIN BYPASSRLS CREATEROLE NOSUPERUSER), database
@@ -42,7 +43,7 @@ VPS, not `postgres-central`), no pg_restore errors, plan_events 2546 on both sid
 3. KEK (R9): `devrounds-admin kek rewrap --to file --out <path>` on the PC; put the file in the Dokploy secret and
    Infisical `prod:/devrounds/kek` over SSH; delete the local file.
 4. Data: `pg_restore --no-owner --role devrounds_owner` into `devrounds` through the tunnel to the bridge
-   `127.0.0.1:5433`; `rsync` `~/.devrounds/logs` and `artifacts` to `/srv/devrounds`.
+   `127.0.0.1:5433`; `rsync` `~/.devrounds/logs` and `artifacts` to `/srv/devrounds-cp/state`.
 5. Start the Dokploy app; `GET https://<host>/api/health` reports the version and `kek: file`.
 6. Byte-equal check: the plan exports of step 2 of the drill, taken before step 1, equal those of the cloud
    (P6-T01 criterion 2).
@@ -57,11 +58,38 @@ VPS, not `postgres-central`), no pg_restore errors, plan_events 2546 on both sid
 DevRounds publishes nothing: 4992, 15433 (its test Postgres) and 14992 (the linux-1 tunnel) bind 127.0.0.1 only.
 The host itself answers from outside on 22 (key only, password refused), and also on 465, 993 and 2465 (Stalwart),
 2993 and 21115-21117 (RustDesk): published Docker ports bypass ufw. 80/443 did not answer from the PC's address,
-consistent with `docker-user-fw` admitting only Cloudflare. The criterion "only 22, 80, 443 answer" therefore fails
-on services that are not DevRounds'; changing them is the owner's decision.
+consistent with `docker-user-fw` admitting only Cloudflare. Guilherme decided on 2026-12-11 that those other ports stay
+open, so criterion 5 reads "DevRounds publishes nothing beyond 80/443 via Cloudflare; 22 key-only; other host
+services out of scope".
 
-## Rollback (48 h)
+## Deploy (after the switch)
 
-Stop the Dokploy app, restore the PC's scheduled task (its database is untouched since the freeze), repoint the
-executors back to `http://127.0.0.1:4992`. Plan changes made in the cloud in between are exported with
-`devrounds plan export` and imported on the PC.
+Hold `~/.devrounds/deploy.lock` (a directory: `mkdir` takes it, `rmdir` gives it back). The VPS never builds, and the
+image crosses the link once per release (about 115 MB gzipped), never on a loop.
+
+1. On the PC, from `main`: `docker build -f docker/control-plane.Dockerfile -t devrounds-control-plane:<sha> .`, then
+   `docker save devrounds-control-plane:<sha> | gzip | ssh vps 'gunzip | docker load'`.
+2. Backup, then migrate in a one-shot container of the new image on `dokploy-network`, with
+   `DEVROUNDS_ADMIN_DATABASE_URL` = the owner URL (`devrounds_owner`, password in `/srv/devrounds-cp/secrets/db.env`
+   on the VPS, root only) and `DEVROUNDS_AUTH_SECRET`: `node control-plane/src/admin.ts migrate`.
+3. Dokploy `compose.update` of compose `3bUjO7bgGMzF4al9LLsoD` (id also in `~/.devrounds-composeid`) with the env
+   line `IMAGEM=devrounds-control-plane:<sha>` (keep the other lines), then `compose.deploy`. The token is
+   `~/.dokploy-token`, sent on stdin over SSH, never printed; responses of `compose.update`/`compose.one` carry the env.
+4. Check `curl https://devrounds.holven.cloud/api/health` answers the version and `kek: kek/file`, and
+   `devrounds machine list` shows the machines connected again.
+
+Owner commands run as a one-shot container of the image with the owner URL, e.g.
+`node control-plane/src/admin.ts token create ...`; the running container never holds the owner credential.
+
+## Rollback (48 h after 2026-12-11)
+
+1. Stop the Dokploy compose "DevRounds" (`compose.stop`), nothing else on the host.
+2. On the PC: `schtasks /Change /TN DevRounds /ENABLE` and `schtasks /Run /TN DevRounds`; its database is the
+   frozen copy, and `kek.dpapi` was never removed.
+3. Executors: restore `~/.devrounds/executor/config.json.pre-cutover` on the PC and
+   `/srv/devrounds/home/config.json.pre-cutover` on linux-1 (it pointed at the SSH tunnel `127.0.0.1:14992`, so the
+   tunnel comes back too), then restart each executor (kill the `run --supervised` process on the PC; `systemctl
+   restart devrounds-executor` on the VPS).
+4. CLI: restore `~/.devrounds/config.json.pre-cutover`.
+5. Plan changes made in the cloud in between: `devrounds plan export` against the cloud before step 1, `devrounds
+   plan import` on the PC after step 2.

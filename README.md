@@ -32,6 +32,19 @@ devrounds-admin migrate            # also adds authSecret (session cookies) to s
 devrounds-admin service install    # scheduled task DevRounds: supervisor + server on 127.0.0.1:4992
 ```
 
+Guilherme's tenant runs on the services VPS since 2026-12-11 (P6-T01): `https://devrounds.holven.cloud`, the Dokploy
+project "DevRounds" (holt-infra `apps/devrounds/compose.yml`), database `devrounds` on `postgres-central`. The PC's
+scheduled task stays installed but disabled, for the rollback in `docs/runbooks/cloud-cutover.md`. A deploy builds
+the image on the PC from `main` and never on the VPS:
+
+```
+docker build -f docker/control-plane.Dockerfile -t devrounds-control-plane:<sha> .
+docker save devrounds-control-plane:<sha> | gzip | ssh vps 'gunzip | docker load'
+# then Dokploy compose.update with IMAGEM=devrounds-control-plane:<sha> and compose.deploy (runbook "Deploy")
+```
+
+Migrations run before the deploy in a one-shot container of the new image, under `~/.devrounds/deploy.lock`.
+
 Then create the tenant and an agent token, log the agent CLI in and load the roadmap:
 
 ```
