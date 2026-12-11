@@ -24,7 +24,9 @@ a chat with an agent or a ticket.
 2. `devrounds machine pair-code --name <machine>`; on the machine, `devrounds-executor pair --url
    https://devrounds.holven.cloud --code <code>` within 10 minutes, then install it as a service
    (`devrounds-executor service install`; on Linux the `devrounds-executor*.service` unit). Check: `devrounds machine
-   list` shows the machine connected.
+   list` shows the machine connected. On a host that already runs another tenant's executor, the unit gets its own
+   Unix user, home, `XDG_RUNTIME_DIR` and subuid range: job commands run as the unit's user, so a shared user could
+   read the other executor's `machine-token` and `podman exec` into its containers.
 3. First gate: `devrounds gate run <gate.yaml> --cwd <absolute checkout path> --machine <machine> --wait`. From Git
    Bash on Windows, prefix `MSYS_NO_PATHCONV=1` when the path is a Linux one, or Git Bash rewrites `/srv/...` into
    `C:/Program Files/Git/srv/...` and every check fails with "is not an absolute path".
@@ -42,6 +44,10 @@ Tenant `linux-lab`, machine `linux-1` (Linux executor on the VPS, checkout `/srv
 by the agent with a second member under Guilherme's standing authorization (§F 23: no second person was available).
 Gate f81477de (lint, lint-executor) passed there as `linux-lab`. The full DevRounds gate (7d8b0dd6) timed out in
 typecheck and test: the 4-core VPS was at load 96, most of it orphaned `docker` CLI plugins the executor's docker
-poll leaked (fixed in sys-linux spawn), so keep second-tenant proofs light on that host. Its conventions check still
-points at `http://127.0.0.1:14992`, linux-lab's pre-cutover tunnel. The cross-tenant e2e passed for projects `clickmax` (9 routes refused,
+poll leaked (fixed in sys-linux spawn), so keep second-tenant proofs light on that host. Its conventions check read
+`DEVROUNDS_URL` from `/etc/devrounds-executor.env`, still linux-lab's pre-cutover tunnel `http://127.0.0.1:14992`;
+it now names `https://devrounds.holven.cloud` (`conventions show` answers there as linux-lab). The cross-tenant e2e passed for projects `clickmax` (9 routes refused,
 51 identifiers absent) and `openholt` (7 routes refused). The probe member's tokens were revoked afterwards.
+`linux-1` runs as user `devrounds`; tenant guilherme's pool host (`devrounds-executor-guilherme.service`, machine
+`vps-pools`) shared that user until the P6 review moved it to `devrounds-pools` (home `/srv/devrounds-pools`, runtime
+dir `/run/devrounds-pools`, subuids 300000-365535), checked with a `pool-proof` run on the `ci` pool.
