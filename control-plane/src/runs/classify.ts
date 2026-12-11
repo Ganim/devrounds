@@ -95,8 +95,8 @@ async function findRule(
 type PatternResult = { match: { index: number; lines: string[] } | null; stoppedAt: number | null }
 
 // Why a worker: a tenant-written pattern can backtrack for minutes on one line, and on the main thread that would stall
-// every tenant. terminate() interrupts the worker mid-match. The budget starts once the worker is online, so a slow
-// thread start does not eat it.
+// every tenant. terminate() interrupts the worker mid-match. The budget starts once the worker says it is ready, so a
+// slow thread start or module load does not eat it.
 function matchPatterns(patterns: string[], lines: string[]): Promise<PatternResult> {
   return new Promise((resolve) => {
     let worker: Worker
@@ -119,10 +119,12 @@ function matchPatterns(patterns: string[], lines: string[]): Promise<PatternResu
       void worker.terminate()
       resolve(result)
     }
-    worker.on('online', () => {
-      timer = setTimeout(() => finish({ match: null, stoppedAt: evaluated }), PATTERN_BUDGET_MS)
-    })
-    worker.on('message', ({ index, matched }: { index: number; matched: string[] }) => {
+    worker.on('message', (message: { ready: true } | { index: number; matched: string[] }) => {
+      if ('ready' in message) {
+        timer = setTimeout(() => finish({ match: null, stoppedAt: evaluated }), PATTERN_BUDGET_MS)
+        return
+      }
+      const { index, matched } = message
       evaluated = index + 1
       if (matched.length > 0) finish({ match: { index, lines: matched }, stoppedAt: null })
       else if (evaluated === patterns.length) finish({ match: null, stoppedAt: null })

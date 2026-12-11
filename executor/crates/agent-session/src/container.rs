@@ -14,7 +14,7 @@ use std::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{io::AsyncWriteExt, process};
 
 use crate::tools::{ToolCall, ToolExecutor, ToolOutput};
 
@@ -86,14 +86,17 @@ impl ContainerToolExecutor {
             .await;
     }
 
-    fn podman(&self, args: &[String]) -> Command {
-        let mut command = Command::new("podman");
+    // Built by sys-linux's spawn module, the one place executor processes are
+    // configured, and driven here with tokio for stdin and a timeout.
+    fn podman(&self, args: &[String]) -> process::Command {
+        let mut command = process::Command::from(devrounds_sys_linux::spawn::helper(
+            "podman",
+            &self.plan.podman_env,
+        ));
         command
             // As the executor runs podman: no systemd user session here.
             .arg("--cgroup-manager=cgroupfs")
             .args(args)
-            .env_clear()
-            .envs(&self.plan.podman_env)
             .kill_on_drop(true);
         command
     }

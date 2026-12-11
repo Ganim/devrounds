@@ -20,6 +20,9 @@ tokio.workspace = true
 devrounds-runner-windows = { path = "../runner-windows" }
 devrounds-shell-windows = { path = "../shell-windows" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+devrounds-sys-linux = { path = "../sys-linux" }
+
 [target.'cfg(windows)'.dev-dependencies]
 tempfile.workspace = true
 

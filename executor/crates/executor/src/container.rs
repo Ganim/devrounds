@@ -18,7 +18,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::OnceLock,
 };
 
@@ -80,14 +79,9 @@ pub fn detect(machine_env: &BTreeMap<String, String>) -> &'static MachineCapabil
         && Path::new("/dev/shm").is_dir()
         && on_path(machine_env, "crun")
     {
-        podman(machine_env)
-            .args(["version", "--format", "{{.Client.Version}}"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        podman(machine_env, &["version", "--format", "{{.Client.Version}}"])
+            .filter(|(code, _)| *code == Some(0))
+            .map(|(_, stdout)| stdout.trim().to_owned())
             .filter(|version| !version.is_empty())
             .map(|version| format!("podman {version}"))
     } else {
@@ -101,13 +95,29 @@ pub fn detect(machine_env: &BTreeMap<String, String>) -> &'static MachineCapabil
 /// of its own (runc refuses `--cgroups=disabled`).
 const GLOBAL: [&str; 2] = ["--cgroup-manager=cgroupfs", "--runtime=crun"];
 
-fn podman(machine_env: &BTreeMap<String, String>) -> Command {
-    let mut command = Command::new("podman");
-    command
-        .args(GLOBAL)
-        .env_clear()
-        .envs(podman_env(machine_env));
-    command
+/// How long a podman housekeeping command (version, ps, rm) may take.
+#[cfg(target_os = "linux")]
+const PODMAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Runs podman with [`GLOBAL`] and only [`podman_env`]: (exit code, stdout),
+/// or `None` when it did not start or end in time, and always off Linux.
+#[cfg(target_os = "linux")]
+fn podman(machine_env: &BTreeMap<String, String>, args: &[&str]) -> Option<(Option<i32>, String)> {
+    let all: Vec<&str> = GLOBAL.iter().chain(args).copied().collect();
+    devrounds_sys_linux::spawn::capture_env(
+        "podman",
+        &all,
+        &podman_env(machine_env),
+        PODMAN_TIMEOUT,
+    )
+    .ok()
+    .flatten()
+    .map(|captured| (captured.code, captured.stdout))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn podman(_: &BTreeMap<String, String>, _: &[&str]) -> Option<(Option<i32>, String)> {
+    None
 }
 
 /// Whether `program` is in a directory of `PATH`.
@@ -394,12 +404,10 @@ pub fn limit(cgroup: &Path, isolation: &IsolationSpec) -> std::io::Result<()> {
 /// After run `run` ended: removes its container (gone already when its
 /// processes exited, unless they were killed) and its environment file. Blocks.
 pub fn cleanup(run: &str, machine_env: &BTreeMap<String, String>) {
-    let _ = podman(machine_env)
-        .args(["rm", "--force", "--time", "0", "--ignore", &name(run)])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = podman(
+        machine_env,
+        &["rm", "--force", "--time", "0", "--ignore", &name(run)],
+    );
     let _ = std::fs::remove_dir_all(env_dir(run));
 }
 
@@ -407,23 +415,16 @@ pub fn cleanup(run: &str, machine_env: &BTreeMap<String, String>) {
 /// longer running are removed with their environment files. Returns the
 /// report lines. Blocks.
 pub fn sweep(machine_env: &BTreeMap<String, String>) -> Vec<String> {
-    let listed = podman(machine_env)
-        .args([
-            "ps",
-            "--all",
-            "--filter",
-            &format!("label={LABEL}"),
-            "--format",
-            &format!("{{{{.Names}}}} {{{{.State}}}} {{{{index .Labels \"{LABEL}\"}}}}"),
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    let Ok(listed) = listed else {
+    let filter = format!("label={LABEL}");
+    let format = format!("{{{{.Names}}}} {{{{.State}}}} {{{{index .Labels \"{LABEL}\"}}}}");
+    let Some((Some(0), listed)) = podman(
+        machine_env,
+        &["ps", "--all", "--filter", &filter, "--format", &format],
+    ) else {
         return Vec::new();
     };
     let mut report = Vec::new();
-    for line in String::from_utf8_lossy(&listed.stdout).lines() {
+    for line in listed.lines() {
         let mut parts = line.split_whitespace();
         let (Some(container), Some(state), Some(run)) = (parts.next(), parts.next(), parts.next())
         else {

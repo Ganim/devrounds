@@ -73,8 +73,34 @@ pub struct Captured {
 /// within `timeout` (it is killed). Both pipes drain on threads of their
 /// own so a full pipe cannot stall the command.
 pub fn capture(program: &str, args: &[&str], timeout: Duration) -> io::Result<Option<Captured>> {
-    let mut child = Command::new(program)
-        .args(args)
+    run_captured(Command::new(program).args(args), timeout)
+}
+
+/// [`capture`] with exactly `env` as the command's environment; nothing is
+/// inherited (podman, which must not see a run's values).
+pub fn capture_env(
+    program: &str,
+    args: &[&str],
+    env: &BTreeMap<String, String>,
+    timeout: Duration,
+) -> io::Result<Option<Captured>> {
+    run_captured(
+        Command::new(program).args(args).env_clear().envs(env),
+        timeout,
+    )
+}
+
+/// A helper the caller drives itself (stdin, async wait): `program` with
+/// exactly `env`. Built here so every process the executor starts is
+/// configured in this module.
+pub fn helper(program: &str, env: &BTreeMap<String, String>) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().envs(env);
+    command
+}
+
+fn run_captured(command: &mut Command, timeout: Duration) -> io::Result<Option<Captured>> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
