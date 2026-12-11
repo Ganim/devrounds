@@ -93,7 +93,7 @@ pub fn detect(machine_env: &BTreeMap<String, String>) -> &'static MachineCapabil
 /// podman's global options: cgroupfs, since a service user has no systemd
 /// user session, and crun, the runtime that runs a container without cgroups
 /// of its own (runc refuses `--cgroups=disabled`).
-const GLOBAL: [&str; 2] = ["--cgroup-manager=cgroupfs", "--runtime=crun"];
+pub(crate) const GLOBAL: [&str; 2] = ["--cgroup-manager=cgroupfs", "--runtime=crun"];
 
 /// How long a podman housekeeping command (version, ps, rm) may take.
 #[cfg(target_os = "linux")]

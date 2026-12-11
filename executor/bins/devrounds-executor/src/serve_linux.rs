@@ -18,20 +18,22 @@ use devrounds_core::{
 use devrounds_executor::{
     admission::Admission,
     config::{self, HomeLock, STORE_FILE},
-    connection::{Connection, Handler},
+    connection::{self, Connection, Handler},
     container, docker,
     log_watch::LiveLog,
-    orphans,
+    orphans, pool_host,
     runs::{RunLoop, RunLoopDeps, run_log_options},
     telemetry::Telemetry,
 };
 use devrounds_metrics_linux::LinuxPressure;
-use devrounds_protocol::{DockerReading, MachineReport, ServerMessage};
+use devrounds_protocol::{
+    ClientMessage, CommandDone, DockerReading, MachineReport, PoolInstance, ServerMessage,
+};
 use devrounds_runner_linux::LinuxRunner;
 use devrounds_store::Store;
 use devrounds_sys_linux::{proc, system};
 use serde_json::json;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 /// How often the machine figures of `MachineReport` are read.
 const FIGURES_EVERY: Duration = Duration::from_secs(5);
@@ -49,12 +51,30 @@ pub async fn serve() -> Result<(), DrError> {
     let admission = Admission::new(config.admission, Arc::new(LinuxPressure::new()), clock);
     // Names and values that are not Unicode cannot be allowlisted by name, so
     // no run could receive them anyway.
+    // A pool machine's pairing values stay out of it: no run sees them.
     let machine_env: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| !pool_host::POOL_BOOT_ENV.contains(&name.as_str()))
         .collect();
     // Fails unless this process is alone in a cgroup delegated to it: the
     // service unit sets `Delegate=yes`, so a run started by hand says so.
     let runner = LinuxRunner::new().map_err(|error| internal(&error))?;
+    // Feature pool-host: the pool containers' cgroup beside `runs`, so they
+    // stay inside this unit's limits. Without it the feature is not offered.
+    let pools = if connection::pool_host_enabled() {
+        Some(
+            pool_host::PoolHost::prepare(runner.runs_cgroup(), &machine_env)
+                .map_err(|error| internal(&error))?,
+        )
+    } else {
+        None
+    };
+    if let Some(pools) = &pools {
+        eprintln!(
+            "devrounds-executor: pool host; pool machines go under {}",
+            pools.parent()
+        );
+    }
     let leftovers = runner.clone();
     tokio::task::spawn_blocking(move || leftovers.sweep_empty_units())
         .await
@@ -131,6 +151,8 @@ pub async fn serve() -> Result<(), DrError> {
         cpu_count: std::thread::available_parallelism()
             .ok()
             .and_then(|count| u32::try_from(count.get()).ok()),
+        pools: pools.map(Arc::new),
+        live: connection.live(),
     };
     connection.run(&config, &token, &mut machine).await
 }
@@ -146,6 +168,47 @@ struct Machine {
     /// The latest engine reading (feature `docker`).
     docker: watch::Receiver<Option<DockerReading>>,
     cpu_count: Option<u32>,
+    /// Feature pool-host, when the operator enabled it.
+    pools: Option<Arc<pool_host::PoolHost>>,
+    /// Where `CommandDone` goes.
+    live: mpsc::Sender<ClientMessage>,
+}
+
+impl Machine {
+    /// Runs a pool command off the session's task (podman blocks) and answers
+    /// it with `CommandDone`: the error says why it was refused.
+    fn answer_pool(
+        &self,
+        id: String,
+        work: impl FnOnce(&pool_host::PoolHost) -> Result<Option<Vec<PoolInstance>>, String>
+        + Send
+        + 'static,
+    ) {
+        let live = self.live.clone();
+        let pools = self.pools.clone();
+        tokio::spawn(async move {
+            let outcome = match pools {
+                Some(pools) => tokio::task::spawn_blocking(move || work(&pools))
+                    .await
+                    .unwrap_or_else(|error| Err(format!("pool command panicked: {error}"))),
+                None => Err("this executor is not a pool host".to_owned()),
+            };
+            let (error, pool) = match outcome {
+                Ok(pool) => (None, pool),
+                Err(error) => {
+                    eprintln!("devrounds-executor: pool command {id} refused: {error}");
+                    (Some(error), None)
+                }
+            };
+            let done = CommandDone {
+                id,
+                error,
+                reclaim: None,
+                pool,
+            };
+            let _ = live.send(ClientMessage::CommandDone(done)).await;
+        });
+    }
 }
 
 impl Handler for Machine {
@@ -174,7 +237,25 @@ impl Handler for Machine {
     }
 
     fn on_message(&mut self, message: ServerMessage) {
-        self.runs.handle(message);
+        match message {
+            ServerMessage::PoolProvision(provision) => {
+                let id = provision.id.clone();
+                self.answer_pool(id, move |pools| {
+                    pools
+                        .provision(&provision)
+                        .map(|instance| Some(vec![instance]))
+                });
+            }
+            ServerMessage::PoolList(list) => {
+                self.answer_pool(list.id, |pools| pools.list().map(Some))
+            }
+            ServerMessage::PoolRelease(release) => {
+                self.answer_pool(release.id, move |pools| {
+                    pools.release(&release.name).map(|()| None)
+                });
+            }
+            other => self.runs.handle(other),
+        }
     }
 }
 

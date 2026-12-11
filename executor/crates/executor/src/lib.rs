@@ -34,6 +34,7 @@ mod output;
 pub mod pair;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod platform;
+pub mod pool_host;
 #[cfg(windows)]
 pub mod pty;
 pub mod reclaim;

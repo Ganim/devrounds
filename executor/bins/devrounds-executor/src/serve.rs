@@ -278,7 +278,12 @@ impl Machine {
                     (Some(error), None)
                 }
             };
-            let done = CommandDone { id, error, reclaim, pool: None };
+            let done = CommandDone {
+                id,
+                error,
+                reclaim,
+                pool: None,
+            };
             let _ = live.send(ClientMessage::CommandDone(done)).await;
         });
     }

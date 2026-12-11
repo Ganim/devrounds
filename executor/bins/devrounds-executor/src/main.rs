@@ -14,7 +14,7 @@ mod serve;
 const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run | supervise | attach <run> \
                      | service install [--unsigned]|uninstall | upgrade <binary> [--unsigned] | version";
 #[cfg(target_os = "linux")]
-const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run \
+const USAGE: &str = "usage: devrounds-executor pair --url <url> --code <code> | run | pool-boot \
                      | service install [--user <name>] [--memory-max <size>] [--memory-high <size>] [--memory-swap-max <size>] [--cpu-quota <percent>]|uninstall | version";
 
 fn main() -> ExitCode {
@@ -44,6 +44,9 @@ fn main() -> ExitCode {
         Some("pair") => pair(args.collect()),
         #[cfg(target_os = "linux")]
         Some("run") if args.next().is_none() => run(),
+        // A compute pool machine's container command (feature pool-host).
+        #[cfg(target_os = "linux")]
+        Some("pool-boot") if args.next().is_none() => pool_boot(),
         #[cfg(target_os = "linux")]
         Some("service") => service(args.collect()),
         #[cfg(windows)]
@@ -533,6 +536,44 @@ fn run(take_over: bool) -> ExitCode {
 #[cfg(target_os = "linux")]
 fn run() -> ExitCode {
     serve_forever(serve::serve())
+}
+
+/// `pool-boot`, the command of a pool container (P6-T02): pairs with the
+/// single-use code its host put in the environment, unless a token from an
+/// earlier boot of the same container is there, then serves. The code is
+/// spent by then, so a restart of the container never pairs twice.
+#[cfg(target_os = "linux")]
+fn pool_boot() -> ExitCode {
+    use devrounds_executor::{config, pool_host};
+    let paired = config::executor_home().and_then(|home| {
+        if home.join(config::TOKEN_FILE).is_file() {
+            return Ok(());
+        }
+        let value = |name: &str| {
+            std::env::var(name).map_err(|_| {
+                devrounds_core::DrError::new(
+                    "DR501",
+                    serde_json::json!({ "reason": format!("{name} is not set; pool-boot runs only in a pool container") }),
+                )
+            })
+        };
+        let (url, code) = (value(pool_host::POOL_URL_ENV)?, value(pool_host::POOL_CODE_ENV)?);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                devrounds_core::DrError::new(
+                    "DR501",
+                    serde_json::json!({ "reason": format!("tokio runtime: {error}") }),
+                )
+            })?
+            .block_on(devrounds_executor::pair::pair(&home, &url, &code))
+    });
+    if let Err(error) = paired {
+        eprintln!("{error}\nsee docs/errors.md");
+        return ExitCode::from(exit_code(error.code));
+    }
+    run()
 }
 
 #[cfg(any(windows, target_os = "linux"))]

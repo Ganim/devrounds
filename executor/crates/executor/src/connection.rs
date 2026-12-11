@@ -80,13 +80,38 @@ const LINUX_UNSUPPORTED: [&str; 9] = [
     "installed-binary",
 ];
 
+/// The env var an operator sets to `1` in a Linux host's unit so it starts
+/// compute pool machines (`pool-host`, P6-T02). Opt-in: a pool host spends
+/// its own cgroup's memory on the machines it starts.
+pub const POOL_HOST_ENV: &str = "DEVROUNDS_POOL_HOST";
+
+/// Whether this executor offers `pool-host`: Linux, opted in by the operator,
+/// and Podman available. Never on a pool machine itself, which boots with
+/// the pool code in its environment.
+pub fn pool_host_enabled() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var(POOL_HOST_ENV).is_ok_and(|value| value == "1")
+            && std::env::var_os("DEVROUNDS_POOL_CODE").is_none()
+            && crate::container::can_contain()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The features offered in `Hello`: [`FEATURES`] less what this OS lacks.
 /// On Linux an agent session runs only with its tools in a container, so
-/// `agent-session` is offered where containers can run.
+/// `agent-session` is offered where containers can run; `pool-host` only
+/// where [`pool_host_enabled`].
 fn features() -> Vec<String> {
     FEATURES
         .iter()
         .filter(|feature| {
+            if **feature == "pool-host" {
+                return pool_host_enabled();
+            }
             #[cfg(target_os = "linux")]
             {
                 !LINUX_UNSUPPORTED.contains(feature)
